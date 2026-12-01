@@ -365,4 +365,27 @@ describe('ConsumerBarrelFallback.revert — emitted chunk code back to the barre
     expect(out.code).toContain('import{x}from"other";');
     expect(out.code).toContain('console.log(t,d,x);');
   });
+
+  it('turns a side-effect import of a rewritten specifier back to the barrel and counts the revert', () => {
+    const ledger = new ConsumerBarrelRewriteLedger();
+    ledger.recordRewrite({
+      barrelSpecifier: 'barrel-pkg',
+      barrelName: 'Thing',
+      packageName: 'barrel-pkg',
+      specifier: 'barrel-pkg/dist/thing.js',
+      importedName: 'Thing',
+      modulePath: 'dist/thing.js',
+    });
+    // A chunk whose ONLY import of the target is a side-effect import:
+    // every binding was tree-shaken away, yet the module still evaluates.
+    const code = 'import"barrel-pkg/dist/thing.js";\nconsole.log(t);';
+    const out = ConsumerBarrelFallback.revert(
+      code,
+      new Set(['barrel-pkg/dist/thing.js']),
+      ledger
+    );
+    expect(out.reverts).toBeGreaterThan(0);
+    expect(out.code).toContain('import "barrel-pkg";');
+    expect(out.code).not.toContain('barrel-pkg/dist/thing.js');
+  });
 });

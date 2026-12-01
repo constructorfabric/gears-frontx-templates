@@ -218,6 +218,7 @@ export class ConsumerBarrelFallback {
           code.slice(cursor, stmt.start) +
           [...barrels].map((b) => `import ${JSON.stringify(b)};`).join('');
         cursor = stmt.end;
+        reverts += 1;
         continue;
       }
       const parsed = stmt.specifiers;
