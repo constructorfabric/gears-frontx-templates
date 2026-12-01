@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import type { ChildMfeBridge } from '@gears-frontx/react/mfe';
+import { useSharedProperty } from '@gears-frontx/react/mfe';
 import type { AuthLoginInput, AuthRuntime } from '@gears-frontx/react';
 import {
   FRONTX_SHARED_PROPERTY_LANGUAGE,
@@ -7,7 +8,6 @@ import {
 } from '../../shellContract';
 import { Button, Input, Label } from '@gears-frontx/ui-kit';
 import { useScreenTranslations } from '../../shared/useScreenTranslations';
-import { useBridgeProperty } from '../../shared/useBridgeProperty';
 import { useHostDirection } from '../../shared/useHostDirection';
 import { kitThemeScopeFor } from '../../shared/kitThemeScope';
 import styles from './SignInModal.module.css';
@@ -67,8 +67,8 @@ const languageModules = import.meta.glob('./i18n/*.json') as Record<
  */
 export const SignInModal: React.FC<SignInModalProps> = ({ bridge, auth }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const theme = useBridgeProperty(bridge, FRONTX_SHARED_PROPERTY_THEME, 'default');
-  const language = useBridgeProperty(bridge, FRONTX_SHARED_PROPERTY_LANGUAGE, 'en');
+  const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: 'default' });
+  const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
   useHostDirection(containerRef, language);
 
   // Load translations using the shared hook
