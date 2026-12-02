@@ -8,6 +8,12 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 
 - <file or screen>: <what changed, one line each>
 
+## Page access
+
+- Address: <page URL or local file path>; <running, stopped after verification, or not verified>
+- Start again: <verified start command> in <working directory>, then <how to open the page>; or "not needed"
+- Control choices: <link to the choice record under Component choice, or "none">
+
 ## Checked
 
 Each line names the gate id, the outcome and the evidence.

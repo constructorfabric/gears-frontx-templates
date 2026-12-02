@@ -144,9 +144,8 @@ when the screen is complete.
 A change not seen rendered is a hypothesis. Source review shows that values
 exist, not that they compose. When the app can run (a dev server is reachable,
 or the runner can start one with `--start-server`), hand the screen to
-`references/verify.md` and measure the composition before calling it done;
-never start a dev server as your own unbounded foreground command. When it
-cannot run, report the composition as unverified.
+`references/verify.md` and measure the composition before calling it
+done. When it cannot run, report the composition as unverified.
 
 A fix for a browser finding counts only after a fresh check of that finding.
 Per finding: two fix attempts; if the second re-run still reports it, carry

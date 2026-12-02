@@ -93,9 +93,13 @@ When a statement here and one of those files differ, the file wins.
 - Package CSS never carries a CSS reset of its own; the lifecycle already
   provides the box-model resets a shadow root needs.
 - Kit popups (Select, Popover, DropdownMenu, Combobox, Dialog, Tooltip,
-  Toaster) are placed inside the screen's shadow root by the lifecycle,
-  which wraps every screen in the kit's `PortalContainerProvider`. Pass
-  `container` to an overlay only to place it somewhere else.
+  Toaster) are placed inside the screen's shadow root by the template's
+  kit-aware lifecycles (the blank MFE's lifecycle and demo-mfe's
+  `KitThemedLifecycle`), which wrap the screen in the kit's
+  `PortalContainerProvider` with the mount container. A lifecycle that
+  extends `ThemeAwareReactLifecycle` directly does the same in its
+  `renderContent`. Pass `container` to an overlay only to place it somewhere
+  else.
 
 ## Check
 
