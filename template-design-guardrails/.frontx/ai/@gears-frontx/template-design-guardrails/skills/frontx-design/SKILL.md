@@ -11,6 +11,7 @@ The skill for everything visual in a FrontX app; its sibling `frontx-design-prop
 ## Binding essentials
 
 - Kit first: components and tokens from `@gears-frontx/ui-kit` (read its installed `llms.txt`).
+- Before choosing or drawing an interactive control, read [Component choice in the component reference](references/components.md) and the relevant installed kit docs. Choose by the documented interaction, including selection and keyboard behavior; reuse an existing control only after that check. Do not override kit internals to fit a page or drawing.
 - The visual reference is the kit only: its installed components, `llms.txt` and component docs. Match them; import no look from anywhere else.
 - Style outside kit components with CSS Modules on kit tokens. No Tailwind, no other utility-class framework, no home-made utility classes; the kit's own `utilities.css` classes are allowed.
 - A pattern the kit lacks is a recorded kit gap, never a local look-alike.

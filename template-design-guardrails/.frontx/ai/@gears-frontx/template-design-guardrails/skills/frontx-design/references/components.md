@@ -1,5 +1,32 @@
 # Component anatomy and interaction
 
+## Component choice
+
+State what the control does, including what is selected, whether one or
+several values may be selected, and what changes after selection. Use the
+installed kit inventory to find plausible candidates. Before writing or
+drawing the control, read each shortlisted candidate's documented purpose,
+selection model, required composition, keyboard behavior and relevant
+responsive guidance. Read further when those sections do not settle the
+choice. Choose the documented fit; a neighbouring page or drawing is not
+evidence of suitability. Reuse that choice for repeated controls with the
+same requirements and kit version.
+
+For a control choice with plausible alternatives, record the chosen
+component and a short reason, then the alternatives actually considered and
+one reason each was rejected. Cite the installed doc path and section
+supporting each reason. Keep this once in the component map or proposal
+record and link it from the final handoff. Do not invent alternatives for an
+unambiguous choice.
+
+Configure kit components through documented props, variants and supported
+theme or styling hooks. Keep page layout outside the component. Do not
+target internal descendants or private variables, or use specificity
+overrides, to change its appearance or behavior. Using a token value does
+not make an internal override supported. If the public API cannot express
+the required result, record a kit gap and compose from supported parts
+without imitating or patching the component.
+
 ## Every interactive component
 
 It has a semantic role and accessible name, a stable anatomy, the global
@@ -37,6 +64,12 @@ did not observe as unverified.
 ## Tabs and navigation
 
 Tabs switch views within one scope; navigation changes location or level.
+Use tabs for switching associated content panels. When a control changes
+which records appear in one result set, choose a documented filtering or
+selection control with the required selection model; a tab-like appearance
+alone does not make Tabs appropriate. Take component names, variants and
+composition from the installed kit docs.
+
 The selected tab is distinct visually and programmatically. The same
 destination is not in both tabs and local navigation without a recorded
 reason.

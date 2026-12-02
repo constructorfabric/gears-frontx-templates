@@ -99,6 +99,8 @@ The right column is what a builder needs later: the kit component and the facts 
 | Chart placeholder | `d-chart`, `d-bar` (height `--h`) | A chart; the drawing shows only its place and size. Charts follow `../frontx-design/references/data.md` when built. |
 | Layout helpers | `d-row`, `d-row--between`, `d-stack`, `d-grid` (`--cols`), `d-grow`, `d-strong`, `d-small` | Layout only; the build uses the kit's layout and the app's spacing tokens. |
 
+When the installed kit has the selected component but the drawing kit has no block for it, compose an annotated sketch from the available blocks and name the intended component in the record. Record the missing drawing block separately; it is not a kit-component gap. Do not change the intended interaction to match an available drawing block. If the installed kit itself lacks the required component or pattern, record a kit gap.
+
 The strip of the overview is not a block: mark the region of each option's drawing that the options differ in with `data-strip` (a table card, a list, a grid, a board, a strip of steps with its card, two blocks wrapped in one `d-stack`), and the page script cuts it out (`references/page-parts.md`, "Side-by-side strip").
 
 ### The strip rule
