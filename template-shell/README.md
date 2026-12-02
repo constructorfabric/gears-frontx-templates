@@ -165,6 +165,8 @@ my-app/
 | `npm run build:mfes` | Build all microfrontend packages |
 | `npm run generate:mfe-manifests` | Regenerate the host's MFE manifest index; the same run rewrites the bundled menu icons (`public/generated-menu-icons.json`) |
 | `npm run layout:dist` | Copy the built screens into `dist/mfe/` and address them relative to `dist/` (the last step of `build`) |
+| `npm run publish:release` | Lay a new release over the published folder without deleting the earlier ones (see [Publishing a release](#publishing-a-release)) |
+| `npm run publish:prune` | Delete, by age, the files only superseded releases carry (see [Publishing a release](#publishing-a-release)) |
 | `npm run preview` | Preview a production build |
 | `npm run type-check` | Type-check the host app, packages, and MFEs |
 | `npm run lint` | ESLint across the project |
@@ -233,6 +235,68 @@ A file without a hash in its name changes content under the same name on every
 release, so a long cache on it would keep serving the previous release. Keep
 files of your own out of a `public/assets/` folder, which would land under a
 path cached as hashed.
+
+### Publishing a release
+
+**Keep the earlier releases.** Never replace the published folder and never
+mirror it with deletion. After a release, a tab opened before it, or a stored
+page or screen list, asks for files that are gone, and the visitor sees
+"This screen could not be loaded" or an empty page. Publish lays each new
+release over the published folder instead of replacing it.
+
+**The two commands.** Run the first publish with `--dry-run` to see what it
+would write without writing anything:
+
+```bash
+# 1. Preview the publish (writes nothing)
+npm run publish:release -- --from dist --to <published folder> --dry-run
+
+# 2. Publish the new release over the folder
+npm run publish:release -- --from dist --to <published folder>
+
+# 3. Later, on your own schedule, prune the superseded releases
+npm run publish:prune -- --to <published folder>
+```
+
+`publish:release` copies the new release over the published folder and deletes
+nothing: the earlier releases' files stay reachable, and the page
+(`index.html`) is written last, so a reader never sees a pointer before its
+target. `publish:prune` is a separate step: it deletes, by age, the files that
+belong only to releases superseded at least 14 days ago by default
+(`--keep-days` changes the window) and never touches the current release.
+
+**The first run over a folder filled by hand.** Pass `--adopt-existing` to
+`publish:release`: **it records every file already there, files put there by
+hand included, and a later prune deletes those the newer releases do not
+carry.** Without the flag the files already there are unknown: they are never
+written, never deleted and never recorded.
+
+**The record file.** The publish step records what it published in
+`<published folder>.releases.json`, next to the folder. A static server does
+not serve it, and it must be kept: the prune step deletes only the files the
+record knows about.
+
+**Cache headers.** The table above stays the same for a published folder:
+content-hashed files (`assets/`, `shared/`, and the same folders under
+`mfe/<name>/`) may be cached for a year as `immutable`; `index.html` and
+`generated-mfe-manifests.json` must be revalidated on every request
+(`Cache-Control: no-cache`); a missing file must answer 404, never the page,
+and a 404 must not be cached. The headers do not replace keeping the earlier
+files: revalidating a file the prune or a full upload has removed still fails.
+
+**The limit.** A tab or a stored page older than the keep window still fails
+after a prune removes its files. A hosting service that replaces the whole
+site on each deploy needs the earlier files carried into each new upload: run
+the publish step into a kept folder and upload that folder.
+
+**File ownership.** The script writes files as the user that runs it. If the
+published folder has a fixed owner and group, restore them afterwards:
+`chown -R <owner>:<group> <published folder>`.
+
+**Post-deploy check.** After the upload, check that the page (`index.html`)
+and the list (`generated-mfe-manifests.json`) answer 200 with
+`Cache-Control: no-cache`, and that one hashed file of the previous release
+still answers 200.
 
 **Protocol.** HTTP/2 is required for production: serve `dist/` over it. The
 shell boots from many small shared units requested in one parallel batch;

@@ -1,0 +1,635 @@
+/**
+ * Tests for `scripts/publish-release.mjs`, the publish step that lays a new
+ * release of a built site OVER the folder a static host serves and keeps the
+ * earlier releases' files, and the prune step that removes the files of the
+ * releases past the keep window (issue 134, item A1).
+ *
+ * Each case builds a release folder on disk the way the build leaves it (the
+ * same file kinds the deployed site mixes: hashed chunks under `assets/` and
+ * `shared/`, fixed-name pointers such as `index.html` and the manifest
+ * aggregate), then publishes releases over each other, prunes them, and
+ * checks what the published folder, its state file and the summary counts
+ * look like. The one exception is the order-of-writing case, which wraps the
+ * real file-system facade so the final `index.html` rename fails and the run
+ * stops midway.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// The publish step is a plain `.mjs` run by bare node, so it carries JSDoc
+// types instead of a `.d.ts` and no types resolve for the import here.
+// @ts-expect-error
+import { AGGREGATE_FILE, INDEX_FILE, computeReleaseId, isHashedName, nodeFs, pruneReleases, publishRelease } from '../scripts/publish-release.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
+
+/** A 64-hex run as the unit producer puts it into a shared unit's name. */
+const HEX64 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const SHARED_UNIT = `shared/react@19.2.4/index.${HEX64}.js`;
+
+const T1 = '2026-01-01T00:00:00.000Z';
+const T2 = '2026-01-02T00:00:00.000Z';
+const T3 = '2026-02-02T00:00:00.000Z';
+/** Fifteen days after T3, for the prune cases. */
+const T4 = '2026-02-17T00:00:00.000Z';
+
+let root: string;
+let site: string;
+let stateFile: string;
+
+function writeTree(dir: string, files: Record<string, string>): void {
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = join(dir, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+  }
+}
+
+/** Release A: a complete built site, its hashed names taken from real builds. */
+function distA(dir: string): void {
+  writeTree(dir, {
+    [INDEX_FILE]: '<!doctype html><title>release A</title>',
+    [AGGREGATE_FILE]: '{ "release": "A" }',
+    'assets/index-oFrN8pMp.js': 'A entry',
+    'assets/frontx-shell-fill-BFSHwnBf.js': 'A fill',
+    [SHARED_UNIT]: 'react unit',
+    'mfe/x/remoteEntry.js': 'A remote',
+    'mfe/x/assets/lifecycle-aw4bhpiR.js': 'A lifecycle',
+    'vite.svg': '<svg />',
+  });
+}
+
+/**
+ * Release B: the page, the aggregate and every hashed chunk changed, while
+ * the shared unit keeps its path and its bytes, as a dependency that did not
+ * move between two builds does.
+ */
+function distB(dir: string): void {
+  writeTree(dir, {
+    [INDEX_FILE]: '<!doctype html><title>release B</title>',
+    [AGGREGATE_FILE]: '{ "release": "B" }',
+    'assets/index-Q9xY2bWv.js': 'B entry',
+    'assets/frontx-shell-fill-BFSHwnBf.js': 'A fill',
+    [SHARED_UNIT]: 'react unit',
+    'mfe/x/remoteEntry.js': 'B remote',
+    'mfe/x/assets/lifecycle-Zz81kq9L.js': 'B lifecycle',
+    'vite.svg': '<svg />',
+  });
+}
+
+/** Release C: only the pointers and one new chunk, so nothing shields A or B. */
+function distC(dir: string): void {
+  writeTree(dir, {
+    [INDEX_FILE]: '<!doctype html><title>release C</title>',
+    [AGGREGATE_FILE]: '{ "release": "C" }',
+    'assets/index-4kRm1sTd.js': 'C entry',
+    [SHARED_UNIT]: 'react unit',
+  });
+}
+
+function read(rel: string): string {
+  return readFileSync(join(site, rel), 'utf-8');
+}
+
+function readState(): { releases: Array<{ id: string; publishedAt: string; supersededAt: string | null; files: Array<{ path: string; sha256: string }> }> } {
+  return JSON.parse(readFileSync(stateFile, 'utf-8'));
+}
+
+interface PublishResult {
+  releaseId: string;
+  written: number;
+  unchanged: number;
+  kept: number;
+  prunable: number;
+  unknown: number;
+  dryRun: boolean;
+  statePath: string;
+}
+
+interface PruneResult {
+  pruned: number;
+  releasesDropped: number;
+  kept: number;
+  unknown: number;
+  dryRun: boolean;
+  statePath: string;
+}
+
+function publish(options: Record<string, unknown>): PublishResult {
+  return publishRelease({ ...options, to: site }) as PublishResult;
+}
+
+function prune(options: Record<string, unknown>): PruneResult {
+  return pruneReleases({ ...options, to: site }) as PruneResult;
+}
+
+/** The real facade with one injected failure: the final rename onto the page never lands. */
+function facadeFailingOnIndexHtml(): Record<string, unknown> {
+  return {
+    ...nodeFs,
+    rename(from: string, to: string) {
+      if (to.endsWith(`/${INDEX_FILE}`)) {
+        throw new Error(`injected: the rename onto ${to} failed`);
+      }
+      nodeFs.rename(from, to);
+    },
+  };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'publish-release-'));
+  site = join(root, 'site');
+  stateFile = join(root, 'site.releases.json');
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('publishRelease', () => {
+  it('keeps the earlier release after the next one is laid over it, and names both in the state', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+
+    expect(read(INDEX_FILE)).toContain('release B');
+    expect(read(AGGREGATE_FILE)).toContain('"B"');
+    expect(read('assets/index-oFrN8pMp.js')).toBe('A entry');
+    expect(read('assets/index-Q9xY2bWv.js')).toBe('B entry');
+    expect(read('mfe/x/assets/lifecycle-aw4bhpiR.js')).toBe('A lifecycle');
+    expect(read('mfe/x/assets/lifecycle-Zz81kq9L.js')).toBe('B lifecycle');
+    expect(read(SHARED_UNIT)).toBe('react unit');
+    expect(read('mfe/x/remoteEntry.js')).toBe('B remote');
+    expect(read('vite.svg')).toBe('<svg />');
+
+    const state = readState();
+    expect(state.releases).toHaveLength(2);
+    expect(state.releases[0].publishedAt).toBe(T1);
+    expect(state.releases[0].supersededAt).toBe(T2);
+    expect(state.releases[1].supersededAt).toBeNull();
+    for (const record of state.releases) {
+      expect(record.id).toBe(computeReleaseId(record.files));
+    }
+    // The state sits next to the published folder, never inside it.
+    expect(stateFile).toBe(join(root, 'site.releases.json'));
+    expect(existsSync(join(site, 'site.releases.json'))).toBe(false);
+  });
+
+  it('never rewrites a file the published folder already holds with the same bytes', () => {
+    distA(join(root, 'dist-a'));
+    const first = publish({ from: join(root, 'dist-a'), now: T1 });
+    const before = readFileSync(join(site, 'assets/index-oFrN8pMp.js'));
+    const second = publish({ from: join(root, 'dist-a'), now: T2 });
+
+    expect(first.written).toBe(8);
+    expect(first.unchanged).toBe(0);
+    expect(second.written).toBe(0);
+    expect(second.unchanged).toBe(8);
+    // A same-bytes file is neither rewritten nor deleted, so the bytes stay.
+    expect(before.equals(readFileSync(join(site, 'assets/index-oFrN8pMp.js')))).toBe(true);
+  });
+
+  it('deletes nothing, even past the keep window, and reports what a prune would remove', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    distC(join(root, 'dist-c'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    const third = publish({ from: join(root, 'dist-c'), now: T3, keepDays: 30 });
+
+    // A was superseded 31 days before T3, B at T3. A publish run deletes
+    // nothing: every release file stays, and the releases past the window
+    // stay in the state for the prune step to drop.
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(true);
+    expect(existsSync(join(site, 'assets/index-Q9xY2bWv.js'))).toBe(true);
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-Zz81kq9L.js'))).toBe(true);
+    expect(existsSync(join(site, 'vite.svg'))).toBe(true);
+    expect(readState().releases).toHaveLength(3);
+    // Only A's two own files wait for a prune; B's files and the files B and
+    // C share (the fill chunk, the shared unit, `vite.svg`) stay covered.
+    expect(third.prunable).toBe(2);
+    expect(third.kept).toBe(5);
+  });
+
+  it('deletes nothing even with --keep-days 0', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const second = publish({ from: join(root, 'dist-b'), now: T2, keepDays: 0 });
+
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(true);
+    expect(readState().releases).toHaveLength(2);
+    expect(second.prunable).toBe(2);
+  });
+
+  it('writes the pointers last: a run that fails midway leaves the earlier index.html in place', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(() =>
+      publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs: facadeFailingOnIndexHtml() }),
+    ).toThrow(/index\.html/);
+
+    expect(read(INDEX_FILE)).toContain('release A');
+    // The aggregate went before the page, so it is already B's.
+    expect(read(AGGREGATE_FILE)).toContain('"B"');
+    expect(read('assets/index-Q9xY2bWv.js')).toBe('B entry');
+    // The state is written after everything, so the half-applied release is not in it.
+    const state = readState();
+    expect(state.releases).toHaveLength(1);
+    expect(state.releases[0].files.map((file) => file.path)).not.toContain('assets/index-Q9xY2bWv.js');
+  });
+
+  it('leaves a file the state knows nothing about alone, on every run', () => {
+    writeTree(site, { 'robots.txt': 'User-agent: *\n', 'notes/old.txt': 'kept' });
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    const first = publish({ from: join(root, 'dist-a'), now: T1 });
+    const second = publish({ from: join(root, 'dist-b'), now: T2 });
+
+    expect(first.unknown).toBe(2);
+    expect(first.prunable).toBe(0);
+    expect(second.unknown).toBe(2);
+    expect(second.prunable).toBe(0);
+    expect(read('robots.txt')).toContain('User-agent');
+    expect(read('notes/old.txt')).toBe('kept');
+    for (const record of readState().releases) {
+      expect(record.files.map((file) => file.path)).not.toContain('robots.txt');
+    }
+  });
+
+  it('refuses and writes nothing when a hashed name would change content', () => {
+    distA(join(root, 'dist-a'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    writeTree(join(root, 'dist-b'), {
+      [INDEX_FILE]: '<!doctype html><title>release B</title>',
+      [AGGREGATE_FILE]: '{ "release": "B" }',
+      'assets/index-oFrN8pMp.js': 'B entry, different bytes',
+    });
+
+    expect(() => publish({ from: join(root, 'dist-b'), now: T2 })).toThrow(/assets\/index-oFrN8pMp\.js/);
+
+    expect(read(INDEX_FILE)).toContain('release A');
+    expect(read('assets/index-oFrN8pMp.js')).toBe('A entry');
+    expect(readState().releases).toHaveLength(1);
+  });
+
+  it('refuses to write through a symlink standing where a folder should be', () => {
+    distA(join(root, 'dist-a'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const outside = join(root, 'outside');
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(site, 'mfe', 'steal'), 'dir');
+    writeTree(join(root, 'dist-b'), {
+      [INDEX_FILE]: '<!doctype html><title>release B</title>',
+      [AGGREGATE_FILE]: '{ "release": "B" }',
+      'mfe/steal/inside.js': 'B must not land here',
+    });
+
+    expect(() => publish({ from: join(root, 'dist-b'), now: T2 })).toThrow(/not a plain directory/);
+
+    expect(existsSync(join(outside, 'inside.js'))).toBe(false);
+    expect(read(INDEX_FILE)).toContain('release A');
+  });
+
+  it('reports a dry run and writes nothing, state included', () => {
+    distA(join(root, 'dist-a'));
+    const result = publish({ from: join(root, 'dist-a'), dryRun: true, now: T1 });
+
+    expect(result.dryRun).toBe(true);
+    expect(result.written).toBe(8);
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
+  });
+});
+
+describe('pruneReleases', () => {
+  it('prunes a release superseded 15 days ago at keep-days 14, and drops it from the state', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const second = publish({ from: join(root, 'dist-b'), now: T3 });
+    const result = prune({ now: T4, keepDays: 14 });
+
+    // T4 is 15 days after T3, past the 14-day window: A's own files go, and
+    // A leaves the state.
+    expect(result.pruned).toBe(2);
+    expect(result.releasesDropped).toBe(1);
+    expect(result.kept).toBe(8);
+    expect(result.unknown).toBe(0);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(false);
+    // A file the current release also names stays.
+    expect(read(SHARED_UNIT)).toBe('react unit');
+    expect(read('assets/frontx-shell-fill-BFSHwnBf.js')).toBe('A fill');
+    expect(read('vite.svg')).toBe('<svg />');
+    expect(readState().releases.map((record) => record.id)).toEqual([second.releaseId]);
+    expect(readState().releases).toHaveLength(1);
+  });
+
+  it('keeps a release superseded 15 days ago when keep-days is 20', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T3 });
+    const result = prune({ now: T4, keepDays: 20 });
+
+    expect(result.pruned).toBe(0);
+    expect(result.releasesDropped).toBe(0);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(readState().releases).toHaveLength(2);
+  });
+
+  it('removes the folders the prune empties, and keeps a folder that was already empty', () => {
+    distA(join(root, 'dist-a'));
+    distC(join(root, 'dist-c'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-c'), now: T2 });
+    mkdirSync(join(site, 'kept-empty'), { recursive: true });
+    const result = prune({ now: T2, keepDays: 0 });
+
+    // A's five own files go, and `mfe/` is left with nothing.
+    expect(result.pruned).toBe(5);
+    expect(existsSync(join(site, 'mfe'))).toBe(false);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+    expect(read('assets/index-4kRm1sTd.js')).toBe('C entry');
+    expect(read(SHARED_UNIT)).toBe('react unit');
+    // The prune only removes folders it emptied, so this one stays.
+    expect(existsSync(join(site, 'kept-empty'))).toBe(true);
+    expect(readState().releases).toHaveLength(1);
+  });
+
+  it('leaves a file the state knows nothing about alone, and counts it as unknown', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    writeTree(site, { 'robots.txt': 'User-agent: *\n' });
+    const result = prune({ now: T2, keepDays: 0 });
+
+    expect(result.pruned).toBe(2);
+    expect(result.unknown).toBe(1);
+    expect(read('robots.txt')).toContain('User-agent');
+  });
+
+  it('reports a dry run and writes nothing, state included', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    const result = prune({ now: T2, keepDays: 0, dryRun: true });
+
+    expect(result.dryRun).toBe(true);
+    expect(result.pruned).toBe(2);
+    expect(result.releasesDropped).toBe(1);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(readState().releases).toHaveLength(2);
+  });
+
+  it('refuses when the state file is missing, because nothing was published by this script', () => {
+    distA(join(root, 'dist-a'));
+    mkdirSync(site, { recursive: true });
+
+    expect(() => prune({ now: T1 })).toThrow(/does not exist/);
+
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('drops every superseded release at once with --keep-days 0 and keeps all three releases at 40 days', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    distC(join(root, 'dist-c'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    publish({ from: join(root, 'dist-c'), now: T3 });
+
+    const wide = prune({ now: T3, keepDays: 40 });
+    expect(wide.pruned).toBe(0);
+    expect(wide.releasesDropped).toBe(0);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(readState().releases).toHaveLength(3);
+
+    const zero = prune({ now: T3, keepDays: 0 });
+    expect(zero.releasesDropped).toBe(2);
+    expect(readState().releases).toHaveLength(1);
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+  });
+});
+
+describe('publishRelease with --adopt-existing', () => {
+  it('records the earlier build as one release on a first run, so a later prune removes its own files', () => {
+    writeTree(site, {
+      [INDEX_FILE]: '<!doctype html><title>earlier build</title>',
+      'assets/old-entry-QqWw9rTt.js': 'old entry',
+      'robots.txt': 'User-agent: *\n',
+    });
+    distA(join(root, 'dist-a'));
+    const first = publish({ from: join(root, 'dist-a'), now: T1, adoptExisting: true });
+
+    expect(first.unknown).toBe(0);
+    const state = readState();
+    expect(state.releases).toHaveLength(2);
+    const adopted = state.releases[0];
+    expect(adopted.publishedAt).toBe(T1);
+    expect(adopted.supersededAt).toBe(T1);
+    expect(adopted.id).toBe(computeReleaseId(adopted.files));
+    expect(adopted.files.map((file) => file.path)).toEqual(['assets/old-entry-QqWw9rTt.js', INDEX_FILE, 'robots.txt']);
+    expect(state.releases[1].supersededAt).toBeNull();
+
+    // Once the window has passed, the prune removes the files the newer
+    // releases do not name and keeps the ones they share.
+    const result = prune({ now: T4, keepDays: 14 });
+    expect(result.pruned).toBe(2);
+    expect(existsSync(join(site, 'assets/old-entry-QqWw9rTt.js'))).toBe(false);
+    expect(existsSync(join(site, 'robots.txt'))).toBe(false);
+    expect(read(INDEX_FILE)).toContain('release A');
+    expect(read('assets/index-oFrN8pMp.js')).toBe('A entry');
+    expect(readState().releases).toHaveLength(1);
+  });
+
+  it('refuses --adopt-existing when a state file is already there', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(() => publish({ from: join(root, 'dist-b'), now: T2, adoptExisting: true })).toThrow(/already exists/);
+
+    expect(read(INDEX_FILE)).toContain('release A');
+    expect(readState().releases).toHaveLength(1);
+  });
+
+  it('refuses a hashed-name conflict before adopting or writing anything', () => {
+    writeTree(site, { 'assets/index-oFrN8pMp.js': 'different bytes' });
+    distA(join(root, 'dist-a'));
+
+    expect(() => publish({ from: join(root, 'dist-a'), now: T1, adoptExisting: true })).toThrow(
+      /assets\/index-oFrN8pMp\.js/,
+    );
+
+    expect(existsSync(stateFile)).toBe(false);
+    expect(read('assets/index-oFrN8pMp.js')).toBe('different bytes');
+  });
+});
+
+describe('isHashedName', () => {
+  it('sorts real-looking names into hashed and fixed-name files', () => {
+    const cases: Array<[string, boolean]> = [
+      ['assets/index-oFrN8pMp.js', true],
+      ['assets/frontx-shell-fill-BFSHwnBf.js', true],
+      [`shared/react@19.2.4/index.${HEX64}.js`, true],
+      ['mfe/x/assets/lifecycle-aw4bhpiR.js', true],
+      ['mfe/x/remoteEntry.js', false],
+      ['generated-mfe-manifests.json', false],
+      ['index.html', false],
+      ['vite.svg', false],
+      ['mfe/x/labels/en.json', false],
+      ['assets/logo.svg', false],
+    ];
+    for (const [rel, expected] of cases) {
+      expect(isHashedName(rel), rel).toBe(expected);
+    }
+  });
+});
+
+describe('command line', () => {
+  function run(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf-8' });
+    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+  }
+
+  it('publishes and prints one summary line', () => {
+    distA(join(root, 'dist-a'));
+    const result = run('--from', join(root, 'dist-a'), '--to', site, '--now', T1);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trim().split('\n')).toHaveLength(1);
+    expect(result.stdout).toContain('written 8');
+    expect(existsSync(stateFile)).toBe(true);
+  });
+
+  it('refuses a dist without the page, without writing anything', () => {
+    writeTree(join(root, 'dist'), { [AGGREGATE_FILE]: '{}' });
+    const result = run('--from', join(root, 'dist'), '--to', site);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim().split('\n')).toHaveLength(1);
+    expect(result.stderr).toContain(INDEX_FILE);
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('refuses a dist without the manifest aggregate', () => {
+    writeTree(join(root, 'dist'), { [INDEX_FILE]: '<!doctype html>' });
+    const result = run('--from', join(root, 'dist'), '--to', site);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(AGGREGATE_FILE);
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('refuses the same folder and a folder inside the other', () => {
+    distA(join(root, 'dist'));
+    const same = run('--from', join(root, 'dist'), '--to', join(root, 'dist'));
+    const inside = run('--from', join(root, 'dist'), '--to', join(root, 'dist', 'nested'));
+
+    expect(same.status).toBe(1);
+    expect(same.stderr).toContain('different folders');
+    expect(inside.status).toBe(1);
+    expect(existsSync(join(root, 'dist', 'nested'))).toBe(false);
+  });
+
+  it('refuses a keep-days that is not a non-negative integer', () => {
+    distA(join(root, 'dist'));
+    for (const keepDays of ['-1', '2.5', 'abc', '']) {
+      const result = run('--from', join(root, 'dist'), '--to', site, '--keep-days', keepDays);
+      expect(result.status, keepDays).toBe(1);
+      expect(result.stderr).toContain('--keep-days');
+      expect(existsSync(stateFile)).toBe(false);
+    }
+  });
+
+  it('refuses a state file it did not write', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    writeFileSync(stateFile, '{ "releases": "someone else wrote this" }');
+
+    const result = run('--from', join(root, 'dist-b'), '--to', site, '--now', T2);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('not written by this script');
+    expect(read(INDEX_FILE)).toContain('release A');
+  });
+
+  it('refuses a now that is not an ISO time', () => {
+    distA(join(root, 'dist'));
+    const result = run('--from', join(root, 'dist'), '--to', site, '--now', 'not-a-time');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--now');
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('refuses an unknown flag and a missing value', () => {
+    distA(join(root, 'dist'));
+    expect(run('--from', join(root, 'dist'), '--to', site, '--force').status).toBe(1);
+    expect(run('--from', join(root, 'dist'), '--to', site, '--keep-days').status).toBe(1);
+  });
+
+  it('runs dry from the command line and leaves the folder absent', () => {
+    distA(join(root, 'dist-a'));
+    const result = run('--from', join(root, 'dist-a'), '--to', site, '--dry-run', '--now', T1);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('dry run');
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('prunes from the command line and prints one summary line', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    const result = run('--prune', '--to', site, '--keep-days', '0', '--now', T2);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trim().split('\n')).toHaveLength(1);
+    expect(result.stdout).toContain('pruned release files 2');
+    expect(result.stdout).toContain('releases dropped 1');
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+    expect(existsSync(join(site, SHARED_UNIT))).toBe(true);
+  });
+
+  it('refuses --prune together with --from', () => {
+    distA(join(root, 'dist-a'));
+    mkdirSync(site, { recursive: true });
+    const result = run('--prune', '--to', site, '--from', join(root, 'dist-a'));
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--prune');
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('refuses --prune without a state file, without deleting anything', () => {
+    distA(join(root, 'dist-a'));
+    writeTree(site, { [INDEX_FILE]: '<!doctype html><title>hand made</title>' });
+    const result = run('--prune', '--to', site);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('does not exist');
+    expect(read(INDEX_FILE)).toContain('hand made');
+    expect(existsSync(stateFile)).toBe(false);
+  });
+});

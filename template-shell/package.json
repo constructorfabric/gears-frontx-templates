@@ -32,6 +32,8 @@
     "build": "npm run build:mfes && npm run generate:mfe-manifests && vite build && npm run layout:dist",
     "build:clean": "npm run cache:clear && npm run build",
     "layout:dist": "npx tsx scripts/layout-dist.ts",
+    "publish:release": "node scripts/publish-release.mjs",
+    "publish:prune": "node scripts/publish-release.mjs --prune",
     "type-check:package": "tsc --noEmit",
     "type-check:package:test": "tsc -p tsconfig.test.json",
     "type-check:app": "tsc --noEmit -p tsconfig.app.json",

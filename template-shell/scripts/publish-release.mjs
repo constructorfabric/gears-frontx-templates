@@ -1,0 +1,902 @@
+#!/usr/bin/env node
+
+/**
+ * Publish and prune the releases of a built site over the folder a static
+ * host serves, keeping the earlier releases' files (issue 134, item A1).
+ *
+ * Two steps, run in this order:
+ *
+ *   publish (`--from <built dist> --to <published folder>`) lays the new
+ *   release OVER the published folder and deletes nothing. It writes only
+ *   what the folder lacks or holds with different bytes, keeps every file of
+ *   the earlier releases, and records what it published in a state file.
+ *   Releases past the keep window stay in the state until the prune step
+ *   drops them; the summary line reports how many files wait for it
+ *   (`prunable N`), so the operator sees what a prune would remove.
+ *
+ *   prune (`--prune --to <published folder>`) deletes the files that belong
+ *   only to releases superseded at least `--keep-days` ago, drops those
+ *   releases from the state, and removes the folders the deletion emptied.
+ *   It never touches the current release and never deletes a file the state
+ *   does not know.
+ *
+ * A built site is one folder holding two kinds of files: content-hashed files
+ * (`assets/*`, `shared/**`, `mfe/<name>/assets/*`, `mfe/<name>/shared/**`) and
+ * fixed-name files that point at them (`index.html`,
+ * `generated-mfe-manifests.json`, `mfe/<name>/remoteEntry.js` and others).
+ * Replacing the published folder deletes the earlier releases' hashed files,
+ * so a tab opened before the release, or a stored `index.html` or manifest
+ * list, asks for files that are gone. Laying the new release over the folder
+ * instead keeps those files reachable.
+ *
+ * The order of writing matters: a reader must never see a pointer before its
+ * target. The hashed files go first, then `generated-mfe-manifests.json`,
+ * then `index.html` last. Each file is written to a temporary name in its
+ * final folder and renamed into place, so a partial write is never served;
+ * a file already present with the same bytes is not rewritten, so its mtime
+ * (and with it every revalidation cache) stays untouched.
+ *
+ * The record of what the publish step published lives in a state file NEXT
+ * TO the published folder (never inside it: a static server would serve it).
+ * Only files the state knows about are ever deleted, so a folder that also
+ * holds files put there by something else keeps them.
+ *
+ * A first publish over a folder that already holds an earlier build may take
+ * `--adopt-existing`: every file already there is recorded as one earlier
+ * release, so a later prune removes the ones the newer releases do not name
+ * once the keep window has passed. The flag is only allowed while no state
+ * file exists yet; without it the files already there are unknown and are
+ * never written, never deleted and never recorded.
+ *
+ * Usage:
+ *   node scripts/publish-release.mjs --from <built dist> --to <published folder>
+ *        [--keep-days 14] [--state <file>] [--adopt-existing] [--dry-run] [--now <ISO time, for tests>]
+ *   node scripts/publish-release.mjs --prune --to <published folder>
+ *        [--keep-days 14] [--state <file>] [--dry-run] [--now <ISO time, for tests>]
+ *
+ * The steps refuse (exit 1, one clear line, nothing written) when `--from`
+ * lacks `index.html` or `generated-mfe-manifests.json`, when `--from` and
+ * `--to` are the same folder or one contains the other, when `--keep-days`
+ * is not a non-negative integer, when the state file exists but was not
+ * written by this script, when `--adopt-existing` meets a state file that is
+ * already there, when `--prune` runs without a state file (nothing was
+ * published by this script), or when `--prune` is combined with `--from`.
+ */
+
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The fixed-name page every release rewrites, and the last file the step writes. */
+export const INDEX_FILE = 'index.html';
+
+/** The fixed-name manifest aggregate the shell fetches, written just before the page. */
+export const AGGREGATE_FILE = 'generated-mfe-manifests.json';
+
+/** How long a superseded release keeps its files when `--keep-days` is not given. */
+export const DEFAULT_KEEP_DAYS = 14;
+
+/** The default state file sits next to the published folder, named after it. */
+export const STATE_SUFFIX = '.releases.json';
+
+/** The marker a state file carries, so a foreign file is never adopted. */
+export const STATE_KIND = 'publish-release-state';
+
+/** The state shape version this script writes and accepts. */
+export const STATE_VERSION = 1;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A run that must not touch anything: the message is the one clear line the
+ * CLI prints before exit 1, and no caller of this script may catch it into a
+ * partial publish.
+ */
+class PublishError extends Error {}
+
+/**
+ * @typedef {Object} FsEntry
+ * @property {string} name
+ * @property {'file' | 'directory' | 'symlink' | 'other'} kind
+ */
+
+/**
+ * The file-system surface the publish runs through. Every call is absolute;
+ * the step never builds a path the facade did not hand it first, so a test
+ * can wrap one method (a failing `rename`, say) and watch the run stop
+ * between two writes.
+ *
+ * @typedef {Object} FsFacade
+ * @property {(path: string) => boolean} exists
+ * @property {(path: string) => boolean} isFile
+ * @property {(path: string) => Uint8Array} readFile
+ * @property {(path: string, data: Uint8Array) => void} writeFile
+ * @property {(from: string, to: string) => void} rename
+ * @property {(path: string) => void} mkdirRecursive
+ * @property {(path: string) => FsEntry[]} listDir
+ * @property {(path: string) => void} removeFile
+ * @property {(path: string) => void} removeEmptyDir
+ * @property {(path: string) => string} realpath
+ */
+
+/** The facade the CLI runs over: the real file system, one method per call above. */
+export const nodeFs = {
+  exists: (path) => existsSync(path),
+  isFile: (path) => statSync(path).isFile(),
+  readFile: (path) => readFileSync(path),
+  writeFile: (path, data) => writeFileSync(path, data),
+  rename: (from, to) => renameSync(from, to),
+  mkdirRecursive: (path) => mkdirSync(path, { recursive: true }),
+  listDir: (path) =>
+    readdirSync(path, { withFileTypes: true }).map((dirent) => ({
+      name: dirent.name,
+      kind: dirent.isSymbolicLink() ? 'symlink' : dirent.isDirectory() ? 'directory' : dirent.isFile() ? 'file' : 'other',
+    })),
+  removeFile: (path) => unlinkSync(path),
+  removeEmptyDir: (path) => rmdirSync(path),
+  realpath: (path) => realpathSync(path),
+};
+
+/**
+ * Whether a file's name is content-addressed, by the rule the publish step
+ * and its tests share: the path holds a folder named `assets` or `shared`
+ * and the file name carries, after a `-` or a `.` before its extension, a
+ * run of at least 8 characters of `[A-Za-z0-9_-]` with at least one digit or
+ * mixed case, OR the file name carries a run of 16 or more hexadecimal
+ * characters. Everything else is a fixed-name file and is simply replaced.
+ *
+ * The digit-or-mixed-case guard is what keeps the fixed names out:
+ * `generated-mfe-manifests.json` carries a 9-letter run after a `-`, but it
+ * is all lowercase with no digit, and `assets/logo.svg` carries no run at
+ * all after a separator.
+ *
+ * @param {string} relativePath A POSIX-style relative path (`assets/index-oFrN8pMp.js`).
+ * @returns {boolean}
+ */
+export function isHashedName(relativePath) {
+  const segments = relativePath.split('/');
+  const base = segments[segments.length - 1];
+  const inHashedFolder = segments.slice(0, -1).some((segment) => segment === 'assets' || segment === 'shared');
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  let carriesHashRun = false;
+  for (const match of stem.matchAll(/[-.]([A-Za-z0-9_-]+)/g)) {
+    const run = match[1];
+    if (run.length < 8) continue;
+    const hasDigit = /[0-9]/.test(run);
+    const mixedCase = /[a-z]/.test(run) && /[A-Z]/.test(run);
+    if (hasDigit || mixedCase) {
+      carriesHashRun = true;
+      break;
+    }
+  }
+  const carriesHexRun = /[0-9a-fA-F]{16,}/.test(base);
+  return (inHashedFolder && carriesHashRun) || carriesHexRun;
+}
+
+/**
+ * The id of a release: the SHA-256 of its sorted `path sha256` lines, cut to
+ * the first 16 hex characters. Two folders with the same files in the same
+ * places share an id, which is what makes republishing the same build a
+ * no-op in the state.
+ *
+ * @param {Array<{ path: string, sha256: string }>} files Sorted by path.
+ * @returns {string}
+ */
+export function computeReleaseId(files) {
+  const digest = createHash('sha256');
+  for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    digest.update(`${file.path} ${file.sha256}\n`);
+  }
+  return digest.digest('hex').slice(0, 16);
+}
+
+/**
+ * @typedef {Object} ReleaseRecord
+ * @property {string} id First 16 hex of the SHA-256 of the release's sorted `path sha256` lines.
+ * @property {string} publishedAt ISO time the release was published.
+ * @property {string | null} supersededAt ISO time a newer release replaced it, null for the current one.
+ * @property {Array<{ path: string, sha256: string }>} files Every file of the release.
+ */
+
+/**
+ * @typedef {Object} PublishResult
+ * @property {string} releaseId The id the new release got.
+ * @property {number} written Files the run put into the published folder.
+ * @property {number} unchanged Files already there with the same bytes (left untouched, mtime kept).
+ * @property {number} kept Files of superseded releases still inside the keep window.
+ * @property {number} prunable Files a prune step run now with the same `--keep-days` would delete; the publish run leaves them.
+ * @property {number} unknown Files the state knows nothing about, left alone.
+ * @property {boolean} dryRun
+ * @property {string} statePath Where the state lives (never inside the published folder).
+ */
+
+/**
+ * Lay one built dist over a published folder, keeping the earlier releases'
+ * files and deleting nothing. Pure with respect to the facade it runs
+ * through: the CLI passes the real file system, tests pass a wrapper around
+ * it.
+ *
+ * @param {{
+ *   from: string,
+ *   to: string,
+ *   keepDays?: number | string,
+ *   statePath?: string,
+ *   adoptExisting?: boolean,
+ *   now?: string | Date,
+ *   dryRun?: boolean,
+ *   fs?: FsFacade,
+ * }} options
+ * @returns {PublishResult}
+ */
+export function publishRelease(options) {
+  const fs = options.fs ?? nodeFs;
+  const dryRun = options.dryRun === true;
+  const adoptExisting = options.adoptExisting === true;
+  const keepDays = normalizeKeepDays(options.keepDays);
+  const now = normalizeNow(options.now);
+
+  // Every refusal below happens before the first write, so a refused run
+  // leaves the published folder and the state exactly as it was.
+  const from = resolveExistingDir(fs, options.from, '--from');
+  const to = resolveTarget(fs, options.to, '--to');
+  ensureSeparate(from, to);
+  requireBuiltDist(fs, from);
+  const statePath = resolveStatePath(fs, options.statePath, to);
+  const stateExists = fs.exists(statePath);
+  if (adoptExisting && stateExists) {
+    throw new PublishError(
+      `The state file ${statePath} already exists; --adopt-existing is only for a first run over a folder ` +
+        'no publish of this script has recorded yet.',
+    );
+  }
+  const state = readState(fs, statePath);
+
+  const fromFiles = listReleaseFiles(fs, from);
+  const releaseId = computeReleaseId(fromFiles.map((file) => ({ path: file.rel, sha256: file.sha256 })));
+  const toBefore = fs.exists(to) ? collectTree(fs, to) : { files: [], dirs: [] };
+  const toShas = new Map(toBefore.files.map((file) => [file.rel, sha256Of(fs, file.abs)]));
+
+  // A content-addressed name must never change content: refuse the whole run
+  // and name the path, before anything is written.
+  for (const file of fromFiles) {
+    if (!isHashedName(file.rel)) continue;
+    const there = toShas.get(file.rel);
+    if (there !== undefined && there !== file.sha256) {
+      throw new PublishError(
+        `The content-addressed name ${file.rel} already exists in the published folder with different bytes; ` +
+          'a hashed name must never change content. Rebuild, or fix the published folder by hand.',
+      );
+    }
+  }
+
+  // A first run over a folder that already holds an earlier build may record
+  // what is there as one earlier release, so a later prune removes the files
+  // the newer releases do not name once the keep window has passed. The
+  // record is superseded at this run's time: the new release replaces it
+  // immediately. Symlinks are invisible to the walk, so only plain files are
+  // adopted.
+  const adoptRecords = [];
+  if (adoptExisting && !stateExists && toBefore.files.length > 0) {
+    const files = toBefore.files
+      .map((file) => ({ path: file.rel, sha256: toShas.get(file.rel) ?? sha256Of(fs, file.abs) }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    adoptRecords.push({
+      id: computeReleaseId(files),
+      publishedAt: now.toISOString(),
+      supersededAt: now.toISOString(),
+      files,
+    });
+  }
+
+  const releasePaths = new Set(fromFiles.map((file) => file.rel));
+  const knownPaths = new Set();
+  for (const record of [...state.releases, ...adoptRecords]) {
+    for (const file of record.files) knownPaths.add(file.path);
+  }
+  const unknownCount = toBefore.files.filter((file) => !releasePaths.has(file.rel) && !knownPaths.has(file.rel)).length;
+
+  // Files the folder already holds with the same bytes are not rewritten, so
+  // their mtime stays and caches keep validating them.
+  const pending = fromFiles.filter((file) => toShas.get(file.rel) !== file.sha256);
+  const unchanged = fromFiles.length - pending.length;
+  const writeRank = (rel) => (rel === INDEX_FILE ? 2 : rel === AGGREGATE_FILE ? 1 : 0);
+  pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
+
+  // The state after this run: every earlier release stays in it, releases
+  // past the keep window included, until the prune step drops them.
+  const nextRecords = planRecords([...state.releases, ...adoptRecords], fromFiles, releaseId, now.toISOString());
+  // What a prune step run now, with the same `--keep-days`, would delete:
+  // the files of releases superseded at least this long ago, minus the ones
+  // the current release or a release still inside the window also names.
+  const keepMs = keepDays * DAY_MS;
+  const keptPaths = new Set();
+  for (const record of nextRecords) {
+    const insideWindow = record.supersededAt === null || now.getTime() - Date.parse(record.supersededAt) < keepMs;
+    if (!insideWindow) continue;
+    for (const file of record.files) keptPaths.add(file.path);
+  }
+
+  if (!dryRun) {
+    if (!fs.exists(to)) fs.mkdirRecursive(to);
+    const ownDirs = new Set(toBefore.dirs.map((dir) => dir.abs));
+    ownDirs.add(to);
+    const createdDirs = new Set();
+    // The order is the contract: hashed and other non-pointer files first,
+    // then the manifest aggregate, then the page, so a reader never sees a
+    // pointer before its target.
+    for (const file of pending) writeIntoPlace(fs, from, to, file, ownDirs, createdDirs);
+    writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: nextRecords });
+  }
+
+  const afterFiles = dryRun ? toBefore.files : collectTree(fs, to).files;
+  const keptRels = [];
+  const prunableRels = [];
+  for (const file of afterFiles) {
+    if (releasePaths.has(file.rel) || !knownPaths.has(file.rel)) continue;
+    if (keptPaths.has(file.rel)) keptRels.push(file.rel);
+    else prunableRels.push(file.rel);
+  }
+
+  return {
+    releaseId,
+    written: pending.length,
+    unchanged,
+    kept: keptRels.length,
+    prunable: prunableRels.length,
+    unknown: unknownCount,
+    dryRun,
+    statePath,
+  };
+}
+
+/** The one summary line the CLI prints for a publish run, real or dry. */
+export function formatSummary(result) {
+  const label = result.dryRun ? 'dry run' : 'published';
+  return (
+    `${label} release ${result.releaseId}: written ${result.written}, unchanged ${result.unchanged}, ` +
+    `kept from earlier releases ${result.kept}, prunable ${result.prunable}, unknown ${result.unknown} ` +
+    `(state ${result.statePath})`
+  );
+}
+
+/**
+ * @typedef {Object} PruneResult
+ * @property {number} pruned Files deleted because they belong only to releases past the keep window.
+ * @property {number} releasesDropped Releases the state lost.
+ * @property {number} kept Files of the current release and of releases still inside the window.
+ * @property {number} unknown Files the state knows nothing about, left alone.
+ * @property {boolean} dryRun
+ * @property {string} statePath Where the state lives (never inside the published folder).
+ */
+
+/**
+ * The second step, run after a publish: delete the files that belong only to
+ * releases superseded at least `--keep-days` ago, drop those releases from
+ * the state, and remove the folders the deletion emptied. Pure with respect
+ * to the facade it runs through, like `publishRelease`.
+ *
+ * @param {{
+ *   to: string,
+ *   keepDays?: number | string,
+ *   statePath?: string,
+ *   now?: string | Date,
+ *   dryRun?: boolean,
+ *   fs?: FsFacade,
+ * }} options
+ * @returns {PruneResult}
+ */
+export function pruneReleases(options) {
+  if (options.from !== undefined) {
+    throw new PublishError('--prune takes only --to; --from belongs to the publish step.');
+  }
+  const fs = options.fs ?? nodeFs;
+  const dryRun = options.dryRun === true;
+  const keepDays = normalizeKeepDays(options.keepDays);
+  const now = normalizeNow(options.now);
+
+  // The refusals happen before the first deletion, so a refused run leaves
+  // the published folder and the state exactly as they were.
+  const to = resolveExistingDir(fs, options.to, '--to');
+  const statePath = resolveStatePath(fs, options.statePath, to);
+  if (!fs.exists(statePath)) {
+    throw new PublishError(
+      `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
+    );
+  }
+  const state = readState(fs, statePath);
+
+  const keepMs = keepDays * DAY_MS;
+  const keptRecords = [];
+  const droppedRecords = [];
+  for (const record of state.releases) {
+    const age = record.supersededAt === null ? -1 : now.getTime() - Date.parse(record.supersededAt);
+    (record.supersededAt === null || age < keepMs ? keptRecords : droppedRecords).push(record);
+  }
+  const keptPaths = new Set();
+  const knownPaths = new Set();
+  for (const record of state.releases) {
+    for (const file of record.files) knownPaths.add(file.path);
+  }
+  for (const record of keptRecords) {
+    for (const file of record.files) keptPaths.add(file.path);
+  }
+
+  const tree = collectTree(fs, to);
+  const emptyBefore = new Set(tree.dirs.filter((dir) => fs.listDir(dir.abs).length === 0).map((dir) => dir.abs));
+  // A file the state does not know stays, and so does one a kept release
+  // (the current one included) still names.
+  const doomed = tree.files.filter((file) => knownPaths.has(file.rel) && !keptPaths.has(file.rel));
+
+  if (!dryRun) {
+    for (const file of doomed) fs.removeFile(file.abs);
+    removeEmptiedDirs(fs, to, doomed, emptyBefore);
+    writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: keptRecords });
+  }
+
+  return {
+    pruned: doomed.length,
+    releasesDropped: droppedRecords.length,
+    kept: tree.files.filter((file) => keptPaths.has(file.rel)).length,
+    unknown: tree.files.filter((file) => !knownPaths.has(file.rel)).length,
+    dryRun,
+    statePath,
+  };
+}
+
+/** The one summary line the CLI prints for a prune run, real or dry. */
+export function formatPruneSummary(result) {
+  const label = result.dryRun ? 'dry run, ' : '';
+  return (
+    `${label}pruned release files ${result.pruned}, releases dropped ${result.releasesDropped}, ` +
+    `kept ${result.kept}, unknown ${result.unknown} (state ${result.statePath})`
+  );
+}
+
+/** The folder a release file lands in, built from the POSIX-style relative path. */
+function underRoot(root, rel) {
+  return join(root, ...rel.split('/'));
+}
+
+/** A path with symlinks resolved, or the path itself when it cannot be resolved. */
+function realPathOrSelf(fs, target) {
+  try {
+    return fs.realpath(target);
+  } catch {
+    return target;
+  }
+}
+
+function resolveExistingDir(fs, path, label) {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new PublishError(`${label} is required: the folder to publish from or into.`);
+  }
+  if (!fs.exists(path)) {
+    throw new PublishError(`${label} ${path} does not exist.`);
+  }
+  return fs.realpath(path);
+}
+
+/**
+ * The published folder may be created by the run, so it is resolved without
+ * requiring it to exist. A folder that is there gets its real path; one that
+ * is not gets its nearest existing ancestor's real path plus the missing
+ * tail, so the containment checks below compare the same spellings a later
+ * run would resolve to (a parent behind a symlink, say `/var` for
+ * `/private/var`).
+ */
+function resolveTarget(fs, path, label) {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new PublishError(`${label} is required: the folder to publish from or into.`);
+  }
+  return resolveThroughExistingAncestor(fs, resolve(path));
+}
+
+/** Resolve a path through its nearest existing ancestor; anything else comes back as resolved. */
+function resolveThroughExistingAncestor(fs, absolute) {
+  if (fs.exists(absolute)) return fs.realpath(absolute);
+  const segments = absolute.split(sep).filter(Boolean);
+  for (let count = segments.length - 1; count >= 1; count--) {
+    const candidate = join(sep, ...segments.slice(0, count));
+    if (fs.exists(candidate)) return join(fs.realpath(candidate), ...segments.slice(count));
+  }
+  return absolute;
+}
+
+/** Neither folder may be the other or live inside it: a publish would eat its own source. */
+function ensureSeparate(from, to) {
+  const inside = (a, b) => a === b || a.startsWith(b + sep);
+  if (inside(from, to) || inside(to, from)) {
+    throw new PublishError(`--from and --to must be different folders, and neither may contain the other (${from}, ${to}).`);
+  }
+}
+
+/** A folder without the page or the manifest aggregate is not a built dist. */
+function requireBuiltDist(fs, from) {
+  for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+    const file = join(from, name);
+    if (!fs.exists(file) || !fs.isFile(file)) {
+      throw new PublishError(`--from ${from} lacks ${name}; publish a folder the build step produced.`);
+    }
+  }
+}
+
+function resolveStatePath(fs, statePath, to) {
+  const resolved =
+    typeof statePath === 'string' && statePath.length > 0
+      ? resolveThroughExistingAncestor(fs, resolve(statePath))
+      : join(dirname(to), `${basename(to)}${STATE_SUFFIX}`);
+  const finalPath = realPathOrSelf(fs, resolved);
+  if (finalPath === to || finalPath.startsWith(to + sep)) {
+    throw new PublishError(`The state file ${finalPath} must live outside the published folder: a static server would serve it.`);
+  }
+  return finalPath;
+}
+
+/** `--keep-days` takes a non-negative integer; anything else refuses the run. */
+function normalizeKeepDays(raw) {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_KEEP_DAYS;
+  const text = String(raw);
+  if (!/^\d+$/.test(text)) {
+    throw new PublishError(`--keep-days must be a non-negative integer, got "${text}".`);
+  }
+  return Number(text);
+}
+
+/** `--now` pins the clock for tests; an unparsable time refuses the run. */
+function normalizeNow(raw) {
+  if (raw === undefined || raw === null || raw === '') return new Date();
+  const parsed = raw instanceof Date ? raw : new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new PublishError(`--now must be an ISO time, got "${String(raw)}".`);
+  }
+  return parsed;
+}
+
+/** Every file of the release, hashed, sorted by relative path; the release id comes from this list. */
+function listReleaseFiles(fs, from) {
+  const files = collectTree(fs, from).files.map((file) => ({ ...file, sha256: sha256Of(fs, file.abs) }));
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return files;
+}
+
+function sha256Of(fs, path) {
+  return createHash('sha256').update(fs.readFile(path)).digest('hex');
+}
+
+/**
+ * Walk a folder depth-first. Symlinks are neither followed nor reported: the
+ * step must never read, write or delete through one, so a link inside the
+ * published folder is simply invisible to it.
+ *
+ * @returns {{ files: Array<{ rel: string, abs: string }>, dirs: Array<{ rel: string, abs: string }> }}
+ */
+function collectTree(fs, root) {
+  const files = [];
+  const dirs = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.listDir(dir)) {
+      const abs = join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.kind === 'directory') {
+        dirs.push({ rel, abs });
+        walk(abs, rel);
+      } else if (entry.kind === 'file') {
+        files.push({ rel, abs });
+      }
+    }
+  };
+  walk(root, '');
+  return { files, dirs };
+}
+
+/**
+ * The state after the run: the previously current release superseded at this
+ * run's time, the new release current. A record of the same release id (the
+ * same build published again) is dropped and re-entered with the fresh
+ * publish time, so the state never lists an id twice.
+ *
+ * @param {ReleaseRecord[]} previous
+ * @param {Array<{ rel: string, sha256: string }>} fromFiles Sorted by rel.
+ * @param {string} releaseId
+ * @param {string} publishedAt
+ * @returns {ReleaseRecord[]}
+ */
+function planRecords(previous, fromFiles, releaseId, publishedAt) {
+  const rest = previous.filter((record) => record.id !== releaseId);
+  const history = rest.filter((record) => record.supersededAt !== null);
+  const current = rest.find((record) => record.supersededAt === null);
+  const superseded = current ? { ...current, supersededAt: publishedAt } : null;
+  const files = fromFiles.map((file) => ({ path: file.rel, sha256: file.sha256 }));
+  return [
+    ...history,
+    ...(superseded ? [superseded] : []),
+    { id: releaseId, publishedAt, supersededAt: null, files },
+  ];
+}
+
+/**
+ * Write one release file into the published folder: a temporary name in the
+ * destination folder, then a same-folder rename into place.
+ */
+function writeIntoPlace(fs, from, to, file, ownDirs, createdDirs) {
+  const dest = underRoot(to, file.rel);
+  const dir = dirname(dest);
+  const bytes = fs.readFile(underRoot(from, file.rel));
+  ensureOwnDirectory(fs, to, dir, ownDirs, createdDirs);
+  // The temporary name sits in the destination folder, so the rename is a
+  // same-folder atomic move and never leaves a half-written file in place.
+  const temp = join(dir, `.${basename(dest)}.publish-${process.pid}-${writeSequence++}.tmp`);
+  fs.writeFile(temp, bytes);
+  try {
+    fs.rename(temp, dest);
+  } catch (err) {
+    try {
+      fs.removeFile(temp);
+    } catch {
+      // The rename failure is the one worth reporting.
+    }
+    throw err;
+  }
+}
+
+/**
+ * Make sure the folder a file lands in is a plain directory under the
+ * published folder: one the walk saw, one this run created, or one it creates
+ * now. A symlink standing where a folder should be would carry the write
+ * outside `--to`, so the run refuses instead of following it.
+ */
+function ensureOwnDirectory(fs, to, dir, ownDirs, createdDirs) {
+  const parts = relative(to, dir).split(sep).filter(Boolean);
+  let current = to;
+  for (const part of parts) {
+    current = join(current, part);
+    if (ownDirs.has(current) || createdDirs.has(current)) continue;
+    const entry = fs.listDir(dirname(current)).find((candidate) => candidate.name === part);
+    if (entry && entry.kind !== 'directory') {
+      throw new PublishError(
+        `The published folder holds ${current} where a folder is needed, and it is not a plain directory; ` +
+          'the run refuses to write through it.',
+      );
+    }
+    if (!entry) {
+      fs.mkdirRecursive(current);
+      createdDirs.add(current);
+    } else {
+      ownDirs.add(current);
+    }
+  }
+}
+
+let writeSequence = 0;
+
+/**
+ * Remove the folders the prune emptied: only folders that held a file the
+ * prune deleted, walking up while they are empty, and never the published
+ * folder itself. A folder that was already empty before the prune stays, and
+ * so does one that still holds something (an unknown file, say) or that
+ * cannot be removed.
+ *
+ * @param {FsFacade} fs
+ * @param {string} root The published folder.
+ * @param {Array<{ abs: string }>} deletedFiles The files this prune removed.
+ * @param {Set<string>} emptyBefore Absolute folders that were empty before the prune ran.
+ */
+function removeEmptiedDirs(fs, root, deletedFiles, emptyBefore) {
+  const candidates = new Set();
+  for (const file of deletedFiles) {
+    let dir = dirname(file.abs);
+    while (dir.startsWith(root + sep)) {
+      candidates.add(dir);
+      dir = dirname(dir);
+    }
+  }
+  const ordered = [...candidates].sort((a, b) => b.split(sep).length - a.split(sep).length);
+  for (const dir of ordered) {
+    if (emptyBefore.has(dir)) continue;
+    let entries;
+    try {
+      entries = fs.listDir(dir);
+    } catch {
+      continue;
+    }
+    if (entries.length > 0) continue;
+    try {
+      fs.removeEmptyDir(dir);
+    } catch {
+      // Not removable: keeping it is always safe.
+    }
+  }
+}
+
+function readState(fs, statePath) {
+  if (!fs.exists(statePath)) {
+    return { kind: STATE_KIND, version: STATE_VERSION, releases: [] };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFile(statePath).toString('utf-8'));
+  } catch {
+    throw new PublishError(
+      `The state file ${statePath} is not valid JSON, so it was not written by this script. Move it away and run again.`,
+    );
+  }
+  if (!isStateShape(parsed)) {
+    throw new PublishError(
+      `The state file ${statePath} was not written by this script (expected kind "${STATE_KIND}", ` +
+        `version ${STATE_VERSION} and a list of releases). Move it away and run again.`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Whether the parsed file is a state this script wrote: the marker kind and
+ * version, and one well-formed record per release with paths that stay under
+ * the published folder. Anything else refuses the run, because appending to
+ * a foreign file would let the next run delete files it does not understand.
+ */
+function isStateShape(parsed) {
+  if (typeof parsed !== 'object' || parsed === null) return false;
+  if (parsed.kind !== STATE_KIND || parsed.version !== STATE_VERSION) return false;
+  if (!Array.isArray(parsed.releases)) return false;
+  return parsed.releases.every(
+    (record) =>
+      typeof record === 'object' &&
+      record !== null &&
+      typeof record.id === 'string' &&
+      /^[0-9a-f]{16}$/.test(record.id) &&
+      isIsoTime(record.publishedAt) &&
+      (record.supersededAt === null || isIsoTime(record.supersededAt)) &&
+      Array.isArray(record.files) &&
+      record.files.every(
+        (file) =>
+          typeof file === 'object' &&
+          file !== null &&
+          typeof file.path === 'string' &&
+          file.path.length > 0 &&
+          !file.path.startsWith('/') &&
+          !file.path.split('/').includes('..') &&
+          typeof file.sha256 === 'string' &&
+          /^[0-9a-f]{64}$/.test(file.sha256),
+      ),
+  );
+}
+
+function isIsoTime(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function writeState(fs, statePath, state) {
+  fs.mkdirRecursive(dirname(statePath));
+  const temp = `${statePath}.${process.pid}.tmp`;
+  fs.writeFile(temp, new TextEncoder().encode(`${JSON.stringify(state, null, 2)}\n`));
+  try {
+    fs.rename(temp, statePath);
+  } catch (err) {
+    try {
+      fs.removeFile(temp);
+    } catch {
+      // The rename failure is the one worth reporting.
+    }
+    throw err;
+  }
+}
+
+/**
+ * Whether this module is the file node was told to run: the same rule as
+ * `scripts/lib/entry-point.ts`, restated here because a plain `.mjs` run by
+ * bare node cannot import that TypeScript helper.
+ */
+function isEntryPoint(moduleUrl) {
+  const invokedPath = process.argv[1];
+  if (invokedPath === undefined) return false;
+  const realOrSelf = (target) => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return target;
+    }
+  };
+  return realOrSelf(resolve(invokedPath)) === realOrSelf(fileURLToPath(moduleUrl));
+}
+
+// ---------------------------------------------------------------------------
+// CLI entry point
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const args = {};
+  const takeValue = (flag, values, index) => {
+    const value = values[index + 1];
+    if (value === undefined || value === '') {
+      throw new PublishError(`${flag} needs a value; see the header of scripts/publish-release.mjs for the usage.`);
+    }
+    return value;
+  };
+  for (let index = 0; index < argv.length; index++) {
+    const flag = argv[index];
+    switch (flag) {
+      case '--from':
+        args.from = takeValue(flag, argv, index++);
+        break;
+      case '--to':
+        args.to = takeValue(flag, argv, index++);
+        break;
+      case '--keep-days':
+        args.keepDays = takeValue(flag, argv, index++);
+        break;
+      case '--state':
+        args.statePath = takeValue(flag, argv, index++);
+        break;
+      case '--now':
+        args.now = takeValue(flag, argv, index++);
+        break;
+      case '--dry-run':
+        args.dryRun = true;
+        break;
+      case '--prune':
+        args.prune = true;
+        break;
+      case '--adopt-existing':
+        args.adoptExisting = true;
+        break;
+      case '--help':
+        args.help = true;
+        break;
+      default:
+        throw new PublishError(`Unknown argument ${flag}; see the header of scripts/publish-release.mjs for the usage.`);
+    }
+  }
+  if (args.help) return args;
+  if (args.prune) {
+    if (args.from !== undefined) {
+      throw new PublishError('--prune takes only --to; --from belongs to the publish step.');
+    }
+    if (args.to === undefined) {
+      throw new PublishError('--prune needs --to <published folder>.');
+    }
+    if (args.adoptExisting) {
+      throw new PublishError('--adopt-existing belongs to the publish step; --prune takes only --to.');
+    }
+    return args;
+  }
+  if (args.from === undefined || args.to === undefined) {
+    throw new PublishError('Both --from <built dist> and --to <published folder> are required.');
+  }
+  return args;
+}
+
+if (isEntryPoint(import.meta.url)) {
+  try {
+    const args = parseArgs(process.argv.slice(2));
+    if (args.help) {
+      console.log(
+        'Usage:\n' +
+          '  node scripts/publish-release.mjs --from <built dist> --to <published folder>\n' +
+          '       [--keep-days 14] [--state <file>] [--adopt-existing] [--dry-run] [--now <ISO time, for tests>]\n' +
+          '  node scripts/publish-release.mjs --prune --to <published folder>\n' +
+          '       [--keep-days 14] [--state <file>] [--dry-run] [--now <ISO time, for tests>]',
+      );
+    } else if (args.prune) {
+      console.log(formatPruneSummary(pruneReleases(args)));
+    } else {
+      console.log(formatSummary(publishRelease(args)));
+    }
+  } catch (err) {
+    console.error(`publish-release: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
