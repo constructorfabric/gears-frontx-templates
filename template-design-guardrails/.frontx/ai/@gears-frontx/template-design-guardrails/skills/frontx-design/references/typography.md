@@ -48,6 +48,12 @@ a decision.
   product repository could not be refreshed. The previous snapshot is still
   available. Reconnect the source.` Worse: `Something went wrong. Try
   again.`
+- Preserve text supplied as final page copy unless the person asks for
+  editing, translation or another change. Do not treat requirements or
+  example wording as approved display copy. Add necessary interface labels
+  and recovery text where none was supplied. Flag any conflict between
+  supplied copy and an applicable gate rather than silently rewriting it or
+  claiming the gate passed.
 
 ## Numbers, dates and machine data
 
@@ -57,6 +63,11 @@ a decision.
   hover and focus when precision matters.
 - IDs, commits, paths and code use the mono role; ordinary labels do not.
 - A number never breaks from its unit across lines.
+- Verify commands, paths, package names and versions presented as real
+  against the relevant project files, installed documentation or a source
+  supplied for the task. Preserve their spelling and syntax. Clearly mark
+  illustrative placeholders; do not present an invented value as an
+  observed or working one.
 
 ## Truncation
 

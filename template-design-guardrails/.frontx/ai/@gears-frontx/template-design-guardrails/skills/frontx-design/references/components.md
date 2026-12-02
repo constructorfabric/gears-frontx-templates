@@ -95,6 +95,10 @@ reason.
   baselines.
 - A widget declares title, metric basis, timeframe, state, visualization and
   drill-down as they apply (`references/data.md`).
+- When a card variant uses an enclosing border, keep that border continuous
+  around the card, including its corners. Preserve intentional shared edges
+  and borderless variants defined by the kit; do not patch kit internals to
+  add an outline.
 
 ## Feedback components
 
