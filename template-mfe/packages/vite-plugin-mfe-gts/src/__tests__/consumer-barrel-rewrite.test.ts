@@ -106,7 +106,16 @@ describe('vite-plugin-mfe-gts consumer barrel rewrite', () => {
     expect(
       await build.transform("import * as I from 'icons';\ndeclare const k: string;\nI[k];\n", join(root, 'src/C.ts'))
     ).toBeNull();
-    expect(await build.transform("import { Icon } from 'icons';\n", join(root, 'node_modules/x/y.js'))).toBeNull();
+    // A bundled dependency module's import of a package the build has
+    // established as shared, resolving to the delivered install, is
+    // rewritten like the MFE's own import (the two dependency guards
+    // hold here: `icons` is a declared dependency and resolves to the
+    // same install from the importing file's directory).
+    const dependency = await build.transform(
+      "import { Icon } from 'icons';\n",
+      join(root, 'node_modules/x/y.js')
+    );
+    expect(dependency?.code).toContain("from 'icons/dist/icons/icon.js';");
     const serve = pluginFor('serve');
     expect(await serve.transform("import { Icon } from 'icons';\n", join(root, 'src/App.tsx'))).toBeNull();
   });

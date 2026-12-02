@@ -5,9 +5,18 @@
  * a shared package's barrel to the modules that define them, through a
  * {@link ConsumerBarrelResolver}. Bundler-agnostic — a Vite/Rollup
  * plugin calls it from its `transform` hook on the consumer's own
- * modules, before TypeScript is stripped, so the emitted chunks import,
- * and their reachability roots name, only the units that define used
- * bindings.
+ * modules and, under two guards, on the script files of the bundled
+ * dependencies the consumer ships itself, before TypeScript is stripped,
+ * so the emitted chunks import, and their reachability roots name, only
+ * the units that define used bindings.
+ *
+ * The two guards apply to a bundled dependency module's imports only:
+ * the target package must already be in the consumer's established
+ * shared set (a bundled dependency never decides what is shared), and
+ * the specifier must resolve from the importing dependency file to the
+ * installed package the consumer delivers as shared. Everything else
+ * that protects a rewrite (side-effect and export-surface checks, the
+ * fallback, the ledger) applies unchanged.
  *
  * Never rewritten, and recorded as evaluating the barrel when the
  * package has one: namespace imports (`import * as ns`), `export *`
@@ -15,6 +24,8 @@
  * `import('pkg')`. Type-only statements and inline `type` specifiers
  * erase at compile time and are left alone.
  */
+
+import * as path from 'node:path';
 
 import { BarrelImportRewriter } from './BarrelImportRewriter';
 import type {
@@ -43,6 +54,7 @@ export class ConsumerBarrelRewriteTransform {
     redirect: ConsumerBarrelRedirect,
     barrelName: string
   ) => string | undefined;
+  private readonly establishedShared?: (rootName: string) => boolean;
 
   constructor(params: {
     resolver: ConsumerBarrelResolver;
@@ -52,57 +64,138 @@ export class ConsumerBarrelRewriteTransform {
      * answering it are already known (a shared unit importing another
      * shared package, produced first): returns why no unit answers it,
      * and the binding then stays on the barrel with that reason
-     * recorded — the same rule {@link ConsumerBarrelFallback} applies
+     * recorded - the same rule {@link ConsumerBarrelFallback} applies
      * after the fact to consumer chunks. Absent: every redirect stands.
      */
     accept?: (redirect: ConsumerBarrelRedirect, barrelName: string) => string | undefined;
+    /**
+     * Guard A for a bundled dependency module's imports: whether a root
+     * package is ALREADY in the consumer's established shared set - the
+     * set as it stands at that moment (a shared package's declared
+     * closure, or a package the consumer's own code has already made
+     * shared) - never a rule that would add a package to sharing. A
+     * bundled dependency never decides what is shared. Absent: no
+     * bundled dependency module's import is rewritten.
+     */
+    establishedShared?: (rootName: string) => boolean;
   }) {
     this.resolver = params.resolver;
     this.ledger = params.ledger;
     this.accept = params.accept;
+    this.establishedShared = params.establishedShared;
   }
 
   /**
-   * Whether a module id is the consumer's own JavaScript/TypeScript
-   * source: no installed package, no virtual module, no query.
+   * Which module of a consumer build an id names. `own`: the consumer's
+   * own JavaScript/TypeScript source. `bundled-dependency`: a script
+   * file of a package the build bundles because it is not shared - the
+   * package's imports are imports the consumer's chunks carry, so they
+   * pass through the same rewrite under the two dependency guards. Any
+   * virtual module, query, non-script id or asset is `other` and never
+   * reaches the transform.
+   */
+  static moduleKind(id: string): 'own' | 'bundled-dependency' | 'other' {
+    if (!ConsumerBarrelRewriteTransform.SOURCE_FILE.test(id)) return 'other';
+    if (id.startsWith('\0') || id.includes('?')) return 'other';
+    const bundled = id.split(/[\\/]/).includes('node_modules');
+    return bundled ? 'bundled-dependency' : 'own';
+  }
+
+  /**
+   * Whether the consumer barrel rewrite may run on a module id: the
+   * consumer's own source, or a script file of a bundled dependency.
+   * Eligibility by id shape only and conservative; a bundled dependency
+   * module's imports additionally pass the two guards the constructor
+   * takes, which the consumer's own modules never need.
    */
   static isConsumerModule(id: string): boolean {
-    if (id.startsWith('\0') || id.includes('?')) return false;
-    if (id.split(/[\\/]/).includes('node_modules')) return false;
-    return ConsumerBarrelRewriteTransform.SOURCE_FILE.test(id);
+    return ConsumerBarrelRewriteTransform.moduleKind(id) !== 'other';
   }
 
   /**
    * Rewrites one consumer module's `code`; `null` when nothing moved
    * off a barrel. Bypasses are recorded either way. `id` (the module's
-   * file name) selects the grammar — TypeScript, JSX — it is parsed with.
+   * file name) selects the grammar - TypeScript, JSX - it is parsed with,
+   * and the module kind: a bundled dependency module's imports pass the
+   * two dependency guards before any of them moves.
    */
   async transform(
     code: string,
     id?: string
+  ): Promise<{ code: string; rewrites: number } | null> {
+    // An absent id is the caller vouching for the module (every plugin
+    // passes one): it is treated as the consumer's own.
+    const kind =
+      id === undefined ? 'own' : ConsumerBarrelRewriteTransform.moduleKind(id);
+    if (kind === 'other') return null;
+    return this.rewriteModule(code, id, kind === 'bundled-dependency');
+  }
+
+  /**
+   * The member respell a shared package's own build applies: its modules
+   * are the package's own, wherever they sit on disk, so the guards a
+   * consumer build applies to a bundled dependency module never run
+   * here. What the package imports is decided by the shared-set closure
+   * rule, as the resolver's `isShared` already says.
+   */
+  async transformSharedPackageModule(
+    code: string,
+    id: string
+  ): Promise<{ code: string; rewrites: number } | null> {
+    return this.rewriteModule(code, id, false);
+  }
+
+  /**
+   * One module's rewrite; `dependency` selects the two guards and keeps
+   * everything but the named-binding rewrite off a bundled dependency
+   * module.
+   */
+  private async rewriteModule(
+    code: string,
+    id: string | undefined,
+    dependency: boolean
   ): Promise<{ code: string; rewrites: number } | null> {
     const found = ConsumerBarrelRewriteTransform.findImports(code, id);
     const bare = found
       .map((f) => f.specifier)
       .filter(SharedSpecifierMatcher.isBareModuleSpecifier);
     if (bare.length === 0) return null;
-    await this.resolver.prepare(bare);
+
+    // A bundled dependency module's imports are admitted specifier by
+    // specifier, under the two guards; everything it imports that a
+    // guard rejects stays exactly as written.
+    const approved = dependency
+      ? this.approveDependencyImports(bare, id)
+      : undefined;
+    if (approved !== undefined && approved.size === 0) return null;
+
+    await this.resolver.prepare(approved ?? bare);
 
     // A side-effect import of a package whose `sideEffects` declaration
     // covers only non-JavaScript assets can have no JS effect — it is
     // planning-time noise that would otherwise name the package a
     // reachability root and pull its units. It is pruned here, before
-    // the barrel rewrite rewrites what remains.
-    const pruned = this.pruneAssetOnlySideEffectImports(code, id);
+    // the barrel rewrite rewrites what remains. A bundled dependency
+    // module's statements are never pruned: the guards admit its named
+    // imports and nothing else about it changes.
+    const untouched = { code, removed: 0, specifiers: new Set<string>() };
+    const pruned = dependency
+      ? untouched
+      : this.pruneAssetOnlySideEffectImports(code, id);
 
     // A namespace import read only through static member
     // accesses (`Select.Item`) is rewritten to the named imports of
     // the members actually read, each carried to its defining module
     // like any named binding. A namespace used dynamically — or one
     // whose members cannot all be placed — stays exactly as written.
-    const ns = this.rewriteNamespaceAccesses(pruned.code, id);
+    // A bundled dependency module's namespace imports always stay: only
+    // its named bindings pass the guards.
+    const ns = dependency
+      ? { code: pruned.code, rewrites: 0, rewrittenSpecifiers: new Set<string>() }
+      : this.rewriteNamespaceAccesses(pruned.code, id);
 
     for (const imp of found) {
+      if (approved !== undefined && !approved.has(imp.specifier)) continue;
       if (imp.wholeModule === undefined) continue;
       // A namespace import fully rewritten above evaluates no barrel.
       if (
@@ -135,9 +228,29 @@ export class ConsumerBarrelRewriteTransform {
     const { code: rewritten0, rewrites } = BarrelImportRewriter.rewrite(
       ns.code,
       (specifier, importedName) => {
+        // A bundled dependency module's binding moves only when its
+        // specifier passed both guards; a rejected one stays as written
+        // (its guard reason is already ledgered), whatever earlier
+        // modules may have prepared on this resolver.
+        if (approved !== undefined && !approved.has(specifier)) {
+          return undefined;
+        }
         const answer = this.resolver.resolve(specifier, importedName);
         switch (answer.kind) {
           case 'redirect': {
+            if (dependency) {
+              // Guard A, per redirect: a chain may land in another
+              // package than the barrel's own, and that package must be
+              // established as shared just the same.
+              const denied = this.deniedDependencyRedirect(answer.redirect);
+              if (denied !== undefined) {
+                this.ledger.recordKept(
+                  SharedSetResolver.extractRootPackageName(specifier),
+                  `"${specifier}" evaluated: ${denied}`
+                );
+                return undefined;
+              }
+            }
             const rejected = this.accept?.(answer.redirect, importedName);
             if (rejected !== undefined) {
               this.ledger.recordKept(
@@ -177,6 +290,64 @@ export class ConsumerBarrelRewriteTransform {
       return null;
     }
     return { code: rewritten, rewrites: rewrites + pruned.removed + ns.rewrites };
+  }
+
+  /**
+   * The bare specifiers of a bundled dependency module's imports that
+   * may be rewritten, under the two guards; every rejected specifier is
+   * ledgered as kept, with the guard that rejected it:
+   *
+   *  - Guard A: the target package must ALREADY be in the consumer's
+   *    established shared set, as the plugin's predicate reports it at
+   *    this moment. A package the rule would share but nothing has
+   *    established yet does not pass: a bundled dependency never decides
+   *    what is shared.
+   *  - Guard B: the specifier must resolve from the importing dependency
+   *    file to the same installed package the consumer root resolves to
+   *    (`ConsumerBarrelResolver.resolvesToDeliveredPackage`) - the
+   *    package the consumer delivers as shared. A nested different
+   *    version, or a package the importer cannot locate, does not pass.
+   */
+  private approveDependencyImports(
+    bare: string[],
+    id: string | undefined
+  ): ReadonlySet<string> {
+    const approved = new Set<string>();
+    // The module kind admitted this id, so it is a plain script file
+    // path: its directory is where the bundler resolves its imports.
+    const importerDir = path.dirname(id ?? '');
+    for (const specifier of new Set(bare)) {
+      const root = SharedSetResolver.extractRootPackageName(specifier);
+      if (this.establishedShared === undefined || !this.establishedShared(root)) {
+        this.ledger.recordKept(
+          root,
+          `"${specifier}" kept: target package "${root}" is not already established as shared by the consumer`
+        );
+        continue;
+      }
+      if (!this.resolver.resolvesToDeliveredPackage(importerDir, specifier)) {
+        this.ledger.recordKept(
+          root,
+          `"${specifier}" kept: it does not resolve from the importing dependency to the package the consumer delivers as shared`
+        );
+        continue;
+      }
+      approved.add(specifier);
+    }
+    return approved;
+  }
+
+  /**
+   * Why a redirect a bundled dependency module's binding takes must not
+   * stand: its target package is not in the consumer's established
+   * shared set (guard A, per redirect - a re-export chain can land in
+   * another package than the barrel's own).
+   */
+  private deniedDependencyRedirect(redirect: ConsumerBarrelRedirect): string | undefined {
+    if (this.establishedShared?.(redirect.packageName) !== true) {
+      return `target package "${redirect.packageName}" is not already established as shared by the consumer`;
+    }
+    return undefined;
   }
 
   /**

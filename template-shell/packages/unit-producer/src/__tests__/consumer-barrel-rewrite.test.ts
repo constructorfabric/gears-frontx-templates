@@ -257,9 +257,20 @@ describe('ConsumerBarrelRewriteTransform — named, default, namespace, re-expor
     expect(ledger.packages()).toEqual([]);
   });
 
-  it('only transforms the consumer\'s own modules', () => {
+  it('transforms the consumer\'s own modules and bundled dependency script files, nothing else', () => {
     expect(ConsumerBarrelRewriteTransform.isConsumerModule('/app/src/App.tsx')).toBe(true);
-    expect(ConsumerBarrelRewriteTransform.isConsumerModule('/app/node_modules/x/index.js')).toBe(false);
+    // A bundled dependency's script file (its package is not shared, so
+    // its imports become the consumer chunk's imports) is conservatively
+    // eligible by id shape; the two guards - the established shared set
+    // and the delivered-package resolution - apply at transform time.
+    expect(ConsumerBarrelRewriteTransform.isConsumerModule('/app/node_modules/x/index.js')).toBe(true);
+    expect(ConsumerBarrelRewriteTransform.moduleKind('/app/src/App.tsx')).toBe('own');
+    expect(ConsumerBarrelRewriteTransform.moduleKind('/app/node_modules/x/index.js')).toBe(
+      'bundled-dependency'
+    );
+    // A virtual module, a query, and a non-script id stay rejected; a
+    // package the build externalizes never loads, so its files never
+    // reach the transform.
     expect(ConsumerBarrelRewriteTransform.isConsumerModule('/app/src/App.tsx?inline')).toBe(false);
     expect(ConsumerBarrelRewriteTransform.isConsumerModule('\0virtual:x')).toBe(false);
     expect(ConsumerBarrelRewriteTransform.isConsumerModule('/app/src/style.css')).toBe(false);

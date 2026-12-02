@@ -414,6 +414,15 @@ export class ShellPlugin {
             exclude: options.barrelRewriteExclude,
           }),
           ledger: barrelLedger,
+          // A bundled dependency module (a package the host bundles
+          // because it is not shared) may have its barrel import
+          // rewritten only to a package the graph has ALREADY
+          // established as shared - the declared closure, or a package
+          // the host's own code has already made shared. The
+          // pre-resolution rule itself (`sharesRoot`) would let a
+          // dependency's import add a package to sharing; `matches`
+          // never does.
+          establishedShared: (name) => graph.matches(name),
         });
         // The stylesheets a shared module loads are imported where the
         // host imports it, so the host's own CSS carries them (the kit
@@ -471,9 +480,11 @@ export class ShellPlugin {
       },
 
       // Consumer barrel rewrite: before TypeScript is stripped, on the
-      // host's own modules, in builds only; then the stylesheets of every
-      // shared module the (rewritten) module imports, imported ahead of
-      // it.
+      // host's own modules and on the script files of the dependencies
+      // the host bundles (not shared, so their imports are the host
+      // chunks' imports, under the transform's dependency guards), in
+      // builds only; then the stylesheets of every shared module the
+      // (rewritten) module imports, imported ahead of it.
       transform: {
         order: 'pre',
         async handler(code, id) {

@@ -117,8 +117,9 @@ export interface VitePluginMfeGtsOptions {
    */
   sharedOutDir?: string;
   /**
-   * Per-package escape hatch from barrel rewriting. Applies to the MFE's
-   * own code only; shared units' bytes never depend on it.
+   * Per-package escape hatch from barrel rewriting. Applies to the
+   * MFE's own code and to the dependency modules it bundles; shared
+   * units' bytes never depend on it.
    */
   barrelRewriteExclude?: string[];
   /** Type-system override for entity validation (tests). */
@@ -223,10 +224,11 @@ export class MfeGtsPlugin {
 
       // A watch rebuild serves unchanged modules from Rollup's transform
       // cache without running `transform`, but the barrel ledger starts
-      // empty for every build: the MFE's own modules are transformed
-      // again so the ledger records every rewrite the rebuilt output
-      // carries. `pre`, because the first plugin to answer decides, and
-      // no answer for other modules leaves the decision to the rest.
+      // empty for every build: the MFE's own modules and the dependency
+      // modules it bundles are transformed again so the ledger records
+      // every rewrite the rebuilt output carries. `pre`, because the
+      // first plugin to answer decides, and no answer for other modules
+      // leaves the decision to the rest.
       shouldTransformCachedModule: {
         order: 'pre',
         handler({ id }) {
@@ -315,6 +317,14 @@ export class MfeGtsPlugin {
         ],
       }),
       ledger: state.barrelLedger,
+      // A bundled dependency module (a package the MFE bundles because
+      // it is not shared) may have its barrel import rewritten only to
+      // a package the graph has ALREADY established as shared - the
+      // declared closure, or a package the MFE's own code has already
+      // made shared. The pre-resolution rule itself (`sharesRoot`)
+      // would let a dependency's import add a package to sharing;
+      // `matches` never does.
+      establishedShared: (name) => sharing.matches(name),
     });
     const alias = new AliasMap(config.resolve?.alias);
     state.stylesheetImports = new SharedStylesheetImports({
@@ -426,10 +436,12 @@ export class MfeGtsPlugin {
 
   /**
    * `transform` handler, builds only: the consumer barrel rewrite on the
-   * MFE's own modules, then the stylesheets of every shared module the
-   * (rewritten) module imports, imported ahead of it. Both edit whole
-   * import statements, so the returned map keeps every other line on its
-   * original position.
+   * MFE's own modules and on the script files of the dependencies the
+   * MFE bundles (not shared, so their imports are the MFE's chunk
+   * imports, under the transform's dependency guards), then the
+   * stylesheets of every shared module the (rewritten) module imports,
+   * imported ahead of it. Both edit whole import statements, so the
+   * returned map keeps every other line on its original position.
    */
   private async transformModule(
     code: string,

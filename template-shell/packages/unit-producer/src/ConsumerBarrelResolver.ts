@@ -149,6 +149,8 @@ export class ConsumerBarrelResolver {
   /** `fromDir \0 specifier` → classification. */
   private readonly infos = new Map<string, Promise<SpecifierInfo>>();
   private readonly settled = new Map<string, SpecifierInfo>();
+  /** `importerDir \0 root` → the delivered-package guard's answer. */
+  private readonly deliveredChecks = new Map<string, boolean>();
   /** Chain hops on the current resolution path (cycle guard). */
   private readonly visiting = new Set<string>();
 
@@ -255,6 +257,30 @@ export class ConsumerBarrelResolver {
     const info = this.infoOf(this.packageRoot, specifier);
     if (info.kind === 'not-shared') return false;
     return BarrelRewritePolicy.declaresOnlyAssetSideEffects(info.sideEffects);
+  }
+
+  /**
+   * Guard B for an import a bundled dependency module takes: whether
+   * `specifier`'s package, resolved from the importing dependency file's
+   * directory, is the same installed package the consumer root resolves
+   * it to ({@link prepare} and {@link resolve} both answer from
+   * `packageRoot`) - the package the consumer delivers as shared. The
+   * two resolutions must land on the same real directory; one real
+   * directory carries one `package.json`, so it carries one version. A
+   * nested different version of the package, or a package the importer
+   * cannot locate, answers `false` and the import stays untouched.
+   */
+  resolvesToDeliveredPackage(importerDir: string, specifier: string): boolean {
+    const root = SharedSetResolver.extractRootPackageName(specifier);
+    const key = `${importerDir}\0${root}`;
+    const known = this.deliveredChecks.get(key);
+    if (known !== undefined) return known;
+    const owner = PackageJsonResolver.resolve(this.packageRoot, root);
+    const answer =
+      owner !== undefined &&
+      PackageJsonResolver.resolve(importerDir, root) === owner;
+    this.deliveredChecks.set(key, answer);
+    return answer;
   }
 
   /**

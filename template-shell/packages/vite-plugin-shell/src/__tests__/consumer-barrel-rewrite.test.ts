@@ -284,11 +284,14 @@ async function loadItem(
   return (await import(pathToFileURL(visit(entry)).href)) as Record<string, unknown>;
 }
 
-async function buildHost(root: string): Promise<EmittedLists & { chunks: string }> {
+async function buildHost(
+  root: string,
+  options?: Parameters<typeof vitePluginShell>[0]
+): Promise<EmittedLists & { chunks: string }> {
   await build({
     root,
     logLevel: 'silent',
-    plugins: [vitePluginShell()],
+    plugins: [vitePluginShell(options)],
     build: { outDir: 'dist', emptyOutDir: true, minify: false },
   });
   const assets = path.join(root, 'dist', 'assets');
@@ -388,6 +391,41 @@ describe('vitePluginShell consumer barrel rewrite (boot-chunk model)', () => {
     expect(buttonText).toMatch(/from\s*["']icons\/dist\/icons\/icon\.js["']/);
     const kitMod = await loadItem(root, emitted, 'kit/dist/button.js');
     expect((kitMod.Button as () => string)()).toBe('BUTTON:ICON_BODY');
+  });
+
+  it('rewrites the icons a kit excluded from sharing bundles into the host chunk, and ships only its units', async () => {
+    const root = path.join(tmp, 'host');
+    makeHost(root, "import { Button } from 'kit';\nconsole.log(Button());\n");
+    makeKit(root);
+    // `kit` is not shared: its published file is bundled into the host's
+    // own chunk, and its barrel import of `icons` is a bundled dependency
+    // module's import - rewritten to the defining module under the two
+    // dependency guards (icons is a declared dependency, so it is
+    // established as shared; it resolves to the delivered install from
+    // kit's own file).
+    const emitted = await buildHost(root, { exclude: ['kit'] });
+
+    // The emitted chunks carry the defining module's specifier, never
+    // the bare barrel the whole entry would answer.
+    expect(emitted.chunks).toMatch(/from\s*["']icons\/dist\/icons\/icon\.js["']/);
+    expect(emitted.chunks).not.toMatch(/from\s*["']icons["']/);
+    // The boot list answers the rewritten specifier; the barrel entry
+    // and the unused member answer nothing.
+    expect(bootAnswers(emitted).has('icons/dist/icons/icon.js')).toBe(true);
+    expect(
+      bootUnits(emitted).some(
+        (i) => i.location.includes('dist-index') || i.location.includes('dist-icons-other')
+      )
+    ).toBe(false);
+    // Published files: the used member and what it needs, never the
+    // whole barrel.
+    expect(
+      emitted.items.filter(
+        (i) => i.location.includes('dist-index') || i.location.includes('dist-icons-other')
+      )
+    ).toEqual([]);
+    const icon = await loadItem(root, emitted, 'icons/dist/icons/icon.js');
+    expect((icon as { Icon: string }).Icon).toBe('ICON_BODY');
   });
 
   it('loads a subpath entry whose chunk imports sibling chunks', async () => {

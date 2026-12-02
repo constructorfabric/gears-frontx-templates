@@ -74,7 +74,12 @@ export function copyFixture(name: string): FixtureRun {
  * the plugin: `exposes` maps each expose key to its module, and the config
  * reads the producer cache from `FIXTURE_CACHE_DIR`.
  */
-export function scratchMfe(params: { name: string; exposes: Record<string, string> }): FixtureRun {
+export function scratchMfe(params: {
+  name: string;
+  exposes: Record<string, string>;
+  /** The `share.exclude` opt-out the plugin gets (`packages excluded from sharing`). */
+  exclude?: string[];
+}): FixtureRun {
   const run = newRun(params.name);
   put(
     path.join(run.dir, 'vite.config.mjs'),
@@ -87,6 +92,7 @@ export default defineConfig({
     vitePluginMfeGts({
       root: ${JSON.stringify(run.dir)},
       exposes: ${JSON.stringify(params.exposes)},
+      exclude: ${JSON.stringify(params.exclude ?? [])},
       cacheDir: process.env.FIXTURE_CACHE_DIR,
       typeSystem: { registerSchema() {}, register() {} },
     }),

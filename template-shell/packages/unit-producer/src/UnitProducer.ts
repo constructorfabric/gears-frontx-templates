@@ -1229,7 +1229,10 @@ export class UnitProducer {
       this.memberRespells.set(dep.name, transform);
     }
     const rewrite = transform;
-    return (code, id) => rewrite.transform(code, id);
+    // The respell's modules are the shared package's own, so they take
+    // the unguarded path - the guards a consumer build applies to a
+    // bundled dependency module are not this rewrite's concern.
+    return (code, id) => rewrite.transformSharedPackageModule(code, id);
   }
 
   /**

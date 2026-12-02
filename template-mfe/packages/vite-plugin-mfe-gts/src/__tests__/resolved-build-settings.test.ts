@@ -167,7 +167,11 @@ describe('watch rebuild', () => {
     };
     expect(hook.order).toBe('pre');
     expect(hook.handler.call({}, { id: join(root, 'src', 'App.tsx') })).toBe(true);
-    expect(hook.handler.call({}, { id: join(root, 'node_modules', 'lib', 'index.js') })).toBeNull();
+    // A bundled dependency module the build bundles is eligible for the
+    // rewrite too, so its cached transform is served no more often than
+    // an own module's: the rebuilt output must not keep rewrites the new
+    // ledger does not hold.
+    expect(hook.handler.call({}, { id: join(root, 'node_modules', 'lib', 'index.js') })).toBe(true);
   });
 });
 
