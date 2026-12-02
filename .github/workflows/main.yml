@@ -126,7 +126,31 @@ jobs:
       with:
         node-version: '25.x'
         cache: 'npm'
-        cache-dependency-path: template-dashboard/package-lock.json
+        # The install below pulls the plugin and the producer through file:
+        # overrides from the other two templates, so their lock files feed
+        # the cache key too - the multi-line shape the Template Validate job
+        # uses for its template-*/package-lock.json glob.
+        cache-dependency-path: |
+          template-dashboard/package-lock.json
+          template-shell/package-lock.json
+          template-mfe/package-lock.json
+
+    # The dashboard links the plugin and the producer from their local
+    # sources and reads them from their built dist, so the shell's packages
+    # and then the plugin are built before the dashboard's `npm ci`. Same
+    # order as the composition job above (build:packages, then the plugin
+    # workspace).
+    - name: Build template-shell packages
+      working-directory: template-shell
+      run: |
+        npm ci
+        npm run build:packages
+
+    - name: Build the MFE plugin
+      working-directory: template-mfe
+      run: |
+        npm ci
+        npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
 
     - name: Install dependencies
       run: npm ci

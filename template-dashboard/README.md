@@ -8,6 +8,16 @@ npm run type-check
 npm test
 ```
 
+The harness resolves two `@gears-frontx` packages from local sources through the `overrides` of its `package.json`, the same redirect template-mfe's harness makes, and the same two paths in its `devDependencies` (npm does not apply an override to a workspace's own direct dependency, so the root link is what satisfies the widgets pin): `@gears-frontx/vite-plugin-mfe-gts` from `../template-mfe/packages/vite-plugin-mfe-gts` (the plugin the widget bundle build runs through) and `@gears-frontx/unit-producer` from `../template-shell/packages/unit-producer` (the producer the plugin derives the shared set and mints shared units with). npm links a `file:` dependency to its directory and the harness reads both packages from their built `dist`, so both must be built before the dashboard is installed and its widgets are built, and the shell's packages must be built before the plugin that consumes their dist:
+
+```bash
+cd ../template-shell && npm ci && npm run build:packages
+cd ../template-mfe && npm ci && npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
+cd ../template-dashboard
+```
+
+`@gears-frontx/ui-kit`, `@gears-frontx/mfes` and `@gears-frontx/gts-plugin` stay on their published versions: their sources live in gears-frontx, not in this repository, so the harness resolves what a product's copy resolves.
+
 ## Node, registry and rough timings
 
 - Node: the repository root asks for Node `>=24.14.0` and npm `>=10.0.0` in its `engines` field, with `engine-strict=true` in its `.npmrc`. The commands here were run with Node 25.1.0 and npm 11.6.2.
