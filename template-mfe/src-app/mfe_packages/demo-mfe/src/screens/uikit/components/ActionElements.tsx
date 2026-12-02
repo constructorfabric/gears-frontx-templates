@@ -28,9 +28,10 @@ import styles from '../UIKitElements.module.css';
 interface ActionElementsProps {
   t: (key: string) => string;
   /**
-   * Element inside this MFE's shadow root that the menu popup portals into.
-   * Left to the kit's `<body>` default the popup lands in the light DOM, where
-   * neither the shadow root's component stylesheets nor this host's tokens reach it.
+   * Element inside this MFE's shadow root that the menu popups portal into.
+   * The lifecycle already hands every screen a portal container default of
+   * its shadow root, so this explicit node is the example of the `container`
+   * prop outranking that default, not a requirement for a styled popup.
    */
   portalContainer: React.RefObject<HTMLElement | null>;
 }

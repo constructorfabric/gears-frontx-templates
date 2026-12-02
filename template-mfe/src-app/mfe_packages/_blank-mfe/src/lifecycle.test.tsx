@@ -2,6 +2,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePortalContainer } from '@gears-frontx/ui-kit';
 import { createMfeBridgeFixture } from '../../../__test-utils__/createMfeBridgeFixture';
 import { FRONTX_SHARED_PROPERTY_LANGUAGE, FRONTX_SHARED_PROPERTY_THEME } from './shellContract';
 
@@ -18,6 +19,18 @@ const {
   getServiceMock: vi.fn(),
   useApiQueryMock: vi.fn(),
   useScreenTranslationsMock: vi.fn(),
+}));
+
+/*
+ * The portal probe replaces HomeScreen only while it is active. Inside the
+ * screen tree usePortalContainer answers exactly what the lifecycle's provider
+ * hands down, so the portal tests record it instead of inspecting the
+ * provider. The default keeps the real screen so the existing screen test
+ * keeps exercising it.
+ */
+const homeScreenProbe = vi.hoisted(() => ({
+  active: false,
+  recorded: [] as Array<unknown>,
 }));
 
 vi.mock('@gears-frontx/react', async (importOriginal) => {
@@ -62,6 +75,20 @@ vi.mock('./api/_BlankApiService', () => ({
 vi.mock('./shared/useScreenTranslations', () => ({
   useScreenTranslations: useScreenTranslationsMock,
 }));
+
+vi.mock('./screens/home/HomeScreen', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./screens/home/HomeScreen')>();
+  function HomeScreenPortalProbe(): null {
+    homeScreenProbe.recorded.push(usePortalContainer());
+    return null;
+  }
+  return {
+    HomeScreen: (...args: Parameters<typeof actual.HomeScreen>) =>
+      homeScreenProbe.active
+        ? React.createElement(HomeScreenPortalProbe)
+        : React.createElement(actual.HomeScreen, ...args),
+  };
+});
 
 /*
  * The lifecycle module pays its whole Vite transform on first import (it pulls
@@ -130,6 +157,7 @@ describe('blank-mfe lifecycle', () => {
       isError: false,
       error: null,
     });
+    homeScreenProbe.recorded.length = 0;
   });
 
   afterEach(async () => {
@@ -164,7 +192,9 @@ describe('blank-mfe lifecycle', () => {
     });
 
     expect(typeof renderContent).toBe('function');
-    render(<>{renderContent(bridge) as React.ReactNode}</>);
+    // The method reads the mounted container off the instance, so it is
+    // called with the lifecycle as its receiver.
+    render(<>{(renderContent as (b: TestBridge) => React.ReactNode).call(lifecycle, bridge)}</>);
 
     expect(await screen.findByText('blank-domain')).toBeTruthy();
     expect(screen.getByText('blank-instance')).toBeTruthy();
@@ -352,5 +382,58 @@ describe('blank-mfe lifecycle', () => {
     mountedContainers.push(container);
 
     expect(container.getAttribute('data-theme')).toBe('dark');
+  });
+
+  /*
+   * The mocked base class renders nothing, so each test below renders the
+   * renderContent() output itself: the exact method super.mount() would
+   * render, with the mount container already recorded on the instance.
+   */
+  it('gives the mounted shadow root to the screen as the kit portal container', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+    };
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRoot, bridge);
+      mountedContainers.push(shadowRoot);
+
+      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+        bridge: TestBridge
+      ) => React.ReactNode;
+      render(<>{renderContent.call(lifecycle, bridge)}</>);
+
+      expect(homeScreenProbe.recorded).toEqual([shadowRoot]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
+
+  it('gives a plain element container to the screen as the kit portal container', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+    };
+    const container = document.createElement('div');
+    const { bridge } = createThemeBridgeFake('dark');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(container, bridge);
+      mountedContainers.push(container);
+
+      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+        bridge: TestBridge
+      ) => React.ReactNode;
+      render(<>{renderContent.call(lifecycle, bridge)}</>);
+
+      expect(homeScreenProbe.recorded).toEqual([container]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
   });
 });

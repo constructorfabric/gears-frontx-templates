@@ -92,6 +92,10 @@ When a statement here and one of those files differ, the file wins.
   `dead-spacing-class` in `references/verify.md`).
 - Package CSS never carries a CSS reset of its own; the lifecycle already
   provides the box-model resets a shadow root needs.
+- Kit popups (Select, Popover, DropdownMenu, Combobox, Dialog, Tooltip,
+  Toaster) are placed inside the screen's shadow root by the lifecycle,
+  which wraps every screen in the kit's `PortalContainerProvider`. Pass
+  `container` to an overlay only to place it somewhere else.
 
 ## Check
 

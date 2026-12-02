@@ -13,8 +13,11 @@
  * scoping their own roots through their own data-theme on top of that.
  */
 
+import { createElement } from 'react';
+import type { ReactNode } from 'react';
 import type { ChildMfeBridge, MfeMountContext } from '@gears-frontx/react/mfe';
 import { ThemeAwareReactLifecycle } from '@gears-frontx/react/mfe';
+import { PortalContainerProvider } from '@gears-frontx/ui-kit';
 import { FRONTX_SHARED_PROPERTY_THEME } from '../shellContract';
 import kitThemeCss from '@gears-frontx/ui-kit/theme.css?inline';
 import { anchorKitThemeOnShadowHost } from './anchorKitThemeOnShadowHost';
@@ -37,8 +40,22 @@ const kitThemeCssForShadowRoot = anchorKitThemeOnShadowHost(kitThemeCss);
 
 /**
  * A `ThemeAwareReactLifecycle` whose shadow root carries the kit's tokens.
+ *
+ * Mounting also wraps the screen in the kit's `PortalContainerProvider` with
+ * the mount container as its value: every screen built from the template then
+ * gets kit popups inside its own shadow root with no action by the author,
+ * instead of on the kit's document-body default outside the shadow root,
+ * where the kit's styles do not reach. An overlay's own `container` prop
+ * outranks the provider, so an explicit prop keeps winning.
  */
 export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
+  /*
+   * The container the current mount handed over. The base class renders the
+   * screen during super.mount(), so renderContent reads it from this field
+   * rather than receiving it any other way.
+   */
+  private portalContainer: HTMLElement | ShadowRoot | undefined;
+
   /*
    * The base class keeps one React root per instance, so one subscription is
    * kept: every mount cancels the previous one, so a remount (same or another
@@ -63,6 +80,12 @@ export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
     // cannot keep stamping a host the new subscription owns.
     this.unsubscribeFromTheme?.();
     this.unsubscribeFromTheme = null;
+
+    // Recorded before super.mount() on purpose: the base class renders the
+    // screen during that call, so the first commit has to find the container
+    // already here.
+    this.portalContainer =
+      container instanceof HTMLElement || container instanceof ShadowRoot ? container : undefined;
 
     super.mount(container, bridge, mountContext);
 
@@ -110,5 +133,29 @@ export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
     const style = document.createElement('style');
     style.textContent = kitThemeCssForShadowRoot;
     container.appendChild(style);
+  }
+
+  /**
+   * The screen itself, without the portal plumbing around it. Subclasses
+   * render what mount puts on the screen; renderContent wraps it.
+   */
+  protected abstract renderScreen(bridge: ChildMfeBridge): ReactNode;
+
+  /**
+   * Wraps the screen in the kit's `PortalContainerProvider` with the mount
+   * container as its value: a `ShadowRoot` when the lifecycle is mounted into
+   * one, the element otherwise. Kit overlays resolve their popup target
+   * through that provider, so every screen gets kit popups inside its own
+   * shadow root with no action by the author, and an overlay's own
+   * `container` prop keeps winning over the provider. With no container of
+   * either kind recorded, the screen renders without the provider and the
+   * kit's own default applies.
+   */
+  protected renderContent(bridge: ChildMfeBridge): ReactNode {
+    const screen = this.renderScreen(bridge);
+    if (this.portalContainer === undefined) {
+      return screen;
+    }
+    return createElement(PortalContainerProvider, { value: this.portalContainer }, screen);
   }
 }
