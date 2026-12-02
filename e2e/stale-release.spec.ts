@@ -35,6 +35,9 @@ import { serverLogSettled, startStaleReleaseServer } from './staleReleaseServer.
 /** The card the shell shows instead of a screen that did not load. */
 const FAILURE_CARD_TEXT = 'This screen could not be loaded';
 
+/** The reserved reload parameter of the boot fallback's reload link. */
+const RESERVED_RELOAD_PARAM = '_reload';
+
 /** One port per test: no two stands of the suite ever meet on a port. */
 const PORT = {
   over: 4181,
@@ -45,6 +48,8 @@ const PORT = {
   blockedUnit: 4186,
   bfcache: 4187,
   guard: 4188,
+  fallbackBoot: 4189,
+  fallbackReload: 4190,
   otherOrigin: 4192,
 };
 
@@ -345,4 +350,37 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
   await page.waitForTimeout(11_000);
   expect(documents.length).toBe(afterFirstReload);
   await expect(card).toBeVisible();
+});
+
+test('T9 after a normal boot the fallback element is hidden and the address holds no reserved parameter', async ({
+  page,
+}) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.fallbackBoot });
+  const { consoleErrors } = watchPage(page);
+
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  // The app dismissed the fallback and the address it now owns is the one
+  // the page was opened on: no reserved reload parameter, ever.
+  await expect(page.locator('[data-boot-fallback]')).toBeHidden();
+  expect(new URL(page.url()).searchParams.has(RESERVED_RELOAD_PARAM)).toBe(false);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('T10 an address with the reserved parameter mounts the screen it names and ends without the parameter', async ({
+  page,
+}) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.fallbackReload });
+  watchPage(page);
+
+  // The address a reload from the fallback left behind: the screen token
+  // the visitor asked for plus the reserved parameter.
+  await page.goto(`${stand.origin}/?screen=${release.screen.token}&${RESERVED_RELOAD_PARAM}=1`);
+  await waitForMountedScreen(page, release.screen.extensionId);
+
+  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+  expect(new URL(page.url()).searchParams.has(RESERVED_RELOAD_PARAM)).toBe(false);
 });

@@ -5,8 +5,241 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FrontX</title>
+    <script data-boot-fallback-script>
+      // The boot fallback: reveals the `data-boot-fallback` markup below when
+      // the shell's own boot fails before the app can take over - the entry
+      // chunk or a boot preload never arrives, or the app does not mount in
+      // time. It owns no network access and depends on no file that can fail:
+      // the only things it needs are already on the page. The app dismisses
+      // it once it has mounted (main.tsx, through `app/bootFallback.ts`);
+      // after a dismissal nothing here reveals anything again.
+      //
+      // A classic inline script in the head, so it runs while the document
+      // parses: the capture listener below is installed before the built
+      // page's import map, modulepreload links and module scripts exist
+      // (the build injects those into the body, in front of the first module
+      // script), so no boot file can fail unheard. The element it reveals is
+      // not in the document while it runs, so the script arms itself
+      // unconditionally - global, watchdog and listener - and looks the
+      // element and its parts up lazily, at reveal, note and dismiss time;
+      // a reveal asked for before the markup arrives is remembered and
+      // applied on DOMContentLoaded.
+      (function () {
+        'use strict';
+        var PROP = '__bootFallback';
+        if (window[PROP]) return;
+        // Reserved address parameter of the reload link. It is deliberately
+        // outside the router's address grammar (a domain route key matches
+        // /[a-z][a-z0-9-]*/, this one starts with an underscore), so the
+        // router reads it as a foreign segment and never as a screen name.
+        var RELOAD_PARAM = '_reload';
+        var SLOW_MS = 30000;
+        var MAX_NOTES = 5;
+        var TEXT_SLOW = 'Loading is taking longer than expected.';
+        // The failure copy is read off the markup the first time the parts
+        // are found: the element does not exist while this script runs.
+        var textFailure = '';
+        var textFailureRead = false;
+        var dismissed = false;
+        var shown = false;
+        var notes = [];
+        // A reveal asked for while the element is not in the document yet
+        // (an error during parsing): held here, applied on DOMContentLoaded
+        // or at the next call once the element is there.
+        var pending = null;
+        var known = null;
+
+        // The element and its parts, looked up lazily: this script runs in
+        // the head, and the markup below does not exist yet. Returns null
+        // until the element is in the document, then caches.
+        function parts() {
+          if (known !== null) return known;
+          var el = document.querySelector('[data-boot-fallback]');
+          if (!el) return null;
+          known = {
+            el: el,
+            text: el.querySelector('[data-boot-fallback-text]'),
+            link: el.querySelector('[data-boot-fallback-reload]'),
+            detail: el.querySelector('[data-boot-fallback-detail]')
+          };
+          if (!textFailureRead) {
+            textFailureRead = true;
+            textFailure = known.text ? known.text.textContent : '';
+          }
+          return known;
+        }
+
+        // The reload address is computed at reveal time: the current address
+        // plus the reserved parameter, so a reload never asks for the exact
+        // address a stored page was served under, while every other
+        // parameter and the fragment travel along. `set` replaces an
+        // existing value, so repeated reveals never stack the parameter.
+        function reloadHref() {
+          var url = new URL(window.location.href);
+          url.searchParams.set(RELOAD_PARAM, String(Date.now()));
+          return url.href;
+        }
+
+        function renderDetail(p) {
+          if (!p.detail) return;
+          var text = notes.join(' | ');
+          p.detail.textContent = text;
+          p.detail.hidden = text === '';
+        }
+
+        function applyReveal(softer) {
+          var p = parts();
+          if (p === null) return false;
+          shown = true;
+          p.el.hidden = false;
+          p.el.style.display = 'flex';
+          if (p.text) p.text.textContent = softer ? TEXT_SLOW : textFailure;
+          if (p.link) p.link.href = reloadHref();
+          renderDetail(p);
+          return true;
+        }
+
+        function reveal(softer) {
+          if (dismissed) return;
+          if (applyReveal(softer)) return;
+          // The element is not in the document yet: the ask is not lost, it
+          // is applied on DOMContentLoaded (or at the next call).
+          pending = { softer: softer };
+        }
+
+        function flushPending() {
+          if (pending === null) return;
+          var ask = pending;
+          pending = null;
+          if (!dismissed) applyReveal(ask.softer);
+        }
+
+        function note(detail) {
+          if (dismissed) return;
+          if (typeof detail === 'string' && detail !== '' && notes[notes.length - 1] !== detail) {
+            notes.push(detail);
+            if (notes.length > MAX_NOTES) notes.shift();
+          }
+          if (shown) {
+            var p = parts();
+            if (p !== null) renderDetail(p);
+          }
+        }
+
+        function show(detail) {
+          note(detail);
+          reveal(false);
+        }
+
+        // The watchdog: the boot may still be slow rather than failed, so
+        // this shows the softer text and never declares a failure; a later
+        // mount dismisses it, and a real error still upgrades the text.
+        var timer = window.setTimeout(function () {
+          timer = undefined;
+          if (!shown) reveal(true);
+        }, SLOW_MS);
+
+        // A reveal the script was asked for while the document was still
+        // parsing applies here, once the markup is in the document.
+        document.addEventListener('DOMContentLoaded', flushPending);
+
+        window[PROP] = {
+          show: show,
+          slow: function () {
+            if (!shown) reveal(true);
+          },
+          note: note,
+          dismiss: function () {
+            dismissed = true;
+            pending = null;
+            if (timer !== undefined) {
+              window.clearTimeout(timer);
+              timer = undefined;
+            }
+            var p = parts();
+            if (p !== null) {
+              p.el.hidden = true;
+              // The reveal wrote an inline `display: flex`, and an inline
+              // style beats the `hidden` attribute: without this the
+              // full-screen overlay (fixed, topmost layer) would keep
+              // covering the working app after the dismissal.
+              p.el.style.display = 'none';
+            }
+            // The reloaded page was opened under the reload address; once
+            // something has mounted for good, the reserved parameter
+            // leaves it again. Guarded: an address or a history that
+            // cannot be touched must not break the dismissal.
+            try {
+              var live = new URL(window.location.href);
+              if (live.searchParams.has(RELOAD_PARAM)) {
+                live.searchParams.delete(RELOAD_PARAM);
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  live.href
+                );
+              }
+            } catch (e) {
+              /* keep the dismissal to the element alone */
+            }
+          },
+        };
+
+        // Resource failures surface as `error` events that do not bubble;
+        // the capture phase on `window` sees them anyway. Only a SCRIPT or a
+        // LINK of this page's own origin counts (the entry chunk, a boot
+        // preload); a broken image or a file another origin failed on must
+        // not reveal the fallback, and once the app has dismissed it nothing
+        // does - a screen's file failing after mount is the app's card.
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (dismissed) return;
+            var target = event.target;
+            if (!target || target === window || target === document) return;
+            var tag = target.tagName;
+            if (tag !== 'SCRIPT' && tag !== 'LINK') return;
+            var url = target.src || target.href;
+            if (!url) return;
+            var address;
+            try {
+              address = new URL(url, window.location.href);
+            } catch (e) {
+              return;
+            }
+            if (address.origin !== window.location.origin) return;
+            show(address.href);
+          },
+          true
+        );
+      })();
+    </script>
   </head>
   <body>
+    <!--
+      The boot fallback, outside the root: React's createRoot takes over
+      #root and replaces its content on the first commit, which would remove
+      the element before the app could dismiss it. Out here the element
+      survives the mount and only `dismiss()` decides its visibility.
+      Hidden at first; the inline script above reveals it. Inline styles
+      only, system font, no images, readable on a light and a dark surface
+      (color-scheme with the canvas/canvastext system colors).
+    -->
+    <div
+      data-boot-fallback
+      hidden
+      style="position: fixed; inset: 0; z-index: 2147483647; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color-scheme: light dark; color: canvastext; background: canvas; font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.5;"
+    >
+      <p data-boot-fallback-text style="margin: 0; font-weight: 600; max-width: 36em;">This page could not be loaded.</p>
+      <p data-boot-fallback-advice style="margin: 0; max-width: 36em;">Check the connection and reload the page.</p>
+      <a data-boot-fallback-reload href="" style="color: linktext; font-weight: 600;">Reload</a>
+      <p data-boot-fallback-detail hidden style="margin: 0; font-size: 12px; opacity: 0.75; max-width: 48em; overflow-wrap: anywhere;"></p>
+    </div>
+    <noscript>
+      <div style="position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color-scheme: light dark; color: canvastext; background: canvas; font-family: system-ui, sans-serif; font-size: 16px;">
+        This site needs JavaScript.
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src-app/app/main.tsx"></script>
   </body>

@@ -340,4 +340,51 @@ describe('ShellCacheFill', () => {
     expect(errors.length).toBeGreaterThan(0);
     spy.mockRestore();
   });
+
+  it('hands a failed item to the boot fallback: address and status when known, else network error', async () => {
+    const status = item('pkg-s@1/chunk-s.js', 'export const s = 1;\n', ['pkg-s']);
+    const network = item('pkg-n@1/chunk-n.js', 'export const n = 2;\n', ['pkg-n']);
+    const ok = item('pkg-ok@1/chunk-ok.js', 'export const ok = 3;\n', ['pkg-ok']);
+    const notes: string[] = [];
+    const fallback = {
+      note: (detail: string) => {
+        notes.push(detail);
+      },
+    };
+    (globalThis as { __bootFallback?: unknown }).__bootFallback = fallback;
+
+    try {
+      const report = await ShellCacheFill.run(fillData(status, network, ok), {
+        documentBase: BASE,
+        fetchText: async (url) => {
+          if (url === `${UNITS}${status.location}`) {
+            throw new Error('shell-cache-fill: fetch failed with 503');
+          }
+          if (url === `${UNITS}${network.location}`) {
+            throw new TypeError('Failed to fetch');
+          }
+          return ok.text;
+        },
+      });
+
+      expect(report).toEqual({ filled: 1, failed: 2 });
+      // The address and the status when the failure names one, else
+      // 'network error'; the successful item is not noted.
+      expect(notes).toEqual([
+        `${UNITS}${status.location} 503`,
+        `${UNITS}${network.location} network error`,
+      ]);
+
+      // Nothing to hand over when every item filled: the fallback hears
+      // nothing from a healthy fill.
+      notes.length = 0;
+      await ShellCacheFill.run(fillData(ok), {
+        documentBase: BASE,
+        fetchText: async () => ok.text,
+      });
+      expect(notes).toEqual([]);
+    } finally {
+      delete (globalThis as { __bootFallback?: unknown }).__bootFallback;
+    }
+  });
 });

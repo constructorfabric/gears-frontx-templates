@@ -41,6 +41,14 @@ test('the page works under a CSP permitting blob: script-src', async ({ page }) 
   expect(
     errors.filter((e) => /Content Security Policy|CSP|resolve module specifier/i.test(e)),
   ).toEqual([]);
+
+  // The page's inline boot-fallback script is admitted by its hash and
+  // armed itself: the app dismissed the overlay, the global stays.
+  const fallback = await page.evaluate(
+    () => (window as unknown as { __bootFallback?: { dismiss?: unknown } }).__bootFallback,
+  );
+  expect(fallback).toBeDefined();
+  expect(typeof fallback?.dismiss).toBe('function');
 });
 
 test("records whether import(blobUrl) works under 'strict-dynamic' (informational)", async ({
@@ -93,6 +101,7 @@ test("records whether import(blobUrl) works under 'strict-dynamic' (informationa
   console.log(`STRICT_DYNAMIC_BLOB_IMPORT_RESULT=${result}`);
   // Informational: assert only that the probe produced a verdict.
   expect(result).toMatch(/^blob-import:/);
+
 });
 
 test('records revoked-blob import behaviour (informational)', async ({ page }) => {

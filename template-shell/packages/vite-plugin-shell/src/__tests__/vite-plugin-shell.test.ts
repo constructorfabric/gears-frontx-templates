@@ -18,11 +18,12 @@
  */
 
 import * as fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { build, type Plugin } from 'vite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ShellPlugin } from '../ShellPlugin';
 import { vitePluginShell, type VitePluginShellOptions } from '../index';
@@ -598,6 +599,82 @@ describe('vitePluginShell (synthetic minimal host, native boot model)', () => {
     tags = injectedTags(readDist(root).html);
     expect(tags.length).toBeGreaterThanOrEqual(3);
     for (const tag of tags) expect(tag).toContain('nonce="vite-nonce"');
+  });
+
+  it("registers the host document's own inline boot-fallback script with the CSP", async () => {
+    const root = path.join(tmp, 'host');
+    makeFixtureHost(root, [{ name: 'fixture-esm', version: '1.0.0' }]);
+    // The host authored the fallback itself: an inline classic script in
+    // the head (before the module scripts) and the markup it reveals.
+    fs.writeFileSync(
+      path.join(root, 'index.html'),
+      [
+        '<!doctype html>',
+        '<html>',
+        '  <head>',
+        '    <meta charset="UTF-8" />',
+        '    <title>fixture</title>',
+        '    <script data-boot-fallback-script>',
+        "      (function () { window.__bootFallback = { show: function () {} }; })();",
+        '    </script>',
+        '  </head>',
+        '  <body>',
+        '    <div data-boot-fallback hidden></div>',
+        '    <script type="module" src="/src/main.js"></script>',
+        '  </body>',
+        '</html>',
+        '',
+      ].join('\n')
+    );
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      // With a nonce: the tag carries it, the same way the injected tags do.
+      await buildFixture(root, { importMapNonce: 'opt-nonce' });
+    } finally {
+      spy.mockRestore();
+    }
+    const withNonce = readDist(root).html;
+    const attributes = /<script\b([^>]*data-boot-fallback-script[^>]*)>/.exec(
+      withNonce
+    )![1];
+    expect(attributes).toContain('nonce="opt-nonce"');
+
+    // The logged source token is the body's own sha256, computed off the
+    // text that was actually emitted.
+    const body = /<script\b[^>]*data-boot-fallback-script[^>]*>([\s\S]*?)<\/script>/.exec(
+      withNonce
+    )![1];
+    const expected = `sha256-${createHash('sha256').update(body, 'utf-8').digest('base64')}`;
+    expect(
+      logs.some((line) =>
+        line.includes(`boot fallback script CSP source '${expected}'`)
+      )
+    ).toBe(true);
+
+    // Without a nonce: nothing is stamped, the token is still logged so a
+    // hash-based script-src can name the script.
+    const withoutNonceLogs: string[] = [];
+    const spy2 = vi.spyOn(console, 'log').mockImplementation((...args) => {
+      withoutNonceLogs.push(args.map(String).join(' '));
+    });
+    try {
+      await buildFixture(root);
+    } finally {
+      spy2.mockRestore();
+    }
+    const html = readDist(root).html;
+    expect(/<script\b[^>]*data-boot-fallback-script[^>]*>/.exec(html)![0]).not.toContain(
+      'nonce='
+    );
+    expect(
+      withoutNonceLogs.some((line) =>
+        line.includes(`boot fallback script CSP source '${expected}'`)
+      )
+    ).toBe(true);
   });
 
   it.each([

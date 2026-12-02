@@ -19,7 +19,11 @@
  * Units dedupe by content identity (one `chunk:<hash>` entry each). A
  * failed fill is reported on the console and never crashes the page —
  * the shell itself is already up, and an MFE load simply refetches any
- * text the cache lacks.
+ * text the cache lacks. The failure's detail (address and status) is
+ * also handed to the page's boot fallback (`window.__bootFallback.note`),
+ * which keeps it for a later reveal; the fallback decides whether and
+ * when anything is shown, and ignores everything once the app dismissed
+ * it.
  *
  * One class per file (`runtime_style`).
  */
@@ -44,6 +48,29 @@ export interface ShellCacheFillData {
 }
 
 const ENTRY_ID = 'shell-cache-fill';
+
+/**
+ * What the page's boot fallback (the inline script of `index.html`) exposes
+ * on `window`. The fill only hands a failure detail over (`note`); whether
+ * anything is shown stays the fallback's decision - it is dismissed once the
+ * app has mounted and ignores everything after that.
+ */
+interface BootFallbackGlobal {
+  note?: (detail: string) => void;
+}
+
+/**
+ * The detail one failed fill item carries to the fallback: the unit's
+ * address and the response status when the failure names one, else
+ * `network error`. Kept for a later reveal - a failed fill item does not
+ * mean the app cannot start (an MFE load refetches what the cache lacks),
+ * so the fill never reveals anything by itself.
+ */
+export function fillFailureDetail(url: string, reason: unknown): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  const status = /\bfailed with (\d{3})\b/.exec(message);
+  return `${url} ${status === null ? 'network error' : status[1]}`;
+}
 
 export class ShellCacheFill {
   protected constructor() {}
@@ -114,6 +141,30 @@ export class ShellCacheFill {
           `item(s) failed the realm-cache fill; MFE loads will refetch them:`,
         failures.map((f) => (f.reason instanceof Error ? f.reason.message : f.reason))
       );
+      // Hand the failure to the page's boot fallback: the detail (address
+      // and status) is kept for a later reveal, if the boot never finishes.
+      // The fill shows nothing itself - a failed item here does not mean
+      // the app cannot start (its own boot files either arrived or failed
+      // on their own, and an MFE load refetches what the cache lacks), and
+      // once the app has mounted the fallback is dismissed and ignores
+      // this.
+      const fallback = (
+        globalThis as { __bootFallback?: BootFallbackGlobal }
+      ).__bootFallback;
+      if (typeof fallback?.note === 'function') {
+        settled.forEach((result, index) => {
+          if (result.status !== 'rejected') return;
+          // `resolve` throws for a location it cannot resolve; that failure
+          // was reported above, and the detail carries the raw location.
+          let url = items[index].location;
+          try {
+            url = SharedAssetUrlResolver.resolve(url, unitsBase, ENTRY_ID);
+          } catch {
+            // Keep the raw location as the detail's address.
+          }
+          fallback.note!(fillFailureDetail(url, result.reason));
+        });
+      }
     }
     return { filled: items.length - failures.length, failed: failures.length };
   }

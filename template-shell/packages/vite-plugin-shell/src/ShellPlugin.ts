@@ -257,6 +257,46 @@ export class ShellPlugin {
   }
 
   /**
+   * The host document's inline boot-fallback script
+   * (`<script data-boot-fallback-script>`, authored in the host's own
+   * `index.html`, before the module scripts).
+   */
+  private static readonly BOOT_FALLBACK_SCRIPT_TAG =
+    /<script\b([^>]*\bdata-boot-fallback-script\b[^>]*)>([\s\S]*?)<\/script>/i;
+
+  /**
+   * Registers the host document's inline boot-fallback script with a CSP:
+   * the nonce, when one is configured, is stamped on the tag the same way
+   * it is stamped on every tag the plugin injects, and the script body's
+   * `sha256-…` source token is returned for a hash-based `script-src` (the
+   * same token the build logs for the inline import map). The returned
+   * HTML carries the stamp; `undefined` when the document carries no
+   * boot-fallback script.
+   */
+  static registerBootFallbackScript(
+    html: string,
+    nonce: string | undefined
+  ): { html: string; cspSource: string } | undefined {
+    const match = ShellPlugin.BOOT_FALLBACK_SCRIPT_TAG.exec(html);
+    if (match === null) return undefined;
+    const cspSource = `sha256-${createHash('sha256')
+      .update(match[2], 'utf-8')
+      .digest('base64')}`;
+    let stamped = html;
+    if (nonce !== undefined && !/\bnonce=/i.test(match[1])) {
+      // A function replacer, not a replacement string: the script body is
+      // page content, and a `$` sequence in it must reach the output
+      // verbatim.
+      stamped = html.replace(
+        ShellPlugin.BOOT_FALLBACK_SCRIPT_TAG,
+        (_tag, attributes: string, body: string) =>
+          `<script nonce="${nonce}"${attributes}>${body}</script>`
+      );
+    }
+    return { html: stamped, cspSource };
+  }
+
+  /**
    * The URL prefix the emitted HTML serves the host's own chunks under —
    * read off the matched entry `src` (whatever Vite `base` produced:
    * `/`, `/app/`, `./`, an absolute URL), falling back to the resolved
@@ -791,7 +831,22 @@ export class ShellPlugin {
             html.slice(first.index, lastEnd) +
             `<script type="module" fetchpriority="low" src="${ownBase}${fillFileName}"${nonce}></script>` +
             html.slice(lastEnd);
-          fs.writeFileSync(htmlPath, ShellPlugin.prioritiseBoot(rewritten), 'utf-8');
+          let finalHtml = ShellPlugin.prioritiseBoot(rewritten);
+          // The host's own inline boot-fallback script joins the CSP the
+          // injected tags are registered with: the nonce goes on its tag,
+          // and a hash-based script-src names it by its body's sha256 (the
+          // build logs the token the same way it logs the import map's).
+          const registered = ShellPlugin.registerBootFallbackScript(
+            finalHtml,
+            nonceValue
+          );
+          if (registered !== undefined) {
+            finalHtml = registered.html;
+            console.log(
+              `[vite-plugin-shell] boot fallback script CSP source '${registered.cspSource}'`
+            );
+          }
+          fs.writeFileSync(htmlPath, finalHtml, 'utf-8');
         }
 
         console.log(

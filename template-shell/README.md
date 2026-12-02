@@ -363,6 +363,31 @@ working - keeping the earlier release's files does (see
 page is not covered by it (a page that never boots cannot run it), and
 neither is the nested widgets host, which loads its own list.
 
+### When the shell itself does not boot
+
+The recovery above needs the running app. When a file of the shell's own boot
+never arrives (a stored page naming an entry chunk the release renamed, or a
+dropped connection failing one of the boot's shared files), the visitor would
+see a blank page. `index.html` carries a fallback for that: a hidden
+`data-boot-fallback` element with a short text, one line of advice and a
+Reload link, plus a `<noscript>` line for a browser without scripts. A small
+inline script in the same file (no file of its own that could fail, allowed
+by the same hash or nonce the inline import map is) reveals the fallback when
+a module script or a boot preload of the page's own origin reports an error,
+when the app's render fails (`main.tsx` hands it the error message), or when
+nothing has mounted within 30 s; that last reveal is soft ("Loading is taking
+longer than expected.") and a later mount dismisses it. The boot-list fill
+never reveals anything on its own: a failed unit before the app has mounted
+does not mean the app cannot start, an MFE load refetches what the cache
+lacks. `ShellCacheFill` only hands the failed unit's address and status over
+(`window.__bootFallback.note`); the fallback keeps them and shows them as the
+detail line if it is revealed for another reason. The app dismisses the
+fallback once it has mounted (`main.tsx`, through `app/bootFallback.ts`) and
+removes the reserved `_reload` parameter the Reload link adds to the address,
+so a reload from the fallback bypasses a stored page without changing what
+the router reads (`_reload` is outside the address grammar's route keys, and
+every other parameter and the fragment are kept).
+
 ## Tuning the boot for slow connections
 
 The build shares the packages your shell imports between the shell and its

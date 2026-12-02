@@ -147,6 +147,25 @@ function importMapCspSource() {
 
 const IMPORT_MAP_SOURCE = importMapCspSource();
 
+// The page's inline boot-fallback script (`<script data-boot-fallback-script>`)
+// is admitted the same way, by the sha256 of its own body read off the built
+// index.html - the token the build logs for it. Without it a hash-based
+// script-src refuses the script and the boot fallback is silently off.
+function bootFallbackCspSource() {
+  try {
+    const html = readFileSync(join(SHELL_DIST, 'index.html'), 'utf-8');
+    const m = /<script\b[^>]*\bdata-boot-fallback-script\b[^>]*>([\s\S]*?)<\/script>/.exec(
+      html,
+    );
+    if (m === null) return null;
+    return `'sha256-${createHash('sha256').update(m[1], 'utf-8').digest('base64')}'`;
+  } catch {
+    return null;
+  }
+}
+
+const BOOT_FALLBACK_SOURCE = bootFallbackCspSource();
+
 const CONNECT_SRC =
   `connect-src 'self' http://localhost:* http://127.0.0.1:*` +
   (PROTOCOL === 'h2' ? ' https://localhost:* https://127.0.0.1:*' : '');
@@ -154,6 +173,7 @@ const CONNECT_SRC =
 const CSP_BLOB =
   "default-src 'self'; script-src 'self' blob:" +
   (IMPORT_MAP_SOURCE !== null ? ` ${IMPORT_MAP_SOURCE}` : '') +
+  (BOOT_FALLBACK_SOURCE !== null ? ` ${BOOT_FALLBACK_SOURCE}` : '') +
   "; style-src 'self' 'unsafe-inline'; " +
   `img-src 'self' data: blob:; font-src 'self' data:; ${CONNECT_SRC}; worker-src 'self' blob:`;
 

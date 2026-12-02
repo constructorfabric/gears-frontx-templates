@@ -24,6 +24,7 @@ import '@/app/i18n/shellTranslations'; // Register the shell namespace's transla
 import { applyPersistedLanguage } from '@/app/i18n/languagePersistence'; // Restore the remembered language before the first render
 import { registerBootstrapEffects } from '@/app/effects/bootstrapEffects'; // Register app-level effects
 import App from './App';
+import { dismissBootFallback, revealBootFallback } from './bootFallback';
 import { loadStudioOverlay } from './studioOverlay';
 
 // Import all themes
@@ -132,9 +133,20 @@ void loadStudioOverlay()
         </FrontXProvider>
       </StrictMode>
     );
+    // The app is in: the page's boot fallback (index.html) goes away for
+    // good, and its reserved reload parameter leaves the address.
+    dismissBootFallback();
   })
   .catch((error: unknown) => {
     console.error('[app] failed to render', error);
+    // A render failure leaves a blank page, which is exactly what the
+    // page's boot fallback (index.html) is for: reveal it with the error's
+    // own message as the detail. The catch runs only when the render did
+    // not happen, so the dismissal after a successful render above was not
+    // reached either: the fallback still honours a reveal here, and this
+    // call must stay behind that ordering.
+    const message = error instanceof Error ? error.message : String(error);
+    revealBootFallback(message === '' ? 'render failed' : `render failed: ${message}`);
   });
 
 // Dev-only verification hooks. The shell defines only the convention: any
