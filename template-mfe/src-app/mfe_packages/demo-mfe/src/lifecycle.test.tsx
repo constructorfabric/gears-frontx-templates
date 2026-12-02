@@ -14,7 +14,7 @@ async function mountHelloWorld(bridge: TestBridge): Promise<object> {
   const module = await import('./lifecycle-helloworld');
   const lifecycle: object = module.default;
   const renderContent = Reflect.get(lifecycle, 'renderContent') as (bridge: TestBridge) => React.ReactNode;
-  render(<>{renderContent(bridge)}</>);
+  render(<>{renderContent.call(lifecycle, bridge)}</>);
   await screen.findByTestId('hello-screen');
   return lifecycle;
 }
@@ -112,7 +112,7 @@ describe('demo-mfe lifecycles', () => {
     });
 
     expect(Reflect.get(lifecycle, 'app')).toEqual({ id: 'demo-mfe-app' } satisfies TestApp);
-    render(<>{renderContent(bridge)}</>);
+    render(<>{renderContent.call(lifecycle, bridge)}</>);
 
     expect(await screen.findByTestId('theme-screen')).toHaveProperty(
       'textContent',
@@ -132,7 +132,7 @@ describe('demo-mfe lifecycles', () => {
     });
 
     expect(Reflect.get(lifecycle, 'app')).toEqual({ id: 'demo-mfe-app' } satisfies TestApp);
-    render(<>{renderContent(bridge)}</>);
+    render(<>{renderContent.call(lifecycle, bridge)}</>);
 
     expect((await screen.findByTestId('uikit-screen')).textContent).toContain('uikit-instance');
   });
@@ -201,7 +201,7 @@ describe('demo-mfe lifecycles', () => {
     const container = document.createElement('div');
 
     expect(Reflect.get(lifecycle, 'app')).toEqual({ id: 'demo-mfe-app' } satisfies TestApp);
-    render(<>{renderContent(fixture.bridge)}</>);
+    render(<>{renderContent.call(lifecycle, fixture.bridge)}</>);
 
     expect((await screen.findByTestId('profile-screen')).textContent).toContain('profile-domain');
 

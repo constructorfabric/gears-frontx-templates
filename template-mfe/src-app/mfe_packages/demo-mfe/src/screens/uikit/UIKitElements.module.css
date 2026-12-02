@@ -77,10 +77,12 @@
 }
 
 /*
- * The container every portalling kit component is pointed at. It has to be an
- * element inside this shadow root — a popup left on the kit's `<body>` default
- * lands in the light DOM, where neither the shadow root's component stylesheets nor
- * the tokens on this host reach it.
+ * The container every portalling kit component on this screen is pointed at.
+ * The lifecycle already gives each screen a portal container default of its
+ * shadow root, so this explicit node is the example of the `container` prop
+ * outranking that default. A popup left outside this shadow root lands in the
+ * light DOM, where neither the shadow root's component stylesheets nor the
+ * tokens on this host reach it.
  */
 .portalContainer {
   position: absolute;

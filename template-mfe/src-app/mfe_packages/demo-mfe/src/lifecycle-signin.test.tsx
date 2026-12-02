@@ -77,6 +77,16 @@ vi.mock('./init', async () => {
 vi.mock('./shared/KitThemedLifecycle', () => ({
   KitThemedLifecycle: class KitThemedLifecycle {
     constructor(public readonly app: unknown) {}
+
+    // Mirrors the real base class: mount() renders renderContent(), which is
+    // the screen hook the subclass provides wrapped in the portal provider.
+    renderContent(bridge: ChildMfeBridge): React.ReactNode {
+      return this.renderScreen(bridge);
+    }
+
+    protected renderScreen(_bridge: ChildMfeBridge): React.ReactNode {
+      throw new Error('The KitThemedLifecycle stub renders no screen of its own.');
+    }
   },
 }));
 

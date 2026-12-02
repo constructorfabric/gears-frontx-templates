@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ChildMfeBridge, MfeMountContext } from '@gears-frontx/react/mfe';
 import { ThemeAwareReactLifecycle } from '@gears-frontx/react/mfe';
+import { PortalContainerProvider } from '@gears-frontx/ui-kit';
 import { FRONTX_SHARED_PROPERTY_THEME } from './shellContract';
 import kitThemeCss from '@gears-frontx/ui-kit/theme.css?inline';
 import { mfeApp } from './init';
@@ -24,6 +25,13 @@ import { HomeScreen } from './screens/home/HomeScreen';
 const kitThemeCssForShadowRoot = anchorKitThemeOnShadowHost(kitThemeCss);
 
 class BlankMfeLifecycle extends ThemeAwareReactLifecycle {
+  /*
+   * The container the current mount handed over. The base class renders the
+   * screen during super.mount(), so renderContent reads it from this field
+   * rather than receiving it any other way.
+   */
+  private portalContainer: HTMLElement | ShadowRoot | undefined;
+
   /*
    * The base class keeps one React root per instance, so one subscription is
    * kept: every mount cancels the previous one, so a remount (same or another
@@ -54,6 +62,12 @@ class BlankMfeLifecycle extends ThemeAwareReactLifecycle {
     // cannot keep stamping a host the new subscription owns.
     this.unsubscribeFromTheme?.();
     this.unsubscribeFromTheme = null;
+
+    // Recorded before super.mount() on purpose: the base class renders the
+    // screen during that call, so the first commit has to find the container
+    // already here.
+    this.portalContainer =
+      container instanceof HTMLElement || container instanceof ShadowRoot ? container : undefined;
 
     super.mount(container, bridge, mountContext);
 
@@ -112,8 +126,24 @@ class BlankMfeLifecycle extends ThemeAwareReactLifecycle {
     container.appendChild(style);
   }
 
+  /**
+   * Wraps the screen in the kit's `PortalContainerProvider` with the mount
+   * container as its value: a `ShadowRoot` when the lifecycle is mounted into
+   * one, the element otherwise. Kit overlays resolve their popup target
+   * through that provider, so the screen gets kit popups inside its own
+   * shadow root with no action by the author, and an overlay's own
+   * `container` prop keeps winning over the provider. With no container of
+   * either kind recorded, the screen renders without the provider and the
+   * kit's own default applies.
+   */
   protected renderContent(bridge: ChildMfeBridge): React.ReactNode {
-    return <HomeScreen bridge={bridge} />;
+    const screen = <HomeScreen bridge={bridge} />;
+    if (this.portalContainer === undefined) {
+      return screen;
+    }
+    return (
+      <PortalContainerProvider value={this.portalContainer}>{screen}</PortalContainerProvider>
+    );
   }
 }
 
