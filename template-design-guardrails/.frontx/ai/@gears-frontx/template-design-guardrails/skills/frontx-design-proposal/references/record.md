@@ -42,10 +42,10 @@ Only the person's own reply selects. A recommendation, an answer the page picked
    - Route: the address and the package, new or existing.
    - Menu place: label and order among the existing screens.
    - Regions: the page's regions at each width (1440, 768, 390): what sits where, and what changes on a phone.
-   - Blocks: each drawn block of the chosen option with its kit component, from `references/drawing-kit.md` ("table block = kit Table inside a bordered Card").
+   - Blocks: each drawn block of the chosen option with its intended kit component, chosen under Component choice in `../frontx-design/references/components.md`; `references/drawing-kit.md` names a block's usual component ("table block = kit Table inside a bordered Card"), and a block used as a sketch for another component records that component.
    - Data fields: each field and its source, one of three: "exists today: <service>" (a service the app has); "sample data in the project: <module>, no request" (where the project's own design files say the data comes from a sample-data module in the project, with no request); or "needs a new data request, to be agreed".
    - States to build: every state from the page's States section; a state the data cannot produce ("could not load" with no request) is not listed.
-   - Kit gaps: each pattern drawn without a kit component, or `none`.
+   - Kit gaps: each pattern the installed kit itself lacks, or `none`; a missing drawing block is not a kit gap (`references/drawing-kit.md`).
 5. Check the folder again; a selected record is clean only with the person's words, a known option, a date and every hand-off field filled.
 
 The proposal page is not changed after the answer: it records what was shown.

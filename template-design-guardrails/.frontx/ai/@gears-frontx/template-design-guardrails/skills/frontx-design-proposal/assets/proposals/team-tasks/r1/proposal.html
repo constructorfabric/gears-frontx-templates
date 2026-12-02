@@ -610,7 +610,7 @@ dialog button:hover { background: var(--raise); }
 </div></div><figcaption>Phone, 390 px wide. Two counters of four; the others scroll sideways.</figcaption></figure>
 <ol class="notes" data-for="draw-a-phone">
 <li data-n="1"><b>Menu</b> The side menu folds into this button.</li>
-<li data-n="2"><b>Status select</b> Replaces the tabs, which do not fit.</li>
+<li data-n="2"><b>Status select</b> Replaces the status filter, which does not fit.</li>
 <li data-n="3"><b>List rows</b> The table turns into rows: title, status, due date and owner.</li>
 </ol>
     </div>
@@ -640,7 +640,7 @@ dialog button:hover { background: var(--raise); }
 <li data-n="2"><b>Overdue counter</b> Filters the list to the 3 <span class="term" data-term="overdue">overdue</span> tasks, what is late, as you asked. <span class="chip" data-state="accepted">accepted</span></li>
 <li data-n="3"><b>Search</b> Filters by title or task id as you type; the counters follow.</li>
 <li data-n="4"><b>Assignee filter</b> Shows the tasks of one <span class="term" data-term="assignee">assignee</span>, Me, Unassigned, or Anyone.</li>
-<li data-n="5"><b>Status tabs</b> Show one status at a time; whether Done shows under All is <a class="chip" data-state="open" href="#q-2">open</a></li>
+<li data-n="5"><b>Status filter</b> Show one status at a time; whether Done shows under All is <a class="chip" data-state="open" href="#q-2">open</a></li>
 <li data-n="6"><b>Sort by due date</b> A click on a column head sorts by it; Due is the default.</li>
 <li data-n="7"><b>Row click</b> Opens the task's details.</li>
 <li data-n="8"><b>Long title</b> Cut to one line; the full title shows on hover and in details.</li>
@@ -667,7 +667,7 @@ dialog button:hover { background: var(--raise); }
 </div></div><figcaption>Phone, 390 px wide. Four counters in two rows; one card per row, about three per screen.</figcaption></figure>
 <ol class="notes" data-for="draw-b-phone">
 <li data-n="1"><b>Counters in two rows</b> Four counters do not fit one row: two, then two.</li>
-<li data-n="2"><b>Tabs scroll sideways</b> In review and Done sit to the right, reached by a swipe.</li>
+<li data-n="2"><b>The status filter scrolls sideways</b> In review and Done sit to the right, reached by a swipe.</li>
 <li data-n="3"><b>One card per row</b> The full title stays; about three tasks fit a screen, so comparing dates means scrolling.</li>
 </ol>
     </div>
@@ -691,7 +691,7 @@ dialog button:hover { background: var(--raise); }
 </div></div>
 </div></div><figcaption>Desktop, the same tasks; Done cards follow below. On a phone the cards stack in one column.</figcaption></figure>
 <ol class="notes" data-for="draw-b">
-<li data-n="1"><b>Status tabs</b> Work as in option A.</li>
+<li data-n="1"><b>Status filter</b> Work as in option A.</li>
 <li data-n="2"><b>Full title</b> Long titles wrap onto more lines instead of being cut.</li>
 <li data-n="3"><b>Card click</b> Opens the task's details.</li>
 </ol>
@@ -748,7 +748,7 @@ dialog button:hover { background: var(--raise); }
 </div></div>
 </div></div><figcaption>Desktop, the same ten tasks.</figcaption></figure>
 <ol class="notes" data-for="draw-c">
-<li data-n="1"><b>One column per status</b> Replaces the tabs; each column counts its tasks.</li>
+<li data-n="1"><b>One column per status</b> Replaces the status filter; each column counts its tasks.</li>
 <li data-n="2"><b>Drag to change status</b> Dropping a task on another column changes its status; who may is <a class="chip" data-state="open" href="#q-1">open</a></li>
 <li data-n="3"><b>Show older</b> Done shows the last two weeks; older tasks load on request.</li>
 </ol>
@@ -811,7 +811,7 @@ dialog button:hover { background: var(--raise); }
     <tbody>
       <tr><th scope="row">Find my overdue tasks</th><td class="step"><span class="step-no">1</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="2">2</a><span class="step-what">Overdue counter: 3 tasks</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="4">4</a><span class="step-what">Assignee: Me</span></td><td class="step"><span class="step-no">3</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="7">7</a><span class="step-what">open Migrate the wiki pages</span></td><td class="step"><span class="step-no">4</span><span class="step-screen">Task details</span><a class="pinref" href="#draw-details" data-n="5">5</a><span class="step-what">see that it is late</span></td></tr>
       <tr><th scope="row">Reassign a task</th><td class="step"><span class="step-no">1</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="3">3</a><span class="step-what">search "wiki"</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="7">7</a><span class="step-what">open the task</span></td><td class="step"><span class="step-no">3</span><span class="step-screen">Task details</span><a class="pinref" href="#draw-details" data-n="4">4</a><span class="step-what">Assignee: Omar Haddad</span></td><td class="step"><span class="step-no">4</span><span class="step-screen">Task details</span><a class="pinref" href="#draw-details" data-n="6">6</a><span class="step-what">the change shows</span></td></tr>
-      <tr><th scope="row">See what is done</th><td class="step"><span class="step-no">1</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="5">5</a><span class="step-what">tab Done</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="6">6</a><span class="step-what">sorted by due date</span></td><td></td><td></td></tr>
+      <tr><th scope="row">See what is done</th><td class="step"><span class="step-no">1</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="5">5</a><span class="step-what">the Done choice</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Tasks list</span><a class="pinref" href="#draw-a" data-n="6">6</a><span class="step-what">sorted by due date</span></td><td></td><td></td></tr>
     </tbody>
   </table></div>
 </section>
@@ -831,7 +831,7 @@ dialog button:hover { background: var(--raise); }
 
 <section class="sec" id="built">
   <h2>Built from what the app already has</h2>
-  <p class="takeaway">The page head, a table in a card, badges and search that Home and Docs already use; new: status tabs, filters, owner initials and, in C, board columns.</p>
+  <p class="takeaway">The page head, a table in a card, badges and search that Home and Docs already use; new: the status filter, filters, owner initials and, in C, board columns.</p>
 </section>
 
 <section class="sec" id="data">
@@ -886,7 +886,7 @@ dialog button:hover { background: var(--raise); }
   <p class="takeaway">Three questions are open; the first decides whether option C may let people drag a task to another status.</p>
   <ol>
     <li id="q-1">Who may change a task's status: anyone, or only the assignee? <span class="small">Touches: dragging in C, the Status select on Task details</span><span class="small why">Suggested: anyone on the team, because the team shares one list and a lead often moves tasks for others.</span></li>
-    <li id="q-2">Should Done tasks show under All, or only on request? <span class="small">Touches: the tabs in A and B, the Done column in C</span><span class="small why">Suggested: only on request, because the list is for what is open and what is late.</span></li>
+    <li id="q-2">Should Done tasks show under All, or only on request? <span class="small">Touches: the status filter in A and B, the Done column in C</span><span class="small why">Suggested: only on request, because the list is for what is open and what is late.</span></li>
     <li id="q-3">Is a tasks data service planned, or should one be agreed now? <span class="small">Touches: Data it needs</span><span class="small why">Suggested: mock data for now, because no tasks service exists and the page can be checked before the data is settled.</span></li>
   </ol>
 </section>
