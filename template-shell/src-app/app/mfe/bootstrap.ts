@@ -320,8 +320,10 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
   const aggregateUrl = manifestsUrl(import.meta.env.BASE_URL, import.meta.url);
   console.info(`[MFE Bootstrap] Fetching MFE manifests from ${aggregateUrl}`);
   // The aggregate declares the extensions the shell registers at startup:
-  // it is on the critical path to their mounts.
-  const response = await fetch(aggregateUrl, { priority: 'high' });
+  // it is on the critical path to their mounts. Revalidate on every request:
+  // a copy of the list stored by an earlier release names files that release
+  // removed, and revalidation costs one conditional request.
+  const response = await fetch(aggregateUrl, { priority: 'high', cache: 'no-cache' });
   if (!response.ok) {
     throw new Error(
       `[MFE Bootstrap] Failed to load MFE manifests from ${aggregateUrl}: ${response.status} ${response.statusText}`,

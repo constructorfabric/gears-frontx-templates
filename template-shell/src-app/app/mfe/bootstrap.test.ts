@@ -212,7 +212,7 @@ describe('bootstrapMFE (host-app)', () => {
     expect(requestedUrls[0].includes('generated-menu-icons.json')).toBe(true);
   });
 
-  it('requests the extension manifest aggregate with high fetch priority', async () => {
+  it('requests the extension manifest aggregate with high fetch priority and revalidation', async () => {
     serve('[]', { status: 200 });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -220,13 +220,13 @@ describe('bootstrapMFE (host-app)', () => {
     await bootstrapMFE(app);
 
     // Two requests and no more: the menu icons bundle and the aggregate,
-    // fetched once, with high priority.
+    // fetched once, with high priority and revalidated on every request.
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const aggregateCalls = fetchSpy.mock.calls.filter(([input]: unknown[]) =>
       String(input).includes('generated-mfe-manifests.json'),
     );
     expect(aggregateCalls).toHaveLength(1);
-    expect(aggregateCalls[0][1]).toEqual({ priority: 'high' });
+    expect(aggregateCalls[0][1]).toEqual({ priority: 'high', cache: 'no-cache' });
     expect(
       fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-menu-icons.json')),
     ).toHaveLength(1);

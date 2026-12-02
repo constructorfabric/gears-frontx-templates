@@ -214,7 +214,9 @@ export async function bootstrapWidgetsRuntime(
   console.info(
     '[demo-mfe widgets-host] Fetching MFE manifests from /generated-mfe-manifests.json',
   );
-  const response = await fetch('/generated-mfe-manifests.json');
+  // Revalidate on every request: a stored list of an earlier release points
+  // at files that release removed; revalidation costs one conditional request.
+  const response = await fetch('/generated-mfe-manifests.json', { cache: 'no-cache' });
   if (!response.ok) {
     throw new Error(
       `[demo-mfe widgets-host] Failed to load MFE manifests from /generated-mfe-manifests.json: ${response.status} ${response.statusText}`,

@@ -324,6 +324,18 @@ describe('demo-mfe widgets-host lifecycle', () => {
     expect(container.querySelector('[data-testid="widgets-domain-slot"]')).not.toBeNull();
   });
 
+  it('requests the manifest list with revalidation on every fetch (cache "no-cache")', async () => {
+    await mount(fakeBridge());
+
+    const manifestCalls = fetchMock.mock.calls.filter(([input]: unknown[]) =>
+      String(input).includes('generated-mfe-manifests.json'),
+    );
+    // A copy of the list stored by an earlier release names files that
+    // release removed, so the fetch must never serve it from the HTTP cache.
+    expect(manifestCalls).toHaveLength(1);
+    expect(manifestCalls[0][1]).toEqual({ cache: 'no-cache' });
+  });
+
   it('auto-mounts every registered widget with an opening mount_ext chain carrying history "replace" (auto-mount, ADR 0036 "Mounting, unmounting, and the history intent")', async () => {
     await mount(fakeBridge());
 
