@@ -272,8 +272,9 @@ leave the folder and the record disagreeing.
 **The first run over a folder filled by hand.** Pass `--adopt-existing` to
 `publish:release`: **it records every file already there, files put there by
 hand included, and a later prune deletes those the newer releases do not
-carry.** Without the flag the files already there are unknown: they are never
-written, never deleted and never recorded.
+carry.** Without the flag the files already there are unknown: a file at a path the
+release does not carry is never written, never deleted and never recorded; a
+file at a path the release carries is replaced by the release's file.
 
 **The record file.** The publish step records what it published in
 `<published folder>.releases.json`, next to the folder. A static server does
@@ -375,8 +376,10 @@ dropped connection failing one of the boot's shared files), the visitor would
 see a blank page. `index.html` carries a fallback for that: a hidden
 `data-boot-fallback` element with a short text, one line of advice and a
 Reload link, plus a `<noscript>` line for a browser without scripts. A small
-inline script in the same file (no file of its own that could fail, allowed
-by the same hash or nonce the inline import map is) reveals the fallback when
+inline script in the same file (no file of its own that could fail; under a
+nonce policy it carries the same nonce as the inline import map, under a
+hash policy it needs a token of its own, which the build prints as "boot
+fallback script CSP source") reveals the fallback when
 a module script or a boot preload of the page's own origin reports an error,
 when the app's render fails (`main.tsx` hands it the error message), or when
 nothing has mounted within 30 s; that last reveal is soft ("Loading is taking

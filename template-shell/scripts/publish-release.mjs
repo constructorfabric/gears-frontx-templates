@@ -47,8 +47,9 @@
  * `--adopt-existing`: every file already there is recorded as one earlier
  * release, so a later prune removes the ones the newer releases do not name
  * once the keep window has passed. The flag is only allowed while no state
- * file exists yet; without it the files already there are unknown and are
- * never written, never deleted and never recorded.
+ * file exists yet; without it the files already there are unknown: one at a
+ * path the release does not carry is never written, never deleted and never
+ * recorded, one at a path the release carries is replaced by the release's.
  *
  * Usage:
  *   node scripts/publish-release.mjs --from <built dist> --to <published folder>

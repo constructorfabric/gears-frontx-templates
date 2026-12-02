@@ -409,7 +409,7 @@ export async function prepareStaleRelease(): Promise<{
 export interface Stand {
   published: string;
   origin: string;
-  server: ReturnType<typeof startStaleReleaseServer>;
+  server: Awaited<ReturnType<typeof startStaleReleaseServer>>;
   /** The published folder becomes exactly release B: A's own files are gone. */
   publishReplace: () => void;
   /** The real publish script lays release B over the published folder. */

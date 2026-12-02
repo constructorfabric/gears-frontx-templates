@@ -340,19 +340,26 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
     .poll(() => documents.length, { timeout: 15_000 })
     .toBeGreaterThan(documentsBefore);
 
-  // No second automatic reload: the guard counts one reload, then leaves the
-  // page as it is. The window one automatic reload grants the next
-  // (AUTOMATIC_RELOAD_WINDOW_MS, 10 s) has to pass before the absence of a
-  // second reload is a measurement and not a wait.
+  // The reloaded page is on release B and holds B's list, so its own failed
+  // mount finds the list unchanged: no reload, the failure card. The window
+  // one automatic reload grants the next (AUTOMATIC_RELOAD_WINDOW_MS, 10 s)
+  // has to pass before the absence of a second reload is a measurement and
+  // not a wait.
   const afterFirstReload = documents.length;
   await page.waitForTimeout(11_000);
   expect(documents.length).toBe(afterFirstReload);
-  const card = page.getByText(FAILURE_CARD_TEXT);
-  await expect(card).toBeVisible();
-  // And the card stays.
+  await expect(page.getByText(FAILURE_CARD_TEXT)).toBeVisible();
+
+  // The list changes once more (one more release), and the visitor retries:
+  // the tab has already reloaded itself once, so this time it only asks.
+  const listFile = join(stand.published, 'generated-mfe-manifests.json');
+  rewriteFile(listFile, Buffer.concat([readFileSync(listFile), Buffer.from('\n')]));
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('A new version is available')).toBeVisible({ timeout: 15_000 });
+  // And it stays an ask: no document is fetched.
   await page.waitForTimeout(11_000);
   expect(documents.length).toBe(afterFirstReload);
-  await expect(card).toBeVisible();
+  await expect(page.getByText('A new version is available')).toBeVisible();
 });
 
 test('T9 after a normal boot the fallback element is hidden and the address holds no reserved parameter', async ({

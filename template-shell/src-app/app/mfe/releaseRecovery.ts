@@ -263,8 +263,18 @@ function offerReload(targetUrl: string): ReleaseRecoveryOutcome {
     // and the guard already cannot reach across a reload on a page whose
     // storage is blocked, so there is nothing left for this write to add.
   }
-  window.location.replace(targetUrl);
+  // A replace onto the current address with a fragment only moves the
+  // fragment: no document is fetched. That is the fallback target of a screen
+  // whose route gives no address, so the document is reloaded instead.
+  if (sameDocument(targetUrl, window.location.href)) window.location.reload();
+  else window.location.replace(targetUrl);
   return 'reloading';
+}
+
+/** Whether two addresses name one document: equal apart from their fragments. */
+function sameDocument(a: string, b: string): boolean {
+  const strip = (href: string) => href.split('#', 1)[0];
+  return a.includes('#') && strip(a) === strip(b);
 }
 
 /** Whether the sign-in chain's guard recorded a reload inside its window. */

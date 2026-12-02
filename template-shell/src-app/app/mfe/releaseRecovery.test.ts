@@ -101,6 +101,24 @@ describe('the release recovery', () => {
     expect(window.location.replace).toHaveBeenCalledWith(TARGET);
   });
 
+  it('reloads the document when the target is the current address apart from its fragment', async () => {
+    const recovery = await load();
+    recovery.rememberReleaseList(LIST_URL, LIST_A);
+    serveList(LIST_B);
+    // A replace onto the same address with a fragment is a fragment
+    // navigation: no document is fetched, and the tab would stay on the old
+    // release with every card stood down.
+    const here = `${SITE_BASE}#section`;
+    const { replace } = useLocation(here);
+    const reload = vi.fn();
+    (window.location as unknown as { reload: () => void }).reload = reload;
+
+    expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: here })).toBe('reloading');
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it('offers the card instead of reloading when the tab has already reloaded itself once', async () => {
     const recovery = await load();
     recovery.rememberReleaseList(LIST_URL, LIST_A);
