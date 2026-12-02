@@ -154,12 +154,29 @@ it into the report as open with both attempts. Per screen: after ten attempts
 in total, or when a fix makes a clean state report a finding twice in a row,
 run the closing full pass and report what is still open.
 
+Use the project's documented verification workflow. Reuse an identified
+running instance, or let the verification runner start and stop its own
+server with bounded waits. Do not start an unbounded foreground server,
+stop a server you did not start, or leave a verification server running
+by default. Run a production build only when the task or project
+workflow requires it.
+
+End the handoff with the page address or local file path and its actual
+availability: running, stopped after verification, or not verified. Give
+the verified project start command and working directory when the app
+must be started again, plus the appropriate command or action to open
+the page. Open it when the task and environment call for doing so;
+otherwise provide those instructions. Never claim the page is open or
+reachable without observing it.
+
 ## Report
 
 Changed files; a pass or gap line for each Implement rule (each of the eight
 accessibility items on its own line); the result of each self-review check;
 states; responsive behavior; and every open or unverified gate with the
-surface or state it concerns and why. The review and both checks are
+surface or state it concerns and why. The handoff ends with the page
+address or local file path and its availability, as the rendered check
+section says. The review and both checks are
 advisory by default. Asked to gate a build or block a merge, set up the gate
 in `references/verify.md` ("Gate a build") where the person names it, and
 still return the findings. A control choice with plausible alternatives
