@@ -41,6 +41,13 @@ const MEMBERS = ['a', 'b', 'c', 'd', 'e', 'f'];
 
 const memberName = (member: string): string => member.toUpperCase();
 
+/**
+ * A bare import of the `icons` barrel left in emitted code, in either
+ * quote style, semicolon optional: the exact text the emitter writes
+ * varies, the bare specifier does not.
+ */
+const BARE_BARREL = /from ['"]icons['"];?/;
+
 /** The remote's own source: one member imported from the barrel. */
 const OWN_SOURCE = "import { A } from 'icons';\nexport const own = A;\n";
 
@@ -167,7 +174,7 @@ beforeAll(async () => {
   // A bare import of the shared package the emitted code still carries
   // is answered by the package's whole entry: the fetch list the
   // consumer ships for that specifier is the barrel's own list.
-  const bareBarrel = emitted.includes("from 'icons';") ? ['icons'] : [];
+  const bareBarrel = BARE_BARREL.test(emitted) ? ['icons'] : [];
   consumerSpecifiers = [...new Set([...ledger.targets(), ...bareBarrel])].sort();
   produced = await new UnitProducer({
     packageRoot: root,
@@ -191,7 +198,7 @@ afterAll(() => {
 describe('a bundled dependency importing a shared barrel', () => {
   it('rewrites the consumer\'s own import to the defining module as before', () => {
     expect(ownEmitted).toContain("from 'icons/dist/a.js';");
-    expect(ownEmitted).not.toMatch(/from 'icons';/);
+    expect(ownEmitted).not.toMatch(BARE_BARREL);
   });
 
   it('ships only the units of the imported members and their needs, not the whole barrel', () => {
@@ -222,7 +229,7 @@ describe('ConsumerBarrelRewriteTransform and a bundled dependency module', () =>
       join(root, 'node_modules', 'kit', 'dist', 'page.js')
     );
     expect(out).toContain("from 'icons/dist/d.js';");
-    expect(out).not.toMatch(/from 'icons';/);
+    expect(out).not.toMatch(BARE_BARREL);
     expect(targetLedger.targets()).toContain('icons/dist/d.js');
   });
 
@@ -386,7 +393,7 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
       join(guardRoot, 'node_modules', 'kit', 'dist', 'alias.js')
     );
     expect(out?.code).toContain("import { B as X } from 'icons/dist/b.js';");
-    expect(out?.code).not.toMatch(/from 'icons';/);
+    expect(out?.code).not.toMatch(BARE_BARREL);
     expect(ledger.targets()).toContain('icons/dist/b.js');
   });
 

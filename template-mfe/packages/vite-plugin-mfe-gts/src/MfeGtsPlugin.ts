@@ -317,17 +317,19 @@ export class MfeGtsPlugin {
         ],
       }),
       ledger: state.barrelLedger,
-      // A bundled dependency module (a package the MFE bundles because
-      // it is not shared) may have its barrel import rewritten only to
-      // a package the graph has ALREADY established as shared - the
-      // declared closure, or a package the MFE's own code has already
-      // made shared. The pre-resolution rule itself (`sharesRoot`)
-      // would let a dependency's import add a package to sharing;
-      // `matches` never does. A module counts as a bundled dependency
-      // by a `node_modules` segment in its id; a dependency installed
-      // as a workspace link reaches the transform under its real path
-      // and is treated as the MFE's own code.
-      establishedShared: (name) => sharing.matches(name),
+      // Guard A for a bundled dependency module's imports (a package
+      // the MFE bundles because it is not shared): the target package
+      // must be in the declared closure - the shared set fixed before
+      // the build started, so the order the bundler transforms modules
+      // in cannot change what a bundled dependency's barrel import is
+      // rewritten to. A package shared only because the MFE's own code
+      // imports it is outside the closure: its barrel import inside a
+      // bundled dependency module stays as written and the ledger
+      // records guard A's reason. A module counts as a bundled
+      // dependency by a `node_modules` segment in its id; a dependency
+      // installed as a workspace link reaches the transform under its
+      // real path and is treated as the MFE's own code.
+      establishedShared: (name) => sharing.inDeclaredClosure(name),
     });
     const alias = new AliasMap(config.resolve?.alias);
     state.stylesheetImports = new SharedStylesheetImports({

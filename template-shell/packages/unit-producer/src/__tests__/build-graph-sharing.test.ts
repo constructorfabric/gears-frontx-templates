@@ -106,6 +106,34 @@ describe('BuildGraphSharing (default)', () => {
   });
 });
 
+describe('BuildGraphSharing (declared closure)', () => {
+  it('answers the declared closure for a root, whatever external() has recorded', () => {
+    const host = makeHost();
+    const graph = new BuildGraphSharing({
+      packageRoot: host,
+      selection: new SharedSetSelection({}),
+      closureNames: ['declared'],
+    });
+    expect(graph.inDeclaredClosure('declared')).toBe(true);
+    expect(graph.inDeclaredClosure('undeclared')).toBe(false);
+    // `external()` records `undeclared` as imported by the code and
+    // shared through the build graph - `matches` answers true for it
+    // from here on.
+    expect(graph.external('undeclared', SOURCE)).toBe(true);
+    expect(graph.matches('undeclared')).toBe(true);
+    // The declared closure is fixed before the build starts: an own-code
+    // import never moves a root into it, so the answer is the same
+    // whichever module the bundler transforms first.
+    expect(graph.inDeclaredClosure('undeclared')).toBe(false);
+    expect(graph.inDeclaredClosure('declared')).toBe(true);
+    expect(graph.inDeclaredClosure('missing')).toBe(false);
+    expect(graph.importedPackages()).toContainEqual({
+      name: 'undeclared',
+      shared: true,
+    });
+  });
+});
+
 describe('BuildGraphSharing (exclude / include)', () => {
   it('exclude removes the package, records it as imported but not shared', () => {
     const graph = sharing(makeHost(), { exclude: ['undeclared'] });

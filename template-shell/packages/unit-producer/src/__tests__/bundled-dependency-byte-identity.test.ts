@@ -170,7 +170,7 @@ beforeAll(async () => {
     consumerSpecifiers: excludedKitSpecifiers,
     exclude: ['kit'],
   });
-}, 60_000);
+}, 240_000);
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -193,14 +193,14 @@ describe('shared unit bytes against which consumer bindings were rewritten', () 
       'dist-b',
       'dist-c',
     ]);
-  }, 240_000);
+  });
 
   it('the shared-kit consumer is answered for its dependency import', () => {
     // The producer builds kit for the shared shape, and kit's own
     // import of `C` is answered by the icons unit that defines it.
     const shared = iconsModuleStems(join(root, 'out-kit-shared'));
     expect(shared).toContain('dist-c');
-  }, 240_000);
+  });
 
   it('units common to the shapes are byte-identical across them', () => {
     const direct = iconsBytesByStem(join(root, 'out-direct'));
@@ -221,5 +221,5 @@ describe('shared unit bytes against which consumer bindings were rewritten', () 
         expect(a.get(stem), `${stem} (${pair})`).toBe(b.get(stem));
       }
     }
-  }, 240_000);
+  });
 });

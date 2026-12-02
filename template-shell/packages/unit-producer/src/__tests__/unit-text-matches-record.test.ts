@@ -19,7 +19,7 @@ import { UnitProducer, type ProducedSharedPackage } from '../UnitProducer';
  */
 
 interface TextRecordMismatch {
-  rule: 'text-not-in-record' | 'record-not-answered';
+  rule: 'text-not-in-record' | 'record-not-answered' | 'text-unparsed';
   pkg: string;
   unit: string;
   specifier: string;
@@ -78,7 +78,17 @@ function textRecordMismatches(
   const problems: TextRecordMismatch[] = [];
   for (const unit of publishedUnits(outDir, produced).values()) {
     const statements = ModuleLinkageScanner.statements(unit.text, unit.location);
-    if (statements === undefined) continue;
+    // A unit whose text does not parse cannot be checked at all: that is
+    // a mismatch in itself, not a pass.
+    if (statements === undefined) {
+      problems.push({
+        rule: 'text-unparsed',
+        pkg: unit.pkg,
+        unit: unit.location,
+        specifier: '',
+      });
+      continue;
+    }
     const textSpecifiers = new Set(
       statements
         .filter((s) => !s.typeOnly)
@@ -310,5 +320,5 @@ describe('a unit text and its own recorded imports', () => {
     await produceControl();
     const problems = textRecordMismatches(controlOutDir, controlProduced);
     expect(formatMismatches(problems)).toBe('');
-  });
+  }, 120_000);
 });

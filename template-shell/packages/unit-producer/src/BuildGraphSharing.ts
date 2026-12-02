@@ -100,6 +100,18 @@ export class BuildGraphSharing {
     );
   }
 
+  /**
+   * Whether the root is in the declared closure: the shared set the
+   * resolution fixed before the build started. The answer never reads
+   * what the build has imported, so it is the same whichever module the
+   * bundler transforms first, and it records nothing. This is guard A
+   * for the consumer barrel rewrite's bundled-dependency imports
+   * (`establishedShared`).
+   */
+  inDeclaredClosure(root: string): boolean {
+    return this.closure.hasRoot(root);
+  }
+
   /** Every package the code imported, with whether it is shared. */
   importedPackages(): Array<{ name: string; shared: boolean }> {
     return [...this.imported]

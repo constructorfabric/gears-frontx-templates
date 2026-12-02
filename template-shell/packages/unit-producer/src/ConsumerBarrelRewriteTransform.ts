@@ -11,12 +11,12 @@
  * the units that define used bindings.
  *
  * The two guards apply to a bundled dependency module's imports only:
- * the target package must already be in the consumer's established
- * shared set (a bundled dependency never decides what is shared), and
- * the specifier must resolve from the importing dependency file to the
- * installed package the consumer delivers as shared. Everything else
- * that protects a rewrite (side-effect and export-surface checks, the
- * fallback, the ledger) applies unchanged.
+ * the target package must be in the consumer's declared shared closure -
+ * fixed before the build started, so no transform order can change the
+ * answer - and the specifier must resolve from the importing dependency
+ * file to the installed package the consumer delivers as shared.
+ * Everything else that protects a rewrite (side-effect and export-surface
+ * checks, the fallback, the ledger) applies unchanged.
  *
  * Never rewritten, and recorded as evaluating the barrel when the
  * package has one: namespace imports (`import * as ns`), `export *`
@@ -71,12 +71,15 @@ export class ConsumerBarrelRewriteTransform {
     accept?: (redirect: ConsumerBarrelRedirect, barrelName: string) => string | undefined;
     /**
      * Guard A for a bundled dependency module's imports: whether a root
-     * package is ALREADY in the consumer's established shared set - the
-     * set as it stands at that moment (a shared package's declared
-     * closure, or a package the consumer's own code has already made
-     * shared) - never a rule that would add a package to sharing. A
-     * bundled dependency never decides what is shared. Absent: no
-     * bundled dependency module's import is rewritten.
+     * package is in the consumer's declared shared closure - the shared
+     * set as fixed before the build started. The answer cannot change
+     * with the order the bundler transforms modules in, because nothing
+     * the build resolves moves a package into the closure. A package
+     * shared only because the consumer's own code imports it is outside
+     * the closure: a bundled dependency never decides what is shared,
+     * and its barrel import of such a package stays as written, with
+     * this guard's reason recorded. Absent: no bundled dependency
+     * module's import is rewritten.
      */
     establishedShared?: (rootName: string) => boolean;
   }) {
@@ -309,11 +312,12 @@ export class ConsumerBarrelRewriteTransform {
    * one either. Every other rejected specifier is ledgered as kept,
    * with the guard that rejected it:
    *
-   *  - Guard A: the target package must ALREADY be in the consumer's
-   *    established shared set, as the plugin's predicate reports it at
-   *    this moment. A package the rule would share but nothing has
-   *    established yet does not pass: a bundled dependency never decides
-   *    what is shared.
+   *  - Guard A: the target package must be in the consumer's declared
+   *    shared closure, as the plugin's predicate reports it - the set
+   *    fixed before the build started, so the answer is the same
+   *    whatever order the bundler transforms modules in. A package the
+   *    rule would share but the closure does not name does not pass: a
+   *    bundled dependency never decides what is shared.
    *  - Guard B: the specifier must resolve from the importing dependency
    *    file to the same installed package the consumer root resolves to
    *    (`ConsumerBarrelResolver.resolvesToDeliveredPackage`) - the
@@ -355,8 +359,8 @@ export class ConsumerBarrelRewriteTransform {
 
   /**
    * Why a redirect a bundled dependency module's binding takes must not
-   * stand: its target package is not in the consumer's established
-   * shared set (guard A, per redirect - a re-export chain can land in
+   * stand: its target package is not in the consumer's declared shared
+   * closure (guard A, per redirect - a re-export chain can land in
    * another package than the barrel's own).
    */
   private deniedDependencyRedirect(redirect: ConsumerBarrelRedirect): string | undefined {

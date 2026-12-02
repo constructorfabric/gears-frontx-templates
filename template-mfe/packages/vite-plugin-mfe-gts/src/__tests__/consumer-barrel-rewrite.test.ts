@@ -154,3 +154,105 @@ describe('vite-plugin-mfe-gts consumer barrel rewrite', () => {
     expect(report.keptBarrels).toEqual(['kept-whole: package excluded from barrel rewriting']);
   });
 });
+
+/**
+ * A package the shared set holds only because the MFE's own code imports
+ * it (`loose`: installed, but no declared dependency names it, so it is
+ * outside the declared closure). A bundled dependency module (`kit`, not
+ * shared, so the build bundles it) imports the same package through its
+ * barrel. Guard A answers from the declared closure - fixed before the
+ * build starts - so the dependency's barrel import stays as written
+ * whichever module the bundler transforms first: the MFE's own module
+ * (whose import the bundler resolves, recording the package as shared)
+ * or the dependency module.
+ */
+describe('vite-plugin-mfe-gts bundled dependency against an own-code shared package', () => {
+  let depRoot: string;
+
+  const OWN = "import { I } from 'loose';\nexport const own = I;\n";
+  const DEP = "import { I } from 'loose';\nexport const dep = I;\n";
+  const ownId = (): string => join(depRoot, 'src', 'Lifecycle.ts');
+  const depId = (): string => join(depRoot, 'node_modules', 'kit', 'dist', 'button.js');
+
+  beforeAll(() => {
+    depRoot = realpathSync(mkdtempSync(join(tmpdir(), 'mfe-gts-own-shared-')));
+    write(join(depRoot, 'package.json'), JSON.stringify({ name: 'mfe', dependencies: {} }));
+    write(
+      join(depRoot, 'mfe.json'),
+      JSON.stringify({ manifest: { id: 'x', remoteEntry: 'r' }, entries: [], share: {} })
+    );
+    write(
+      join(depRoot, 'node_modules/loose/package.json'),
+      JSON.stringify({ name: 'loose', version: '1.0.0', type: 'module', sideEffects: false, exports: { '.': './dist/index.js' } })
+    );
+    write(
+      join(depRoot, 'node_modules/loose/dist/index.js'),
+      "export { I } from './icons/icon.js';\nexport { O } from './icons/other.js';\n"
+    );
+    write(join(depRoot, 'node_modules/loose/dist/icons/icon.js'), 'export const I = 1;\n');
+    write(join(depRoot, 'node_modules/loose/dist/icons/other.js'), 'export const O = 2;\n');
+    write(
+      join(depRoot, 'node_modules/kit/package.json'),
+      JSON.stringify({ name: 'kit', version: '1.0.0', type: 'module', sideEffects: false, exports: { '.': './dist/index.js' } })
+    );
+    write(join(depRoot, 'node_modules/kit/dist/button.js'), DEP);
+  });
+
+  afterAll(() => {
+    rmSync(depRoot, { recursive: true, force: true });
+  });
+
+  /** The plugin's transform hook and the `external` predicate it installs. */
+  function hooksFor(): {
+    external: (source: string, importer: string) => boolean;
+    transform: TransformHandler;
+  } {
+    const plugin = vitePluginMfeGts({ root: depRoot }).find(
+      (p): p is Plugin =>
+        typeof p === 'object' &&
+        p !== null &&
+        (p as Plugin).name === 'gears-frontx-vite-plugin-mfe-gts'
+    )!;
+    const config: { build: { outDir: string; rollupOptions?: { external?: unknown } } } = {
+      build: { outDir: 'dist' },
+    };
+    (plugin.config as (c: object, e: object) => unknown).call(
+      {},
+      { root: depRoot },
+      { command: 'build' }
+    );
+    (plugin.configResolved as (c: object) => void).call({}, {
+      root: depRoot,
+      command: 'build',
+      ...config,
+    });
+    const hook = plugin.transform as { order?: string; handler: TransformHandler };
+    return {
+      external: config.build.rollupOptions!.external as (
+        source: string,
+        importer: string
+      ) => boolean,
+      transform: (code, id) => hook.handler.call({}, code, id),
+    };
+  }
+
+  it('keeps the dependency barrel import whether the own module or the dependency is transformed first', async () => {
+    // Own module first: the bundler resolves the own import, the graph
+    // records `loose` as shared, and only then transforms the dependency
+    // module.
+    const ownFirst = hooksFor();
+    expect(ownFirst.external('loose', ownId())).toBe(true);
+    const ownOut = await ownFirst.transform(OWN, ownId());
+    expect(ownOut?.code).toContain("from 'loose/dist/icons/icon.js';");
+    const depAfterOwn = await ownFirst.transform(DEP, depId());
+    expect(depAfterOwn, 'the dependency import is kept as written').toBeNull();
+
+    // Dependency module first: nothing has established `loose` yet.
+    const depFirst = hooksFor();
+    const depBeforeOwn = await depFirst.transform(DEP, depId());
+    expect(depBeforeOwn, 'the dependency import is kept as written').toBeNull();
+    expect(depFirst.external('loose', ownId())).toBe(true);
+    const ownOutLate = await depFirst.transform(OWN, ownId());
+    expect(ownOutLate?.code).toContain("from 'loose/dist/icons/icon.js';");
+  });
+});
