@@ -46,6 +46,7 @@ vi.mock('@gears-frontx/react', async (importOriginal) => {
 
 vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/react/mfe')>();
+  const { render } = await import('@testing-library/react');
   return {
     ...actual,
     ThemeAwareReactLifecycle: class ThemeAwareReactLifecycle {
@@ -53,6 +54,23 @@ vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
 
       mount(container: Element | ShadowRoot, bridge: TestBridge, mountContext?: unknown): void {
         superMountSpy(container, bridge, mountContext);
+        /*
+         * The real base class renders the screen during super.mount(): it
+         * builds the renderContent() tree inside that call and commits it. The
+         * mock does the same, so the screen is rendered with whatever the
+         * lifecycle had recorded when super.mount() ran, and the portal probe
+         * below answers for the screen at mount time exactly as it does under
+         * the real base class.
+         */
+        render(
+          React.createElement(
+            React.Fragment,
+            null,
+            (this as unknown as { renderContent: (b: TestBridge) => React.ReactNode }).renderContent(
+              bridge
+            )
+          )
+        );
       }
 
       async unmount(_container: Element | ShadowRoot): Promise<void> {}
@@ -385,9 +403,10 @@ describe('blank-mfe lifecycle', () => {
   });
 
   /*
-   * The mocked base class renders nothing, so each test below renders the
-   * renderContent() output itself: the exact method super.mount() would
-   * render, with the mount container already recorded on the instance.
+   * The mocked base class renders the screen during mount, the same way the
+   * real one does, so the tests below only mount and then read what the probe
+   * recorded while super.mount() was running: the container the screen saw at
+   * that moment.
    */
   it('gives the mounted shadow root to the screen as the kit portal container', async () => {
     const module = await import('./lifecycle');
@@ -401,11 +420,6 @@ describe('blank-mfe lifecycle', () => {
     try {
       lifecycle.mount(shadowRoot, bridge);
       mountedContainers.push(shadowRoot);
-
-      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
-        bridge: TestBridge
-      ) => React.ReactNode;
-      render(<>{renderContent.call(lifecycle, bridge)}</>);
 
       expect(homeScreenProbe.recorded).toEqual([shadowRoot]);
     } finally {
@@ -425,11 +439,6 @@ describe('blank-mfe lifecycle', () => {
     try {
       lifecycle.mount(container, bridge);
       mountedContainers.push(container);
-
-      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
-        bridge: TestBridge
-      ) => React.ReactNode;
-      render(<>{renderContent.call(lifecycle, bridge)}</>);
 
       expect(homeScreenProbe.recorded).toEqual([container]);
     } finally {
