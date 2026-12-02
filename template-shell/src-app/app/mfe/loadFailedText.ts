@@ -45,3 +45,38 @@ export function useLoadFailedText(): LoadFailedText {
     retry: useShellWord(LOAD_FAILED_KEYS.retry, LOAD_FAILED_TEXT.retry),
   };
 }
+
+/** The words of the release recovery's card in the shell namespace (`shell:releaseRecovery.*`). */
+const NEW_VERSION_KEYS = {
+  title: 'shell:releaseRecovery.title',
+  reload: 'shell:releaseRecovery.reload',
+} as const;
+
+export interface NewVersionText {
+  title: string;
+  reload: string;
+}
+
+/**
+ * The release recovery's card words, kept on purpose like
+ * `LOAD_FAILED_TEXT` above: the card is exactly what a visitor sees when the
+ * loading machinery has failed against a released site, so it may never show
+ * a translation key (`useNewVersionText` serves these words until the shell
+ * namespace has loaded).
+ */
+export const NEW_VERSION_TEXT = {
+  title: 'A new version is available',
+  reload: 'Reload',
+} as const;
+
+/**
+ * The release recovery's card words in the current language, with the
+ * English constants above as the fallback, served through the shared shell
+ * word hook.
+ */
+export function useNewVersionText(): NewVersionText {
+  return {
+    title: useShellWord(NEW_VERSION_KEYS.title, NEW_VERSION_TEXT.title),
+    reload: useShellWord(NEW_VERSION_KEYS.reload, NEW_VERSION_TEXT.reload),
+  };
+}

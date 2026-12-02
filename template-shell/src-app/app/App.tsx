@@ -32,12 +32,13 @@ import type { ComponentType } from 'react';
 import { Layout } from '@/app/layout';
 import { MfeScreenContainer } from '@/app/mfe/MfeScreenContainer';
 import { ScreenLoadFailed } from '@/app/mfe/ScreenLoadFailed';
+import { ScreenNewVersion } from '@/app/mfe/ScreenNewVersion';
 
 function App({ StudioOverlay }: { StudioOverlay?: ComponentType | null }) {
   return (
     <>
       <Layout>
-        <MfeScreenContainer LoadFailed={ScreenLoadFailed} />
+        <MfeScreenContainer LoadFailed={ScreenLoadFailed} NewVersion={ScreenNewVersion} />
       </Layout>
       {StudioOverlay ? <StudioOverlay /> : null}
     </>

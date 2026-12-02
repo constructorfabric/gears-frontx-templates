@@ -44,8 +44,9 @@ import {
 } from './modalDomain';
 import { markModalSlotAttached, markModalSlotDetached } from './modalSlotAttached';
 import { useShellWord } from '@/app/i18n/useShellWord';
-import { useLoadFailedText, type LoadFailedProps } from './loadFailedText';
+import { useLoadFailedText, useNewVersionText, type LoadFailedProps } from './loadFailedText';
 import { screenLoadFailure, useScreenLoadFailure } from './screenLoadFailure';
+import { checkReleaseAfterLoadFailure, screenTargetUrl } from './releaseRecovery';
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
@@ -69,9 +70,37 @@ function PlainLoadFailed({ onRetry }: LoadFailedProps) {
   );
 }
 
+/**
+ * The card the release recovery offers when the site was released and the
+ * tab is not reloading itself (`releaseRecovery.ts`): the visit is told a new
+ * version is available and gets the control that fetches it. The control
+ * assigns the requested screen's address; it reads and writes no latch, so
+ * the click works however many detections came before it. Rendered without a
+ * UI kit, like `PlainLoadFailed` above, with the same English fallbacks
+ * (`loadFailedText.ts`).
+ */
+function PlainNewVersion({ onReload }: { onReload: () => void }) {
+  const text = useNewVersionText();
+  return (
+    <div role="alert">
+      <h2>{text.title}</h2>
+      <button type="button" onClick={onReload}>
+        {text.reload}
+      </button>
+    </div>
+  );
+}
+
 export interface MfeScreenContainerProps {
   /** The error state a failed screen or bootstrap shows; `App.tsx` passes the UI Kit one (`ScreenLoadFailed`). */
   LoadFailed?: ComponentType<LoadFailedProps>;
+  /**
+   * The card the release recovery offers when the site was released and the
+   * tab is not reloading itself (`releaseRecovery.ts`); `App.tsx` passes the
+   * UI Kit one (`ScreenNewVersion`), so a kit-styled app gets its styled card
+   * and not the plain one below.
+   */
+  NewVersion?: ComponentType<{ onReload: () => void }>;
 }
 
 /**
@@ -306,7 +335,10 @@ function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
   );
 }
 
-export function MfeScreenContainer({ LoadFailed = PlainLoadFailed }: MfeScreenContainerProps = {}) {
+export function MfeScreenContainer({
+  LoadFailed = PlainLoadFailed,
+  NewVersion = PlainNewVersion,
+}: MfeScreenContainerProps = {}) {
   const app = useFrontX();
   const [bootstrapped, setBootstrapped] = useState(false);
   const [bootstrapFailed, setBootstrapFailed] = useState(false);
@@ -389,6 +421,49 @@ export function MfeScreenContainer({ LoadFailed = PlainLoadFailed }: MfeScreenCo
     });
   };
 
+  // The release recovery (`releaseRecovery.ts`): once a screen's load has
+  // failed terminally, the shell asks the published list whether the site was
+  // released. Two pieces of state carry the answer to the render: the page is
+  // reloading itself for the new release (the card stands down, so the visit
+  // sees no flash of the failure card before the navigation), and a new
+  // version is available without a reload (the alternative card below). The
+  // check's outcomes are the module's (`ReleaseRecoveryOutcome`); no value is
+  // added to any state union here.
+  const [reloadingForRelease, setReloadingForRelease] = useState(false);
+  const [newVersionAvailable, setNewVersionAvailable] = useState(false);
+  const newVersionUrl = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!loadFailure) return;
+    // The address of the screen the visitor asked for, built from the failed
+    // extension. A failed mount has left the address at the bare base, so the
+    // live address alone names no screen; when even the failed extension's
+    // route cannot be derived, the reload falls back to it and opens the boot
+    // screen.
+    const targetUrl = screenTargetUrl(loadFailure.extensionId) ?? window.location.href;
+    setReloadingForRelease(false);
+    setNewVersionAvailable(false);
+    let cancelled = false;
+    checkReleaseAfterLoadFailure({ targetUrl }).then((outcome) => {
+      if (cancelled) return;
+      if (outcome === 'reloading') setReloadingForRelease(true);
+      else if (outcome === 'new-version') {
+        newVersionUrl.current = targetUrl;
+        setNewVersionAvailable(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadFailure]);
+
+  // The alternative card's control: it fetches the new release at the
+  // requested screen's address, and reads and writes no latch
+  // (`releaseRecovery.ts`).
+  const reloadToNewVersion = () => {
+    if (newVersionUrl.current !== undefined) window.location.assign(newVersionUrl.current);
+  };
+
   // One error state at a time: a failed bootstrap wins, since no screen can
   // mount without it.
   let retryFailed: (() => void) | undefined;
@@ -398,9 +473,13 @@ export function MfeScreenContainer({ LoadFailed = PlainLoadFailed }: MfeScreenCo
   return (
     <>
       <div className={styles.container} data-mfe-screen-container>
-        {retryFailed ? (
+        {retryFailed && !reloadingForRelease ? (
           <div className={styles.errorState}>
-            <LoadFailed onRetry={retryFailed} />
+            {newVersionAvailable ? (
+              <NewVersion onReload={reloadToNewVersion} />
+            ) : (
+              <LoadFailed onRetry={retryFailed} />
+            )}
           </div>
         ) : null}
         {bootstrapped && app.mfeRegistry ? (

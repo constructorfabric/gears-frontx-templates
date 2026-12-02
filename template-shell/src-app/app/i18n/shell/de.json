@@ -4,6 +4,10 @@
     "description": "Verbindung prüfen und erneut versuchen.",
     "retry": "Erneut versuchen"
   },
+  "releaseRecovery": {
+    "title": "Eine neue Version ist verfügbar",
+    "reload": "Neu laden"
+  },
   "menu": {
     "expand": "Menü ausklappen",
     "collapse": "Menü einklappen",

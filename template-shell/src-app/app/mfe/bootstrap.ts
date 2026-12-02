@@ -29,6 +29,7 @@ import type {
   MfeRegistry,
 } from '@gears-frontx/react/mfe';
 import { menuLabels, type LabelDictionaryManifest } from './menuLabels';
+import { rememberReleaseList } from './releaseRecovery';
 import { startMenuIconsFetch } from '../layout/menuIcons';
 
 const MFE_MANIFESTS_FILE = 'generated-mfe-manifests.json';
@@ -329,7 +330,13 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
       `[MFE Bootstrap] Failed to load MFE manifests from ${aggregateUrl}: ${response.status} ${response.statusText}`,
     );
   }
-  const manifests = (await response.json()) as MfeManifestConfig[];
+  // The text is read once and handed to the release recovery
+  // (`releaseRecovery.ts`) before it is parsed: the recovery compares the
+  // bytes against the list it fetches again when a screen's load has failed
+  // after a release. The single fetch stays single.
+  const listText = await response.text();
+  rememberReleaseList(aggregateUrl, listText);
+  const manifests = JSON.parse(listText) as MfeManifestConfig[];
 
   if (manifests.length === 0) {
     console.warn(

@@ -313,6 +313,56 @@ A screen that reads the shell's own files by an absolute address (the
 `demo-mfe` widgets host fetches `/generated-mfe-manifests.json`) works only at
 the root of a domain until screens can learn the shell's address.
 
+### When a screen fails after a release
+
+A tab opened before a release keeps the screen list it fetched at boot. When
+the published folder is replaced (the earlier files are gone), the next screen
+that tab opens asks for files the new release renamed, and shows "This screen
+could not be loaded" with Retry; Retry cannot help, because it repeats the
+same request against the list still in memory. Once that failure is settled
+(`releaseRecovery.ts`), the shell fetches the list once more: when the
+published list has changed, the tab reloads itself once, straight onto the
+screen the visitor asked for (`?screen=<token>`); the latch the reload writes
+(`sessionStorage`, one record per site base, never cleared) keeps every later
+detection in the same tab on the card, so a tab reloads by itself at most
+once. When the list is unchanged, or the request fails or times out (5 s),
+today's card stays as it is.
+
+The self-reload is one field of the shell's release-recovery configuration
+(`releaseRecoveryConfig`, next to `bootstrap.ts`), with two values:
+`reload` (the default, described above) and `prompt`, which never reloads by
+itself and offers the card with "A new version is available" and a Reload
+control at once:
+
+```ts
+// main.tsx, before the first render
+import { releaseRecoveryConfig } from '@/app/mfe/releaseRecovery';
+
+releaseRecoveryConfig.mode = 'prompt';
+```
+
+The card is the container's `NewVersion` prop, like the error state's
+`LoadFailed`: an app built on the UI Kit passes `ScreenNewVersion` next to
+`ScreenLoadFailed` (`App.tsx` does), and a project without the kit gets the
+plain card with the same words.
+
+An app that holds unsaved input can keep the tab from navigating away: before
+it reloads, the shell dispatches a cancelable `frontx:release-reload` event on
+`window`, with the address it would reload to in `detail.url`. Preventing the
+event gets the card with the Reload control instead:
+
+```js
+window.addEventListener('frontx:release-reload', (event) => {
+  if (hasUnsavedInput()) event.preventDefault();
+});
+```
+
+The limits: the recovery runs after a failure, it does not keep an old tab
+working - keeping the earlier release's files does (see
+[Publishing a release](#publishing-a-release)). A blank page from a stored
+page is not covered by it (a page that never boots cannot run it), and
+neither is the nested widgets host, which loads its own list.
+
 ## Tuning the boot for slow connections
 
 The build shares the packages your shell imports between the shell and its

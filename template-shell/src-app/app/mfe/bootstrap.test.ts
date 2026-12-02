@@ -123,6 +123,15 @@ vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
 const reloadPage = vi.hoisted(() => vi.fn());
 vi.mock('./pageReload', () => ({ reloadPage }));
 
+// The release recovery's seam (`releaseRecovery.ts`): the case below pins the
+// one call that hands the fetched list's text over; the module's own suite
+// covers what it does with it.
+const rememberReleaseList = vi.hoisted(() => vi.fn());
+vi.mock('./releaseRecovery', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, never>>()),
+  rememberReleaseList,
+}));
+
 /** `bootstrapMFE` freshly imported, run with the screen domain the shell implements. */
 async function loadBootstrap(): Promise<{ bootstrapMFE: (app: FrontXApp) => Promise<void> }> {
   const { bootstrapMFE } = await import('./bootstrap');
@@ -147,6 +156,7 @@ describe('bootstrapMFE (host-app)', () => {
     vi.resetModules();
     registerDomain.mockReset();
     updateSharedProperty.mockReset();
+    rememberReleaseList.mockReset();
     registerSchema.mockReset();
     registerInstance.mockReset();
     registerExtension.mockReset();
@@ -229,6 +239,28 @@ describe('bootstrapMFE (host-app)', () => {
     expect(aggregateCalls[0][1]).toEqual({ priority: 'high', cache: 'no-cache' });
     expect(
       fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-menu-icons.json')),
+    ).toHaveLength(1);
+  });
+
+  it('hands the fetched list text to the release recovery once, before parsing it', async () => {
+    const body = JSON.stringify([
+      { manifest: { id: 'manifest.demo' }, entries: [], extensions: [{ id: 'ext.demo', domain: 'screen-domain' }] },
+    ]);
+    serve(body, { status: 200 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const { bootstrapMFE } = await loadBootstrap();
+    await bootstrapMFE(app);
+
+    // The text goes over once, with the URL it was fetched from, and the
+    // list itself is still fetched exactly once.
+    expect(rememberReleaseList).toHaveBeenCalledTimes(1);
+    expect(rememberReleaseList).toHaveBeenCalledWith(
+      expect.stringContaining('generated-mfe-manifests.json'),
+      body,
+    );
+    expect(
+      fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-mfe-manifests.json')),
     ).toHaveLength(1);
   });
 

@@ -4,6 +4,11 @@ import styles from './MfeScreenContainer.module.css';
 
 const mockBootstrapMFE = vi.fn();
 const mockUseFrontX = vi.fn();
+// The release recovery seam (`releaseRecovery.ts`), replaced wholesale: the
+// cases below decide what the check resolves, and the module's own suite
+// covers the fetch, the latch and the navigation behind it.
+const mockCheckRelease = vi.hoisted(() => vi.fn());
+const mockScreenTargetUrl = vi.hoisted(() => vi.fn());
 const mockScreenDomain = { id: 'screen-domain' };
 const FRONTX_SCREEN_DOMAIN = 'screen-domain';
 // The popup domain the shell implements is the framework's own declaration
@@ -17,6 +22,11 @@ const FRONTX_ACTION_UNMOUNT_EXT_ID = 'gts.frontx.mfes.comm.action.v1~frontx.mfes
 
 vi.mock('./bootstrap', () => ({
   bootstrapMFE: (...args: never[]) => mockBootstrapMFE(...args),
+}));
+
+vi.mock('./releaseRecovery', () => ({
+  checkReleaseAfterLoadFailure: (...args: unknown[]) => mockCheckRelease(...args),
+  screenTargetUrl: (...args: unknown[]) => mockScreenTargetUrl(...args),
 }));
 
 vi.mock('@gears-frontx/react', async (importOriginal) => ({
@@ -82,6 +92,12 @@ describe('MfeScreenContainer', () => {
     app = { mfeRegistry: { getExtensionsForDomain: () => [] } };
     mockUseFrontX.mockReturnValue(app);
     mockBootstrapMFE.mockReset();
+    // The release check answers "the list is unchanged" unless a case says
+    // otherwise, which leaves today's error state untouched.
+    mockScreenTargetUrl.mockReset();
+    mockScreenTargetUrl.mockReturnValue(undefined);
+    mockCheckRelease.mockReset();
+    mockCheckRelease.mockResolvedValue('unchanged');
     // Bootstrap settles only when a test says so, inside `act`.
     bootstrap = {
       resolve: () => {},
@@ -297,6 +313,89 @@ describe('MfeScreenContainer', () => {
       const errorButton = screen.getByRole('button', { name: 'custom error state' });
       expect(errorButton.parentElement?.className).toBe(styles.errorState);
       expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('the release recovery of a failed screen', () => {
+    /** The address `screenTargetUrl` builds for the failed extension, as the module's own suite covers it. */
+    const TARGET_URL = 'https://site.example/app/?screen=orders';
+
+    /** Renders the settled container and reports one failed screen mount. */
+    async function renderWithFailedScreen(): Promise<void> {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      // The check's outcome lands on the render through a promise.
+      await act(async () => {});
+    }
+
+    it('asks the release check once, with the address built from the failed extension', async () => {
+      mockScreenTargetUrl.mockReturnValue(TARGET_URL);
+      await renderWithFailedScreen();
+
+      expect(mockScreenTargetUrl).toHaveBeenCalledWith('ext.orders');
+      expect(mockCheckRelease).toHaveBeenCalledTimes(1);
+      expect(mockCheckRelease).toHaveBeenCalledWith({ targetUrl: TARGET_URL });
+    });
+
+    it('keeps today\'s card when the check says the list is unchanged', async () => {
+      mockCheckRelease.mockResolvedValue('unchanged');
+      await renderWithFailedScreen();
+
+      const alert = screen.getByRole('alert');
+      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
+      expect(within(alert).getByRole('button', { name: 'Retry' })).not.toBeNull();
+    });
+
+    it('shows no card while the page reloads itself for the new release', async () => {
+      mockCheckRelease.mockResolvedValue('reloading');
+      await renderWithFailedScreen();
+
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('offers the new version and a Reload control when the check says a new version is available', async () => {
+      mockScreenTargetUrl.mockReturnValue(TARGET_URL);
+      mockCheckRelease.mockResolvedValue('new-version');
+      const assign = vi.fn();
+      const realLocation = window.location;
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+      try {
+        await renderWithFailedScreen();
+
+        const alert = screen.getByRole('alert');
+        expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('A new version is available');
+        expect(within(alert).queryByRole('button', { name: 'Retry' })).toBeNull();
+        // The control fetches the requested screen's address and reads and
+        // writes no latch (`releaseRecovery.ts`).
+        fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+        expect(assign).toHaveBeenCalledTimes(1);
+        expect(assign).toHaveBeenCalledWith(TARGET_URL);
+      } finally {
+        Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+      }
+    });
+
+    it('renders the new-version card the app passes in, not the plain one', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      const Custom = ({ onReload }: { onReload: () => void }) => (
+        <button type="button" onClick={onReload}>
+          custom new-version control
+        </button>
+      );
+      mockCheckRelease.mockResolvedValue('new-version');
+      render(<MfeScreenContainer NewVersion={Custom} />);
+      await settleBootstrap();
+
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      await act(async () => {});
+
+      expect(screen.getByRole('button', { name: 'custom new-version control' })).not.toBeNull();
+      // The plain card's words are nowhere: the app's card replaced them.
+      expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
     });
   });
 

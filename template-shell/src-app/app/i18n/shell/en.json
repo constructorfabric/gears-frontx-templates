@@ -4,6 +4,10 @@
     "description": "Check the connection and try again.",
     "retry": "Retry"
   },
+  "releaseRecovery": {
+    "title": "A new version is available",
+    "reload": "Reload"
+  },
   "menu": {
     "expand": "Expand menu",
     "collapse": "Collapse menu",
