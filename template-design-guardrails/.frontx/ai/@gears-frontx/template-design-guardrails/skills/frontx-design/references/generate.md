@@ -12,12 +12,18 @@ closing report are in `SKILL.md`; this file is the procedure.
    components in use; when they are large, read the headings first and pull
    only the sections for those components. The visual reference is the kit
    only: its installed components, `llms.txt` and component docs. Match
-   them; import no look from anywhere else.
+   them; import no look from anywhere else. Before choosing any interactive
+   control, apply Component choice in `references/components.md`.
 3. Name the primary user job, the dominant action, the data dependencies and
    the failure states.
-4. Reuse the nearest existing screen: the one serving the same job, or else
-   the one sharing the most kit components and layout. With none, pick a
-   composition from `references/patterns.md` or say why a new one is needed.
+4. Reuse the app's established page frame, including its heading structure,
+   content column and spacing rhythm, where it fits the new page and the
+   applicable gates. Reuse an existing screen or control implementation only
+   after checking that its component's documented purpose and behavior fit
+   the new task. Choose controls through `references/components.md`,
+   Component choice; resemblance to a neighbouring page is not a selection
+   criterion. With no suitable existing composition, use
+   `references/patterns.md` or explain why a new one is needed.
 
 Then state a short plan:
 
@@ -59,8 +65,9 @@ Each gate's `waiver` decides whether a deviation can stand. Words such as
 a recorded product reason.
 
 - Import `@gears-frontx/ui-kit/theme.css` once at the application entry.
-- Compose with kit components and native semantic elements; never override
-  kit internals (SYS-001).
+- Compose with kit components and native semantic elements. The styling
+  boundary is in `references/components.md`, Component choice: never
+  override kit internals (SYS-001).
 - Build semantic structure and interaction first, visual polish after.
 - Write every visual value in a CSS Module as a kit token (`var(--space-4)`,
   `var(--foreground)`) (SYS-002, SYS-004), on the spacing scale of
@@ -155,4 +162,6 @@ states; responsive behavior; and every open or unverified gate with the
 surface or state it concerns and why. The review and both checks are
 advisory by default. Asked to gate a build or block a merge, set up the gate
 in `references/verify.md` ("Gate a build") where the person names it, and
-still return the findings.
+still return the findings. A control choice with plausible alternatives
+links the choice record kept under Component choice in
+`references/components.md` from the handoff.

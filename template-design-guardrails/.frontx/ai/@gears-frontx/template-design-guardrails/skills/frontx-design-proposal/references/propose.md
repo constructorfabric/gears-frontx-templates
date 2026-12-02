@@ -59,7 +59,7 @@ The survey reads CSS approximately: it does not track quotes inside declaration 
 
 ## 2. Frame the request
 
-Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire.
+Before drawing any interactive control, apply Component choice in ../frontx-design/references/components.md: the control is chosen by its documented interaction, not by a neighbouring page or an available drawing block. Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire.
 
 Write down, in the person's words where possible:
 
@@ -104,7 +104,7 @@ Set `<html lang>` to the person's language, and write the answer form's `data-ph
 - Use only `d-*` classes and change only the words. `style=""` may set `--cols` (grid, board and counters columns), `--w` (a loading line's width or a progress bar's share done) or `--h` (a bar's height), nothing else.
 - No `p`, heading, `img` or `svg` inside a drawing, except the app's own logo in `.d-logo`, which `brandHtml` carries; text in a drawing is labels and sample values, never a paragraph.
 - Today's page, when it changes, is drawn as it looks: its coloured bands with `d-band` (and `d-band--alt`) and a `d-band-title`, its section headings with `d-section-title`, in the values the survey printed for that screen. A stepper is `d-steps`, a progress bar `d-progress`, a checked box `d-check--on` (a tick).
-- A pattern with no block: draw it from the nearest blocks and add a kit gap to the open questions.
+- A pattern with no drawing block: compose an annotated sketch from the nearest blocks and name the intended kit component in the record. See drawing-kit.md for the difference between a missing drawing block and a kit gap; add a kit gap to the open questions only when the installed kit itself lacks the component or pattern.
 - Mobile first. The apps FrontX builds are mobile first, so a phone drawing is never secondary: every option, every screen and the one design has a phone drawing (`d-app d-app--phone`, 390 px) and a desktop drawing, in that order, under the headings "On a phone" and "On a desktop" (`references/page-parts.md`, "Phone and desktop"). If one option has a phone drawing, all have: every option is shown the same way.
 - The phone drawing shows how the design really behaves at 390 px, with its own notes: counters wrap onto two rows, a table becomes rows, tabs scroll sideways or become a select, a board shows one column and says what it loses, a side panel moves below. It is never the desktop drawing squeezed, and never inside a disclosure.
 
@@ -114,7 +114,7 @@ Mark each element the page explains with `data-note="n"`, numbered in reading or
 
 ```html
 <ol class="notes" data-for="draw-a">
-  <li data-n="1"><b>Status tabs</b> Show one status at a time; each tab counts its tasks.</li>
+  <li data-n="1"><b>Status filter</b> Limits the task list to the selected status.</li>
 </ol>
 ```
 
@@ -142,7 +142,7 @@ Every section but the head, the glossary and the answer opens with its heading a
 8. `mapping`: only when an existing screen changes: Part, Today, Proposed, a change mark per row (moved, removed, kept, renamed, added), the reason for each removal, the legend, today's page drawn in a disclosure.
 9. `paths`: for several screens, and for a single page that changes an existing page: two or three typical tasks in one table, numbered step cells with the screen, the pin and what is used (on a single page every step is on the one screen, named by its pins); when an existing screen changes, the Today column and the "!" mark on a path longer than today. A new single page has none.
 10. `addresses`: a row per screen with its address as the app's links carry it (the survey's links, not only the registered route), how it is reached and what the link keeps; base lines when there is more than one base; what today's same link opens when an existing screen changes; a closing note.
-11. `built`: one short line in plain words, what is reused and what is new ("The table, tabs and badges the Docs page already uses; new: the status counters"). The full list with kit components goes to CHOICE.md, Reuses.
+11. `built`: one short line in plain words explaining what is reused and what is new. The component list and any control-choice rationale belong in CHOICE.md, Reuses. An existing page supplies a reusable implementation only when its control fits the documented interaction required here.
 12. `data`: each field, what it means and its mark, "exists today" with the service or "needs a new data request". Never invent an endpoint.
 13. `states`: loading, empty, error, full and any other, one line each, saying which are drawn. List only the states the page's data can produce: a page whose data the project's design files supply with no request (sample data, no network calls) has no "could not load" state; say so in one line instead of listing it.
 14. `recommendation` (only with options): which, the concrete reason, marked as a suggestion, and one linked card per option, the recommended one marked as in the overview (`.opt-link.recommended`, exactly one, the same option; checked).
