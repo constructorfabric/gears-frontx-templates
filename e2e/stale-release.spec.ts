@@ -1,0 +1,348 @@
+import { test, expect, chromium, type Page } from '@playwright/test';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+
+import { menuItemTestId } from './extensionIds.mjs';
+import { waitForMountedScreen } from './mountedScreen';
+import {
+  prepareStaleRelease,
+  rewriteFile,
+  startStand,
+  type Stand,
+} from './staleRelease';
+import { serverLogSettled, startStaleReleaseServer } from './staleReleaseServer.mjs';
+
+/**
+ * The visitor who holds an earlier release: a two-release end-to-end suite
+ * for issue 134. A tab is opened on built release A; a changed release B is
+ * published over the folder (`over`, the publish step keeps A's files) or in
+ * place of it (`replace`, A's files are gone); the tab then asks for screens
+ * whose chunks the release change renamed.
+ *
+ * Expectations are the TARGET behaviour. The cases marked `// red until:`
+ * fail today and must keep failing until the fix they name lands; they are
+ * not weakened and not flipped to `test.fail`.
+ *
+ * The suite builds nothing: it takes release A from `STALE_RELEASE_A` (by
+ * default the dist the existing e2e server serves) and release B from
+ * `STALE_RELEASE_B`; without that env the helper derives B from A in a temp
+ * folder by renaming the host entry chunk, one screen's lifecycle chunk and
+ * one boot shared unit (see staleRelease.ts). Both releases are served by the
+ * tiny server of staleReleaseServer.mjs under two header modes.
+ */
+
+/** The card the shell shows instead of a screen that did not load. */
+const FAILURE_CARD_TEXT = 'This screen could not be loaded';
+
+/** One port per test: no two stands of the suite ever meet on a port. */
+const PORT = {
+  over: 4181,
+  replace: 4182,
+  prompt: 4183,
+  naive: 4184,
+  storedPage: 4185,
+  blockedUnit: 4186,
+  bfcache: 4187,
+  guard: 4188,
+  otherOrigin: 4192,
+};
+
+/** The derivation is the same for the whole suite, so it runs once. */
+let cachedRelease: ReturnType<typeof prepareStaleRelease> | undefined;
+function staleRelease() {
+  cachedRelease ??= prepareStaleRelease();
+  return cachedRelease;
+}
+
+let stand: Stand | undefined;
+
+// The cases boot the shell up to three times and wait out two 11 s reload
+// windows, which the configured 120 s test timeout does not always cover.
+test.beforeEach(() => {
+  test.setTimeout(240_000);
+});
+
+test.afterEach(async () => {
+  if (stand) {
+    await stand.dispose();
+    stand = undefined;
+  }
+});
+
+/** Console errors, page errors and the document requests the page made. */
+function watchPage(page: Page) {
+  const consoleErrors: string[] = [];
+  const documents: string[] = [];
+  page.on('console', (m) => {
+    // Resource-load failures are asserted through the server's request log
+    // below; the console's generic line would only duplicate them.
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) consoleErrors.push(m.text());
+  });
+  page.on('pageerror', (e) => consoleErrors.push(String(e)));
+  page.on('request', (r) => {
+    if (r.resourceType() === 'document') documents.push(r.url());
+  });
+  return { consoleErrors, documents };
+}
+
+/** Opens the site and waits for the shell to have rendered. */
+async function bootShell(page: Page, origin: string) {
+  await page.goto(`${origin}/`);
+  await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
+}
+
+/** Mounts a screen the way a visitor does: through the menu item's test id. */
+async function mountScreen(page: Page, extensionId: string) {
+  await page.getByTestId(menuItemTestId(extensionId)).click();
+}
+
+/** The extension id of the screen the container currently holds. */
+function mountedScreenId(page: Page) {
+  return page.evaluate(() => {
+    const host = document.querySelector('[data-mfe-screen-container] [data-extension-id]');
+    return host ? (host as HTMLElement).dataset.extensionId ?? '' : '';
+  });
+}
+
+/** Every 4xx the server answered since `mark`. */
+function notFoundSince(current: Stand, mark: number) {
+  return current.server.log().slice(mark).filter((entry) => entry.status >= 400);
+}
+
+/**
+ * The boot fallback's contract: an element marked `data-boot-fallback` is
+ * visible within 10 s, it offers a control whose accessible name says the
+ * page can be reloaded (a link or a button), and no screen is mounted in
+ * `#root`. The locators pierce shadow roots.
+ */
+async function expectBootFallback(page: Page) {
+  const fallback = page.locator('[data-boot-fallback]');
+  await expect(fallback).toBeVisible({ timeout: 10_000 });
+  await expect(
+    fallback
+      .getByRole('link', { name: /reload/i })
+      .or(fallback.getByRole('button', { name: /reload/i }))
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator('#root [data-mfe-screen-container] [data-extension-id]')).toHaveCount(0);
+}
+
+test('T1 a tab opened on A keeps working after B is published over it (over, strict)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.over });
+  const { consoleErrors } = watchPage(page);
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishOver();
+
+  const mark = stand.server.mark();
+  for (const screen of [release.screen, ...release.moreScreens]) {
+    await mountScreen(page, screen.extensionId);
+    await waitForMountedScreen(page, screen.extensionId);
+  }
+  expect(notFoundSince(stand, mark)).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('T2 a tab opened on A recovers onto the renamed screen after B replaces A (replace, strict)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.replace });
+  const { documents } = watchPage(page);
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishReplace();
+
+  const documentsBefore = documents.length;
+  await mountScreen(page, release.screen.extensionId);
+  // Within 15 s the requested screen is mounted; the page may reload once by
+  // itself to get there.
+  // red until: recovery on a changed release
+  await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+  expect(documents.length - documentsBefore).toBe(1);
+  await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+});
+
+// The recovery asks before it navigates: a cancelable `frontx:release-reload`
+// event on `window`, with the address it would reload to in `detail.url`. An
+// app that holds unsaved input prevents the event, and the shell offers the
+// card with a Reload control instead - which is how this case reaches the
+// card on a built site without a second build and without switching the
+// recovery's mode.
+test('T3 the recovery of a changed release asks with a Reload control instead of reloading (replace, strict)', async ({
+  page,
+}) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.prompt });
+  const { documents } = watchPage(page);
+  await page.addInitScript(() => {
+    window.addEventListener('frontx:release-reload', (event) => event.preventDefault());
+  });
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishReplace();
+
+  const documentsBefore = documents.length;
+  await mountScreen(page, release.screen.extensionId);
+  await expect(page.getByText('A new version is available')).toBeVisible({ timeout: 15_000 });
+  const reload = page.getByRole('button', { name: /reload/i }).or(page.getByRole('link', { name: /reload/i }));
+  await expect(reload).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+  await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+  // The ask replaced the navigation: no document request happened before the
+  // visitor clicks.
+  expect(documents.length).toBe(documentsBefore);
+
+  await reload.click();
+  await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+});
+
+test('T4 a naive host serves a fresh list after a reload and the site recovers (replace, naive)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.naive, mode: 'naive' });
+  watchPage(page);
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishReplace();
+
+  // A new navigation, not a reload: the stored copies of the fixed-name files
+  // come back while they are fresh.
+  await page.goto(`${stand.origin}/`);
+  await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
+  await mountScreen(page, release.screen.extensionId);
+
+  const mark = stand.server.mark();
+  await page.reload();
+  await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
+  await serverLogSettled(stand.server);
+  // red until: the list is fetched with no-cache
+  const mounted = await mountedScreenId(page);
+  expect([release.screen.extensionId, release.bootScreen.extensionId]).toContain(mounted);
+  await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+  expect(notFoundSince(stand, mark)).toEqual([]);
+});
+
+test('T5 a stored page of A on a folder of B falls back instead of going blank (stored page)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.storedPage });
+  // The published folder is B, but index.html is A's: what a stored page or a
+  // caching host hands the browser after the release.
+  stand.publishReplace();
+  rewriteFile(join(stand.published, 'index.html'), readFileSync(join(release.releaseA, 'index.html')));
+
+  await page.goto(`${stand.origin}/`);
+  // red until: the boot fallback
+  await expectBootFallback(page);
+  await expect(page.locator('[data-mfe-screen-container] [data-extension-id]')).toHaveCount(0);
+});
+
+test('T6 a blocked boot shared unit falls back instead of going blank (boot unit blocked)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.blockedUnit });
+  // One boot shared unit of release A never reaches the browser.
+  await page.route(`**/${release.picks.bootUnit}`, (route) => route.abort());
+
+  await page.goto(`${stand.origin}/`);
+  // red until: the boot fallback
+  await expectBootFallback(page);
+});
+
+test('T7 a tab restored from the back-forward cache recovers onto the renamed screen (replace, strict)', async () => {
+  const release = await staleRelease();
+  const otherDir = mkdtempSync(join(tmpdir(), 'stale-release-other-'));
+  writeFileSync(
+    join(otherDir, 'index.html'),
+    '<!doctype html><html><body><p>another origin page</p></body></html>',
+  );
+  const other = await startStaleReleaseServer({ root: otherDir, port: PORT.otherOrigin });
+  // The browser the runner provides is launched with
+  // `--disable-back-forward-cache` and never restores a page from the cache
+  // (measured: pageshow reports persisted=false after a back step, with the
+  // headless shell build and with that flag dropped). The full chromium build
+  // in new headless mode does restore, so this case brings its own browser
+  // without the flag.
+  const browser = await chromium.launch({
+    channel: 'chromium',
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  });
+  try {
+    stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.bfcache });
+    const page = await (await browser.newContext()).newPage();
+    const { documents } = watchPage(page);
+    await page.addInitScript(() => {
+      window.addEventListener('pageshow', (event) => {
+        (window as unknown as { __pageshowPersisted?: boolean }).__pageshowPersisted = (
+          event as PageTransitionEvent
+        ).persisted;
+      });
+    });
+    await bootShell(page, stand.origin);
+    await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+    await page.goto(`${other.origin}/`);
+    stand.publishReplace();
+    // The restore from the cache answers late: the goBack call can time out
+    // while the restore still happens, so the poll below is the measurement.
+    await page.goBack({ timeout: 30_000 }).catch(() => {});
+
+    // The tab came back from the back-forward cache with release A's realm
+    // still alive.
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __pageshowPersisted?: boolean }).__pageshowPersisted ?? null), {
+        timeout: 15_000,
+      })
+      .toBe(true);
+
+    const documentsBefore = documents.length;
+    await mountScreen(page, release.screen.extensionId);
+    // red until: recovery
+    await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+    expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+    expect(documents.length - documentsBefore).toBe(1);
+    await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+  } finally {
+    await browser.close();
+    await other.close();
+  }
+});
+
+test('T8 the recovery reloads once, then shows the card and keeps it (replace, strict)', async ({ page }) => {
+  const release = await staleRelease();
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.guard });
+  const { documents } = watchPage(page);
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishReplace();
+
+  const documentsBefore = documents.length;
+  await mountScreen(page, release.screen.extensionId);
+  // The first automatic reload happens.
+  // red until: recovery
+  await expect
+    .poll(() => documents.length, { timeout: 15_000 })
+    .toBeGreaterThan(documentsBefore);
+
+  // From now on the renamed screen's new chunk of release B is gone too.
+  stand.server.force404(basename(release.screenChunkRelB));
+
+  // No second automatic reload: the guard counts one reload, then leaves the
+  // page as it is. The window one automatic reload grants the next
+  // (AUTOMATIC_RELOAD_WINDOW_MS, 10 s) has to pass before the absence of a
+  // second reload is a measurement and not a wait.
+  const afterFirstReload = documents.length;
+  await page.waitForTimeout(11_000);
+  expect(documents.length).toBe(afterFirstReload);
+  const card = page.getByText(FAILURE_CARD_TEXT);
+  await expect(card).toBeVisible();
+  // And the card stays.
+  await page.waitForTimeout(11_000);
+  expect(documents.length).toBe(afterFirstReload);
+  await expect(card).toBeVisible();
+});
