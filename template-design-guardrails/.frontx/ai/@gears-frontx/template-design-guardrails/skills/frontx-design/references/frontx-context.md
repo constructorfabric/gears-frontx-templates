@@ -67,6 +67,11 @@ When a statement here and one of those files differ, the file wins.
   the width left beside the rail.
 - The shell scrolls the screen in a container of its own, not the document.
   Wide content scrolls inside its own region (LAY-002).
+- Fit a new page into the existing shell and shared layout contract. Do not
+  restyle unrelated pages or shell chrome solely to accommodate that page.
+  Make required registration and integration changes through the owning
+  template or shared component, and report any necessary shared change and
+  the existing screens it affects.
 
 ## How styles reach the shadow root
 
