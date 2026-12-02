@@ -298,12 +298,26 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
    * and the resolver's barrel-rewrite exclude as given. `aliased` models
    * `resolve.alias` mapping `icons` itself to a shim file: the transform
    * then sees the specifier the way the bundler presents it.
+   * `aliasedTarget` models the alias matching only the member module
+   * path the rewrite emits (`icons/dist/b.js`), not the barrel
+   * specifier: the bundler would rewrite the emitted import too.
    */
   const guardTransform = (
     ledger: ConsumerBarrelRewriteLedger,
-    options?: { established?: boolean; exclude?: string[]; aliased?: boolean }
-  ): ConsumerBarrelRewriteTransform =>
-    new ConsumerBarrelRewriteTransform({
+    options?: {
+      established?: boolean;
+      exclude?: string[];
+      aliased?: boolean;
+      aliasedTarget?: boolean;
+    }
+  ): ConsumerBarrelRewriteTransform => {
+    const aliased =
+      options?.aliased === true
+        ? (specifier: string): boolean => specifier === 'icons'
+        : options?.aliasedTarget === true
+          ? (specifier: string): boolean => specifier === 'icons/dist/b.js'
+          : undefined;
+    return new ConsumerBarrelRewriteTransform({
       resolver: new ConsumerBarrelResolver({
         packageRoot: guardRoot,
         isShared: (name) => name === 'icons',
@@ -311,8 +325,9 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
       }),
       ledger,
       establishedShared: (name) => (options?.established ?? true) && name === 'icons',
-      aliased: options?.aliased === true ? (specifier) => specifier === 'icons' : undefined,
+      aliased,
     });
+  };
 
   beforeAll(() => {
     guardRoot = realpathSync(mkdtempSync(join(tmpdir(), 'bundled-dep-guards-')));
@@ -422,6 +437,32 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
     expect(out).toBeNull();
     expect(ledger.targets()).toEqual([]);
     expect(JSON.stringify(ledger.packages())).toMatch(/resolve\.alias rewrites it/);
+  });
+
+  it('keeps the import when resolve.alias rewrites the target the rewrite emits', async () => {
+    const ledger = new ConsumerBarrelRewriteLedger();
+    const source = "import { B } from 'icons';\nexport const b = B;\n";
+    const out = await guardTransform(ledger, { aliasedTarget: true }).transform(
+      source,
+      join(guardRoot, 'node_modules', 'kit', 'dist', 'page.js')
+    );
+    expect(out).toBeNull();
+    expect(ledger.targets()).toEqual([]);
+    // JSON.stringify escapes the quotes around the target, so the
+    // matcher takes the quote characters as they come, escaped or not.
+    expect(JSON.stringify(ledger.packages())).toMatch(
+      /the rewritten target \\?"icons\/dist\/b\.js\\?" is rewritten by the bundler's resolve\.alias/
+    );
+    // Several bindings on one statement, one refused: the refused
+    // binding stays on the barrel in its own statement, the others move.
+    const splitLedger = new ConsumerBarrelRewriteLedger();
+    const split = await guardTransform(splitLedger, { aliasedTarget: true }).transform(
+      "import { B, C } from 'icons';\nexport const bc = [B, C];\n",
+      join(guardRoot, 'node_modules', 'kit', 'dist', 'page.js')
+    );
+    expect(split?.code).toBe(
+      "import { B } from 'icons';\nimport { C } from 'icons/dist/c.js';\nexport const bc = [B, C];\n"
+    );
   });
 
   it('keeps the import when the dependency resolves a nested different version of the target', async () => {

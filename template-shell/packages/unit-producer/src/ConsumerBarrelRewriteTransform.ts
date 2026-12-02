@@ -384,11 +384,18 @@ export class ConsumerBarrelRewriteTransform {
    * Why a redirect a bundled dependency module's binding takes must not
    * stand: its target package is not in the consumer's declared shared
    * closure (guard A, per redirect - a re-export chain can land in
-   * another package than the barrel's own).
+   * another package than the barrel's own), or the target the rewrite
+   * would emit is itself rewritten by the bundler's `resolve.alias` (the
+   * same `aliased` predicate `approveDependencyImports` applies to the
+   * barrel specifier), so the emitted import would load the alias
+   * replacement instead of the module the barrel's re-export names.
    */
   private deniedDependencyRedirect(redirect: ConsumerBarrelRedirect): string | undefined {
     if (this.establishedShared?.(redirect.packageName) !== true) {
       return `target package "${redirect.packageName}" is not already established as shared by the consumer`;
+    }
+    if (this.aliased?.(redirect.specifier) === true) {
+      return `the rewritten target "${redirect.specifier}" is rewritten by the bundler's resolve.alias`;
     }
     return undefined;
   }
