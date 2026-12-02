@@ -68,7 +68,9 @@ vi.mock('./components/OverlayElements', () => ({ OverlayElements: () => null }))
 // never re-resolves it, so what that effect reads is the whole question. A
 // container rendered after the Toaster is not attached yet at that point and the
 // real component falls back to `<body>`, outside the shadow root and the theme
-// scope both.
+// scope both. The lifecycle's portal container provider does not catch this
+// case: an explicit `container` prop outranks the provider, and this test
+// renders the screen without the lifecycle anyway.
 vi.mock('@gears-frontx/ui-kit', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/ui-kit')>();
   return {

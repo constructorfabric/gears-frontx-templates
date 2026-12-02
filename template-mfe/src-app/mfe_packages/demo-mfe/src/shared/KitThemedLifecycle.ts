@@ -50,9 +50,9 @@ const kitThemeCssForShadowRoot = anchorKitThemeOnShadowHost(kitThemeCss);
  */
 export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
   /*
-   * The container the current mount handed over. The base class renders the
-   * screen during super.mount(), so renderContent reads it from this field
-   * rather than receiving it any other way.
+   * The container the current mount handed over, cleared again at unmount.
+   * The base class renders the screen during super.mount(), so renderContent
+   * reads it from this field rather than receiving it any other way.
    */
   private portalContainer: HTMLElement | ShadowRoot | undefined;
 
@@ -112,6 +112,7 @@ export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
   override async unmount(container: Element | ShadowRoot): Promise<void> {
     this.unsubscribeFromTheme?.();
     this.unsubscribeFromTheme = null;
+    this.portalContainer = undefined;
     return super.unmount(container);
   }
 
@@ -151,7 +152,7 @@ export abstract class KitThemedLifecycle extends ThemeAwareReactLifecycle {
    * either kind recorded, the screen renders without the provider and the
    * kit's own default applies.
    */
-  protected renderContent(bridge: ChildMfeBridge): ReactNode {
+  protected override renderContent(bridge: ChildMfeBridge): ReactNode {
     const screen = this.renderScreen(bridge);
     if (this.portalContainer === undefined) {
       return screen;
