@@ -323,7 +323,10 @@ export class MfeGtsPlugin {
       // declared closure, or a package the MFE's own code has already
       // made shared. The pre-resolution rule itself (`sharesRoot`)
       // would let a dependency's import add a package to sharing;
-      // `matches` never does.
+      // `matches` never does. A module counts as a bundled dependency
+      // by a `node_modules` segment in its id; a dependency installed
+      // as a workspace link reaches the transform under its real path
+      // and is treated as the MFE's own code.
       establishedShared: (name) => sharing.matches(name),
     });
     const alias = new AliasMap(config.resolve?.alias);

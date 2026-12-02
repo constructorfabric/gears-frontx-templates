@@ -26,6 +26,7 @@
  */
 
 import * as path from 'node:path';
+import { isBuiltin } from 'node:module';
 
 import { BarrelImportRewriter } from './BarrelImportRewriter';
 import type {
@@ -90,9 +91,12 @@ export class ConsumerBarrelRewriteTransform {
    * own JavaScript/TypeScript source. `bundled-dependency`: a script
    * file of a package the build bundles because it is not shared - the
    * package's imports are imports the consumer's chunks carry, so they
-   * pass through the same rewrite under the two dependency guards. Any
-   * virtual module, query, non-script id or asset is `other` and never
-   * reaches the transform.
+   * pass through the same rewrite under the two dependency guards. A
+   * module counts as a bundled dependency by a `node_modules` segment in
+   * its id; a dependency installed as a workspace link reaches the
+   * transform under its real path and is treated as the consumer's own
+   * code. Any virtual module, query, non-script
+   * id or asset is `other` and never reaches the transform.
    */
   static moduleKind(id: string): 'own' | 'bundled-dependency' | 'other' {
     if (!ConsumerBarrelRewriteTransform.SOURCE_FILE.test(id)) return 'other';
@@ -163,10 +167,14 @@ export class ConsumerBarrelRewriteTransform {
 
     // A bundled dependency module's imports are admitted specifier by
     // specifier, under the two guards; everything it imports that a
-    // guard rejects stays exactly as written.
-    const approved = dependency
-      ? this.approveDependencyImports(bare, id)
-      : undefined;
+    // guard rejects stays exactly as written. A bundled dependency
+    // module is admitted by its id, so the guards always run with the
+    // id defined; narrowing here keeps `approveDependencyImports`' id
+    // parameter a plain `string` instead of a defaulted one.
+    const approved =
+      dependency && id !== undefined
+        ? this.approveDependencyImports(bare, id)
+        : undefined;
     if (approved !== undefined && approved.size === 0) return null;
 
     await this.resolver.prepare(approved ?? bare);
@@ -294,8 +302,12 @@ export class ConsumerBarrelRewriteTransform {
 
   /**
    * The bare specifiers of a bundled dependency module's imports that
-   * may be rewritten, under the two guards; every rejected specifier is
-   * ledgered as kept, with the guard that rejected it:
+   * may be rewritten, under the two guards. A specifier whose root the
+   * consumer's sharing rule does not share at all - a Node builtin, a
+   * package the rule excludes or never selects - is skipped silently,
+   * with no ledger entry: the consumer's own modules record nothing for
+   * one either. Every other rejected specifier is ledgered as kept,
+   * with the guard that rejected it:
    *
    *  - Guard A: the target package must ALREADY be in the consumer's
    *    established shared set, as the plugin's predicate reports it at
@@ -310,14 +322,18 @@ export class ConsumerBarrelRewriteTransform {
    */
   private approveDependencyImports(
     bare: string[],
-    id: string | undefined
+    id: string
   ): ReadonlySet<string> {
     const approved = new Set<string>();
     // The module kind admitted this id, so it is a plain script file
     // path: its directory is where the bundler resolves its imports.
-    const importerDir = path.dirname(id ?? '');
+    const importerDir = path.dirname(id);
     for (const specifier of new Set(bare)) {
       const root = SharedSetResolver.extractRootPackageName(specifier);
+      // Report noise, not a refusal: a root the sharing rule does not
+      // share at all is answered `not-shared` for the consumer's own
+      // modules too, so nothing about it is recorded here.
+      if (isBuiltin(root) || !this.resolver.sharesRoot(root)) continue;
       if (this.establishedShared === undefined || !this.establishedShared(root)) {
         this.ledger.recordKept(
           root,

@@ -260,6 +260,17 @@ export class ConsumerBarrelResolver {
   }
 
   /**
+   * Whether the consumer's sharing rule shares the root package `name`
+   * at all: the same test that answers `not-shared` for the consumer's
+   * own modules' imports (`classify`). The barrel rewrite of a bundled
+   * dependency module skips such roots silently, exactly as the
+   * consumer's own import of one records nothing. Records nothing.
+   */
+  sharesRoot(name: string): boolean {
+    return this.isShared(name);
+  }
+
+  /**
    * Guard B for an import a bundled dependency module takes: whether
    * `specifier`'s package, resolved from the importing dependency file's
    * directory, is the same installed package the consumer root resolves

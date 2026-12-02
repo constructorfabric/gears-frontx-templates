@@ -343,6 +343,9 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
     // `kit2`: the dependency carrying a nested different version of the
     // shared package - what kit2's own import of `icons` resolves to.
     installExcludedDep('kit2');
+    // `solo`: installed but not in the sharing rule at all - what a
+    // dependency's import of an unshared package ledgered before.
+    installExcludedDep('solo');
     write(
       join(guardRoot, 'node_modules', 'kit2', 'node_modules', 'icons', 'package.json'),
       JSON.stringify({
@@ -418,6 +421,26 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
     expect(out).toBeNull();
     expect(ledger.targets()).toEqual([]);
     expect(JSON.stringify(ledger.packages())).toMatch(/does not resolve from the importing dependency/);
+  });
+
+  it('ledger-silences builtin and unshared targets and keeps only the not-established shared one', async () => {
+    const ledger = new ConsumerBarrelRewriteLedger();
+    const source = [
+      "import { EventEmitter } from 'events';",
+      "import { S } from 'solo';",
+      "import { B } from 'icons';",
+      'export const out = [EventEmitter, S, B];',
+    ].join('\n');
+    const out = await guardTransform(ledger, { established: false }).transform(
+      source,
+      join(guardRoot, 'node_modules', 'kit', 'dist', 'mixed.js')
+    );
+    expect(out).toBeNull();
+    // A Node builtin and a package the sharing rule does not share at
+    // all are report noise, as for the consumer's own modules: no
+    // ledger entry. Only the shared-but-not-established target stays.
+    expect(ledger.packages().map((record) => record.name)).toEqual(['icons']);
+    expect(JSON.stringify(ledger.packages())).toMatch(/not already established as shared/);
   });
 
   it('keeps the barrel when a binding is missing from it, for the fallback to answer', async () => {

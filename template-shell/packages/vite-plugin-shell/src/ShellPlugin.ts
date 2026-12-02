@@ -421,7 +421,10 @@ export class ShellPlugin {
           // the host's own code has already made shared. The
           // pre-resolution rule itself (`sharesRoot`) would let a
           // dependency's import add a package to sharing; `matches`
-          // never does.
+          // never does. A module counts as a bundled dependency by a
+          // `node_modules` segment in its id; a dependency installed as
+          // a workspace link reaches the transform under its real path
+          // and is treated as the host's own code.
           establishedShared: (name) => graph.matches(name),
         });
         // The stylesheets a shared module loads are imported where the
