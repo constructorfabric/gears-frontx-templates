@@ -178,6 +178,47 @@ jobs:
         cd "$COMPOSED_DIR"
         node scripts/list-completeness-check.mjs --shell-dist dist
 
+    # The two-release suite (e2e/stale-release.spec.ts) runs here, not in the
+    # browser job: it needs the composed one-origin dist with the example
+    # screens, which only this job builds. The browser job's tree
+    # (scripts/build-tree.mjs) has no screen list file and no mfe/ folder in
+    # the shell dist, so the spec could not find release A there.
+    - name: Build the one-origin dist for the two-release suite
+      env:
+        FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1'
+      run: |
+        set -euo pipefail
+        cd "$COMPOSED_DIR"
+        npm run build
+        [ -f dist/generated-mfe-manifests.json ] || { echo "::error::dist/generated-mfe-manifests.json is missing after npm run build"; exit 1; }
+        [ -d dist/mfe ] || { echo "::error::dist/mfe is missing after npm run build"; exit 1; }
+
+    - name: Install e2e dependencies
+      run: npm ci
+
+    - name: Install Playwright browser
+      run: npx playwright install --with-deps chromium
+
+    - name: Two-release suite (a visitor who holds an earlier release)
+      env:
+        E2E_SERVE_ROOT: ${{ runner.temp }}/stale-release-root
+        STALE_RELEASE_A: ${{ env.COMPOSED_DIR }}/dist
+      run: |
+        set -euo pipefail
+        mkdir -p "$E2E_SERVE_ROOT/template-shell" "$E2E_SERVE_ROOT/template-mfe/src-app"
+        ln -sfn "$COMPOSED_DIR/dist" "$E2E_SERVE_ROOT/template-shell/dist"
+        ln -sfn "$COMPOSED_DIR/src-app/mfe_packages" "$E2E_SERVE_ROOT/template-mfe/src-app/mfe_packages"
+        npx playwright test e2e/stale-release.spec.ts
+
+    - name: Upload the two-release suite failure traces
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: stale-release-${{ github.run_id }}
+        path: |
+          test-results/
+        if-no-files-found: warn
+
   mfe-browser-gates:
     name: MFE Browser Gates (browser suite + merge-base gates)
     runs-on: ubuntu-latest
@@ -217,9 +258,11 @@ jobs:
       run: node scripts/build-tree.mjs
 
     # The load specs (load-time, load-matrix) are measurement steps driven
-    # by the merge-base gates below, not suites of their own.
+    # by the merge-base gates below, not suites of their own. The
+    # two-release suite (stale-release) runs in the mfe-build-gates job,
+    # the only one that builds the composed one-origin dist it needs.
     - name: Browser suite (every spec but the load measurements)
-      run: npx playwright test $(ls e2e/*.spec.ts | grep -v '/load-')
+      run: npx playwright test $(ls e2e/*.spec.ts | grep -v -e '/load-' -e '/stale-release\.spec\.ts$')
 
     # Built once per job and shared by the size gate and the load gates.
     - name: Build the merge base tree
