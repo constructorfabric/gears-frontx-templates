@@ -11,6 +11,7 @@ const superMountSpy = vi.fn();
 
 vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/react/mfe')>();
+  const { render } = await import('@testing-library/react');
   return {
     ...actual,
     ThemeAwareReactLifecycle: class ThemeAwareReactLifecycle {
@@ -20,6 +21,23 @@ vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
         mountContext?: unknown
       ): void {
         superMountSpy(container, bridge, mountContext);
+        /*
+         * The real base class renders the screen during super.mount(): it
+         * builds the renderContent() tree inside that call and commits it. The
+         * mock does the same, so the screen is rendered with whatever the
+         * lifecycle had recorded when super.mount() ran, and the portal probe
+         * below answers for the screen at mount time exactly as it does under
+         * the real base class.
+         */
+        render(
+          createElement(
+            Fragment,
+            null,
+            (this as unknown as { renderContent: (b: ChildMfeBridge) => ReactNode }).renderContent(
+              bridge
+            )
+          )
+        );
       }
 
       async unmount(_container: Element | ShadowRoot): Promise<void> {}
@@ -234,9 +252,10 @@ describe('KitThemedLifecycle', () => {
   });
 
   /*
-   * The mocked base class renders nothing, so each test below renders the
-   * renderContent() output itself: the exact method super.mount() would
-   * render, with the mount container already recorded on the instance.
+   * The mocked base class renders the screen during mount, the same way the
+   * real one does, so the tests below only mount and then read what the probe
+   * recorded while super.mount() was running: the container the screen saw at
+   * that moment.
    */
   it('hands the shadow root it mounted into to the screen as the kit portal container', () => {
     const lifecycle = new TestKitThemedLifecycle(testApp);
@@ -245,11 +264,6 @@ describe('KitThemedLifecycle', () => {
 
     lifecycle.mount(shadowRoot, bridge);
     mountedEntries.push({ lifecycle, container: shadowRoot });
-
-    const renderContent = Reflect.get(lifecycle, 'renderContent') as (
-      bridge: ChildMfeBridge
-    ) => ReactNode;
-    render(createElement(Fragment, null, renderContent.call(lifecycle, bridge)));
 
     expect(recordedPortalContainers).toEqual([shadowRoot]);
   });
@@ -262,14 +276,15 @@ describe('KitThemedLifecycle', () => {
     lifecycle.mount(container, bridge);
     mountedEntries.push({ lifecycle, container });
 
-    const renderContent = Reflect.get(lifecycle, 'renderContent') as (
-      bridge: ChildMfeBridge
-    ) => ReactNode;
-    render(createElement(Fragment, null, renderContent.call(lifecycle, bridge)));
-
     expect(recordedPortalContainers).toEqual([container]);
   });
 
+  /*
+   * No mount has happened here, so nothing rendered the screen yet and this
+   * one case still renders renderContent() by hand: it pins the provider-less
+   * branch of renderContent, the one a screen hits before any container is
+   * recorded, where the kit's own default applies.
+   */
   it('leaves the screen without a portal container while nothing is mounted', () => {
     const lifecycle = new TestKitThemedLifecycle(testApp);
     const { bridge } = createThemeBridgeFake('light');
