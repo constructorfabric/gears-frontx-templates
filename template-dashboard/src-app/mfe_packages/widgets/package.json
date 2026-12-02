@@ -20,7 +20,7 @@
     "recharts": "3.10.1"
   },
   "devDependencies": {
-    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.2",
+    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.3",
     "@module-federation/vite": "1.20.5"
   }
 }
