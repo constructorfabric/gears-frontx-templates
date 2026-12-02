@@ -28,6 +28,7 @@ Extra steps: a project that needs steps the kit's scales do not carry (a bigger 
 |---|---|
 | Author or fix a theme | `references/theme.md`, `references/color.md`, then `references/verify.md` |
 | Build or revise a screen | `references/generate.md`, `references/app-screens.md`, `references/state-completeness.md`, then the topic references below that match the screen |
+| Adapt a page from another app | `references/move-page.md`, then the build and verify task files; use the repository's scaffolding workflow for package and integration changes |
 | A new page or screen the person wants to see first, or whose look they have neither seen nor described: shown as a drawn proposal, at once or after one offer, by that skill's rule | the sibling skill `frontx-design-proposal` (`../frontx-design-proposal/SKILL.md`) |
 | Place a screen in FrontX | `references/frontx-context.md` |
 | Review a screen | `references/review.md`, run in a fresh context: a separate agent that sees screenshots and source, not the builder's reasoning; its report opens with a one-word verdict: `blocked`, `revise`, `unverified` or `pass` |
@@ -49,6 +50,7 @@ A request that spans rows runs them in this order: place, theme, build, verify, 
 - `references/app-screens.md` - APP-001 to APP-005 on a FrontX screen and how to check each.
 - `references/state-completeness.md` - loading, empty, error and full per data region; the other states; how to force and check them.
 - `references/design-md.md` - the DESIGN.md format, when to read it, its name check and contrast run, how to review a change to it.
+- `references/move-page.md` - adapting a page from another app: what to take from the source and what to rebuild on the target shell and kit.
 
 `references/`, topic files (foundations, layout and accessibility for every screen; the others when the screen has that content; all of them when unsure):
 - `references/foundations.md` - token policy, hierarchy, density, radius, borders and elevation, definition of done.
