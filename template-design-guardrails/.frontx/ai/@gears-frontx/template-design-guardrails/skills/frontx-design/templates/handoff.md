@@ -12,7 +12,7 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 
 - Address: <page URL or local file path>; <running, stopped after verification, or not verified>
 - Start again: <verified start command> in <working directory>, then <how to open the page>; or "not needed"
-- Control choices: <link to the choice record under Component choice, or "none">
+- Control choices: <link to the choice record in the proposal record; in a direct build, the chosen component, its reason and each rejected alternative with its reason; or "none">
 
 ## Checked
 

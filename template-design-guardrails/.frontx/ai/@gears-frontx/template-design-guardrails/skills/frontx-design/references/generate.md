@@ -179,5 +179,7 @@ section says. The review and both checks are
 advisory by default. Asked to gate a build or block a merge, set up the gate
 in `references/verify.md` ("Gate a build") where the person names it, and
 still return the findings. A control choice with plausible alternatives
-links the choice record kept under Component choice in
-`references/components.md` from the handoff.
+is recorded as Component choice in `references/components.md` says: the
+handoff links that record in the proposal record, or, in a direct build
+whose component map lives only in the plan, states the chosen component,
+its reason and the rejected alternatives itself.
