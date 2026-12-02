@@ -135,11 +135,17 @@ function hashedBaseName(rel: string, bytes: Buffer): string {
 /**
  * Replaces one base name by another, but only where it stands alone as a file
  * name: a letter, digit, dot, dash or underscore on either side means the text
- * holds a longer name, not this one.
+ * holds a longer name, not this one. The base names travel with their
+ * extension (a rewrite renames `chunk-<hash>.js`, extension included), so the
+ * dot in the lookahead never cuts a legitimate rewrite: in real references a
+ * full base name is followed by a quote, a slash or the line's end, and the
+ * one case where a dot does follow (`chunk-<hash>.js.map`, a source map's own
+ * reference) names the map file, which the derivation never renames and which
+ * must keep the old name it carries.
  */
 function replaceBaseName(text: string, oldBase: string, newBase: string): string {
   const escaped = oldBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(new RegExp(`(?<![A-Za-z0-9_.-])${escaped}(?![A-Za-z0-9_-])`, 'g'), newBase);
+  return text.replace(new RegExp(`(?<![A-Za-z0-9_.-])${escaped}(?![A-Za-z0-9_.-])`, 'g'), newBase);
 }
 
 /** A screen extension the built aggregate declares, with its menu order and address token. */
@@ -302,7 +308,6 @@ export async function prepareStaleRelease(): Promise<{
   // shell mounts at boot, which the brief leaves alone. With a real release B
   // the first whose lifecycle chunk the release actually changed is taken.
   let screen = screens[1];
-  const moreScreens = [screens[2], screens[3]];
 
   const envB = process.env.STALE_RELEASE_B;
   let releaseB = envB ? realpathSync(resolve(envB)) : '';
@@ -367,6 +372,16 @@ export async function prepareStaleRelease(): Promise<{
       }
     }
   }
+
+  // The two screens a tab mounts after the picked one: the two after it in
+  // menu order, wrapping past the end. Computed here, once `screen` is final
+  // (a real release B may have moved it to a later menu position), so the
+  // picked screen can never name itself in this list. The setup check above
+  // already refused an aggregate with fewer than four screens, so the two
+  // wrapped positions always name two other screens.
+  const screenIndex = screens.findIndex((candidate) => candidate.extensionId === screen.extensionId);
+  if (screenIndex < 0) throw new Error('the picked screen is not in the aggregate the release declares');
+  const moreScreens = [screens[(screenIndex + 1) % screens.length], screens[(screenIndex + 2) % screens.length]];
 
   picks.screenChunk = screen.chunkRel;
 

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { StrictMode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FrontXProvider, apiRegistry, createFrontX, presets } from '@gears-frontx/react';
 import { microfrontends, MfeHandlerMF } from '@gears-frontx/react/mfe';
@@ -26,6 +26,35 @@ import { registerBootstrapEffects } from '@/app/effects/bootstrapEffects'; // Re
 import App from './App';
 import { dismissBootFallback, revealBootFallback } from './bootFallback';
 import { loadStudioOverlay } from './studioOverlay';
+
+/**
+ * Whether the app's first commit has happened. `createRoot(...).render()`
+ * only schedules that commit, so between the render call and it there is a
+ * window in which the page still shows the boot fallback and the app has not
+ * taken over: a component that throws in its first render lands in that
+ * window, and it is reported through the window `error` event (react-dom 19:
+ * the default `onUncaughtError`), not through the render promise. Once the
+ * commit happened, the fallback is dismissed for good and an error belongs
+ * to the running app, whose own cards report it.
+ */
+let appCommitted = false;
+
+/**
+ * The thin wrapper around the app that marks the first commit and dismisses
+ * the page's boot fallback (`index.html`). The dismissal lives in this effect
+ * and not after the `render()` call: the call returns before the first
+ * commit, so a dismissal there would clear the fallback before a first
+ * render that throws ever had the chance to reveal it, and the visitor would
+ * be left a blank page. An app that never commits never runs this effect,
+ * which is the point.
+ */
+function BootFallbackGate({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    appCommitted = true;
+    dismissBootFallback();
+  }, []);
+  return <>{children}</>;
+}
 
 // Import all themes
 import { DEFAULT_THEME_ID, defaultTheme } from '@/app/themes/default';
@@ -125,17 +154,34 @@ applyPersistedLanguage();
 // loadStudioOverlay() resolves to null and no Studio is rendered.
 void loadStudioOverlay()
   .then((StudioOverlay) => {
-    createRoot(document.getElementById('root')!).render(
+    createRoot(document.getElementById('root')!, {
+      // A component that throws in its first render reaches neither the
+      // promise chain below (render only schedules the commit) nor the gate's
+      // effect (a tree that throws never commits): react-dom reports it here,
+      // as an uncaught error. The framework's own default answers with a
+      // console error only, so the console report is kept and the page's boot
+      // fallback is revealed on top - but only while the app has not yet
+      // committed, because afterwards the fallback is dismissed for good and
+      // the running app reports its own failures.
+      onUncaughtError: (error: unknown) => {
+        console.error('[app] uncaught error while rendering', error);
+        if (appCommitted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        revealBootFallback(message === '' ? 'render failed' : `render failed: ${message}`);
+      },
+    }).render(
       <StrictMode>
         <FrontXProvider app={app}>
-          <App StudioOverlay={StudioOverlay} />
+          <BootFallbackGate>
+            <App StudioOverlay={StudioOverlay} />
+          </BootFallbackGate>
           <Toaster />
         </FrontXProvider>
       </StrictMode>
     );
-    // The app is in: the page's boot fallback (index.html) goes away for
-    // good, and its reserved reload parameter leaves the address.
-    dismissBootFallback();
+    // The dismissal moved into BootFallbackGate's effect above: it must wait
+    // for the first commit, which `render()` only schedules. The catch below
+    // keeps its place for a failure of the render call itself.
   })
   .catch((error: unknown) => {
     console.error('[app] failed to render', error);

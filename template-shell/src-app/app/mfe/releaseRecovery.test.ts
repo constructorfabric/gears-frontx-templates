@@ -269,6 +269,28 @@ describe('the release recovery', () => {
     expect(replace).toHaveBeenCalledWith(TARGET_REPORTS);
   });
 
+  it('does nothing for a cancelled check: no navigation, no latch, no guard stamp', async () => {
+    const recovery = await load();
+    recovery.rememberReleaseList(LIST_URL, LIST_A);
+    const { replace } = useLocation(SITE_BASE);
+    let resolveFetch: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+    );
+    // The visitor leaves the failed screen behind (Back, a new mount, a Retry
+    // that succeeds) while the list fetch still runs: the container supersedes
+    // the check, and the fetch's answer must not reload onto the screen they
+    // left.
+    const pending = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET });
+    recovery.cancelReleaseCheck(TARGET);
+    resolveFetch?.(new Response(LIST_B, { status: 200 }));
+
+    expect(await pending).toBe('unchanged');
+    expect(replace).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(LATCH_KEY)).toBeNull();
+    expect(sessionStorage.getItem(GUARD_STAMP_KEY)).toBeNull();
+  });
+
   describe('one automatic reload when both causes fire', () => {
     /** A fixed clock, so "inside the window" and "outside it" are exact. */
     function useFixedClock(): void {

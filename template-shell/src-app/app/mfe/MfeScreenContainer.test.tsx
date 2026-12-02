@@ -9,6 +9,10 @@ const mockUseFrontX = vi.fn();
 // covers the fetch, the latch and the navigation behind it.
 const mockCheckRelease = vi.hoisted(() => vi.fn());
 const mockScreenTargetUrl = vi.hoisted(() => vi.fn());
+// The effect's cleanup supersedes the pending check for the failure it
+// belongs to (`releaseRecovery.ts`); the cases above only watch that it is
+// asked with the address the check was started with.
+const mockCancelReleaseCheck = vi.hoisted(() => vi.fn());
 const mockScreenDomain = { id: 'screen-domain' };
 const FRONTX_SCREEN_DOMAIN = 'screen-domain';
 // The popup domain the shell implements is the framework's own declaration
@@ -27,6 +31,7 @@ vi.mock('./bootstrap', () => ({
 vi.mock('./releaseRecovery', () => ({
   checkReleaseAfterLoadFailure: (...args: unknown[]) => mockCheckRelease(...args),
   screenTargetUrl: (...args: unknown[]) => mockScreenTargetUrl(...args),
+  cancelReleaseCheck: (...args: unknown[]) => mockCancelReleaseCheck(...args),
 }));
 
 vi.mock('@gears-frontx/react', async (importOriginal) => ({
@@ -396,6 +401,25 @@ describe('MfeScreenContainer', () => {
       expect(screen.getByRole('button', { name: 'custom new-version control' })).not.toBeNull();
       // The plain card's words are nowhere: the app's card replaced them.
       expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    });
+
+    it('shows the failure card for a later failure whose check found no new release', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      mockCheckRelease.mockResolvedValueOnce('new-version').mockResolvedValueOnce('unchanged');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      await act(async () => {});
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('A new version is available');
+
+      // Another screen fails, and this time the list has not changed: the
+      // earlier answer belongs to the earlier failure and must not carry over.
+      act(() => screenLoadFailure.report('ext.billing', 'push'));
+      await act(async () => {});
+      expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull();
+      expect(screen.queryByText('A new version is available')).toBeNull();
     });
   });
 

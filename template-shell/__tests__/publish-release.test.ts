@@ -22,9 +22,43 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The publish step is a plain `.mjs` run by bare node, so it carries JSDoc
-// types instead of a `.d.ts` and no types resolve for the import here.
-// @ts-expect-error
-import { AGGREGATE_FILE, INDEX_FILE, computeReleaseId, isHashedName, nodeFs, pruneReleases, publishRelease } from '../scripts/publish-release.mjs';
+// types instead of a `.d.ts`, and no declaration resolves for the import: a
+// literal module specifier would be refused (TS7016) with no types to name.
+// The specifier goes through a constant, and the module object is typed here
+// against the shape the script exports (the two step functions, the facade,
+// the name constants), the way the other suites under `__tests__` import
+// their `.ts` scripts.
+const publishModulePath = '../scripts/publish-release.mjs';
+interface PublishReleaseModule {
+  AGGREGATE_FILE: string;
+  INDEX_FILE: string;
+  computeReleaseId(files: Array<{ path: string; sha256: string }>): string;
+  isHashedName(relativePath: string): boolean;
+  nodeFs: {
+    exists(path: string): boolean;
+    isFile(path: string): boolean;
+    readFile(path: string): Uint8Array;
+    writeFile(path: string, data: Uint8Array): void;
+    rename(from: string, to: string): void;
+    mkdirRecursive(path: string): void;
+    listDir(path: string): Array<{ name: string; kind: 'file' | 'directory' | 'symlink' | 'other' }>;
+    removeFile(path: string): void;
+    removeEmptyDir(path: string): void;
+    realpath(path: string): string;
+  };
+  pruneReleases(options: Record<string, unknown>): PruneResult;
+  publishRelease(options: Record<string, unknown>): PublishResult;
+}
+
+const {
+  AGGREGATE_FILE,
+  INDEX_FILE,
+  computeReleaseId,
+  isHashedName,
+  nodeFs,
+  pruneReleases,
+  publishRelease,
+} = (await import(publishModulePath)) as PublishReleaseModule;
 
 const SCRIPT = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
 
@@ -141,6 +175,31 @@ function facadeFailingOnIndexHtml(): Record<string, unknown> {
   };
 }
 
+/**
+ * The real facade with a recorder on the renames: every write lands through a
+ * temporary name and a same-folder rename, so the destinations of the renames
+ * are the write order the release files went out in.
+ */
+function facadeRecordingWriteOrder(): { fs: Record<string, unknown>; order: string[] } {
+  const order: string[] = [];
+  // The script resolves the published folder through its real path, so the
+  // destinations carry a `/site/` segment deeper than the test's own `site`;
+  // the release-relative path is the tail after it. The state file lives
+  // outside the published folder, so its own write never enters the order.
+  const relOf = (path: string): string | undefined => path.split('/site/')[1];
+  return {
+    order,
+    fs: {
+      ...nodeFs,
+      rename(from: string, to: string) {
+        const rel = relOf(to);
+        if (rel !== undefined) order.push(rel);
+        nodeFs.rename(from, to);
+      },
+    },
+  };
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'publish-release-'));
   site = join(root, 'site');
@@ -230,6 +289,35 @@ describe('publishRelease', () => {
     expect(second.prunable).toBe(2);
   });
 
+  it('writes the hashed files before the fixed-name pointers they name, the aggregate after them, the page last', () => {
+    writeTree(join(root, 'dist'), {
+      [INDEX_FILE]: '<!doctype html><title>order</title>',
+      [AGGREGATE_FILE]: '{}',
+      'assets/index-oFrN8pMp.js': 'entry',
+      'mfe/x/remoteEntry.js': 'remote',
+      'mfe/x/mf-manifest.json': '{}',
+      [`mfe/x/shared/react@19.2.5/index.${HEX64}.js`]: 'unit',
+    });
+    const { fs, order } = facadeRecordingWriteOrder();
+    publishRelease({ from: join(root, 'dist'), to: site, now: T1, fs });
+
+    const at = (rel: string) => order.indexOf(rel);
+    const pointers = ['mfe/x/mf-manifest.json', 'mfe/x/remoteEntry.js'];
+    const hashed = ['assets/index-oFrN8pMp.js', `mfe/x/shared/react@19.2.5/index.${HEX64}.js`];
+    // Both hashed files are written before both fixed-name pointers: the
+    // pointers name them, so a reader must never see one before its target.
+    for (const pointer of pointers) {
+      for (const chunk of hashed) {
+        expect(at(chunk), `${chunk} before ${pointer}`).toBeLessThan(at(pointer));
+        expect(at(chunk), `${chunk} written`).toBeGreaterThanOrEqual(0);
+      }
+    }
+    // The manifest aggregate goes after every file of the release but the page.
+    expect(at(AGGREGATE_FILE)).toBeGreaterThan(at(pointers[1]));
+    // The page is the last release file written.
+    expect(at(INDEX_FILE)).toBe(order.length - 1);
+  });
+
   it('writes the pointers last: a run that fails midway leaves the earlier index.html in place', () => {
     distA(join(root, 'dist-a'));
     distB(join(root, 'dist-b'));
@@ -265,6 +353,17 @@ describe('publishRelease', () => {
     for (const record of readState().releases) {
       expect(record.files.map((file) => file.path)).not.toContain('robots.txt');
     }
+  });
+
+  it('refuses a state file inside the built dist, without writing anything', () => {
+    distA(join(root, 'dist-a'));
+    const fromState = join(root, 'dist-a', 'releases.json');
+
+    expect(() => publish({ from: join(root, 'dist-a'), now: T1, statePath: fromState })).toThrow(/state file/);
+
+    expect(existsSync(fromState)).toBe(false);
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
   });
 
   it('refuses and writes nothing when a hashed name would change content', () => {

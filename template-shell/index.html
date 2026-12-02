@@ -190,7 +190,10 @@
         // LINK of this page's own origin counts (the entry chunk, a boot
         // preload); a broken image or a file another origin failed on must
         // not reveal the fallback, and once the app has dismissed it nothing
-        // does - a screen's file failing after mount is the app's card.
+        // does - a screen's file failing after mount is the app's card. For a
+        // LINK only the boot-relevant rels count: the page's own icon link
+        // (`rel="icon"`) can 404 on a sub-path deployment and must not flash
+        // the failure overlay on every boot.
         window.addEventListener(
           'error',
           function (event) {
@@ -199,6 +202,10 @@
             if (!target || target === window || target === document) return;
             var tag = target.tagName;
             if (tag !== 'SCRIPT' && tag !== 'LINK') return;
+            if (tag === 'LINK') {
+              var rel = target.rel;
+              if (rel !== 'stylesheet' && rel !== 'modulepreload' && rel !== 'preload') return;
+            }
             var url = target.src || target.href;
             if (!url) return;
             var address;
@@ -230,7 +237,7 @@
       hidden
       style="position: fixed; inset: 0; z-index: 2147483647; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color-scheme: light dark; color: canvastext; background: canvas; font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.5;"
     >
-      <p data-boot-fallback-text style="margin: 0; font-weight: 600; max-width: 36em;">This page could not be loaded.</p>
+      <p data-boot-fallback-text role="alert" style="margin: 0; font-weight: 600; max-width: 36em;">This page could not be loaded.</p>
       <p data-boot-fallback-advice style="margin: 0; max-width: 36em;">Check the connection and reload the page.</p>
       <a data-boot-fallback-reload href="" style="color: linktext; font-weight: 600;">Reload</a>
       <p data-boot-fallback-detail hidden style="margin: 0; font-size: 12px; opacity: 0.75; max-width: 48em; overflow-wrap: anywhere;"></p>

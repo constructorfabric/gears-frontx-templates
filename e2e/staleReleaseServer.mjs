@@ -74,7 +74,7 @@ export async function startStaleReleaseServer({ root, port, mode = 'strict' }) {
     res.end('not found');
   }
 
-  const server = createServer((req, res) => {
+  function route(req, res) {
     const url = new URL(req.url ?? '/', 'http://x');
     const pathname = decodeURIComponent(url.pathname);
     if (req.method === 'OPTIONS') {
@@ -153,6 +153,34 @@ export async function startStaleReleaseServer({ root, port, mode = 'strict' }) {
       etag,
     });
     res.end(body);
+  }
+
+  /** The request's own path, read without decoding: it cannot throw. */
+  function rawPathname(req) {
+    return String(req.url ?? '/').split('?')[0];
+  }
+
+  const server = createServer((req, res) => {
+    try {
+      route(req, res);
+    } catch {
+      // The routing reads the file system afresh on every request, and a test
+      // replaces the published folder between steps: a file can vanish
+      // between the exists check and the read, and a malformed percent-escape
+      // in the address throws while it is decoded. Any such throw answers 404
+      // instead of killing the server mid-run.
+      try {
+        send404(res, rawPathname(req));
+      } catch {
+        // Even the 404 can be impossible (the failure hit after the headers
+        // went out): close the response and leave it at that.
+        try {
+          res.end();
+        } catch {
+          // Nothing left to answer with.
+        }
+      }
+    }
   });
 
   // The handle goes out only once the port is bound, so a test's first

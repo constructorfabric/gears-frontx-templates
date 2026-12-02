@@ -30,8 +30,10 @@
  * instead keeps those files reachable.
  *
  * The order of writing matters: a reader must never see a pointer before its
- * target. The hashed files go first, then `generated-mfe-manifests.json`,
- * then `index.html` last. Each file is written to a temporary name in its
+ * target. The hashed files go first, then every other file of the release
+ * (the fixed-name pointers `mfe/<name>/remoteEntry.js`, `mfe/<name>/mf-manifest.json`
+ * and friends among them), then `generated-mfe-manifests.json`, then
+ * `index.html` last. Each file is written to a temporary name in its
  * final folder and renamed into place, so a partial write is never served;
  * a file already present with the same bytes is not rewritten, so its mtime
  * (and with it every revalidation cache) stays untouched.
@@ -254,7 +256,7 @@ export function publishRelease(options) {
   const to = resolveTarget(fs, options.to, '--to');
   ensureSeparate(from, to);
   requireBuiltDist(fs, from);
-  const statePath = resolveStatePath(fs, options.statePath, to);
+  const statePath = resolveStatePath(fs, options.statePath, to, from);
   const stateExists = fs.exists(statePath);
   if (adoptExisting && stateExists) {
     throw new PublishError(
@@ -312,7 +314,10 @@ export function publishRelease(options) {
   // their mtime stays and caches keep validating them.
   const pending = fromFiles.filter((file) => toShas.get(file.rel) !== file.sha256);
   const unchanged = fromFiles.length - pending.length;
-  const writeRank = (rel) => (rel === INDEX_FILE ? 2 : rel === AGGREGATE_FILE ? 1 : 0);
+  // Four ranks: the hashed files first (they are the targets), then every
+  // other file of the release (the fixed-name pointers among them), then the
+  // manifest aggregate, then the page last.
+  const writeRank = (rel) => (rel === INDEX_FILE ? 3 : rel === AGGREGATE_FILE ? 2 : isHashedName(rel) ? 0 : 1);
   pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
 
   // The state after this run: every earlier release stays in it, releases
@@ -334,9 +339,9 @@ export function publishRelease(options) {
     const ownDirs = new Set(toBefore.dirs.map((dir) => dir.abs));
     ownDirs.add(to);
     const createdDirs = new Set();
-    // The order is the contract: hashed and other non-pointer files first,
-    // then the manifest aggregate, then the page, so a reader never sees a
-    // pointer before its target.
+    // The order is the contract: the hashed files first, then every other
+    // file, then the manifest aggregate, then the page, so a reader never
+    // sees a pointer before its target.
     for (const file of pending) writeIntoPlace(fs, from, to, file, ownDirs, createdDirs);
     writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: nextRecords });
   }
@@ -387,6 +392,11 @@ export function formatSummary(result) {
  * releases superseded at least `--keep-days` ago, drop those releases from
  * the state, and remove the folders the deletion emptied. Pure with respect
  * to the facade it runs through, like `publishRelease`.
+ *
+ * Never run a publish and a prune over one folder at the same time: the prune
+ * reads the record once and works from that snapshot, and the record is
+ * last-writer-wins, so a publish finishing alongside it would leave the
+ * folder and the record disagreeing.
  *
  * @param {{
  *   to: string,
@@ -533,7 +543,14 @@ function requireBuiltDist(fs, from) {
   }
 }
 
-function resolveStatePath(fs, statePath, to) {
+/**
+ * Where the state file lives. The path is refused inside the published folder
+ * (a static server would serve it) and, when the caller publishes (passes
+ * `--from`), inside that folder too: the publish walk would list the record
+ * as a release file and publish it over itself. The prune step passes no
+ * `--from`, so its check stays conditional on the argument.
+ */
+function resolveStatePath(fs, statePath, to, from) {
   const resolved =
     typeof statePath === 'string' && statePath.length > 0
       ? resolveThroughExistingAncestor(fs, resolve(statePath))
@@ -541,6 +558,9 @@ function resolveStatePath(fs, statePath, to) {
   const finalPath = realPathOrSelf(fs, resolved);
   if (finalPath === to || finalPath.startsWith(to + sep)) {
     throw new PublishError(`The state file ${finalPath} must live outside the published folder: a static server would serve it.`);
+  }
+  if (from !== undefined && (finalPath === from || finalPath.startsWith(from + sep))) {
+    throw new PublishError(`The state file ${finalPath} must live outside the built dist: the publish walk would record it as a release file.`);
   }
   return finalPath;
 }

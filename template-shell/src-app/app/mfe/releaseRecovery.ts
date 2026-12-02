@@ -171,6 +171,22 @@ export function checkReleaseAfterLoadFailure({ targetUrl }: { targetUrl: string 
     });
 }
 
+/**
+ * Supersedes the pending check for `targetUrl`: when it is the latest call's
+ * target, its name is dropped, so a check still in flight for it resolves
+ * `'unchanged'` without offering anything - no navigation, no latch, no guard
+ * stamp, no card. The caller is the container's effect cleanup, when the
+ * failure the check belongs to is gone before the list fetch answered (a new
+ * mount clears the failure, Back, a Retry that succeeds): the visitor has
+ * left the screen the check would reload onto. A check for another target is
+ * untouched.
+ *
+ * @param targetUrl - The address the check to supersede was started with
+ */
+export function cancelReleaseCheck(targetUrl: string): void {
+  if (latestTargetUrl === targetUrl) latestTargetUrl = undefined;
+}
+
 /** Fetches the list again and compares it against the remembered text. */
 async function checkList(): Promise<ListCheck> {
   if (rememberedText === undefined || rememberedUrl === '') return 'unchanged';

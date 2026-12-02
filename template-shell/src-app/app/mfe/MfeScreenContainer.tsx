@@ -45,8 +45,8 @@ import {
 import { markModalSlotAttached, markModalSlotDetached } from './modalSlotAttached';
 import { useShellWord } from '@/app/i18n/useShellWord';
 import { useLoadFailedText, useNewVersionText, type LoadFailedProps } from './loadFailedText';
-import { screenLoadFailure, useScreenLoadFailure } from './screenLoadFailure';
-import { checkReleaseAfterLoadFailure, screenTargetUrl } from './releaseRecovery';
+import { screenLoadFailure, useScreenLoadFailure, type ScreenLoadFailure } from './screenLoadFailure';
+import { cancelReleaseCheck, checkReleaseAfterLoadFailure, screenTargetUrl } from './releaseRecovery';
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
@@ -432,6 +432,14 @@ export function MfeScreenContainer({
   const [reloadingForRelease, setReloadingForRelease] = useState(false);
   const [newVersionAvailable, setNewVersionAvailable] = useState(false);
   const newVersionUrl = useRef<string | undefined>(undefined);
+  // Which failure the two flags above answer. The flags are reset at render,
+  // not in the effect body: a synchronous reset there both costs a flash of
+  // the stale answer and is lint-banned (`react-hooks/set-state-in-effect`).
+  // A new failure renders before any effect runs, so the flags carry the
+  // previous failure's answer into that first render; comparing the identity
+  // of the failure the answer was given for turns them off for every failure
+  // they do not belong to, without a state write.
+  const [releaseAnswerFor, setReleaseAnswerFor] = useState<ScreenLoadFailure | undefined>(undefined);
 
   useEffect(() => {
     if (!loadFailure) return;
@@ -441,21 +449,32 @@ export function MfeScreenContainer({
     // route cannot be derived, the reload falls back to it and opens the boot
     // screen.
     const targetUrl = screenTargetUrl(loadFailure.extensionId) ?? window.location.href;
-    setReloadingForRelease(false);
-    setNewVersionAvailable(false);
     let cancelled = false;
     checkReleaseAfterLoadFailure({ targetUrl }).then((outcome) => {
       if (cancelled) return;
-      if (outcome === 'reloading') setReloadingForRelease(true);
-      else if (outcome === 'new-version') {
-        newVersionUrl.current = targetUrl;
-        setNewVersionAvailable(true);
-      }
+      // Both flags are written on every answer, so an earlier failure's
+      // answer never carries over to this one.
+      if (outcome === 'new-version') newVersionUrl.current = targetUrl;
+      setReloadingForRelease(outcome === 'reloading');
+      setNewVersionAvailable(outcome === 'new-version');
+      setReleaseAnswerFor(loadFailure);
     });
     return () => {
       cancelled = true;
+      // The failure is gone (a new mount cleared it, Back, a Retry that
+      // succeeded) while the check may still run: supersede it, so a changed
+      // list cannot reload the tab onto the screen the visitor left.
+      cancelReleaseCheck(targetUrl);
     };
   }, [loadFailure]);
+
+  // The two flags hold the answer for the failure they were given for only;
+  // every other failure (each report is a fresh object, so a Retry that fails
+  // again is a new one) and no failure at all see both off, the way the
+  // effect's own reset used to.
+  const releaseAnswerCurrent = releaseAnswerFor !== undefined && releaseAnswerFor === loadFailure;
+  const reloadingForThisFailure = reloadingForRelease && releaseAnswerCurrent;
+  const newVersionForThisFailure = newVersionAvailable && releaseAnswerCurrent;
 
   // The alternative card's control: it fetches the new release at the
   // requested screen's address, and reads and writes no latch
@@ -473,9 +492,9 @@ export function MfeScreenContainer({
   return (
     <>
       <div className={styles.container} data-mfe-screen-container>
-        {retryFailed && !reloadingForRelease ? (
+        {retryFailed && !reloadingForThisFailure ? (
           <div className={styles.errorState}>
-            {newVersionAvailable ? (
+            {newVersionForThisFailure ? (
               <NewVersion onReload={reloadToNewVersion} />
             ) : (
               <LoadFailed onRetry={retryFailed} />

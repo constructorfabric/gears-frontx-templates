@@ -18,8 +18,20 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
 
 import { dismissBootFallback, revealBootFallback } from './bootFallback';
+
+// The app entry's own module is replaced wholesale: the render-path cases
+// below decide what the app renders, and App.tsx's own suite covers the app.
+// The holder is read at render time, so each case points it at its own
+// component before it imports the entry.
+const appState = vi.hoisted(() => ({
+  component: null as null | ((props: { StudioOverlay?: unknown }) => unknown),
+}));
+vi.mock('./App', () => ({
+  default: (props: { StudioOverlay?: unknown }) => appState.component?.(props) ?? null,
+}));
 
 // The module URL the runner hands out is a file URL, except when it is a
 // plain path (the transform server's own scheme) - accept both.
@@ -243,6 +255,19 @@ describe('the inline boot-fallback script of the page', () => {
     );
   });
 
+  it("ignores a failing icon link: a non-boot rel must not reveal the overlay", () => {
+    boot('/');
+
+    // The page's own `<link rel="icon" href="/vite.svg">` 404s on a sub-path
+    // deployment; the failure overlay must not flash for it on every boot.
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    icon.href = '/vite.svg';
+    failResource(icon);
+
+    expect(shown()).toBe(false);
+  });
+
   it('ignores a failing image', () => {
     boot('/');
 
@@ -452,5 +477,58 @@ describe('revealBootFallback (the render catch, when the app never came up)', ()
     (window as unknown as { __bootFallback?: unknown }).__bootFallback = {};
 
     expect(() => revealBootFallback('render failed: x')).not.toThrow();
+  });
+});
+
+describe('the render path (main.tsx)', () => {
+  /** The fake fallback global the render path is watched through. */
+  let show: ReturnType<typeof vi.fn>;
+  let dismiss: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    // The entry's first commit is scheduled through the framework's own
+    // scheduler, which needs real time; the watchdog of the page's script is
+    // not involved here (the fake global carries it out of the picture).
+    vi.useRealTimers();
+    document.body.innerHTML = '<div id="root"></div>';
+    show = vi.fn();
+    dismiss = vi.fn();
+    (window as unknown as { __bootFallback?: unknown }).__bootFallback = { show, dismiss };
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { __bootFallback?: unknown }).__bootFallback;
+  });
+
+  /** Imports the entry fresh and waits out its first commit. */
+  async function renderEntry(): Promise<void> {
+    vi.resetModules();
+    await import('./main');
+    await vi.waitFor(() => {
+      if (show.mock.calls.length === 0 && dismiss.mock.calls.length === 0) {
+        throw new Error('neither show nor dismiss has run yet');
+      }
+    }, { timeout: 10_000 });
+  }
+
+  it('dismisses after the first commit when the app renders', async () => {
+    appState.component = () => createElement('div', null, 'a screen that renders');
+    await renderEntry();
+
+    // StrictMode's dev double mount runs the effect twice; the dismissal is
+    // idempotent and a production build mounts once.
+    expect(dismiss).toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('does not dismiss when the first render throws, and reveals with a detail', async () => {
+    appState.component = () => {
+      throw new Error('first render failed on the spot');
+    };
+    await renderEntry();
+
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(expect.stringContaining('first render failed on the spot'));
   });
 });

@@ -264,6 +264,10 @@ nothing: the earlier releases' files stay reachable, and the page
 target. `publish:prune` is a separate step: it deletes, by age, the files that
 belong only to releases superseded at least 14 days ago by default
 (`--keep-days` changes the window) and never touches the current release.
+Never run a publish and a prune over one folder at the same time: the prune
+works from a snapshot of the record it read, and the record is
+last-writer-wins, so the two steps writing it alongside each other would
+leave the folder and the record disagreeing.
 
 **The first run over a folder filled by hand.** Pass `--adopt-existing` to
 `publish:release`: **it records every file already there, files put there by
