@@ -196,7 +196,9 @@ test('T3 the recovery of a changed release asks with a Reload control instead of
   await expect(page.getByText('A new version is available')).toBeVisible({ timeout: 15_000 });
   const reload = page.getByRole('button', { name: /reload/i }).or(page.getByRole('link', { name: /reload/i }));
   await expect(reload).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+  // The address is not read here: the shell writes a screen into it only
+  // once that screen has mounted, and this one has not. It is read after the
+  // click, when the reload has brought the screen.
   await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
   // The ask replaced the navigation: no document request happened before the
   // visitor clicks.
@@ -325,6 +327,10 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
   await waitForMountedScreen(page, release.bootScreen.extensionId);
 
   stand.publishReplace();
+  // The renamed screen's new chunk of release B is gone too, and it is gone
+  // before the tab asks for the screen: taken away only after the reload was
+  // seen, the reloaded page may already hold the chunk and mount the screen.
+  stand.server.force404(basename(release.screenChunkRelB));
 
   const documentsBefore = documents.length;
   await mountScreen(page, release.screen.extensionId);
@@ -333,9 +339,6 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
   await expect
     .poll(() => documents.length, { timeout: 15_000 })
     .toBeGreaterThan(documentsBefore);
-
-  // From now on the renamed screen's new chunk of release B is gone too.
-  stand.server.force404(basename(release.screenChunkRelB));
 
   // No second automatic reload: the guard counts one reload, then leaves the
   // page as it is. The window one automatic reload grants the next

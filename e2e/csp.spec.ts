@@ -43,12 +43,14 @@ test('the page works under a CSP permitting blob: script-src', async ({ page }) 
   ).toEqual([]);
 
   // The page's inline boot-fallback script is admitted by its hash and
-  // armed itself: the app dismissed the overlay, the global stays.
-  const fallback = await page.evaluate(
-    () => (window as unknown as { __bootFallback?: { dismiss?: unknown } }).__bootFallback,
+  // armed itself: the app dismissed the overlay, the global stays. The type
+  // is read inside the page: a function does not survive the trip out of it.
+  const dismissType = await page.evaluate(
+    () =>
+      typeof (window as unknown as { __bootFallback?: { dismiss?: unknown } }).__bootFallback
+        ?.dismiss,
   );
-  expect(fallback).toBeDefined();
-  expect(typeof fallback?.dismiss).toBe('function');
+  expect(dismissType).toBe('function');
 });
 
 test("records whether import(blobUrl) works under 'strict-dynamic' (informational)", async ({
