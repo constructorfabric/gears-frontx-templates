@@ -428,6 +428,11 @@ export class ShellPlugin {
           // reaches the transform under its real path and is treated as
           // the host's own code.
           establishedShared: (name) => graph.inDeclaredClosure(name),
+          // A specifier `resolve.alias` rewrites never resolves to the
+          // installed package the rewrite targets, so a bundled
+          // dependency module's import of it stays as written instead of
+          // moving to a module path the alias would not match.
+          aliased: (specifier) => aliasMap.rewrites(specifier),
         });
         // The stylesheets a shared module loads are imported where the
         // host imports it, so the host's own CSS carries them (the kit

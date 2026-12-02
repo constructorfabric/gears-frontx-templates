@@ -295,11 +295,13 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
 
   /**
    * The transform over `guardRoot`, with `icons` shared and established,
-   * and the resolver's barrel-rewrite exclude as given.
+   * and the resolver's barrel-rewrite exclude as given. `aliased` models
+   * `resolve.alias` mapping `icons` itself to a shim file: the transform
+   * then sees the specifier the way the bundler presents it.
    */
   const guardTransform = (
     ledger: ConsumerBarrelRewriteLedger,
-    options?: { established?: boolean; exclude?: string[] }
+    options?: { established?: boolean; exclude?: string[]; aliased?: boolean }
   ): ConsumerBarrelRewriteTransform =>
     new ConsumerBarrelRewriteTransform({
       resolver: new ConsumerBarrelResolver({
@@ -309,6 +311,7 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
       }),
       ledger,
       establishedShared: (name) => (options?.established ?? true) && name === 'icons',
+      aliased: options?.aliased === true ? (specifier) => specifier === 'icons' : undefined,
     });
 
   beforeAll(() => {
@@ -407,6 +410,18 @@ describe('the dependency guards of the bundled dependency rewrite', () => {
     expect(out).toBeNull();
     expect(ledger.targets()).toEqual([]);
     expect(JSON.stringify(ledger.packages())).toMatch(/not already established as shared/);
+  });
+
+  it('keeps the import when resolve.alias rewrites the shared specifier', async () => {
+    const ledger = new ConsumerBarrelRewriteLedger();
+    const source = "import { B } from 'icons';\nexport const b = B;\n";
+    const out = await guardTransform(ledger, { aliased: true }).transform(
+      source,
+      join(guardRoot, 'node_modules', 'kit', 'dist', 'page.js')
+    );
+    expect(out).toBeNull();
+    expect(ledger.targets()).toEqual([]);
+    expect(JSON.stringify(ledger.packages())).toMatch(/resolve\.alias rewrites it/);
   });
 
   it('keeps the import when the dependency resolves a nested different version of the target', async () => {

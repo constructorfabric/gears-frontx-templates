@@ -292,7 +292,8 @@ export class MfeGtsPlugin {
     const resolved = resolver.resolve();
     if (!resolved.ok) throw new Error(resolved.message);
     state.sharedDeps = resolved.sharedDeps;
-    state.aliasTargets = new AliasMap(config.resolve?.alias).targetRoots();
+    const alias = new AliasMap(config.resolve?.alias);
+    state.aliasTargets = alias.targetRoots();
     // The shared set over the build graph: the declared closure, so a
     // package the producer may deliver to a shared package is never also
     // inlined into the MFE's chunks, plus every bare package the code
@@ -330,8 +331,12 @@ export class MfeGtsPlugin {
       // installed as a workspace link reaches the transform under its
       // real path and is treated as the MFE's own code.
       establishedShared: (name) => sharing.inDeclaredClosure(name),
+      // A specifier `resolve.alias` rewrites never resolves to the
+      // installed package the rewrite targets, so a bundled dependency
+      // module's import of it stays as written instead of moving to a
+      // module path the alias would not match.
+      aliased: (specifier) => alias.rewrites(specifier),
     });
-    const alias = new AliasMap(config.resolve?.alias);
     state.stylesheetImports = new SharedStylesheetImports({
       isShared: (specifier) =>
         !alias.rewrites(specifier) &&

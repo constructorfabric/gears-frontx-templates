@@ -56,6 +56,7 @@ export class ConsumerBarrelRewriteTransform {
     barrelName: string
   ) => string | undefined;
   private readonly establishedShared?: (rootName: string) => boolean;
+  private readonly aliased?: (specifier: string) => boolean;
 
   constructor(params: {
     resolver: ConsumerBarrelResolver;
@@ -82,11 +83,21 @@ export class ConsumerBarrelRewriteTransform {
      * module's import is rewritten.
      */
     establishedShared?: (rootName: string) => boolean;
+    /**
+     * Whether the bundler's `resolve.alias` rewrites `specifier` before
+     * resolution - the plugins pass their `AliasMap.rewrites`. An aliased
+     * specifier never reaches the installed package the resolver sees,
+     * so a bundled dependency module's import of it stays as written and
+     * is recorded as kept with that reason, like the two guards' keeps.
+     * Absent: no specifier counts as aliased.
+     */
+    aliased?: (specifier: string) => boolean;
   }) {
     this.resolver = params.resolver;
     this.ledger = params.ledger;
     this.accept = params.accept;
     this.establishedShared = params.establishedShared;
+    this.aliased = params.aliased;
   }
 
   /**
@@ -323,6 +334,11 @@ export class ConsumerBarrelRewriteTransform {
    *    (`ConsumerBarrelResolver.resolvesToDeliveredPackage`) - the
    *    package the consumer delivers as shared. A nested different
    *    version, or a package the importer cannot locate, does not pass.
+   *  - Alias: the bundler's `resolve.alias` rewrites the specifier
+   *    before resolution (the constructor's `aliased` predicate), so the
+   *    emitted module path under the package would never match the alias
+   *    and the installed implementation would load instead of the alias
+   *    target. The import stays as written, with that reason recorded.
    */
   private approveDependencyImports(
     bare: string[],
@@ -338,6 +354,13 @@ export class ConsumerBarrelRewriteTransform {
       // share at all is answered `not-shared` for the consumer's own
       // modules too, so nothing about it is recorded here.
       if (isBuiltin(root) || !this.resolver.sharesRoot(root)) continue;
+      if (this.aliased?.(specifier) === true) {
+        this.ledger.recordKept(
+          root,
+          `"${specifier}" kept: the bundler's resolve.alias rewrites it`
+        );
+        continue;
+      }
       if (this.establishedShared === undefined || !this.establishedShared(root)) {
         this.ledger.recordKept(
           root,
