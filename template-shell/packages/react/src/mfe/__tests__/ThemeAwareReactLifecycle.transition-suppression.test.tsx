@@ -237,6 +237,25 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     expect(String(warn.mock.calls[0]?.[0])).toMatch(/transition suppression.*2000 ms.*stylesheet/i);
   });
 
+  it('removes the style at the deadline and warns once when the first commit never happens', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const never = new Promise<never>(() => undefined);
+    function SuspendsForever(): React.JSX.Element {
+      throw never;
+    }
+    const shadowRoot = newShadowRoot();
+    const Lifecycle = defineLifecycle(() => <SuspendsForever />);
+
+    await mount(new Lifecycle(app), shadowRoot);
+    act(() => {
+      vi.advanceTimersByTime(DEADLINE_MS);
+    });
+
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/first React commit/);
+  });
+
   it('removes the style at the deadline without a warning when only the settle frames did not run', async () => {
     // As in a hidden tab, where requestAnimationFrame callbacks are paused.
     vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 1);
@@ -285,6 +304,56 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     nextFrame();
     nextFrame();
 
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('awaits a stylesheet link whose href is set during startup', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const shadowRoot = newShadowRoot();
+    const noAddressYet = document.createElement('link');
+    noAddressYet.rel = 'stylesheet';
+    shadowRoot.appendChild(noAddressYet);
+    const Lifecycle = defineLifecycle(() => <p>content</p>);
+
+    await mount(new Lifecycle(app), shadowRoot);
+    nextFrame();
+    await act(async () => {
+      noAddressYet.href = LATE_LINK_HREF;
+      await Promise.resolve();
+    });
+    nextFrame();
+    nextFrame();
+    expect(suppression(shadowRoot)).not.toBeNull();
+
+    fire(noAddressYet, 'load');
+    nextFrame();
+    nextFrame();
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('awaits a stylesheet link whose disabled attribute is removed during startup', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const shadowRoot = newShadowRoot();
+    const disabledYet = stylesheetLink(LATE_LINK_HREF);
+    disabledYet.setAttribute('disabled', '');
+    shadowRoot.appendChild(disabledYet);
+    const Lifecycle = defineLifecycle(() => <p>content</p>);
+
+    await mount(new Lifecycle(app), shadowRoot);
+    nextFrame();
+    await act(async () => {
+      disabledYet.removeAttribute('disabled');
+      await Promise.resolve();
+    });
+    nextFrame();
+    nextFrame();
+    expect(suppression(shadowRoot)).not.toBeNull();
+
+    fire(disabledYet, 'load');
+    nextFrame();
+    nextFrame();
     expect(suppression(shadowRoot)).toBeNull();
     expect(warn).not.toHaveBeenCalled();
   });
