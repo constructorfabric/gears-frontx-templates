@@ -259,9 +259,12 @@ npm run publish:prune -- --to <published folder>
 ```
 
 `publish:release` copies the new release over the published folder and deletes
-nothing: the earlier releases' files stay reachable, and the page
-(`index.html`) is written last, so a reader never sees a pointer before its
-target. `publish:prune` is a separate step: it deletes, by age, the files that
+nothing: the earlier releases' files stay reachable, and the files are written
+in an order that keeps a reader from seeing a pointer before its target - the
+hashed files first, then the other fixed-name files, then every
+`mf-manifest.json` (each names its own `remoteEntry.js`), then the manifest
+aggregate, and the page (`index.html`) last. `publish:prune` is a separate
+step: it deletes, by age, the files that
 belong only to releases superseded at least 14 days ago by default
 (`--keep-days` changes the window), and only when a file's bytes are still the
 ones the dropped release recorded at its path, so a file put by hand at a
@@ -275,9 +278,13 @@ leave the folder and the record disagreeing.
 **The first run over a folder filled by hand.** Pass `--adopt-existing` to
 `publish:release`: **it records every file already there, files put there by
 hand included, and a later prune deletes those the newer releases do not
-carry.** Without the flag the files already there are unknown: a file at a path the
-release does not carry is never written, never deleted and never recorded; a
-file at a path the release carries is replaced by the release's file.
+carry.** Without the flag the files already there are unknown: a file at a
+path the release carries is replaced when its bytes differ and is then
+recorded; a file at any other path is not written, not deleted and not
+recorded. One refusal applies whenever a file is already there: when an
+incoming content-hashed name exists in the published folder with different
+bytes, the whole publish is refused, because a hashed name must never change
+content.
 
 **The record file.** The publish step records what it published in
 `<published folder>.releases.json`, next to the folder. A static server does

@@ -16,9 +16,18 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The publish step is a plain `.mjs` run by bare node, so it carries JSDoc
@@ -185,10 +194,20 @@ function facadeFailingOnIndexHtml(): Record<string, unknown> {
 function facadeRecordingWriteOrder(): { fs: Record<string, unknown>; order: string[] } {
   const order: string[] = [];
   // The script resolves the published folder through its real path, so the
-  // destinations carry a `/site/` segment deeper than the test's own `site`;
-  // the release-relative path is the tail after it. The state file lives
-  // outside the published folder, so its own write never enters the order.
-  const relOf = (path: string): string | undefined => path.split('/site/')[1];
+  // destinations carry the folder's real spelling, not the test's own `site`
+  // (a temp root can sit behind a symlink, and its path can hold a `/site/`
+  // segment of its own). The release-relative path is therefore taken with
+  // `path.relative` against the published folder's real root, with the
+  // separators normalised to `/`; a path outside it leaves `undefined`. The
+  // state file lives outside the published folder, so its own write never
+  // enters the order.
+  let realSite: string | undefined;
+  const relOf = (path: string): string | undefined => {
+    realSite ??= realpathSync(site);
+    const rel = relative(realSite, path);
+    if (rel.startsWith('..') || isAbsolute(rel)) return undefined;
+    return rel.split(sep).join('/');
+  };
   return {
     order,
     fs: {
@@ -471,6 +490,68 @@ describe('publishRelease', () => {
     expect(read(INDEX_FILE)).toContain('release A');
   });
 
+  it('refuses a --from whose mandatory file is only a symlink, and leaves the target untouched', () => {
+    const real = join(root, 'real-file.txt');
+    writeFileSync(real, '<!doctype html><title>elsewhere</title>');
+    for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+      const dist = join(root, `dist-link-${name}`);
+      mkdirSync(dist, { recursive: true });
+      symlinkSync(real, join(dist, name));
+      writeTree(dist, { [name === INDEX_FILE ? AGGREGATE_FILE : INDEX_FILE]: '{}' });
+
+      expect(() => publish({ from: dist, now: T1 }), name).toThrow(name);
+      expect(() => publish({ from: dist, now: T1 }), name).toThrow(/symlink/);
+    }
+
+    // The symlink's target was never read into the release, and nothing was
+    // written: no published folder, no state file, the target as it was.
+    expect(readFileSync(real, 'utf-8')).toContain('elsewhere');
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
+  });
+
+  it('writes remoteEntry.js before mf-manifest.json, and mf-manifest.json before the aggregate', () => {
+    // Both files are fixed-name pointers of one package folder, so they change
+    // together; the manifest names the remote entry, so it must go after it.
+    writeTree(join(root, 'dist'), {
+      [INDEX_FILE]: '<!doctype html><title>order</title>',
+      [AGGREGATE_FILE]: '{}',
+      'mfe/x/remoteEntry.js': 'remote',
+      'mfe/x/mf-manifest.json': '{}',
+    });
+    const { fs, order } = facadeRecordingWriteOrder();
+    publishRelease({ from: join(root, 'dist'), to: site, now: T1, fs });
+
+    const at = (rel: string) => order.indexOf(rel);
+    expect(at('mfe/x/remoteEntry.js'), 'remoteEntry.js written').toBeGreaterThanOrEqual(0);
+    expect(at('mfe/x/mf-manifest.json'), 'mf-manifest.json written').toBeGreaterThanOrEqual(0);
+    expect(at('mfe/x/remoteEntry.js'), 'remoteEntry.js before mf-manifest.json').toBeLessThan(
+      at('mfe/x/mf-manifest.json'),
+    );
+    expect(at(AGGREGATE_FILE), 'mf-manifest.json before the aggregate').toBeGreaterThan(
+      at('mfe/x/mf-manifest.json'),
+    );
+  });
+
+  it('reads a state file that comes back from the facade as a plain byte array', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    // The facade type allows any Uint8Array, not only a Buffer, and a plain
+    // one has no utf-8 decoding: the second publish must still read the state.
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      readFile: (path: string) => new Uint8Array(nodeFs.readFile(path)),
+    };
+    publish({ from: join(root, 'dist-b'), now: T2, fs });
+
+    expect(read(INDEX_FILE)).toContain('release B');
+    const state = readState();
+    expect(state.releases).toHaveLength(2);
+    expect(state.releases[0].supersededAt).toBe(T2);
+  });
+
   it('reports a dry run and writes nothing, state included', () => {
     distA(join(root, 'dist-a'));
     const result = publish({ from: join(root, 'dist-a'), dryRun: true, now: T1 });
@@ -699,8 +780,13 @@ describe('isHashedName', () => {
 });
 
 describe('command line', () => {
-  function run(...args: string[]): { status: number | null; stdout: string; stderr: string } {
-    const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf-8' });
+  interface RunOptions {
+    cwd?: string;
+  }
+
+  function run(...args: Array<string | RunOptions>): { status: number | null; stdout: string; stderr: string } {
+    const options = args.length > 0 && typeof args[args.length - 1] === 'object' ? (args.pop() as RunOptions) : {};
+    const result = spawnSync(process.execPath, [SCRIPT, ...(args as string[])], { encoding: 'utf-8', ...options });
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   }
 
@@ -782,6 +868,25 @@ describe('command line', () => {
     distA(join(root, 'dist'));
     expect(run('--from', join(root, 'dist'), '--to', site, '--force').status).toBe(1);
     expect(run('--from', join(root, 'dist'), '--to', site, '--keep-days').status).toBe(1);
+  });
+
+  it('refuses a flag token in a value position, for every option that takes a value', () => {
+    distA(join(root, 'dist-a'));
+    // A real file whose name starts with "--" stays reachable through a "./"
+    // prefix: the guard refuses only a token that looks like another option.
+    const dotted = run('--from', join(root, 'dist-a'), '--to', site, '--state', './--state-file', { cwd: root });
+    expect(dotted.status).toBe(0);
+    expect(existsSync(join(root, '--state-file'))).toBe(true);
+
+    // A forgotten value must never turn the next flag into a file name: the
+    // option that lacks its value is named, and nothing is written.
+    for (const flag of ['--from', '--to', '--state', '--keep-days', '--now']) {
+      const result = run('--from', join(root, 'dist-a'), '--to', site, flag, '--dry-run', { cwd: root });
+      expect(result.status, flag).toBe(1);
+      expect(result.stderr, flag).toContain(flag);
+      expect(existsSync(stateFile), flag).toBe(false);
+      expect(existsSync(join(root, '--dry-run')), flag).toBe(false);
+    }
   });
 
   it('runs dry from the command line and leaves the folder absent', () => {

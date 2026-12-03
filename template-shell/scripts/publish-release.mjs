@@ -35,8 +35,9 @@
  * content-hashed files and any fixed-name file an app ships through
  * `public/assets/` alike, with the folder rule, not the name rule, deciding),
  * then every other file of the release
- * (the fixed-name pointers `mfe/<name>/remoteEntry.js`, `mfe/<name>/mf-manifest.json`
- * and friends among them), then `generated-mfe-manifests.json`, then
+ * (the fixed-name pointers `mfe/<name>/remoteEntry.js` and friends among
+ * them), then every `mfe/<name>/mf-manifest.json` (each names its own
+ * `remoteEntry.js`), then `generated-mfe-manifests.json`, then
  * `index.html` last. Each file is written to a temporary name in its
  * final folder and renamed into place, so a partial write is never served;
  * a file already present with the same bytes is not rewritten, so its mtime
@@ -53,7 +54,10 @@
  * once the keep window has passed. The flag is only allowed while no state
  * file exists yet; without it the files already there are unknown: one at a
  * path the release does not carry is never written, never deleted and never
- * recorded, one at a path the release carries is replaced by the release's.
+ * recorded, one at a path the release carries is replaced when its bytes
+ * differ and is then recorded. The run is refused outright when an incoming
+ * content-hashed name is already in the folder with different bytes: a hashed
+ * name must never change content.
  *
  * Usage:
  *   node scripts/publish-release.mjs --from <built dist> --to <published folder>
@@ -298,6 +302,7 @@ export function publishRelease(options) {
   const state = readState(fs, statePath);
 
   const fromFiles = listReleaseFiles(fs, from);
+  requireReleaseFiles(fromFiles, from);
   const releaseId = computeReleaseId(fromFiles.map((file) => ({ path: file.rel, sha256: file.sha256 })));
   const toBefore = fs.exists(to) ? collectTree(fs, to) : { files: [], dirs: [] };
   // The run compares only the files the new release carries against the
@@ -356,14 +361,21 @@ export function publishRelease(options) {
   // their mtime stays and caches keep validating them.
   const pending = fromFiles.filter((file) => toShas.get(file.rel) !== file.sha256);
   const unchanged = fromFiles.length - pending.length;
-  // Four ranks, by folder rather than by the name rule: everything under a
+  // Five ranks, by folder rather than by the name rule: everything under a
   // hashed folder goes first (the targets: a recognised hash, a hash the name
   // rule misses, and a fixed-name file the app ships there alike), then every
-  // other file of the release (the fixed-name pointers among them), then the
-  // manifest aggregate, then the page last. The refusal of a changing hashed
-  // name stays on the name rule alone, so a fixed-name file under `assets/`
-  // stays replaceable.
-  const writeRank = (rel) => (rel === INDEX_FILE ? 3 : rel === AGGREGATE_FILE ? 2 : isHashedName(rel) || inHashedFolderPath(rel) ? 0 : 1);
+  // other file of the release (the remaining fixed-name pointers among them),
+  // then every `mf-manifest.json` (each names its own `remoteEntry.js`, which
+  // is a fixed-name file of the rank before, and within the rank the paths
+  // sort), then the manifest aggregate, then the page last. The refusal of a
+  // changing hashed name stays on the name rule alone, so a fixed-name file
+  // under `assets/` stays replaceable.
+  const writeRank = (rel) => {
+    if (rel === INDEX_FILE) return 4;
+    if (rel === AGGREGATE_FILE) return 3;
+    if (basename(rel) === 'mf-manifest.json') return 2;
+    return isHashedName(rel) || inHashedFolderPath(rel) ? 0 : 1;
+  };
   pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
 
   // The state after this run: every earlier release stays in it, releases
@@ -386,8 +398,8 @@ export function publishRelease(options) {
     ownDirs.add(to);
     const createdDirs = new Set();
     // The order is the contract: the hashed files first, then every other
-    // file, then the manifest aggregate, then the page, so a reader never
-    // sees a pointer before its target.
+    // file, then every `mf-manifest.json`, then the manifest aggregate, then
+    // the page, so a reader never sees a pointer before its target.
     for (const file of pending) writeIntoPlace(fs, from, to, file, ownDirs, createdDirs);
     writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: nextRecords });
   }
@@ -615,6 +627,24 @@ function requireBuiltDist(fs, from) {
 }
 
 /**
+ * The page and the manifest aggregate must be plain files of the release the
+ * walk brought back, before anything is written. The check above stats, and a
+ * stat follows a symlink, while the walk skips symlinks: a `--from` whose
+ * `index.html` is a link to a regular file would pass there and publish
+ * without the file at all, so the walk's list is the one that decides.
+ */
+function requireReleaseFiles(fromFiles, from) {
+  for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+    if (!fromFiles.some((file) => file.rel === name)) {
+      throw new PublishError(
+        `--from ${from} holds ${name} only as a symlink, and a symlink does not count as a release file; ` +
+          'publishing would leave the site without it. Publish a folder the build step produced.',
+      );
+    }
+  }
+}
+
+/**
  * Where the state file lives. The path is refused inside the published folder
  * (a static server would serve it) and, when the caller publishes (passes
  * `--from`), inside that folder too: the publish walk would list the record
@@ -818,7 +848,10 @@ function readState(fs, statePath) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFile(statePath).toString('utf-8'));
+    // The facade hands back bytes, and a plain Uint8Array has no utf-8
+    // decoding, so the text is decoded here, for a Buffer and for any other
+    // Uint8Array alike.
+    parsed = JSON.parse(new TextDecoder().decode(fs.readFile(statePath)));
   } catch {
     throw new PublishError(
       `The state file ${statePath} is not valid JSON, so it was not written by this script. Move it away and run again.`,
@@ -914,6 +947,16 @@ function parseArgs(argv) {
     const value = values[index + 1];
     if (value === undefined || value === '') {
       throw new PublishError(`${flag} needs a value; see the header of scripts/publish-release.mjs for the usage.`);
+    }
+    // A forgotten value would otherwise swallow the next flag as its file
+    // name (`--state --dry-run` would publish for real into a file called
+    // `--dry-run`). A real file whose name starts with `--` is still
+    // reachable through a `./` prefix.
+    if (value.startsWith('--')) {
+      throw new PublishError(
+        `${flag} needs a value, and "${value}" looks like another option instead. ` +
+          'A file whose name starts with "--" can be passed with a "./" prefix.',
+      );
     }
     return value;
   };
