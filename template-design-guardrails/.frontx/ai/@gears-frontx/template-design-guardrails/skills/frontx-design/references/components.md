@@ -2,15 +2,31 @@
 
 ## Component choice
 
-State what the control does, including what is selected, whether one or
-several values may be selected, and what changes after selection. Use the
-installed kit inventory to find plausible candidates. Before writing or
-drawing the control, read each shortlisted candidate's documented purpose,
-selection model, required composition, keyboard behavior and relevant
-responsive guidance. Read further when those sections do not settle the
-choice. Choose the documented fit; a neighbouring page or drawing is not
-evidence of suitability. Reuse that choice for repeated controls with the
-same requirements and kit version.
+State what the control selects, whether selection is optional or required,
+and what changes after selection. Before choosing a component, read the
+project's recorded patterns in DESIGN-PATTERNS.md at the project root, if
+present, and inspect existing controls with the same job and selection
+model. An absent file means no patterns have been recorded yet; it does
+not remove the requirement to inspect existing controls.
+
+Reuse a matching pattern's component, variant and composition, including
+count badges and responsive behavior, when it meets the current kit,
+accessibility and task requirements. A neighbouring page is precedent for
+the same job, not evidence of suitability for a different job.
+
+If existing patterns disagree or a matching pattern fails a requirement,
+record the conflict and the governing requirement before choosing.
+Identify affected usages and report any remaining differences. Otherwise,
+use the installed kit docs to choose and record a new pattern.
+
+To choose a new pattern, state also whether one or several values may be
+selected, then use the installed kit inventory to find plausible
+candidates. Before writing or drawing the control, read each shortlisted
+candidate's documented purpose, selection model, required composition,
+keyboard behavior and relevant responsive guidance. Read further when those
+sections do not settle the choice. Choose the documented fit. The record of
+a pattern, and the checks it passes before it is recorded, are in
+`references/design-md.md`, "Patterns in use".
 
 For a control choice with plausible alternatives, record the chosen
 component and a short reason, then the alternatives actually considered and

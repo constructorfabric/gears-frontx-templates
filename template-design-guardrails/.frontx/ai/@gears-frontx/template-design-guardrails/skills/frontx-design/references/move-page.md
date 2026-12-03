@@ -4,15 +4,20 @@ Inspect the source page and the shared code and data contracts that
 determine its user-facing behavior, without modifying the source.
 Identify its content, actions, navigation, selection and filtering
 rules, calculations, formats and applicable states. Use this inventory
-as the baseline, with the changes requested for the target app.
+as the baseline, with the changes requested for the target app. Before
+any design decision, read the target project's recorded patterns
+(`references/design-md.md`, "Patterns in use").
 
 Preserve required content and behavior while expressing the page in the
 target app's shell, layout conventions and installed kit. Preserve
 supplied final copy under references/typography.md. Choose target
-controls by documented purpose through references/components.md; a
-source component's name or appearance is not a mapping rule. Do not
-import an incompatible visual system or recreate it by overriding kit
-internals.
+controls by job: map what each source control does to the target
+project's recorded pattern for that job, then to the installed kit docs
+through references/components.md. A source library's or component's
+name or appearance is never the reason for a choice. Record every
+difference in interaction from the source in the existing handoff. Do
+not import an incompatible visual system or recreate it by overriding
+kit internals.
 
 Record intentional changes and unresolved conflicts in the existing
 handoff. Follow the normal gate and source-precedence rules; source

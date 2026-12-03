@@ -39,6 +39,39 @@ this skill's rules), `sourcePrecedence` in `rules/design-contract.json` is
 the order, within the scope `sourcePrecedenceScope` sets. For the value a
 token has in this app, read the rendered app, not this file.
 
+## Patterns in use
+
+`DESIGN-PATTERNS.md` at the project root is the project's one record of the
+control patterns it uses: which component, variant and composition does which
+job. The project owns it; this template never ships it and a template upgrade
+never replaces it. It is created with the first recorded pattern, so an absent
+file means no patterns have been recorded yet, not that the app has no
+conventions: inspect existing controls with the same job either way.
+
+Read it before any design decision of a build, a proposal, a revision of a
+proposal or a page adapted from another app, not merely before implementation.
+Component choice in `references/components.md` says how a recorded pattern is
+reused and what to do when patterns disagree.
+
+One entry per job, with:
+
+- the job: what the control selects and what changes after selection;
+- the selection behavior: one or several values, optional or required;
+- the component and its variant;
+- the composition: the parts inside it, such as count badges, with their
+  variant and size;
+- the responsive behavior: what the control does on a narrow screen;
+- the kit version it was checked on;
+- a link to the code that implements it.
+
+Record a pattern when it is implemented, after checking it: a required
+selection cannot be emptied, the control has an accessible name, it works from
+the keyboard, its text meets the size floor of `references/typography.md`, and
+it holds on a narrow screen. A pattern that fails a check is not recorded. The
+first use of a control is history, not authority. When reusing an entry,
+verify that the linked code still matches it. Proposal records and handoffs
+link the entry; they do not copy it.
+
 ## Check it
 
 From the project root, with the kit installed:

@@ -7,7 +7,10 @@ closing report are in `SKILL.md`; this file is the procedure.
 ## Before coding
 
 1. Inspect the applied FrontX templates and the existing app structure
-   (`references/frontx-context.md` for where the screen lives).
+   (`references/frontx-context.md` for where the screen lives). Read
+   `DESIGN.md` and, when present, `DESIGN-PATTERNS.md` at the project root
+   before any design decision (`references/design-md.md`, "Patterns in
+   use").
 2. Read the installed `@gears-frontx/ui-kit/llms.txt` and the docs of the
    components in use; when they are large, read the headings first and pull
    only the sections for those components. The visual reference is the kit
@@ -21,8 +24,9 @@ closing report are in `SKILL.md`; this file is the procedure.
    applicable gates. Reuse an existing screen or control implementation only
    after checking that its component's documented purpose and behavior fit
    the new task. Choose controls through `references/components.md`,
-   Component choice; resemblance to a neighbouring page is not a selection
-   criterion. With no suitable existing composition, use
+   Component choice: a neighbouring page is precedent for a control with
+   the same job, never a reason to use its control for a different job.
+   With no suitable existing composition, use
    `references/patterns.md` or explain why a new one is needed.
 
 Then state a short plan:
@@ -182,4 +186,7 @@ still return the findings. A control choice with plausible alternatives
 is recorded as Component choice in `references/components.md` says: the
 handoff links that record in the proposal record, or, in a direct build
 whose component map lives only in the plan, states the chosen component,
-its reason and the rejected alternatives itself.
+its reason and the rejected alternatives itself. A control pattern this
+build introduces or changes is recorded in `DESIGN-PATTERNS.md` once it
+has passed the checks of `references/design-md.md`, "Patterns in use",
+and the handoff links the entry.
