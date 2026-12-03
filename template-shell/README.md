@@ -270,10 +270,15 @@ belong only to releases superseded at least 14 days ago by default
 ones the dropped release recorded at its path, so a file put by hand at a
 recorded path stays (and is reported as unknown); it never touches the
 current release.
-Never run a publish and a prune over one folder at the same time: the prune
-works from a snapshot of the record it read, and the record is
-last-writer-wins, so the two steps writing it alongside each other would
-leave the folder and the record disagreeing.
+One publish or prune runs over one folder at a time: before the state is
+read, the step takes a lock file next to the record
+(`<published folder>.releases.json.lock`, one line: the process id and the
+time it was taken), and after the run, successful or failed, the lock is
+removed. A step that finds the lock already there refuses to run: either
+another publish or prune is running over the folder, or an earlier run died
+and left the file behind - once no step is running, remove it by hand and
+run again. The script never removes the lock by itself. A `--dry-run` takes
+no lock and writes nothing.
 
 **The first run over a folder filled by hand.** Pass `--adopt-existing` to
 `publish:release`: **it records every file already there, files put there by
@@ -386,8 +391,10 @@ dropped connection failing one of the boot's shared files), the visitor would
 see a blank page. `index.html` carries a fallback for that: a hidden
 `data-boot-fallback` element with a short text, one line of advice and a
 Reload link, plus a `<noscript>` line for a browser without scripts. A small
-inline script in the same file (no file of its own that could fail; under a
-nonce policy it carries the same nonce as the inline import map, under a
+inline script in the same file (no file of its own that could fail; every
+client build registers it with the CSP, whether or not the build shares
+anything: under a nonce policy it carries the same nonce the build stamps on
+the tags it injects, the inline import map's among them, under a
 hash policy it needs a token of its own, which the build prints as "boot
 fallback script CSP source") reveals the fallback when
 a module script or a boot preload of the page's own origin reports an error,

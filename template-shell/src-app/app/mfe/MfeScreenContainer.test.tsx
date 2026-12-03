@@ -28,7 +28,13 @@ vi.mock('./bootstrap', () => ({
   bootstrapMFE: (...args: never[]) => mockBootstrapMFE(...args),
 }));
 
-vi.mock('./releaseRecovery', () => ({
+// The release recovery seam (`releaseRecovery.ts`): the check's functions are
+// replaced so the cases below decide what the check resolves, while the
+// module's own suite covers the fetch, the latch and the navigation behind
+// them; the navigation helper keeps its real rule, so the card's control is
+// tested against the same document rule the automatic reload follows.
+vi.mock('./releaseRecovery', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   checkReleaseAfterLoadFailure: (...args: unknown[]) => mockCheckRelease(...args),
   screenTargetUrl: (...args: unknown[]) => mockScreenTargetUrl(...args),
   cancelReleaseCheck: (...args: unknown[]) => mockCancelReleaseCheck(...args),
@@ -536,6 +542,34 @@ describe('MfeScreenContainer', () => {
         fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
         expect(assign).toHaveBeenCalledTimes(1);
         expect(assign).toHaveBeenCalledWith(TARGET_URL);
+      } finally {
+        Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+      }
+    });
+
+    it('loads a document when the card\'s Reload targets the current address with a fragment', async () => {
+      // No screen address can be derived, so the card's target falls back to
+      // the live address - which a failed mount can leave carrying a fragment.
+      const liveAddress = `${TARGET_URL}#section`;
+      mockScreenTargetUrl.mockReturnValue(liveAddress);
+      mockCheckRelease.mockResolvedValue('new-version');
+      const reload = vi.fn();
+      const assign = vi.fn();
+      const realLocation = window.location;
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...realLocation, href: TARGET_URL, reload, assign },
+      });
+      try {
+        await renderWithFailedScreen();
+
+        fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Reload' }));
+
+        // An assign onto the current address apart from its fragment only
+        // moves the fragment: no document is fetched, and the tab would sit
+        // on the old release with the card still up. The document reloads.
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(assign).not.toHaveBeenCalled();
       } finally {
         Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
       }

@@ -49,6 +49,7 @@ interface PublishReleaseModule {
     isFile(path: string): boolean;
     readFile(path: string): Uint8Array;
     writeFile(path: string, data: Uint8Array): void;
+    writeFileExclusive(path: string, data: Uint8Array): void;
     rename(from: string, to: string): void;
     mkdirRecursive(path: string): void;
     listDir(path: string): Array<{ name: string; kind: 'file' | 'directory' | 'symlink' | 'other' }>;
@@ -693,6 +694,142 @@ describe('pruneReleases', () => {
     expect(zero.releasesDropped).toBe(2);
     expect(readState().releases).toHaveLength(1);
     expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+  });
+});
+
+describe('the release lock', () => {
+  /** The lock file of the default state file, beside it. */
+  const lockFile = (): string => `${stateFile}.lock`;
+
+  it('takes a lock holding the process id and the run time, and removes it after the run', () => {
+    distA(join(root, 'dist-a'));
+    const writes: Array<{ path: string; data: Uint8Array }> = [];
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      writeFileExclusive(path: string, data: Uint8Array) {
+        writes.push({ path, data });
+        return nodeFs.writeFileExclusive(path, data);
+      },
+    };
+
+    publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs });
+
+    // The lock is the one exclusive create of the run, beside the state file.
+    expect(writes).toHaveLength(1);
+    // The run resolves every path through the file system's real spelling,
+    // so the expectation is taken against the temp root's real path too.
+    expect(writes[0].path).toBe(join(realpathSync(root), 'site.releases.json.lock'));
+    const [pid, time] = new TextDecoder().decode(writes[0].data).trim().split(' ');
+    expect(pid).toBe(String(process.pid));
+    expect(time).toBe(T1);
+    // And it is gone once the run is done.
+    expect(existsSync(lockFile())).toBe(false);
+    expect(existsSync(stateFile)).toBe(true);
+  });
+
+  it('refuses a second publish while the lock is there, and writes nothing', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    // A run that died left its lock behind; the script never removes it.
+    writeFileSync(lockFile(), `${process.pid + 1} ${T2}\n`);
+
+    let message = '';
+    try {
+      publish({ from: join(root, 'dist-b'), now: T2 });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain(lockFile());
+    expect(message).toContain(`${process.pid + 1} ${T2}`);
+    expect(message).toContain('another publish or prune is running');
+    expect(message).toContain('remove the file by hand');
+
+    // The refused run wrote nothing: the folder and the state are as they were.
+    expect(read(INDEX_FILE)).toContain('release A');
+    expect(readState().releases).toHaveLength(1);
+    expect(existsSync(lockFile())).toBe(true);
+  });
+
+  it('refuses a prune while the lock is there, and deletes nothing', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T3 });
+    writeFileSync(lockFile(), `${process.pid + 1} ${T3}\n`);
+
+    expect(() => prune({ now: T4, keepDays: 14 })).toThrow(/another publish or prune is running/);
+
+    // The refused prune deleted nothing: A's own files are all still there.
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(true);
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(true);
+    expect(readState().releases).toHaveLength(2);
+    expect(existsSync(lockFile())).toBe(true);
+  });
+
+  it('removes the lock after a run that throws midway', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(() =>
+      publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs: facadeFailingOnIndexHtml() }),
+    ).toThrow(/index\.html/);
+
+    expect(existsSync(lockFile())).toBe(false);
+    // The next run over the folder is not blocked by the failed one.
+    publish({ from: join(root, 'dist-b'), now: T2 });
+    expect(read(INDEX_FILE)).toContain('release B');
+  });
+
+  it('takes no lock and writes nothing on a dry run, even with a lock already there', () => {
+    distA(join(root, 'dist-a'));
+    writeFileSync(lockFile(), '424242 2026-01-01T00:00:00.000Z\n');
+
+    const result = publish({ from: join(root, 'dist-a'), dryRun: true, now: T1 });
+
+    expect(result.dryRun).toBe(true);
+    expect(result.written).toBe(8);
+    expect(existsSync(site)).toBe(false);
+    expect(existsSync(stateFile)).toBe(false);
+    // The dry run leaves the lock it found exactly as it was.
+    expect(readFileSync(lockFile(), 'utf-8')).toBe('424242 2026-01-01T00:00:00.000Z\n');
+  });
+
+  it('never counts the lock among the unknown files', () => {
+    distA(join(root, 'dist-a'));
+    writeTree(site, { 'robots.txt': 'User-agent: *\n' });
+
+    const result = publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(result.unknown).toBe(1);
+    expect(readState().releases[0].files.map((file) => file.path)).not.toContain(lockFile());
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it('never adopts the lock on --adopt-existing', () => {
+    distA(join(root, 'dist-a'));
+    writeTree(site, { 'robots.txt': 'User-agent: *\n' });
+
+    const first = publish({ from: join(root, 'dist-a'), now: T1, adoptExisting: true });
+
+    expect(first.unknown).toBe(0);
+    // The adopted record is the published folder's files alone: the lock
+    // sits beside the folder, outside every walk.
+    expect(readState().releases[0].files.map((file) => file.path)).toEqual(['robots.txt']);
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it('releases the lock after a successful prune', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T3 });
+
+    const result = prune({ now: T4, keepDays: 14 });
+
+    expect(result.pruned).toBe(2);
+    expect(existsSync(lockFile())).toBe(false);
   });
 });
 

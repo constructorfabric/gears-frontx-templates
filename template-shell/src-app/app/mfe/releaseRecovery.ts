@@ -30,8 +30,9 @@
  *   module, so every later detection in the same tab resolves
  *   `'new-version'`.
  * - otherwise: `'new-version'`, and the container offers a card with "A new
- *   version is available" and a Reload control that assigns the requested
- *   screen's address.
+ *   version is available" and a Reload control that navigates onto the
+ *   requested screen's address, loading a document
+ *   (`navigateLoadingDocument` below).
  *
  * The list is never re-registered into the running shell: the reload is the
  * only way this module brings a tab onto the new release, and a fresh page
@@ -199,13 +200,18 @@ async function checkList(): Promise<ListCheck> {
   if (rememberedText === undefined || rememberedUrl === '') return 'unchanged';
   const text = await fetchList();
   if (text === undefined) return 'unchanged';
-  // A list that does not parse cannot confirm a release: whatever it is, it
-  // is not a list the boot could have registered extensions from.
+  // The answer counts as a new release only when it is a list the boot
+  // could have registered extensions from: an array of packages. Anything
+  // else - a body that does not parse, a null, an error object or a bare
+  // string served with HTTP 200 - cannot confirm a release, and reloading
+  // onto it would fail the reloaded page's bootstrap the same way.
+  let parsed: unknown;
   try {
-    JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     return 'unchanged';
   }
+  if (!Array.isArray(parsed)) return 'unchanged';
   return text !== rememberedText ? 'changed' : 'unchanged';
 }
 
@@ -273,9 +279,24 @@ function offerReload(targetUrl: string): ReleaseRecoveryOutcome {
   // A replace onto the current address with a fragment only moves the
   // fragment: no document is fetched. That is the fallback target of a screen
   // whose route gives no address, so the document is reloaded instead.
-  if (sameDocument(targetUrl, window.location.href)) window.location.reload();
-  else window.location.replace(targetUrl);
+  navigateLoadingDocument(targetUrl, 'replace');
   return 'reloading';
+}
+
+/**
+ * Navigates to the target, loading a document: a target that names the
+ * current document apart from its fragment makes `assign` and `replace` move
+ * the fragment only, so the document is reloaded instead; any other target
+ * takes the navigation the caller asks for. The automatic release reload
+ * calls it with `'replace'`, the new-version card's Reload control with
+ * `'assign'`, and the document rule lives here once.
+ *
+ * @param targetUrl - The address to navigate to
+ * @param method - The navigation the caller asks for on another document
+ */
+export function navigateLoadingDocument(targetUrl: string, method: 'replace' | 'assign'): void {
+  if (sameDocument(targetUrl, window.location.href)) window.location.reload();
+  else window.location[method](targetUrl);
 }
 
 /** Whether two addresses name one document: equal apart from their fragments. */

@@ -226,6 +226,31 @@ describe('the release recovery', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['null', 'null'],
+    ['an object', '{ "error": "under maintenance" }'],
+    ['a bare JSON string', '"text"'],
+  ])('keeps today\'s card when the answer is %s, though it differs from the remembered list', async (_name, body) => {
+    const recovery = await load();
+    recovery.rememberReleaseList(LIST_URL, LIST_A);
+    serveList(body);
+    const { replace } = useLocation(SITE_BASE);
+    // The spies go on `Storage.prototype`, for the jsdom caveat recorded in
+    // the storage cases below.
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    // A body that parses but is not a list of packages cannot confirm a
+    // release: reloading onto it would fail the reloaded page's bootstrap
+    // the same way, so the visit keeps today's card and storage stays
+    // untouched.
+    expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('unchanged');
+
+    expect(replace).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(LATCH_KEY)).toBeNull();
+    expect(sessionStorage.getItem(GUARD_STAMP_KEY)).toBeNull();
+  });
+
   it('gives up after the time limit and keeps today\'s card', async () => {
     vi.useFakeTimers();
     const recovery = await load();
@@ -397,6 +422,51 @@ describe('the release recovery', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(window.location.replace).not.toHaveBeenCalled();
+  });
+
+  describe('navigateLoadingDocument', () => {
+    /** A location stub holding every navigation method, each recorded. */
+    function useNavigationStub(href: string): {
+      replace: ReturnType<typeof vi.fn>;
+      assign: ReturnType<typeof vi.fn>;
+      reload: ReturnType<typeof vi.fn>;
+    } {
+      const replace = vi.fn();
+      const assign = vi.fn();
+      const reload = vi.fn();
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...realLocation, href, replace, assign, reload },
+      });
+      return { replace, assign, reload };
+    }
+
+    it('reloads the document when the target is the current address apart from its fragment', async () => {
+      const recovery = await load();
+      const { replace, assign, reload } = useNavigationStub(`${TARGET}#section`);
+
+      recovery.navigateLoadingDocument(`${TARGET}#other`, 'assign');
+
+      // An assign or a replace onto the current address apart from its
+      // fragment only moves the fragment: no document is fetched.
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(assign).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it('navigates with the method the caller asks for when the target is another document', async () => {
+      const recovery = await load();
+      const { replace, assign, reload } = useNavigationStub(SITE_BASE);
+
+      recovery.navigateLoadingDocument(TARGET, 'assign');
+      recovery.navigateLoadingDocument(TARGET, 'replace');
+
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(assign).toHaveBeenCalledWith(TARGET);
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith(TARGET);
+      expect(reload).not.toHaveBeenCalled();
+    });
   });
 
   describe('the address of the failed screen', () => {

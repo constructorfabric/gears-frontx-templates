@@ -48,6 +48,16 @@
  * Only files the state knows about are ever deleted, so a folder that also
  * holds files put there by something else keeps them.
  *
+ * One publish or prune runs over one folder at a time. Before the state is
+ * read, a real run takes a lock file next to the state file
+ * (`<state file>.lock`, one line: the process id and the ISO time it was
+ * taken); after the run, successful or failed, the lock is removed. A run
+ * that finds the lock already there is refused: either another publish or
+ * prune is running over the folder, or an earlier run died and left the
+ * file behind, and once no step is running it can be removed by hand. The
+ * script never removes the lock by itself. A dry run takes no lock and
+ * writes nothing.
+ *
  * A first publish over a folder that already holds an earlier build may take
  * `--adopt-existing`: every file already there is recorded as one earlier
  * release, so a later prune removes the ones the newer releases do not name
@@ -70,8 +80,9 @@
  * `--to` are the same folder or one contains the other, when `--keep-days`
  * is not a non-negative integer, when the state file exists but was not
  * written by this script, when `--adopt-existing` meets a state file that is
- * already there, when `--prune` runs without a state file (nothing was
- * published by this script), or when `--prune` is combined with `--from`.
+ * already there, when the lock file of another publish or prune is still
+ * there, when `--prune` runs without a state file (nothing was published by
+ * this script), or when `--prune` is combined with `--from`.
  */
 
 import { createHash } from 'node:crypto';
@@ -134,6 +145,7 @@ class PublishError extends Error {}
  * @property {(path: string) => boolean} isFile
  * @property {(path: string) => Uint8Array} readFile
  * @property {(path: string, data: Uint8Array) => void} writeFile
+ * @property {(path: string, data: Uint8Array) => void} writeFileExclusive Creates the file, refusing one that exists.
  * @property {(from: string, to: string) => void} rename
  * @property {(path: string) => void} mkdirRecursive
  * @property {(path: string) => FsEntry[]} listDir
@@ -148,6 +160,7 @@ export const nodeFs = {
   isFile: (path) => statSync(path).isFile(),
   readFile: (path) => readFileSync(path),
   writeFile: (path, data) => writeFileSync(path, data),
+  writeFileExclusive: (path, data) => writeFileSync(path, data, { flag: 'wx' }),
   rename: (from, to) => renameSync(from, to),
   mkdirRecursive: (path) => mkdirSync(path, { recursive: true }),
   listDir: (path) =>
@@ -261,6 +274,18 @@ export function computeReleaseId(files) {
  */
 
 /**
+ * @typedef {Object} PublishRun
+ * @property {FsFacade} fs
+ * @property {string} from
+ * @property {string} to
+ * @property {string} statePath
+ * @property {boolean} dryRun
+ * @property {boolean} adoptExisting
+ * @property {number} keepDays
+ * @property {Date} now
+ */
+
+/**
  * Lay one built dist over a published folder, keeping the earlier releases'
  * files and deleting nothing. Pure with respect to the facade it runs
  * through: the CLI passes the real file system, tests pass a wrapper around
@@ -292,6 +317,30 @@ export function publishRelease(options) {
   ensureSeparate(from, to);
   requireBuiltDist(fs, from);
   const statePath = resolveStatePath(fs, options.statePath, to, from);
+
+  // One publish or prune per target folder at a time: the lock goes up
+  // before the state is read and comes down after the run, on success and
+  // on any thrown error alike. A dry run takes no lock and writes nothing.
+  if (dryRun) return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
+  const lockPath = releaseLockPath(statePath);
+  acquireReleaseLock(fs, lockPath, now);
+  try {
+    return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
+  } finally {
+    fs.removeFile(lockPath);
+  }
+}
+
+/**
+ * The publish run itself, over a target whose folders are resolved and whose
+ * lock, when the run is real, is already held.
+ *
+ * @param {PublishRun} run
+ * @returns {PublishResult}
+ */
+function runPublish(run) {
+  const { fs, from, to, statePath, dryRun, adoptExisting, keepDays, now } = run;
+
   const stateExists = fs.exists(statePath);
   if (adoptExisting && stateExists) {
     throw new PublishError(
@@ -456,10 +505,12 @@ export function formatSummary(result) {
  * path test are hashed, never the whole tree. Pure with respect
  * to the facade it runs through, like `publishRelease`.
  *
- * Never run a publish and a prune over one folder at the same time: the prune
- * reads the record once and works from that snapshot, and the record is
- * last-writer-wins, so a publish finishing alongside it would leave the
- * folder and the record disagreeing.
+ * Like the publish step, the prune takes the target's lock file (next to the
+ * state file) before it reads the state and releases it after the run, so a
+ * publish and a prune never work one folder over at the same time: the two
+ * steps writing the last-writer-wins record alongside each other would leave
+ * the folder and the record disagreeing. A dry run takes no lock and writes
+ * nothing.
  *
  * @param {{
  *   to: string,
@@ -484,6 +535,30 @@ export function pruneReleases(options) {
   // the published folder and the state exactly as they were.
   const to = resolveExistingDir(fs, options.to, '--to');
   const statePath = resolveStatePath(fs, options.statePath, to);
+
+  // The lock comes up before the state is read and comes down after the
+  // run, on success and on any thrown error alike. A dry run takes no lock
+  // and writes nothing.
+  if (dryRun) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
+  const lockPath = releaseLockPath(statePath);
+  acquireReleaseLock(fs, lockPath, now);
+  try {
+    return runPrune({ fs, to, statePath, dryRun, keepDays, now });
+  } finally {
+    fs.removeFile(lockPath);
+  }
+}
+
+/**
+ * The prune run itself, over a target whose folder is resolved and whose
+ * lock, when the run is real, is already held.
+ *
+ * @param {{ fs: FsFacade, to: string, statePath: string, dryRun: boolean, keepDays: number, now: Date }} run
+ * @returns {PruneResult}
+ */
+function runPrune(run) {
+  const { fs, to, statePath, dryRun, keepDays, now } = run;
+
   if (!fs.exists(statePath)) {
     throw new PublishError(
       `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
@@ -839,6 +914,43 @@ function removeEmptiedDirs(fs, root, deletedFiles, emptyBefore) {
     } catch {
       // Not removable: keeping it is always safe.
     }
+  }
+}
+
+/** The lock file sits beside the state file, which it names. */
+function releaseLockPath(statePath) {
+  return `${statePath}.lock`;
+}
+
+/**
+ * Takes the target's lock: the file is created exclusively, so a second run
+ * over the same target fails the create and is refused with the lock file's
+ * own content in the message. There is no automatic stale-lock removal: a
+ * lock left by a run that died is removed by hand, once nothing is running.
+ *
+ * @param {FsFacade} fs
+ * @param {string} lockPath
+ * @param {Date} now The run's pinned time, which the lock line carries.
+ */
+function acquireReleaseLock(fs, lockPath, now) {
+  try {
+    fs.writeFileExclusive(lockPath, new TextEncoder().encode(`${process.pid} ${now.toISOString()}\n`));
+  } catch (error) {
+    // Only a lock that is there means another run; any other failure of the
+    // create (a missing folder, no permission) surfaces as it is.
+    if (!fs.exists(lockPath)) throw error;
+    let content = '';
+    try {
+      content = new TextDecoder().decode(fs.readFile(lockPath)).trim();
+    } catch {
+      // The lock's content stays unknown; the refusal does not need it.
+    }
+    throw new PublishError(
+      `The lock file ${lockPath} already exists` +
+        (content ? ` ("${content}")` : '') +
+        ': another publish or prune is running over this folder, or an earlier run died and left the file ' +
+        'behind. Once you are certain no publish or prune is running, remove the file by hand and run again.',
+    );
   }
 }
 

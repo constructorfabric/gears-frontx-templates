@@ -352,6 +352,14 @@ export class ShellPlugin {
     // side channel shared with the producer; the plugin owns the
     // `vite-build` stage (buildStart → closeBundle).
     const stageTimer = new BuildStageTimer();
+    // The nonce every tag the plugin registers with the host CSP carries:
+    // the option's, or the one Vite's html build was given.
+    const resolveNonce = (): string | undefined =>
+      options.importMapNonce !== undefined
+        ? assertNonce(options.importMapNonce, 'importMapNonce')
+        : cspNonce !== undefined
+          ? assertNonce(cspNonce, 'html.cspNonce')
+          : undefined;
 
     return {
       name: 'gears-frontx-vite-plugin-shell',
@@ -623,7 +631,7 @@ export class ShellPlugin {
       async closeBundle(error?: unknown) {
         // A build that already failed wrote no shared output; let its own
         // error surface.
-        if (error || !active) return;
+        if (error) return;
 
         // Vite builds each environment separately and runs closeBundle
         // per build; a host setup adding a second environment (an SSR
@@ -638,6 +646,31 @@ export class ShellPlugin {
         const distDir = path.isAbsolute(outDir)
           ? outDir
           : path.join(packageRoot, outDir);
+
+        // An inactive build (`include: []`, or a graph whose shared set
+        // came out empty) still emits the shell's `index.html`, and the
+        // inline boot-fallback script it carries joins the host CSP there
+        // too: under a nonce- or hash-based `script-src` an unstamped
+        // inline script is refused and a failed entry chunk leaves a blank
+        // page. The nonce stamp and the CSP source log below are this
+        // path's only writes; the import map, the preloads and the fill
+        // chunk stay out, as there is nothing shared to answer.
+        if (!active) {
+          const htmlPath = path.join(distDir, 'index.html');
+          if (!fs.existsSync(htmlPath)) return;
+          const html = fs.readFileSync(htmlPath, 'utf-8');
+          const registered = ShellPlugin.registerBootFallbackScript(
+            html,
+            resolveNonce()
+          );
+          if (registered === undefined) return;
+          fs.writeFileSync(htmlPath, registered.html, 'utf-8');
+          console.log(
+            `[vite-plugin-shell] boot fallback script CSP source '${registered.cspSource}'`
+          );
+          return;
+        }
+
         const sharedDir = path.join(distDir, unitsDir);
 
         // ── HTML: the native module scripts stay as emitted ─────────
@@ -808,12 +841,7 @@ export class ShellPlugin {
         // ── HTML: import map + modulepreloads before the first module
         // script; the fill chunk's module script after the last ──────
         if (html !== undefined) {
-          const nonceValue =
-            options.importMapNonce !== undefined
-              ? assertNonce(options.importMapNonce, 'importMapNonce')
-              : cspNonce !== undefined
-                ? assertNonce(cspNonce, 'html.cspNonce')
-                : undefined;
+          const nonceValue = resolveNonce();
           const nonce = nonceValue !== undefined ? ` nonce="${nonceValue}"` : '';
           const preloads = composed.bootUnits
             .map(

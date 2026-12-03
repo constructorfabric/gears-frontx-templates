@@ -49,7 +49,12 @@ import { markModalSlotAttached, markModalSlotDetached } from './modalSlotAttache
 import { useShellWord } from '@/app/i18n/useShellWord';
 import { useLoadFailedText, useNewVersionText, type LoadFailedProps } from './loadFailedText';
 import { screenLoadFailure, useScreenLoadFailure, type ScreenLoadFailure } from './screenLoadFailure';
-import { cancelReleaseCheck, checkReleaseAfterLoadFailure, screenTargetUrl } from './releaseRecovery';
+import {
+  cancelReleaseCheck,
+  checkReleaseAfterLoadFailure,
+  navigateLoadingDocument,
+  screenTargetUrl,
+} from './releaseRecovery';
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
@@ -77,7 +82,8 @@ function PlainLoadFailed({ onRetry }: LoadFailedProps) {
  * The card the release recovery offers when the site was released and the
  * tab is not reloading itself (`releaseRecovery.ts`): the visit is told a new
  * version is available and gets the control that fetches it. The control
- * assigns the requested screen's address; it reads and writes no latch, so
+ * navigates onto the requested screen's address, loading a document
+ * (`navigateLoadingDocument` there); it reads and writes no latch, so
  * the click works however many detections came before it. Rendered without a
  * UI kit, like `PlainLoadFailed` above, with the same English fallbacks
  * (`loadFailedText.ts`).
@@ -508,9 +514,11 @@ export function MfeScreenContainer({
 
   // The alternative card's control: it fetches the new release at the
   // requested screen's address, and reads and writes no latch
-  // (`releaseRecovery.ts`).
+  // (`releaseRecovery.ts`). The navigation loads a document even when the
+  // target is the current address apart from its fragment, where an assign
+  // would only move the fragment.
   const reloadToNewVersion = () => {
-    if (newVersionUrl.current !== undefined) window.location.assign(newVersionUrl.current);
+    if (newVersionUrl.current !== undefined) navigateLoadingDocument(newVersionUrl.current, 'assign');
   };
 
   // One error state at a time, and none while the release check for this

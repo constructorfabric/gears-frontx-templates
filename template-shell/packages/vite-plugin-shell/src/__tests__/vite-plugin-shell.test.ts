@@ -677,6 +677,72 @@ describe('vitePluginShell (synthetic minimal host, native boot model)', () => {
     ).toBe(true);
   });
 
+  /** A host whose own `index.html` carries the inline boot-fallback script. */
+  function writeHostWithBootFallback(root: string): void {
+    fs.writeFileSync(
+      path.join(root, 'index.html'),
+      [
+        '<!doctype html>',
+        '<html>',
+        '  <head>',
+        '    <meta charset="UTF-8" />',
+        '    <title>fixture</title>',
+        '    <script data-boot-fallback-script>',
+        "      (function () { window.__bootFallback = { show: function () {} }; })();",
+        '    </script>',
+        '  </head>',
+        '  <body>',
+        '    <div data-boot-fallback hidden></div>',
+        '    <script type="module" src="/src/main.js"></script>',
+        '  </body>',
+        '</html>',
+        '',
+      ].join('\n')
+    );
+  }
+
+  it("stamps the nonce on the boot-fallback script of an inactive build (include: [])", async () => {
+    const root = path.join(tmp, 'host');
+    makeFixtureHost(root, [{ name: 'fixture-esm', version: '1.0.0' }]);
+    writeHostWithBootFallback(root);
+
+    // Nothing is shared, so the build emits no import map, no preloads and
+    // no fill chunk - but the page it emits still boots, and its inline
+    // boot-fallback script must carry the nonce a nonce-based host CSP
+    // asks for.
+    await buildFixture(root, { include: [], importMapNonce: 'opt-nonce' });
+
+    const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf-8');
+    expect(html).not.toContain('type="importmap"');
+    const attributes = /<script\b([^>]*data-boot-fallback-script[^>]*)>/.exec(html)![1];
+    expect(attributes).toContain('nonce="opt-nonce"');
+  });
+
+  it("logs the boot-fallback script's sha256 CSP source for an inactive build", async () => {
+    const root = path.join(tmp, 'host');
+    makeFixtureHost(root, [{ name: 'fixture-esm', version: '1.0.0' }]);
+    writeHostWithBootFallback(root);
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      await buildFixture(root, { include: [] });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf-8');
+    const body = /<script\b[^>]*data-boot-fallback-script[^>]*>([\s\S]*?)<\/script>/.exec(html)![1];
+    const expected = `sha256-${createHash('sha256').update(body, 'utf-8').digest('base64')}`;
+    expect(
+      logs.some((line) =>
+        line.includes(`boot fallback script CSP source '${expected}'`)
+      )
+    ).toBe(true);
+  });
+
   it.each([
     ['string', (external: string) => external],
     ['RegExp', (external: string) => new RegExp(`^${external}$`)],
