@@ -35,6 +35,12 @@ html,
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Temporary white-page workaround pending UI kit background correction: page areas paint var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
+:root,
+body {
+  background-color: var(--surface);
+}
+
 body {
   margin: 0;
   line-height: inherit;

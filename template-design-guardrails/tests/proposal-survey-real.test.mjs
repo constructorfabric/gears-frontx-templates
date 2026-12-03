@@ -56,6 +56,9 @@ const realApp = () => {
   const kit = path.join(root, 'node_modules/@gears-frontx/ui-kit/dist');
   mkdirSync(kit, { recursive: true });
   writeFileSync(path.join(kit, 'theme.css'), FILES['node_modules/@gears-frontx/ui-kit/dist/theme.css']);
+  // The screen roots paint var(--surface) (the white-page workaround) and the real kit's light palette has the token;
+  // the cut-down fixture theme gains it, so the survey resolves the page background as the real kit's white.
+  edit(root, 'node_modules/@gears-frontx/ui-kit/dist/theme.css', '  --background: #f1f5f9;', '  --surface: #ffffff;\n  --background: #f1f5f9;');
   return root;
 };
 const edit = (root, rel, from, to) => {
@@ -63,20 +66,26 @@ const edit = (root, rel, from, to) => {
   writeFileSync(file, readFileSync(file, 'utf8').replaceOrFail(from, to));
   return root;
 };
+/** The page background line the white-page workaround paints: the shell's layout .screen and the scaffold's screen root both carry it. */
+const SHELL_BG = '  background-color: var(--surface);\n';
+/** Removes the scaffold copy's own page background, for the cases that test what paints behind a screen that sets none. */
+const withoutScreenBg = (root) => edit(root, SCREEN_CSS, SHELL_BG, '');
+/** Removes the shell globals' page background of the same workaround, for the cases where nothing may paint. */
+const withoutGlobalsBg = (root) => edit(root, 'src-app/app/globals.css', ':root,\nbody {\n  background-color: var(--surface);\n}\n\n', '');
 
 describe('survey-app.mjs on the scaffold\'s own class names and breakpoints', () => {
   it('reads the title from .title and the page background from .screen, naming the scaffold file', () => {
     const root = edit(realApp(), SCREEN_CSS, '.title {\n  font-size: var(--text-heading-1-size);', '.title {\n  font-size: 2.5rem;');
-    edit(root, SCREEN_CSS, '.screen {\n', '.screen {\n  background: #fdf6e3;\n');
+    edit(root, SCREEN_CSS, SHELL_BG, '  background: #fdf6e3;\n');
     const result = survey.survey(root);
     // 40 px is drawn at round(40 * 1120 / 1440) = 31 px by the scale rule.
     expect([result.look.h1, result.lookReal.h1, result.look.bg]).toEqual(['31px', '40px', '#fdf6e3']);
     expect(result.lookFrom.h1).toBe(`${SCREEN_CSS} .title font-size`);
-    expect(result.lookFrom.bg).toBe(`${SCREEN_CSS} .screen background (screen)`);
+    expect(result.lookFrom.bg).toBe(`${SCREEN_CSS} .screen,\n.screen[data-theme] background (screen)`);
   });
 
   it('reads a kit token .screen re-declares as the screen\'s own, naming .screen', () => {
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --primary: #123456;\n'));
+    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --primary: #123456;\n'));
     expect([result.look.accent, result.lookFrom.accent]).toEqual(['#123456', `${SCREEN_CSS} .screen --primary`]);
   });
 
@@ -95,7 +104,7 @@ describe('survey-app.mjs on the scaffold\'s own class names and breakpoints', ()
 
   it('draws the shell\'s menu in the shell\'s colours: the screen\'s own kit tokens stay inside the screen', () => {
     const stock = survey.survey(realApp());
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --primary: #aa0000;\n  --left-menu: #aa0000;\n  --left-menu-foreground: #aa0000;\n'));
+    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --primary: #aa0000;\n  --left-menu: #aa0000;\n  --left-menu-foreground: #aa0000;\n'));
     expect(result.look.accent).toBe('#aa0000');
     const SHELL = ['nav-bg', 'nav-text', 'nav-active', 'nav-active-text'];
     expect(SHELL.map((k) => [k, result.look[k], result.lookFrom[k]])).toEqual(SHELL.map((k) => [k, stock.look[k], stock.lookFrom[k]]));
@@ -130,8 +139,9 @@ describe('survey-app.mjs on a theme built from spreads', () => {
     expect(result.lookSources.theme).toBe('src-app/app/themes/dracula.ts');
     expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
     expect(result.unresolved).toEqual(expect.arrayContaining(COLOUR_ROLES.map((k) => `look.${k}`)));
-    // The scaffold's .screen sets no background; the shell's .screen takes --background, which the palette builds in code.
-    expect(result.lookFrom.bg).toMatch(/^src-app\/app\/layout\/Screen\.module\.css \.screen background-color \(shell\): src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --background in code/);
+    // The scaffold's screen root paints var(--surface); the Dracula palette builds --surface in code, so the page
+    // background stays unresolved and names the screen's own rule.
+    expect(result.lookFrom.bg).toMatch(/^src-app\/mfe_packages\/blank-mfe\/src\/screens\/home\/HomeScreen\.module\.css \.screen,\n\.screen\[data-theme\] background-color \(screen\): src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --surface in code/);
     expect(result.lookFrom.accent).toMatch(/^src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --primary in code/);
     expect(result.lookFrom['nav-bg']).toMatch(/^src-app\/app\/themes\/dracula\.ts spreads draculaShellColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --left-menu in code/);
   });
@@ -324,7 +334,7 @@ const addCss = (root, rel, css) => edit(root, rel, /$/, `\n${css}\n`);
 describe('survey-app.mjs matches class names whole', () => {
   it('does not take .screen-header for the page root', () => {
     const result = survey.survey(addCss(realApp(), SCREEN_CSS, '.screen-header { background-color: #abcdef; --primary: #ff00ff; }'));
-    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
+    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#ffffff', `${SCREEN_CSS} .screen,\n.screen[data-theme] background-color (screen)`]);
     expect([result.look.accent, result.lookFrom.accent]).toEqual(['#0065e3', 'kit theme.css --primary']);
   });
 
@@ -339,8 +349,8 @@ describe('survey-app.mjs matches class names whole', () => {
   });
 
   it('resolves the shell\'s page background without the screen\'s own token bridge: the shell is outside the screen', () => {
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --background: #123456;\n'));
-    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
+    const result = survey.survey(withoutScreenBg(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --background: #123456;\n')));
+    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#ffffff', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
   });
 
   it('leaves a role the kit answers unresolved, with the theme\'s reason, when the theme builds its kit token in code', () => {
@@ -473,40 +483,39 @@ describe('survey-app.mjs reads theme spreads in time linear in their number', { 
 describe('survey-app.mjs on the stock shell', () => {
   // Each fact of the unchanged stock shell has one owner test: the title and the background here, then the logo colour,
   // the nav and the router address, each in its own test below.
-  it('reads the unchanged stock shell and scaffold: the title from .title, the background from the shell, and exits 0', () => {
+  it('reads the unchanged stock shell and scaffold: the title from .title, the background from the screen root, and exits 0', () => {
     const root = realApp();
     const result = survey.survey(root);
-    // The scaffold's .title is the title; its .screen sets no background, so the page shows the shell's own .screen
-    // background, var(--background), which the stock default theme leaves to the kit.
+    // The scaffold's .title is the title; its screen root paints the white-page workaround's var(--surface), which the
+    // stock default theme leaves to the kit: the page shows the kit's white surface, named by the screen's own rule.
     expect([result.lookFrom.h1, result.lookFrom['h1-weight'], result.lookFrom.lead]).toEqual([`${SCREEN_CSS} .title font-size`, `${SCREEN_CSS} .title font-weight`, `${SCREEN_CSS} .description font-size`]);
-    expect([result.look.bg, result.lookFrom.bg, result.unresolved]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)', []]);
+    expect([result.look.bg, result.lookFrom.bg, result.unresolved]).toEqual(['#ffffff', `${SCREEN_CSS} .screen,\n.screen[data-theme] background-color (screen)`, []]);
     expect(survey.main(['--project', root], { log: () => {}, error: () => {} })).toBe(0);
   });
   it('takes the shell\'s global body background when its layout .screen sets none', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', '  background-color: var(--background);\n', '');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body { background-color: #222222; }'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#222222', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('takes the active theme\'s --background when neither the screen nor the shell sets a page background', () => {
-    const root = edit(themeWith(realApp(), "'--background': '#101010'"), 'src-app/app/layout/Screen.module.css', '  background-color: var(--background);\n', '');
+    const root = withoutGlobalsBg(withoutScreenBg(edit(themeWith(realApp(), "'--background': '#101010'"), 'src-app/app/layout/Screen.module.css', SHELL_BG, '')));
     const result = survey.survey(root);
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#101010', 'src-app/app/themes/default.ts --background (theme)']);
   });
-  const SHELL_BG = '  background-color: var(--background);\n';
   it('takes the last of two shell rules for the same element, as CSS does', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body {background-color:#111111}\nbody {background-color:#eeeeee}'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#eeeeee', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('shows the body behind a shell .screen whose background is transparent', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '  background: transparent;\n');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '  background: transparent;\n'));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body {background-color:#222222}'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#222222', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('names where --background is found when neither the screen nor the shell paints: the kit, or the screen\'s own bridge', () => {
-    const kit = survey.survey(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
+    const kit = survey.survey(withoutGlobalsBg(withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''))));
     expect([kit.look.bg, kit.lookFrom.bg]).toEqual(['#f1f5f9', 'kit theme.css --background (kit)']);
-    const bridged = survey.survey(edit(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''), SCREEN_CSS, '.screen {\n', '.screen {\n  --background: #123456;\n'));
+    const bridged = survey.survey(withoutGlobalsBg(withoutScreenBg(edit(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --background: #123456;\n'))));
     expect([bridged.look.bg, bridged.lookFrom.bg]).toEqual(['#123456', `${SCREEN_CSS} .screen --background (screen)`]);
   });
   it('leaves the logo colour unresolved, naming the rule, when the shell\'s .logo colour cannot be resolved', () => {

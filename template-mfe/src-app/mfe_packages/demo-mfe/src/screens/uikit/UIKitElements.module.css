@@ -15,8 +15,10 @@
  * screen adds none at the sides. From 40rem it pads 2rem all
  * round, like the other demo screens.
  */
-.screen {
-  background-color: var(--background);
+/* Temporary white-page workaround pending UI kit background correction: the screen root paints var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
+.screen,
+.screen[data-theme] {
+  background-color: var(--surface);
   color: var(--foreground);
   container-type: inline-size;
   display: flex;
