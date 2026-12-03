@@ -134,9 +134,18 @@ function shadowRootHoldingMfeLink(href: string): ShadowRoot {
   return shadowRoot;
 }
 
-/** Identifies each stylesheet node in cascade order: inline CSS for a style, href for a link. */
+/**
+ * Identifies each stylesheet node in cascade order: inline CSS for a style, href for a link.
+ * The startup transition suppression node is left out: it is temporary, holds
+ * only an `!important` transition override whose position decides no tie, and
+ * has its own tests.
+ */
 function cascadeOrder(shadowRoot: ShadowRoot): string[] {
-  return Array.from(shadowRoot.querySelectorAll('style, link[rel="stylesheet"]')).map((el) =>
+  return Array.from(
+    shadowRoot.querySelectorAll(
+      'style:not([data-frontx-initial-transition-suppression]), link[rel="stylesheet"]'
+    )
+  ).map((el) =>
     el instanceof HTMLLinkElement ? el.href : (el.textContent ?? '')
   );
 }
