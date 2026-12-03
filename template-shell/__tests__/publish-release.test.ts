@@ -922,6 +922,38 @@ describe('the release lock', () => {
     expect(existsSync(join(root, 'records'))).toBe(false);
   });
 
+  it('refuses a prune at once when the state folder is missing, even if a publish creates it right after the check', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    const statePath = join(root, 'records', 'state.json');
+    publishRelease({ from: join(root, 'dist-a'), to: site, statePath, now: T1 });
+    publishRelease({ from: join(root, 'dist-b'), to: site, statePath, now: T2 });
+    const stateBefore = readFileSync(statePath);
+    // The script resolves every path through the file system's real spelling,
+    // so the stub answers for the records folder's real path. The folder is
+    // there, but its first existence check comes back false: that is what a
+    // publish creating the folder right after the check looks like to the
+    // prune, which must then refuse at once and never touch the state.
+    const records = join(realpathSync(root), 'records');
+    let recordsChecks = 0;
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      exists(path: string): boolean {
+        if (path === records) {
+          recordsChecks += 1;
+          if (recordsChecks === 1) return false;
+        }
+        return nodeFs.exists(path);
+      },
+    };
+
+    expect(() => pruneReleases({ to: site, statePath, now: T2, keepDays: 0, fs })).toThrow(
+      /does not exist, so nothing was published/,
+    );
+
+    expect(readFileSync(statePath)).toEqual(stateBefore);
+  });
+
   it('keeps the error of the run when removing the lock fails too', () => {
     distA(join(root, 'dist-a'));
     distB(join(root, 'dist-b'));
