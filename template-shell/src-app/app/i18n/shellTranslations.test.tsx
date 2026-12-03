@@ -55,6 +55,7 @@ describe('the shell translation loader', () => {
     expect(word(en, 'header.language')).toBe('Language');
     expect(word(en, 'header.signOut')).toBe('Sign out');
     expect(word(en, 'modal.close')).toBe('Close');
+    expect(word(en, 'fragment.loading')).toBe('Loading');
   });
 
   it('serves the German words', async () => {
@@ -70,6 +71,7 @@ describe('the shell translation loader', () => {
     expect(word(de, 'header.language')).toBe('Sprache');
     expect(word(de, 'header.signOut')).toBe('Abmelden');
     expect(word(de, 'modal.close')).toBe('Schließen');
+    expect(word(de, 'fragment.loading')).toBe('Wird geladen');
   });
 
   it('carries the same keys in the German dictionary as in the English one', async () => {

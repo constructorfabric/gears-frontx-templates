@@ -20,5 +20,8 @@
   },
   "modal": {
     "close": "Close"
+  },
+  "fragment": {
+    "loading": "Loading"
   }
 }

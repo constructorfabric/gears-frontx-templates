@@ -27,6 +27,12 @@
  * drove writes nothing. A failed bootstrap is not safe to repeat in the same
  * page (`bootstrapOnce.ts`), so its Retry reloads the page.
  *
+ * Both slots sit inside a style gate (`MfeStyleGate.tsx`, `mfeStyleWatch.ts`):
+ * a mounted fragment stays hidden and inert until every stylesheet in its
+ * shadow root is applied, so it is never painted without its styles. A
+ * stylesheet that fails or does not arrive in time shows `LoadFailed` in the
+ * slot's place.
+ *
  * When the bootstrap has settled and the address names no screen, the first
  * item of the menu is opened in the address's place (`defaultScreen.ts`), with
  * the `replace` history intent, so the visit gains no history entry. A deep
@@ -57,6 +63,7 @@ import {
 } from './releaseRecovery';
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
+import { MfeStyleGate } from './MfeStyleGate';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
 import { FRONTX_ACTION_MOUNT_EXT, FRONTX_ACTION_UNMOUNT_EXT } from '@gears-frontx/gts-plugin';
 import styles from './MfeScreenContainer.module.css';
@@ -220,7 +227,13 @@ function hostInDocument(node: Node): Node {
  * into it, and every rule the layer's CSS module carries travels with the
  * classes. The focus handling is document-level, so it needs no change.
  */
-function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
+function ModalExtensionLayer({
+  registry,
+  LoadFailed,
+}: {
+  registry: MfeRegistry;
+  LoadFailed: ComponentType<LoadFailedProps>;
+}) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const mountedId = useSyncExternalStore(modalState.subscribe, modalState.getSnapshot);
@@ -333,17 +346,22 @@ function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
             {closeLabel}
           </button>
         ) : null}
+        {/* The style gate keeps the modal hidden until its stylesheets are
+            applied (`MfeStyleGate.tsx`); only the gate around the slot is
+            inert while closed, not the panel, which keeps taking focus. */}
         {/* The slot reports its root to `modalSlotAttached`: a `mount_ext` into
             the popup domain sent before this attach fails with "no root
             attached for domain" (the sign-in chain's live walk, issue 112), so
             its senders wait for the signal instead. */}
-        <ExtensionDomainSlot
-          registry={registry}
-          domainId={popupDomain.id}
-          className={styles.modalSlot}
-          onAttached={markModalSlotAttached}
-          onDetached={markModalSlotDetached}
-        />
+        <MfeStyleGate LoadFailed={LoadFailed} variant="modal">
+          <ExtensionDomainSlot
+            registry={registry}
+            domainId={popupDomain.id}
+            className={styles.modalSlot}
+            onAttached={markModalSlotAttached}
+            onDetached={markModalSlotDetached}
+          />
+        </MfeStyleGate>
       </div>
     </div>,
     // Outside the layout's content column, which the narrow menu makes inert
@@ -543,14 +561,20 @@ export function MfeScreenContainer({
           </div>
         ) : null}
         {bootstrapped && app.mfeRegistry ? (
-          <ExtensionDomainSlot
-            registry={app.mfeRegistry}
-            domainId={screenDomain.id}
-            className={styles.slot}
-          />
+          // A mounted screen stays hidden until its stylesheets are applied
+          // (`MfeStyleGate.tsx`); the slot stays the host's parent.
+          <MfeStyleGate LoadFailed={LoadFailed} variant="screen">
+            <ExtensionDomainSlot
+              registry={app.mfeRegistry}
+              domainId={screenDomain.id}
+              className={styles.slot}
+            />
+          </MfeStyleGate>
         ) : null}
       </div>
-      {bootstrapped && app.mfeRegistry ? <ModalExtensionLayer registry={app.mfeRegistry} /> : null}
+      {bootstrapped && app.mfeRegistry ? (
+        <ModalExtensionLayer registry={app.mfeRegistry} LoadFailed={LoadFailed} />
+      ) : null}
     </>
   );
 }
