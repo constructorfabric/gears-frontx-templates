@@ -75,6 +75,15 @@ test.afterEach(async () => {
   }
 });
 
+// The derived release B is the whole suite's fixture, so it stays servable
+// until every test is done; only then is its temp folder removed.
+test.afterAll(async () => {
+  // The preparation is a promise; one that failed has already removed its
+  // partial copy and has nothing to clean.
+  const release = await cachedRelease?.catch(() => undefined);
+  release?.cleanup();
+});
+
 /** Console errors, page errors and the document requests the page made. */
 function watchPage(page: Page) {
   const consoleErrors: string[] = [];
@@ -239,9 +248,13 @@ test('T5 a stored page of A on a folder of B falls back instead of going blank (
   const release = await staleRelease();
   stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.storedPage });
   // The published folder is B, but index.html is A's: what a stored page or a
-  // caching host hands the browser after the release.
+  // caching host hands the browser after the release. The case relies on A's
+  // page booting into nothing - B has dropped A's host entry - which a real
+  // release B that kept A's shell assets would not do; the stand's 404 switch
+  // makes that precondition hold either way.
   stand.publishReplace();
   rewriteFile(join(stand.published, 'index.html'), readFileSync(join(release.releaseA, 'index.html')));
+  stand.server.force404(basename(release.picks.hostEntry));
 
   await page.goto(`${stand.origin}/`);
   // red until: the boot fallback

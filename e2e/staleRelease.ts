@@ -278,7 +278,9 @@ export function danglingReferences(releaseA: string, releaseDir: string, renamed
 /**
  * Builds release B. When `releaseB` is given (a real second build) it is used
  * as it is; otherwise B is derived from A in a temp folder. Returns both
- * folders, the picks and the list of files the derivation renamed.
+ * folders, the picks and the list of files the derivation renamed, plus the
+ * `cleanup` function that removes the derived folder once every test is done
+ * (a real `STALE_RELEASE_B` is never touched).
  */
 export async function prepareStaleRelease(): Promise<{
   releaseA: string;
@@ -294,6 +296,8 @@ export async function prepareStaleRelease(): Promise<{
   moreScreens: ScreenPick[];
   /** The screen the shell mounts at boot: the menu's first item. */
   bootScreen: ScreenPick;
+  /** Removes the derived release B's temp folder; a real release B is kept. */
+  cleanup: () => void;
 }> {
   const releaseA = defaultReleaseA();
   const picks = {
@@ -311,98 +315,118 @@ export async function prepareStaleRelease(): Promise<{
 
   const envB = process.env.STALE_RELEASE_B;
   let releaseB = envB ? realpathSync(resolve(envB)) : '';
+  /** The temp folder the derived release B was copied into, when it was. */
+  let derivedDir: string | undefined;
+  /**
+   * Removes the derived release B's folder: only ever the copy this helper
+   * made, never a real `STALE_RELEASE_B`. A preparation that throws removes
+   * the partial copy before rethrowing; a finished one leaves the folder in
+   * place, so release B stays servable until every test is done.
+   */
+  const cleanup = (): void => {
+    if (derivedDir === undefined) return;
+    rmSync(derivedDir, { recursive: true, force: true });
+    derivedDir = undefined;
+  };
   const renamed: string[] = [];
   const renamedOldBases: string[] = [];
   /** Where each renamed release-A file went, relative path to relative path. */
   const renameMap = new Map<string, string>();
-  if (envB) {
-    // A real second build: take the first screen (in menu order past the boot
-    // screen) whose lifecycle chunk the two aggregates name differently.
-    const screenA = new Map(screens.map((candidate) => [candidate.extensionId, basename(candidate.chunkRel)]));
-    const changed = screenPicks(releaseB).find(
-      (candidate) =>
-        candidate.extensionId !== bootScreen.extensionId &&
-        screenA.get(candidate.extensionId) !== undefined &&
-        screenA.get(candidate.extensionId) !== basename(candidate.chunkRel),
-    );
-    if (!changed) throw new Error('no screen lifecycle chunk differs between release A and the given release B');
-    screen = changed;
-  } else {
-    const dirB = mkdtempSync(join(tmpdir(), 'stale-release-b-'));
-    releaseB = join(dirB, 'release-b');
-    cpSync(releaseA, releaseB, { recursive: true });
-    const probed = new Set<string>();
-    let queue = [picks.hostEntry, screen.chunkRel, picks.bootUnit];
-    for (let round = 0; queue.length > 0; round++) {
-      if (round > 40) throw new Error('rename propagation did not settle in 40 rounds');
-      const renames: Array<{ oldBase: string; newBase: string }> = [];
-      for (const rel of queue) {
-        const abs = join(releaseB, rel);
-        let bytes = readFileSync(abs);
-        if (!probed.has(rel)) {
-          bytes = Buffer.concat([bytes, Buffer.from(PROBE_STATEMENT)]);
-          probed.add(rel);
+  try {
+    if (envB) {
+      // A real second build: take the first screen (in menu order past the boot
+      // screen) whose lifecycle chunk the two aggregates name differently.
+      const screenA = new Map(screens.map((candidate) => [candidate.extensionId, basename(candidate.chunkRel)]));
+      const changed = screenPicks(releaseB).find(
+        (candidate) =>
+          candidate.extensionId !== bootScreen.extensionId &&
+          screenA.get(candidate.extensionId) !== undefined &&
+          screenA.get(candidate.extensionId) !== basename(candidate.chunkRel),
+      );
+      if (!changed) throw new Error('no screen lifecycle chunk differs between release A and the given release B');
+      screen = changed;
+    } else {
+      const dirB = mkdtempSync(join(tmpdir(), 'stale-release-b-'));
+      derivedDir = dirB;
+      releaseB = join(dirB, 'release-b');
+      cpSync(releaseA, releaseB, { recursive: true });
+      const probed = new Set<string>();
+      let queue = [picks.hostEntry, screen.chunkRel, picks.bootUnit];
+      for (let round = 0; queue.length > 0; round++) {
+        if (round > 40) throw new Error('rename propagation did not settle in 40 rounds');
+        const renames: Array<{ oldBase: string; newBase: string }> = [];
+        for (const rel of queue) {
+          const abs = join(releaseB, rel);
+          let bytes = readFileSync(abs);
+          if (!probed.has(rel)) {
+            bytes = Buffer.concat([bytes, Buffer.from(PROBE_STATEMENT)]);
+            probed.add(rel);
+          }
+          // The file is never opened for writing under its old name: the bytes
+          // go to the new hashed name as a fresh create, the old file is gone.
+          const newBase = hashedBaseName(rel, bytes);
+          const newAbs = join(dirname(abs), newBase);
+          writeFileSync(newAbs, bytes);
+          rmSync(abs);
+          renames.push({ oldBase: basename(rel), newBase });
+          renamed.push(rel);
+          renamedOldBases.push(basename(rel));
+          renameMap.set(rel, join(dirname(rel), newBase));
         }
-        // The file is never opened for writing under its old name: the bytes
-        // go to the new hashed name as a fresh create, the old file is gone.
-        const newBase = hashedBaseName(rel, bytes);
-        const newAbs = join(dirname(abs), newBase);
-        writeFileSync(newAbs, bytes);
-        rmSync(abs);
-        renames.push({ oldBase: basename(rel), newBase });
-        renamed.push(rel);
-        renamedOldBases.push(basename(rel));
-        renameMap.set(rel, join(dirname(rel), newBase));
-      }
-      for (const rel of walk(releaseB)) {
-        if (!isTextFile(rel)) continue;
-        const abs = join(releaseB, rel);
-        const text = readFileSync(abs, 'utf-8');
-        let next = text;
-        for (const rename of renames) next = replaceBaseName(next, rename.oldBase, rename.newBase);
-        if (next !== text) rewriteFile(abs, Buffer.from(next, 'utf-8'));
-      }
-      queue = [];
-      for (const rel of walk(releaseB)) {
-        if (!isHashedName(rel)) continue;
-        const absA = join(releaseA, rel);
-        const absB = join(releaseB, rel);
-        if (!existsSync(absA) || !existsSync(absB)) continue;
-        if (!bytesEqual(readFileSync(absB), readFileSync(absA))) queue.push(rel);
+        for (const rel of walk(releaseB)) {
+          if (!isTextFile(rel)) continue;
+          const abs = join(releaseB, rel);
+          const text = readFileSync(abs, 'utf-8');
+          let next = text;
+          for (const rename of renames) next = replaceBaseName(next, rename.oldBase, rename.newBase);
+          if (next !== text) rewriteFile(abs, Buffer.from(next, 'utf-8'));
+        }
+        queue = [];
+        for (const rel of walk(releaseB)) {
+          if (!isHashedName(rel)) continue;
+          const absA = join(releaseA, rel);
+          const absB = join(releaseB, rel);
+          if (!existsSync(absA) || !existsSync(absB)) continue;
+          if (!bytesEqual(readFileSync(absB), readFileSync(absA))) queue.push(rel);
+        }
       }
     }
+
+    // The two screens a tab mounts after the picked one: the two after it in
+    // menu order, wrapping past the end. Computed here, once `screen` is final
+    // (a real release B may have moved it to a later menu position), so the
+    // picked screen can never name itself in this list. The setup check above
+    // already refused an aggregate with fewer than four screens, so the two
+    // wrapped positions always name two other screens.
+    const screenIndex = screens.findIndex((candidate) => candidate.extensionId === screen.extensionId);
+    if (screenIndex < 0) throw new Error('the picked screen is not in the aggregate the release declares');
+    const moreScreens = [screens[(screenIndex + 1) % screens.length], screens[(screenIndex + 2) % screens.length]];
+
+    picks.screenChunk = screen.chunkRel;
+
+    const problems = danglingReferences(releaseA, releaseB, renamedOldBases);
+    if (problems.length > 0) throw new Error(`release B is not closed:\n${problems.join('\n')}`);
+    const screenChunkRelB = renameMap.get(screen.chunkRel) ?? screen.chunkRel;
+    if (!existsSync(join(releaseB, screenChunkRelB))) {
+      throw new Error(`release B lacks the picked screen chunk ${screenChunkRelB}`);
+    }
+
+    return {
+      releaseA,
+      releaseB,
+      derived: !envB,
+      renamed,
+      picks,
+      screen,
+      screenChunkRelB,
+      moreScreens,
+      bootScreen,
+      cleanup,
+    };
+  } catch (error) {
+    cleanup();
+    throw error;
   }
-
-  // The two screens a tab mounts after the picked one: the two after it in
-  // menu order, wrapping past the end. Computed here, once `screen` is final
-  // (a real release B may have moved it to a later menu position), so the
-  // picked screen can never name itself in this list. The setup check above
-  // already refused an aggregate with fewer than four screens, so the two
-  // wrapped positions always name two other screens.
-  const screenIndex = screens.findIndex((candidate) => candidate.extensionId === screen.extensionId);
-  if (screenIndex < 0) throw new Error('the picked screen is not in the aggregate the release declares');
-  const moreScreens = [screens[(screenIndex + 1) % screens.length], screens[(screenIndex + 2) % screens.length]];
-
-  picks.screenChunk = screen.chunkRel;
-
-  const problems = danglingReferences(releaseA, releaseB, renamedOldBases);
-  if (problems.length > 0) throw new Error(`release B is not closed:\n${problems.join('\n')}`);
-  const screenChunkRelB = renameMap.get(screen.chunkRel) ?? screen.chunkRel;
-  if (!existsSync(join(releaseB, screenChunkRelB))) {
-    throw new Error(`release B lacks the picked screen chunk ${screenChunkRelB}`);
-  }
-
-  return {
-    releaseA,
-    releaseB,
-    derived: !envB,
-    renamed,
-    picks,
-    screen,
-    screenChunkRelB,
-    moreScreens,
-    bootScreen,
-  };
 }
 
 /** A stand the test replaces between steps: the published folder and its server. */
