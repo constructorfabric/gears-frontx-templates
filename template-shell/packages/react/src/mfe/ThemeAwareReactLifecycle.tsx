@@ -9,6 +9,10 @@ import type {
 import { FrontXProvider } from '../FrontXProvider';
 import { hasFrontXQueryClientActivator, resolveFrontXQueryClient } from '../queryClient';
 import { collectDomainTeardowns } from './domainTeardownCollector';
+import {
+  startInitialTransitionSuppression,
+  type InitialTransitionSuppression,
+} from './initialTransitionSuppression';
 
 /**
  * Marks every node `adoptHostStylesIntoShadowRoot` puts into a shadow root, so
@@ -111,6 +115,19 @@ interface MountRuntimeAwareProviderProps {
   readonly children: React.ReactNode;
 }
 
+/**
+ * Reports the root's first commit: an effect runs only after React has
+ * committed the tree, which `root.render()` returning does not establish.
+ * Part of the temporary workaround in `initialTransitionSuppression`.
+ */
+function CommitSignal({
+  onCommit,
+  children,
+}: Readonly<{ onCommit: () => void; children: React.ReactNode }>): React.JSX.Element {
+  React.useEffect(onCommit, [onCommit]);
+  return <>{children}</>;
+}
+
 function MountRuntimeAwareProvider({
   app,
   mfeBridge,
@@ -162,12 +179,22 @@ function MountRuntimeAwareProvider({
 export abstract class ThemeAwareReactLifecycle implements MfeEntryLifecycle<ChildMfeBridge> {
   private root: Root | null = null;
 
+  /** Temporary workaround for constructorfabric/gears-frontx#785, see `initialTransitionSuppression`. */
+  private transitionSuppression: InitialTransitionSuppression | null = null;
+
   constructor(private readonly app: FrontXApp) { }
 
   mount(container: Element | ShadowRoot, bridge: ChildMfeBridge, mountContext?: MfeMountContext): void {
     // Must stay the first statement: this read builds the runtime's registry
     // inside the mount window so the host links it.
     void this.app.mfeRegistry;
+
+    // Temporary workaround for constructorfabric/gears-frontx#785: started
+    // before adoption so the host clones are tracked before they are inserted.
+    this.transitionSuppression?.dispose();
+    const transitionSuppression =
+      container instanceof ShadowRoot ? startInitialTransitionSuppression(container) : null;
+    this.transitionSuppression = transitionSuppression;
 
     if (container instanceof ShadowRoot) {
       this.adoptHostStylesIntoShadowRoot(container);
@@ -178,13 +205,16 @@ export abstract class ThemeAwareReactLifecycle implements MfeEntryLifecycle<Chil
 
     const providerMountOptions = resolveProviderMountOptions(this.app, bridge, mountContext);
     this.root = createRoot(container);
+    const onCommit = (): void => transitionSuppression?.markCommitted();
     this.root.render(
-      <MountRuntimeAwareProvider
-        app={this.app}
-        mfeBridge={providerMountOptions.mfeBridge}
-      >
-        {this.renderContent(bridge)}
-      </MountRuntimeAwareProvider>
+      <CommitSignal onCommit={onCommit}>
+        <MountRuntimeAwareProvider
+          app={this.app}
+          mfeBridge={providerMountOptions.mfeBridge}
+        >
+          {this.renderContent(bridge)}
+        </MountRuntimeAwareProvider>
+      </CommitSignal>
     );
   }
 
@@ -202,6 +232,8 @@ export abstract class ThemeAwareReactLifecycle implements MfeEntryLifecycle<Chil
    * already allows).
    */
   async unmount(_container: Element | ShadowRoot): Promise<void> {
+    this.transitionSuppression?.dispose();
+    this.transitionSuppression = null;
     if (!this.root) return;
     const root = this.root;
     this.root = null;
@@ -305,6 +337,8 @@ export abstract class ThemeAwareReactLifecycle implements MfeEntryLifecycle<Chil
       }
       const linkClone = el.cloneNode(true) as Element;
       linkClone.setAttribute(ADOPTED_HOST_STYLE_ATTR, '');
+      // Listeners go on before insertion, so no load or error can be missed.
+      this.transitionSuppression?.trackLink(linkClone);
       adoptedStyles.appendChild(linkClone);
     });
 
