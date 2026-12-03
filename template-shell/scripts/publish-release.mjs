@@ -544,12 +544,25 @@ export function pruneReleases(options) {
   // and writes nothing.
   if (dryRun) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
   const lockPath = releaseLockPath(statePath);
-  // A prune writes nothing on a refusal, so it never creates a folder: with
-  // the state file's folder missing, the state file cannot exist either, and
-  // the run below refuses the prune for exactly that.
-  if (!fs.exists(dirname(lockPath))) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
+  // With the state file's folder missing, the state file cannot exist
+  // either, so the prune is refused here, before any read, and without the
+  // lock, so nothing runs unlocked.
+  if (!fs.exists(dirname(lockPath))) throw missingStateRefusal(statePath);
   acquireReleaseLock(fs, lockPath, now);
   return withReleaseLock(fs, lockPath, () => runPrune({ fs, to, statePath, dryRun, keepDays, now }));
+}
+
+/**
+ * The refusal a prune meets when the state file is not there: this script has
+ * published nothing yet, so there is nothing to prune.
+ *
+ * @param {string} statePath
+ * @returns {PublishError}
+ */
+function missingStateRefusal(statePath) {
+  return new PublishError(
+    `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
+  );
 }
 
 /**
@@ -563,9 +576,7 @@ function runPrune(run) {
   const { fs, to, statePath, dryRun, keepDays, now } = run;
 
   if (!fs.exists(statePath)) {
-    throw new PublishError(
-      `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
-    );
+    throw missingStateRefusal(statePath);
   }
   const state = readState(fs, statePath);
 
