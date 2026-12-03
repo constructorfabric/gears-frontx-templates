@@ -33,6 +33,7 @@ interface PublishReleaseModule {
   AGGREGATE_FILE: string;
   INDEX_FILE: string;
   computeReleaseId(files: Array<{ path: string; sha256: string }>): string;
+  inHashedFolderPath(relativePath: string): boolean;
   isHashedName(relativePath: string): boolean;
   nodeFs: {
     exists(path: string): boolean;
@@ -54,6 +55,7 @@ const {
   AGGREGATE_FILE,
   INDEX_FILE,
   computeReleaseId,
+  inHashedFolderPath,
   isHashedName,
   nodeFs,
   pruneReleases,
@@ -318,6 +320,40 @@ describe('publishRelease', () => {
     expect(at(INDEX_FILE)).toBe(order.length - 1);
   });
 
+  it('writes every file under a hashed folder before the pointers, even when the name carries no recognisable hash', () => {
+    // A real Rollup hash may be all lowercase with no digit, which the name
+    // rule does not pick up; the folder the file sits in still decides the
+    // order, so the root pointer that sorts before it by path goes last of
+    // the two.
+    writeTree(join(root, 'dist'), {
+      [INDEX_FILE]: '<!doctype html><title>order</title>',
+      [AGGREGATE_FILE]: '{}',
+      'assets/index-abcdefgh.js': 'entry',
+      'a-pointer.json': '{ "pointer": true }',
+    });
+    const { fs, order } = facadeRecordingWriteOrder();
+    publishRelease({ from: join(root, 'dist'), to: site, now: T1, fs });
+
+    const at = (rel: string) => order.indexOf(rel);
+    expect(at('assets/index-abcdefgh.js')).toBeGreaterThanOrEqual(0);
+    expect(at('assets/index-abcdefgh.js'), 'assets file written before the root pointer').toBeLessThan(
+      at('a-pointer.json'),
+    );
+  });
+
+  it('still replaces a fixed-name file an app ships through public assets', () => {
+    writeTree(site, { 'assets/logo.svg': '<svg old />' });
+    writeTree(join(root, 'dist'), {
+      [INDEX_FILE]: '<!doctype html><title>logo</title>',
+      [AGGREGATE_FILE]: '{}',
+      'assets/logo.svg': '<svg new />',
+    });
+
+    publish({ from: join(root, 'dist'), now: T1 });
+
+    expect(read('assets/logo.svg')).toBe('<svg new />');
+  });
+
   it('writes the pointers last: a run that fails midway leaves the earlier index.html in place', () => {
     distA(join(root, 'dist-a'));
     distB(join(root, 'dist-b'));
@@ -352,6 +388,41 @@ describe('publishRelease', () => {
     expect(read('notes/old.txt')).toBe('kept');
     for (const record of readState().releases) {
       expect(record.files.map((file) => file.path)).not.toContain('robots.txt');
+    }
+  });
+
+  it('hashes only the files the new release carries, and every file on an adopt run', () => {
+    distA(join(root, 'dist-a'));
+    const outside = ['robots.txt', 'notes/old.txt', 'a-pointer.json'];
+    writeTree(site, { 'robots.txt': 'User-agent: *\n', 'notes/old.txt': 'kept', 'a-pointer.json': '{}' });
+    const reads: string[] = [];
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      readFile(path: string) {
+        reads.push(path);
+        return nodeFs.readFile(path);
+      },
+    };
+    const readsUnder = (folder: RegExp): string[] => reads.filter((path) => folder.test(path));
+
+    publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs });
+
+    // The published folder holds three files the release does not carry: the
+    // run compares nothing against them, so it reads none of the three.
+    for (const rel of outside) {
+      expect(readsUnder(new RegExp(`/site/${rel}$`)), rel).toEqual([]);
+    }
+
+    // An adopt run records every file already in the folder as one earlier
+    // release, so its record needs every file's hash: there all are read.
+    reads.length = 0;
+    const site2 = join(root, 'site2');
+    writeTree(site2, { 'robots.txt': 'User-agent: *\n', 'notes/old.txt': 'kept', 'a-pointer.json': '{}' });
+
+    publishRelease({ from: join(root, 'dist-a'), to: site2, now: T1, adoptExisting: true, fs });
+
+    for (const rel of outside) {
+      expect(readsUnder(new RegExp(`/site2/${rel}$`)).length, rel).toBeGreaterThan(0);
     }
   });
 
@@ -480,6 +551,26 @@ describe('pruneReleases', () => {
     expect(read('robots.txt')).toContain('User-agent');
   });
 
+  it('keeps a file whose bytes no dropped release recorded at its path, and counts it as unknown', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    publish({ from: join(root, 'dist-b'), now: T3 });
+    // A's own path now holds other bytes, put by hand after the publish: they
+    // are not the bytes the dropped release recorded, so the prune must not
+    // judge them ours to delete.
+    writeTree(site, { 'assets/index-oFrN8pMp.js': 'someone else was here' });
+    const result = prune({ now: T4, keepDays: 14 });
+
+    // The sibling file still carries the recorded bytes, so it goes; the
+    // replaced one stays, out of `pruned` and into `unknown`.
+    expect(result.pruned).toBe(1);
+    expect(result.unknown).toBe(1);
+    expect(read('assets/index-oFrN8pMp.js')).toBe('someone else was here');
+    expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(false);
+    expect(readState().releases).toHaveLength(1);
+  });
+
   it('reports a dry run and writes nothing, state included', () => {
     distA(join(root, 'dist-a'));
     distB(join(root, 'dist-b'));
@@ -596,6 +687,14 @@ describe('isHashedName', () => {
     for (const [rel, expected] of cases) {
       expect(isHashedName(rel), rel).toBe(expected);
     }
+  });
+
+  it('keeps missing the all-lowercase hash with no digit: the write order does not lean on the name rule', () => {
+    // The known miss, kept visible on purpose: the folder rule
+    // (`inHashedFolderPath`) is what puts such a file before the pointers.
+    expect(isHashedName('assets/index-abcdefgh.js')).toBe(false);
+    expect(inHashedFolderPath('assets/index-abcdefgh.js')).toBe(true);
+    expect(inHashedFolderPath('index.html')).toBe(false);
   });
 });
 

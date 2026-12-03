@@ -263,7 +263,10 @@ nothing: the earlier releases' files stay reachable, and the page
 (`index.html`) is written last, so a reader never sees a pointer before its
 target. `publish:prune` is a separate step: it deletes, by age, the files that
 belong only to releases superseded at least 14 days ago by default
-(`--keep-days` changes the window) and never touches the current release.
+(`--keep-days` changes the window), and only when a file's bytes are still the
+ones the dropped release recorded at its path, so a file put by hand at a
+recorded path stays (and is reported as unknown); it never touches the
+current release.
 Never run a publish and a prune over one folder at the same time: the prune
 works from a snapshot of the record it read, and the record is
 last-writer-wins, so the two steps writing it alongside each other would

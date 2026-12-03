@@ -17,8 +17,9 @@
  *   prune (`--prune --to <published folder>`) deletes the files that belong
  *   only to releases superseded at least `--keep-days` ago, drops those
  *   releases from the state, and removes the folders the deletion emptied.
- *   It never touches the current release and never deletes a file the state
- *   does not know.
+ *   It never touches the current release, never deletes a file the state
+ *   does not know, and never deletes one whose bytes no dropped release
+ *   recorded at its path.
  *
  * A built site is one folder holding two kinds of files: content-hashed files
  * (`assets/*`, `shared/**`, `mfe/<name>/assets/*`, `mfe/<name>/shared/**`) and
@@ -30,7 +31,10 @@
  * instead keeps those files reachable.
  *
  * The order of writing matters: a reader must never see a pointer before its
- * target. The hashed files go first, then every other file of the release
+ * target. Everything under a hashed folder goes first (the targets: the
+ * content-hashed files and any fixed-name file an app ships through
+ * `public/assets/` alike, with the folder rule, not the name rule, deciding),
+ * then every other file of the release
  * (the fixed-name pointers `mfe/<name>/remoteEntry.js`, `mfe/<name>/mf-manifest.json`
  * and friends among them), then `generated-mfe-manifests.json`, then
  * `index.html` last. Each file is written to a temporary name in its
@@ -165,13 +169,23 @@ export const nodeFs = {
  * is all lowercase with no digit, and `assets/logo.svg` carries no run at
  * all after a separator.
  *
+ * The rule answers the refusal only, not the write order. A real Rollup hash
+ * can be all one case with no digit (`assets/index-abcdefgh.js`) and this
+ * rule does miss it, so the write order goes by folder instead: everything
+ * under a hashed folder (`inHashedFolderPath`) is written before the pointers,
+ * recognised hash or not. The refusal stays on the name rule because a
+ * fixed-name file an app ships through `public/assets/` (say
+ * `assets/logo.svg`) is legitimate: it may change content between releases
+ * and must stay replaceable, where a hashed name whose bytes changed means
+ * a broken build.
+ *
  * @param {string} relativePath A POSIX-style relative path (`assets/index-oFrN8pMp.js`).
  * @returns {boolean}
  */
 export function isHashedName(relativePath) {
   const segments = relativePath.split('/');
   const base = segments[segments.length - 1];
-  const inHashedFolder = segments.slice(0, -1).some((segment) => segment === 'assets' || segment === 'shared');
+  const inHashedFolder = inHashedFolderPath(relativePath);
   const dot = base.lastIndexOf('.');
   const stem = dot > 0 ? base.slice(0, dot) : base;
   let carriesHashRun = false;
@@ -187,6 +201,22 @@ export function isHashedName(relativePath) {
   }
   const carriesHexRun = /[0-9a-fA-F]{16,}/.test(base);
   return (inHashedFolder && carriesHashRun) || carriesHexRun;
+}
+
+/**
+ * Whether the path lies under a folder the build fills with content-addressed
+ * names: any segment but the last is `assets` or `shared`. The write order
+ * leans on this rule, not on the name rule (`isHashedName`): a hash the name
+ * rule does not recognise (all one case, no digit) still belongs to the
+ * hashed files and must be written before every pointer that names it, and
+ * the same is true of a fixed-name file an app ships through `public/assets/`.
+ *
+ * @param {string} relativePath A POSIX-style relative path (`assets/index-oFrN8pMp.js`).
+ * @returns {boolean}
+ */
+export function inHashedFolderPath(relativePath) {
+  const segments = relativePath.split('/');
+  return segments.slice(0, -1).some((segment) => segment === 'assets' || segment === 'shared');
 }
 
 /**
@@ -270,7 +300,18 @@ export function publishRelease(options) {
   const fromFiles = listReleaseFiles(fs, from);
   const releaseId = computeReleaseId(fromFiles.map((file) => ({ path: file.rel, sha256: file.sha256 })));
   const toBefore = fs.exists(to) ? collectTree(fs, to) : { files: [], dirs: [] };
-  const toShas = new Map(toBefore.files.map((file) => [file.rel, sha256Of(fs, file.abs)]));
+  // The run compares only the files the new release carries against the
+  // folder (the refusal, the pending set), so only those are hashed here; a
+  // file the release does not carry is never read. An adopt run is the one
+  // exception: it records every file already in the folder as one earlier
+  // release, and that record needs every file's hash.
+  const adoptApplies = adoptExisting && !stateExists;
+  const releaseRels = new Set(fromFiles.map((file) => file.rel));
+  const toShas = new Map(
+    toBefore.files
+      .filter((file) => adoptApplies || releaseRels.has(file.rel))
+      .map((file) => [file.rel, sha256Of(fs, file.abs)]),
+  );
 
   // A content-addressed name must never change content: refuse the whole run
   // and name the path, before anything is written.
@@ -315,10 +356,14 @@ export function publishRelease(options) {
   // their mtime stays and caches keep validating them.
   const pending = fromFiles.filter((file) => toShas.get(file.rel) !== file.sha256);
   const unchanged = fromFiles.length - pending.length;
-  // Four ranks: the hashed files first (they are the targets), then every
+  // Four ranks, by folder rather than by the name rule: everything under a
+  // hashed folder goes first (the targets: a recognised hash, a hash the name
+  // rule misses, and a fixed-name file the app ships there alike), then every
   // other file of the release (the fixed-name pointers among them), then the
-  // manifest aggregate, then the page last.
-  const writeRank = (rel) => (rel === INDEX_FILE ? 3 : rel === AGGREGATE_FILE ? 2 : isHashedName(rel) ? 0 : 1);
+  // manifest aggregate, then the page last. The refusal of a changing hashed
+  // name stays on the name rule alone, so a fixed-name file under `assets/`
+  // stays replaceable.
+  const writeRank = (rel) => (rel === INDEX_FILE ? 3 : rel === AGGREGATE_FILE ? 2 : isHashedName(rel) || inHashedFolderPath(rel) ? 0 : 1);
   pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
 
   // The state after this run: every earlier release stays in it, releases
@@ -391,7 +436,12 @@ export function formatSummary(result) {
 /**
  * The second step, run after a publish: delete the files that belong only to
  * releases superseded at least `--keep-days` ago, drop those releases from
- * the state, and remove the folders the deletion emptied. Pure with respect
+ * the state, and remove the folders the deletion emptied. A file is deleted
+ * only when its path is known, no kept release names it, and its current
+ * bytes are the bytes one of the dropped releases recorded for that path:
+ * a file whose bytes no dropped record holds was put there by something
+ * else, so it stays and is reported as unknown. Only the files that pass the
+ * path test are hashed, never the whole tree. Pure with respect
  * to the facade it runs through, like `publishRelease`.
  *
  * Never run a publish and a prune over one folder at the same time: the prune
@@ -448,8 +498,28 @@ export function pruneReleases(options) {
   const tree = collectTree(fs, to);
   const emptyBefore = new Set(tree.dirs.filter((dir) => fs.listDir(dir.abs).length === 0).map((dir) => dir.abs));
   // A file the state does not know stays, and so does one a kept release
-  // (the current one included) still names.
-  const doomed = tree.files.filter((file) => knownPaths.has(file.rel) && !keptPaths.has(file.rel));
+  // (the current one included) still names. What is left after that is only
+  // a candidate: it is deleted when its bytes are the bytes one of the
+  // dropped releases recorded for its path, and stays - counted as unknown -
+  // when they are not, because then something else put it there after the
+  // publish. Only the candidates are hashed, never the whole tree, so a dry
+  // run reports the same numbers a real run would.
+  const droppedShas = new Map();
+  for (const record of droppedRecords) {
+    for (const file of record.files) {
+      const shas = droppedShas.get(file.path) ?? new Set();
+      shas.add(file.sha256);
+      droppedShas.set(file.path, shas);
+    }
+  }
+  const candidates = tree.files.filter((file) => knownPaths.has(file.rel) && !keptPaths.has(file.rel));
+  const doomed = [];
+  let strayCandidates = 0;
+  for (const file of candidates) {
+    const recorded = droppedShas.get(file.rel);
+    if (recorded !== undefined && recorded.has(sha256Of(fs, file.abs))) doomed.push(file);
+    else strayCandidates += 1;
+  }
 
   if (!dryRun) {
     for (const file of doomed) fs.removeFile(file.abs);
@@ -461,7 +531,7 @@ export function pruneReleases(options) {
     pruned: doomed.length,
     releasesDropped: droppedRecords.length,
     kept: tree.files.filter((file) => keptPaths.has(file.rel)).length,
-    unknown: tree.files.filter((file) => !knownPaths.has(file.rel)).length,
+    unknown: tree.files.filter((file) => !knownPaths.has(file.rel)).length + strayCandidates,
     dryRun,
     statePath,
   };
