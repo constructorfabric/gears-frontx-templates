@@ -216,7 +216,7 @@ const SidebarHeader = (
     >
       <div className={styles.headerRow}>
         <SidebarMenuButton onClick={onClick} tooltip={collapsed ? expandLabel : collapseLabel}>
-          {logo && <SidebarMenuIcon>{logo}</SidebarMenuIcon>}
+          {logo && <SidebarMenuIcon className={styles.logoIcon}>{logo}</SidebarMenuIcon>}
           {logoText && (
             <SidebarMenuLabel className={styles.logoText}>
               {logoText}
