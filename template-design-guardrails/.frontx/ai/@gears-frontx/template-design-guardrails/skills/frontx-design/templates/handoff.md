@@ -11,7 +11,7 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 ## Page access
 
 - Address: <page URL or local file path>; <running, stopped after verification, or not verified>
-- Start again: <verified start command> in <working directory>, then <how to open the page>; or "not needed"
+- Start again: <verified start command> in <working directory>, then <how to open the page>; when the app could not be started, the documented command marked "not verified" with the reason; or "not needed"
 - Control choices: <link to the choice record in the proposal record; in a direct build, the chosen component, its reason and each rejected alternative with its reason; or "none">
 
 ## Checked
