@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
+import { exposedModuleOf } from './__test-utils__/exposedModule';
 
 const SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1';
 const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.themehost.mfe.manifest.v1';
@@ -34,7 +35,6 @@ const manifest = {
   metaData: {
     publicPath: 'http://localhost:3999/',
   },
-  shared: [],
 };
 
 const aggregate = [
@@ -46,9 +46,6 @@ const aggregate = [
         requiredProperties: [THEME, LANGUAGE],
         actions: [],
         domainActions: [],
-        manifest: manifest.id,
-        exposedModule: './overview',
-        exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
       },
     ],
     extensions: [
@@ -67,7 +64,7 @@ async function buildApp() {
   const react = await import('@gears-frontx/react');
   const mfe = await import('@gears-frontx/react/mfe');
   const { gtsPlugin } = await import('@gears-frontx/gts-plugin');
-  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF } =
+  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF } =
     await import('../../../src/index');
   gtsPlugin.registerSchema(themeSchema);
   gtsPlugin.registerSchema(languageCodeSchema);
@@ -79,7 +76,7 @@ async function buildApp() {
       return Promise.resolve({
         mount: (container: Element | ShadowRoot) => {
           const screen = document.createElement('p');
-          screen.textContent = `screen ${entry.exposedModule}`;
+          screen.textContent = `screen ${exposedModuleOf(entry.id)}`;
           container.appendChild(screen);
         },
         unmount: (container: Element | ShadowRoot) => {
@@ -95,7 +92,7 @@ async function buildApp() {
     .use(
       mfe.microfrontends({
         typeSystem: gtsPlugin,
-        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF)],
+        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)],
       }),
     )
     .build();

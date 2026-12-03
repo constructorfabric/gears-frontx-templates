@@ -16,6 +16,7 @@ import { expect, vi } from 'vitest';
 import type { AuthProvider, AuthSession, FrontXApp, FrontXPlugin } from '@gears-frontx/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
 import { POPUP_DOMAIN, releaseRoutedDomains, SCREEN_DOMAIN } from './releaseRoutedDomains';
+import { exposedModuleOf } from './exposedModule';
 
 // The domain ids live with the release helper, so the modal and default-screen
 // suites name the same two domains. Re-exported here because the modal suites
@@ -45,7 +46,6 @@ function makeManifest(prefix: string) {
     metaData: {
       publicPath: 'http://localhost:3999/',
     },
-    shared: [],
   };
 }
 
@@ -66,9 +66,6 @@ export function makeModalAggregate() {
         requiredProperties: [THEME, LANGUAGE],
         actions: [],
         domainActions: [],
-        manifest: manifest.id,
-        exposedModule: `./${name}`,
-        exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
       })),
       extensions: modals.map(({ name, label, size, cancelable }) => ({
         id: extensionId(name),
@@ -97,9 +94,6 @@ export function makeSignInAggregate(signInExtensionId: string) {
           requiredProperties: [THEME, LANGUAGE],
           actions: [],
           domainActions: [],
-          manifest: manifest.id,
-          exposedModule: './signin',
-          exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
         },
       ],
       extensions: [
@@ -171,7 +165,7 @@ export async function buildApp(options?: {
   const mfe = await import('@gears-frontx/react/mfe');
   const { layout } = await import('@/app/layout/state');
   const { gtsPlugin } = await import('@gears-frontx/gts-plugin');
-  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF } =
+  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF } =
     await import('../../../../src/index');
   gtsPlugin.registerSchema(themeSchema);
   gtsPlugin.registerSchema(languageCodeSchema);
@@ -181,13 +175,13 @@ export async function buildApp(options?: {
   /** The real Module Federation handler, except that a load answers a lifecycle that renders the entry's own name. */
   class InlineMfeHandler extends mfe.MfeHandlerMF {
     override load(entry: MfeEntryMF): Promise<MfeEntryLifecycle<ChildMfeBridge>> {
-      if (options?.failSignInLoad?.() && entry.exposedModule === './signin') {
+      if (options?.failSignInLoad?.() && exposedModuleOf(entry.id) === './signin') {
         return Promise.reject(new Error('the sign-in remote failed to load'));
       }
       return Promise.resolve({
         mount: (container: Element | ShadowRoot) => {
           const modal = document.createElement('p');
-          modal.textContent = `modal ${entry.exposedModule}`;
+          modal.textContent = `modal ${exposedModuleOf(entry.id)}`;
           container.appendChild(modal);
         },
         unmount: (container: Element | ShadowRoot) => {
@@ -208,7 +202,7 @@ export async function buildApp(options?: {
     .use(
       mfe.microfrontends({
         typeSystem: gtsPlugin,
-        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF)],
+        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)],
       }),
     )
     .build();

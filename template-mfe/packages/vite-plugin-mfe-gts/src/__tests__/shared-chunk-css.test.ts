@@ -52,7 +52,7 @@
  * The build runs `vite build` in a child process, with NODE_ENV unset and
  * `MFE_VITE_NO_TEST_ENV_CHECK=true`, the federation plugin's documented
  * opt-out of turning itself off under a test runner. Assertions read what
- * the shell consumes: `entries[].exposeAssets` in `dist/mfe-manifest.json`,
+ * the shell consumes: `manifest.exposes[K].css` in `dist/mfe-manifest.json`,
  * and for exposes with no entry, `mf-manifest.json`. The builds run in a
  * private copy of the fixture, with its own producer cache; the stand-in
  * packages (`sonner`, `fixture-shared-kit`) are written into the copy's
@@ -356,16 +356,22 @@ function tryReadExposeCss(outDir: string): ManifestExpose[] | undefined {
  * the CSS-delivery guard, so its presence per build is that build's proof
  * the guard passed.
  */
-function tryReadEnrichedEntries(
+function tryReadEnrichedExposes(
   outDir: string
-): Array<{ exposedModule: string; exposeAssets: { css: CssLists } }> | undefined {
+): Record<string, { css?: string[] }> | undefined {
   try {
-    return readJson<{ entries: Array<{ exposedModule: string; exposeAssets: { css: CssLists } }> }>(
+    return readJson<{ manifest: { exposes: Record<string, { css?: string[] }> } }>(
       path.join(outDir, 'mfe-manifest.json')
-    ).entries;
+    ).manifest.exposes;
   } catch {
     return undefined;
   }
+}
+
+/** The served `exposes[K].css` as one flat list, hash suffixes dropped. */
+function servedCss(expose: { css?: string[] }): string[] {
+  const css = unhashed({ sync: expose.css ?? [], async: [] });
+  return css.sync;
 }
 
 /**
@@ -402,18 +408,21 @@ describe('vitePluginMfeGts shared-chunk CSS attribution', () => {
 
   it('lists the shared chunk CSS for every expose that declares CSS of its own, before that CSS, and lazy chunk CSS as async with dependencies first', () => {
     const outDir = buildFixture('a,b');
-    const enriched = readJson<{ entries: Array<{ exposedModule: string; exposeAssets: { css: CssLists } }> }>(
-      path.join(outDir, 'mfe-manifest.json')
-    );
+    const exposes = tryReadEnrichedExposes(outDir) ?? {};
     const css = Object.fromEntries(
-      enriched.entries.map((e) => [e.exposedModule, unhashed(e.exposeAssets.css)])
+      Object.entries(exposes).map(([key, expose]) => [key, servedCss(expose)])
     );
+    // The served `exposes[K].css` is one flat list: the sync stylesheets,
+    // then the async ones, injected together at mount.
     expect(css).toEqual({
-      './lifecycle-a': { sync: ['assets/shared.css', 'assets/lifecycle-a.css'], async: [] },
-      './lifecycle-b': {
-        sync: ['assets/shared.css', 'assets/lifecycle-b.css'],
-        async: ['assets/lazy-dep.css', 'assets/lazy-panel.css', 'assets/lazy-other.css'],
-      },
+      './lifecycle-a': ['assets/shared.css', 'assets/lifecycle-a.css'],
+      './lifecycle-b': [
+        'assets/shared.css',
+        'assets/lifecycle-b.css',
+        'assets/lazy-dep.css',
+        'assets/lazy-panel.css',
+        'assets/lazy-other.css',
+      ],
     });
   }, BUILD_TEST_TIMEOUT_MS);
 
@@ -623,7 +632,7 @@ describe('vitePluginMfeGts shared-chunk CSS attribution', () => {
       await waitFor('the first build', () => watch.buildsSeen() > 0 || watch.failed(), deadline, watch.tail);
       await waitFor(
         'the first build enriched manifest',
-        () => tryReadEnrichedEntries(outDir) !== undefined || watch.failed(),
+        () => tryReadEnrichedExposes(outDir) !== undefined || watch.failed(),
         deadline,
         watch.tail
       );
@@ -669,10 +678,10 @@ describe('vitePluginMfeGts shared-chunk CSS attribution', () => {
       );
       expect(watch.failed(), watch.tail()).toBe(false);
       const rebuiltCss = Object.fromEntries(
-        (tryReadEnrichedEntries(outDir) ?? []).map((e) => [e.exposedModule, unhashed(e.exposeAssets.css)])
+        Object.entries(tryReadEnrichedExposes(outDir) ?? {}).map(([key, expose]) => [key, servedCss(expose)])
       );
-      expect(rebuiltCss['./lifecycle-a']?.sync).toContain('assets/shared.css');
-      expect(rebuiltCss['./lifecycle-b']?.sync).toContain('assets/shared.css');
+      expect(rebuiltCss['./lifecycle-a']).toContain('assets/shared.css');
+      expect(rebuiltCss['./lifecycle-b']).toContain('assets/shared.css');
       await waitFor('the rebuilt manifest', () => manifestExposes() !== undefined, deadline, watch.tail);
       expect(exposeCss({ exposes: manifestExposes() ?? [] }, './lifecycle-u')).toEqual({ sync: [], async: [] });
       expect(exposeCss({ exposes: manifestExposes() ?? [] }, './lifecycle-v')).toEqual({ sync: [], async: [] });
@@ -778,7 +787,7 @@ describe('vitePluginMfeGts shared-chunk CSS attribution', () => {
       );
       await waitFor(
         `build ${build} enriched manifest`,
-        () => tryReadEnrichedEntries(outDir) !== undefined || watch.failed(),
+        () => tryReadEnrichedExposes(outDir) !== undefined || watch.failed(),
         deadline,
         watch.tail
       );
@@ -788,7 +797,7 @@ describe('vitePluginMfeGts shared-chunk CSS attribution', () => {
       await waitFor('the first build', () => watch.buildsSeen() > 0 || watch.failed(), deadline, watch.tail);
       await waitFor(
         'the first build enriched manifest',
-        () => tryReadEnrichedEntries(outDir) !== undefined || watch.failed(),
+        () => tryReadEnrichedExposes(outDir) !== undefined || watch.failed(),
         deadline,
         watch.tail
       );

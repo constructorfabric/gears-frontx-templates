@@ -97,7 +97,12 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   const clash = served.types.map(idOf).find((id) => bundleIds.has(id));
   if (clash) return `its type ${clash} equals a bundle base`;
   const dashboards = served.instances.filter((instance) => idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
-  const instances = served.instances.filter((instance) => !idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  // A manifest lists the entries it serves by reference, so each entry registers before the manifest that lists it.
+  const notDashboard = served.instances.filter((instance) => !idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  const instances = [
+    ...notDashboard.filter((instance) => !idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
+    ...notDashboard.filter((instance) => idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
+  ];
   // Two records under one id in the same part would both register, the last write winning; alike ones are fine. Only a
   // repeated id is compared, so a record that cannot be read fails where it did before, not the whole part.
   const seen = new Map<string, Record<string, unknown>>();

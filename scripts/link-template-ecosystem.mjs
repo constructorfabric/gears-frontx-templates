@@ -1,5 +1,17 @@
 /**
- * Dev loop for the shell template against a sibling `gears-frontx` checkout.
+ * Dev loop for the shell, mfe and dashboard templates against a sibling
+ * `gears-frontx` checkout.
+ *
+ * The local build is COPIED into each template's `node_modules`, never symlinked.
+ * A symlinked package resolves to its real path inside the ecosystem checkout,
+ * and everything it imports from there - `react` by way of `@base-ui/react` in
+ * `@gears-frontx/ui-kit` - then resolves from the ecosystem checkout's own
+ * `node_modules`. The template ends up with two React copies and every component
+ * test fails with "Cannot read properties of null (reading 'useRef')", which is
+ * a link artifact and not a defect of either repo. A copy resolves its
+ * dependencies from the template's tree, exactly as the published tarball does.
+ * The price is that a copy is a snapshot: rebuild `packages/*` and re-run this
+ * command to refresh it.
  *
  * `template-shell/` is not a root workspace: it is a standalone npm project
  * that pins the FrontX ecosystem packages it consumes to exact registry
@@ -35,7 +47,7 @@
  *
  * That same asymmetry is why a run that cannot create every link puts the tree
  * back rather than reporting how far it got: the installed content is moved
- * aside, never deleted, until the last symlink is in place. A failed link then
+ * aside, never deleted, until the last copy is in place. A failed link then
  * usually costs a re-run rather than an `npm ci` - and when the rollback itself
  * cannot put a directory back, the result says so and names it (`unrestored`),
  * because that is the one case `npm ci` is genuinely needed for.
@@ -53,8 +65,11 @@ import { resolveEcosystemDir, templatePinnedPackageDirs } from './template-ecosy
 /** Template whose `node_modules` the links are written into. */
 export const templateDirName = 'template-shell';
 
+/** Every template whose installed ecosystem packages the dev loop repoints. */
+export const linkedTemplateDirNames = ['template-shell', 'template-mfe', 'template-dashboard'];
+
 /**
- * Suffix of the directory an installed package is moved to while its symlink
+ * Suffix of the directory an installed package is moved to while its copy
  * takes its place. Nothing outside one run of this script reads it: the backups
  * are discarded once every link exists, and a run that fails renames them back.
  *
@@ -72,17 +87,16 @@ export const backupSuffix = '.frontx-link-backup';
  * `@gears-frontx/gts-plugin`, so the template did not compile without these
  * links and forgetting to relink announced itself as a wall of type errors.
  * With the pins on `0.3.0-alpha.1` (#485) the template builds from the registry
- * on its own - which removes the error AND the signal. A stale link now costs
+ * on its own - which removes the error AND the signal. A stale copy now costs
  * nothing visible and silently tests the published code instead of the working
  * copy, so the note names that trade rather than a build failure.
  */
 const silentStalenessNote =
-  'Note: the template also builds from its pins alone, so nothing will tell you when these\n' +
-  'links go stale. Two different things break them, and they need different fixes:\n' +
-  '  - `npm install` inside template-shell reifies the tree from the lockfile and REPLACES\n' +
-  '    the links with the pinned registry tarballs. Re-run this command.\n' +
-  '  - `npm run clean:artifacts` leaves the links in place and deletes the packages/*/dist\n' +
-  '    they resolve through, so they point at nothing. Re-run `npm run build:packages`.\n' +
+  'Note: the templates also build from their pins alone, so nothing will tell you when these\n' +
+  'copies go stale. They are snapshots of packages/*/dist, and two things leave them behind:\n' +
+  '  - `npm install` inside a template reifies the tree from the lockfile and REPLACES\n' +
+  '    the copies with the pinned registry tarballs. Re-run this command.\n' +
+  '  - a rebuild of packages/* does not reach them. Re-run `npm run build:packages`, then this command.\n' +
   'A template result that contradicts an edit you just made in packages/* is the symptom;\n' +
   'check both before believing it.';
 
@@ -108,7 +122,7 @@ const silentStalenessNote =
  *   readFileSync: (path: string, encoding: 'utf8') => string;
  *   rmSync: (path: string, options: { recursive: boolean; force: boolean }) => void;
  *   renameSync: (from: string, to: string) => void;
- *   symlinkSync: (target: string, linkPath: string, type: 'dir' | 'junction') => void;
+ *   cpSync: (source: string, dest: string, options: { recursive: boolean; filter: (source: string) => boolean }) => void;
  * }} FileSystemLike
  */
 
@@ -118,13 +132,13 @@ const silentStalenessNote =
  *
  * `restored` names the packages whose installed directory the rollback moved
  * back: those, and only those, are at the version `npm ci` had put there. That
- * includes the package that failed when its symlink was refused, and excludes
+ * includes the package that failed when its copy was refused, and excludes
  * it when the move aside itself was refused - nothing of it had moved, so it
  * appears in no list at all.
  *
  * `cleared` names the packages that had NOTHING installed when the run started
  * (a hand-pruned scope, a partial install). Their rollback is the removal of
- * the symlink alone, which already returns the scope to the state `npm ci` left
+ * the copy alone, which already returns the scope to the state `npm ci` left
  * it in - there is no version to come back to, so reporting them as `restored`
  * would name one that never existed.
  *
@@ -190,24 +204,14 @@ function readObjectProperty(value, key) {
 }
 
 /**
- * Windows rejects `symlinkSync(..., 'dir')` with EPERM unless Developer Mode or
- * an elevated shell is active. Junctions need no privilege but only accept an
- * absolute target, so the platform decides both the type and the path form.
+ * What is copied from a package directory: everything but its own installed
+ * dependencies, which are the second copy of React this script exists to avoid.
  *
- * A privilege check would not make this safe on its own: EPERM here lands
- * mid-loop, after earlier packages are linked, which is why the write phase
- * stages the installed content aside instead of trusting the spec to work.
- *
- * @param {string} scopeDir
  * @param {string} source
- * @param {NodeJS.Platform} platform
- * @returns {{ target: string; type: 'dir' | 'junction' }}
+ * @returns {boolean}
  */
-export function symlinkSpecFor(scopeDir, source, platform) {
-  return platform === 'win32'
-    ? { target: source, type: 'junction' }
-    : // Relative link so the tree stays valid if the checkout moves.
-      { target: path.relative(scopeDir, source), type: 'dir' };
+export function isCopiedEntry(source) {
+  return !source.split(path.sep).includes('node_modules');
 }
 
 /**
@@ -219,7 +223,7 @@ function isMissingEntryError(error) {
 }
 
 /**
- * Moves the installed package directory aside so a symlink can take its place
+ * Moves the installed package directory aside so its copy can take its place
  * without anything being destroyed.
  *
  * Deleting the directory first is the obvious way to clear the path, and it is
@@ -243,7 +247,7 @@ function stageInstalledAside(fs, linkPath, backupPath) {
   } catch (error) {
     // npm installs all three, but a hand-pruned or partially installed tree can
     // be missing one, and a link left dangling by a moved checkout renames
-    // fine. Only a genuinely absent entry gets here, and the symlink below
+    // fine. Only a genuinely absent entry gets here, and the copy below
     // simply creates it - exactly what the previous forced delete allowed.
     if (isMissingEntryError(error)) {
       return null;
@@ -279,10 +283,11 @@ function describePackages(names) {
  *   failedPackage: string;
  *   failedStep: 'stage' | 'link';
  *   cause: unknown;
+ *   templateDir: string;
  * }} context
  * @returns {LinkRollback}
  */
-function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) {
+function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause, templateDir }) {
   /** @type {string[]} */
   const restored = [];
   /** @type {string[]} */
@@ -292,14 +297,12 @@ function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) 
 
   for (const { name, linkPath, backupPath } of [...staged].reverse()) {
     try {
-      // Removes the symlink itself rather than what it points at - `rm` does not
-      // follow links, so `packages/<name>` is never at risk here. The link may
-      // also not exist, which is the case this run failed on.
+      // Removes the copy; it may also not exist, which is the case this run failed on.
       fs.rmSync(linkPath, { recursive: true, force: true });
 
       if (backupPath === null) {
         // Nothing was installed here, so nothing was moved aside and there is
-        // nothing to put back - taking the symlink away already returned the
+        // nothing to put back - taking the copy away already returned the
         // scope to the state `npm ci` left it in. Calling that "restored to the
         // installed version" would name a version that never existed.
         cleared.push(name);
@@ -326,7 +329,7 @@ function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) 
     stateLine =
       `Rollback could not restore ${describePackages(unrestored)} - the installed ` +
       `content is still there under \`${backupSuffix}\`.`;
-    recoveryLine = `Run \`npm ci\` inside ${templateDirName} to repair the tree.`;
+    recoveryLine = `Run \`npm ci\` inside ${templateDir} to repair the tree.`;
   } else if (restored.length > 0 || cleared.length > 0) {
     // Two different true statements, and saying only the first of them about a
     // package that was never installed is the wording this fixes.
@@ -335,7 +338,7 @@ function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) 
       parts.push(`rolled ${describePackages(restored)} back to the installed versions`);
     }
     if (cleared.length > 0) {
-      parts.push(`removed the ${describePackages(cleared)} symlink, where nothing had been installed to put back`);
+      parts.push(`removed the ${describePackages(cleared)} copy, where nothing had been installed to put back`);
     }
     stateLine = `Rollback ${parts.join(' and ')}; nothing was left half-removed.`;
     // The rollback already returned the tree to what `npm ci` left, so unlike
@@ -346,18 +349,17 @@ function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) 
   } else {
     stateLine = 'Nothing had been written yet, so the installed tree is untouched.';
     recoveryLine =
-      `Fix the cause and re-run, or run \`npm ci\` inside ${templateDirName} to rebuild ` +
+      `Fix the cause and re-run, or run \`npm ci\` inside ${templateDir} to rebuild ` +
       'the tree from the lockfile.';
   }
 
-  // Naming the wrong syscall sends a reader looking for a symlink problem when
+  // Naming the wrong syscall sends a reader looking for a copy problem when
   // the move aside is what the filesystem refused, and the two have different
-  // causes: privileges and link support for one, a lock or a busy directory for
-  // the other.
+  // causes.
   const failedOperation =
     failedStep === 'stage'
       ? `moving the installed @gears-frontx/${failedPackage} directory aside`
-      : `creating the @gears-frontx/${failedPackage} symlink`;
+      : `copying the local @gears-frontx/${failedPackage} build`;
 
   return {
     ok: false,
@@ -401,7 +403,7 @@ function restoreInstalledTree({ fs, staged, failedPackage, failedStep, cause }) 
  *   ecosystemRoot?: string;
  *   packageDirs: string[];
  *   fs?: FileSystemLike;
- *   platform?: NodeJS.Platform;
+ *   templateDir?: string;
  * }} options
  * @returns {LinkResult}
  */
@@ -410,9 +412,9 @@ export function linkEcosystemPackages({
   ecosystemRoot = repoRoot,
   packageDirs,
   fs = fsDefault,
-  platform = process.platform,
+  templateDir = templateDirName,
 }) {
-  const scopeDir = path.join(repoRoot, templateDirName, 'node_modules', '@gears-frontx');
+  const scopeDir = path.join(repoRoot, templateDir, 'node_modules', '@gears-frontx');
 
   if (!fs.existsSync(scopeDir)) {
     return {
@@ -420,7 +422,7 @@ export function linkEcosystemPackages({
       reason: 'template-not-installed',
       message:
         `Cannot link: ${path.relative(repoRoot, scopeDir)} does not exist.\n` +
-        `Run \`npm ci\` inside ${templateDirName} first.`,
+        `Run \`npm ci\` inside ${templateDir} first.`,
     };
   }
 
@@ -434,7 +436,7 @@ export function linkEcosystemPackages({
       ok: false,
       reason: 'nothing-pinned',
       message:
-        `Cannot link: no packages/* directory is pinned at an exact registry version by ${templateDirName}.\n` +
+        `Cannot link: no packages/* directory is pinned at an exact registry version by ${templateDir}.\n` +
         'Nothing published can shadow a local edit, so there is nothing to link - which is either a real\n' +
         'change in how the template declares its dependencies, or a broken derivation.',
     };
@@ -507,7 +509,6 @@ export function linkEcosystemPackages({
 
   for (const { name, source } of plan) {
     const linkPath = path.join(scopeDir, name);
-    const { target, type } = symlinkSpecFor(scopeDir, source, platform);
 
     // One `try` per step rather than one around both: the two fail for
     // different reasons and the message has to say which one the filesystem
@@ -523,6 +524,7 @@ export function linkEcosystemPackages({
         failedPackage: name,
         failedStep: 'stage',
         cause: error,
+        templateDir,
       });
     }
 
@@ -531,7 +533,7 @@ export function linkEcosystemPackages({
     staged.push({ name, linkPath, backupPath });
 
     try {
-      fs.symlinkSync(target, linkPath, type);
+      fs.cpSync(source, linkPath, { recursive: true, filter: isCopiedEntry });
     } catch (error) {
       return restoreInstalledTree({
         fs,
@@ -539,6 +541,7 @@ export function linkEcosystemPackages({
         failedPackage: name,
         failedStep: 'link',
         cause: error,
+        templateDir,
       });
     }
   }
@@ -581,7 +584,7 @@ export function linkEcosystemPackages({
  *   ecosystemRoot?: string;
  *   packageDirs?: string[];
  *   fs?: FileSystemLike;
- *   platform?: NodeJS.Platform;
+ *   templateDirs?: string[];
  *   log?: (message: string) => void;
  *   error?: (message: string) => void;
  * }} [options]
@@ -592,33 +595,45 @@ export function runCli({
   ecosystemRoot,
   packageDirs,
   fs = fsDefault,
-  platform = process.platform,
+  templateDirs = linkedTemplateDirNames,
   log = console.log,
   error = console.error,
 } = {}) {
   const resolvedEcosystemRoot = ecosystemRoot ?? resolveEcosystemDir(repoRoot);
 
-  /** @type {string[]} */
-  let dirs;
-  try {
-    dirs = packageDirs ?? templatePinnedPackageDirs(repoRoot, templateDirName, resolvedEcosystemRoot);
-  } catch (cause) {
-    error(`Cannot link: ${cause instanceof Error ? cause.message : String(cause)}`);
-    return 1;
+  for (const templateDir of templateDirs) {
+    /** @type {string[]} */
+    let dirs;
+    try {
+      dirs = packageDirs ?? templatePinnedPackageDirs(repoRoot, templateDir, resolvedEcosystemRoot);
+    } catch (cause) {
+      error(`Cannot link: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return 1;
+    }
+
+    const result = linkEcosystemPackages({
+      repoRoot,
+      ecosystemRoot: resolvedEcosystemRoot,
+      packageDirs: dirs,
+      fs,
+      templateDir,
+    });
+
+    if (!result.ok) {
+      error(result.message);
+      return 1;
+    }
+
+    for (const name of result.linked) {
+      log(`copied @gears-frontx/${name} -> ${templateDir}/node_modules/@gears-frontx/${name}`);
+    }
+
+    if (templateDir === templateDirs[templateDirs.length - 1]) {
+      log('');
+      log(result.warning);
+    }
   }
 
-  const result = linkEcosystemPackages({ repoRoot, ecosystemRoot: resolvedEcosystemRoot, packageDirs: dirs, fs, platform });
-
-  if (!result.ok) {
-    error(result.message);
-    return 1;
-  }
-
-  for (const name of result.linked) {
-    log(`linked @gears-frontx/${name} -> packages/${name}`);
-  }
-  log('');
-  log(result.warning);
   return 0;
 }
 

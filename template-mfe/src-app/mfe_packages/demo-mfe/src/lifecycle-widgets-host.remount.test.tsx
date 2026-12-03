@@ -159,8 +159,6 @@ const FIXTURE_B_MANIFEST = buildManifest(
   'widgets-fixture-b',
 );
 
-const EXPOSE_ASSETS = { js: { sync: ['assets/lifecycle.js'] }, css: { sync: [], async: [] } };
-
 /** Copied verbatim (field-for-field) from `demo-mfe/mfe.json`'s own `domains[0]` — the same real fixture `lifecycle-widgets-host.gts-order.test.ts` uses, for the same reason. */
 const WIDGETS_DOMAIN: ExtensionDomain = {
   id: WIDGETS_DOMAIN_ID,
@@ -187,7 +185,7 @@ const WIDGETS_DOMAIN: ExtensionDomain = {
   ],
 };
 
-/** Copied field-for-field from `widgets-fixture-a/mfe.json`, enriched with the `exposeAssets` field `scripts/generate-mfe-manifests.ts` adds before publishing (this file stands in for that generated output, the same way `bootstrapWidgetsRuntime`'s own regression test fixture does). */
+/** Copied field-for-field from `widgets-fixture-a/mfe.json` (a pure entry: the manifest that serves it is supplied by `provideManifest`, never registered at bootstrap). */
 const FIXTURE_A_ENTRY = {
   id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.widgets.fixture_a.entry.v1',
   requiredProperties: [],
@@ -196,15 +194,11 @@ const FIXTURE_A_ENTRY = {
     'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~',
     'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~',
   ],
-  manifest: FIXTURE_A_MANIFEST.id,
-  exposedModule: './lifecycle',
-  exposeAssets: EXPOSE_ASSETS,
 } as unknown as MfeEntryMF;
 
 const FIXTURE_B_ENTRY = {
   ...FIXTURE_A_ENTRY,
   id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.widgets.fixture_b.entry.v1',
-  manifest: FIXTURE_B_MANIFEST.id,
 } as unknown as MfeEntryMF;
 
 function extension(id: string, entryId: string, route: string) {

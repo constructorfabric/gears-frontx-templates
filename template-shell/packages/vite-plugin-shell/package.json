@@ -1,6 +1,6 @@
 {
   "name": "@gears-frontx/vite-plugin-shell",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Generic, framework- and type-system-agnostic Vite plugin for a host build \u2014 emits the host's shared-dependency units and fetch lists into the host's own dist via @gears-frontx/unit-producer, generates an inline import map so the shell boots natively, and emits a small fill chunk importing @gears-frontx/mfes/unit-loader that refills the realm text cache from the shell entry (production builds only; vite dev stays native)",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -30,11 +30,11 @@
     "test:unit:watch": "vitest --watch"
   },
   "dependencies": {
-    "@gears-frontx/unit-producer": "0.1.0-alpha.2"
+    "@gears-frontx/unit-producer": "0.1.0-alpha.3"
   },
   "devDependencies": {
     "@gears-frontx/mfes": "0.7.1",
-    "@gears-frontx/unit-producer": "0.1.0-alpha.2",
+    "@gears-frontx/unit-producer": "0.1.0-alpha.3",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "4.1.4",
     "esbuild": "0.28.2",

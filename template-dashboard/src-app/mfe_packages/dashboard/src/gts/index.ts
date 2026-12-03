@@ -78,18 +78,17 @@ export const STAND_IN: { schema: Record<string, unknown>; instances: Record<stri
   },
   instances: [
     {
-      id: STAND_IN_MANIFEST_ID,
-      metaData: { publicPath: '/' },
-      shared: [],
-    },
-    {
       id: STAND_IN_ENTRY_ID,
       requiredProperties: [],
       actions: [],
       domainActions: [],
-      manifest: STAND_IN_MANIFEST_ID,
-      exposedModule: './stand_in',
-      exposeAssets: { js: { sync: ['stand_in.js'] }, css: { sync: [], async: [] } },
+    },
+    {
+      id: STAND_IN_MANIFEST_ID,
+      metaData: { publicPath: '/' },
+      exposes: { './stand_in': { entries: [STAND_IN_ENTRY_ID], module: 'stand_in.js', css: [] } },
+      units: [],
+      lists: { './stand_in': { units: [], ownChunks: [] } },
     },
   ],
 };

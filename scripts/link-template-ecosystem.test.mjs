@@ -8,7 +8,7 @@ import {
   builtEntryPointOf,
   linkEcosystemPackages,
   runCli,
-  symlinkSpecFor,
+  isCopiedEntry,
   templateDirName,
 } from './link-template-ecosystem.mjs';
 
@@ -97,12 +97,12 @@ function fakeFs(initial) {
       // Refuses an occupied path the way the real call does, so a run that
       // forgot to clear a directory before linking fails here rather than
       // passing on a fake that overwrites.
-      symlinkSync: (target, linkPath, type) => {
+      cpSync: (source, linkPath, options) => {
         if (tree.has(linkPath)) {
           throw fsError('EEXIST', linkPath);
         }
-        calls.links.push({ target, linkPath, type });
-        tree.set(linkPath, { kind: 'link', target });
+        calls.links.push({ target: source, linkPath, type: options.recursive ? 'recursive' : 'flat' });
+        tree.set(linkPath, { kind: 'link', target: source });
       },
   };
 
@@ -171,19 +171,19 @@ const linkedScope = Object.freeze({
  * Makes exactly one link path fail, the way a Windows EPERM or a directory an
  * antivirus scanner holds open does: after everything before it succeeded.
  *
- * @param {Pick<FileSystemLike, 'symlinkSync'>} fs
+ * @param {Pick<FileSystemLike, 'cpSync'>} fs
  * @param {string} failingLinkPath
- * @returns {FileSystemLike['symlinkSync']}
+ * @returns {FileSystemLike['cpSync']}
  */
 function failSymlinkAt(fs, failingLinkPath) {
-  const original = fs.symlinkSync;
+  const original = fs.cpSync;
 
-  return (target, linkPath, type) => {
+  return (source, linkPath, options) => {
     if (linkPath === failingLinkPath) {
       throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
     }
 
-    return original(target, linkPath, type);
+    return original(source, linkPath, options);
   };
 }
 
@@ -271,18 +271,10 @@ describe('builtEntryPointOf', () => {
   });
 });
 
-describe('symlinkSpecFor', () => {
-  it('links relatively on posix so the tree survives a moved checkout', () => {
-    const spec = symlinkSpecFor(scopeDir, path.join(repoRoot, 'packages/api'), 'linux');
-
-    expect(spec).toEqual({ target: path.join('..', '..', '..', 'packages', 'api'), type: 'dir' });
-  });
-
-  it('uses an absolute junction on win32, which needs no elevated privilege', () => {
-    const source = path.join(repoRoot, 'packages/api');
-    const spec = symlinkSpecFor(scopeDir, source, 'win32');
-
-    expect(spec).toEqual({ target: source, type: 'junction' });
+describe('isCopiedEntry', () => {
+  it('copies a package without its own installed dependencies', () => {
+    expect(isCopiedEntry(path.join(repoRoot, 'packages/ui-kit/dist/index.js'))).toBe(true);
+    expect(isCopiedEntry(path.join(repoRoot, 'packages/ui-kit/node_modules/react'))).toBe(false);
   });
 });
 
@@ -290,7 +282,7 @@ describe('linkEcosystemPackages', () => {
   it('replaces exactly the pinned ecosystem directories and nothing else', () => {
     const { fs, calls, tree } = builtTree();
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(expectSuccess(result).linked).toEqual(linkedPackageDirs);
     expect(scopeEntries(tree)).toEqual(linkedScope);
@@ -307,7 +299,7 @@ describe('linkEcosystemPackages', () => {
     const absent = linkedPackageDirs[0];
     tree.delete(path.join(scopeDir, absent));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result.ok).toBe(true);
     expect(scopeEntries(tree)).toEqual(linkedScope);
@@ -316,7 +308,7 @@ describe('linkEcosystemPackages', () => {
   it('refuses when the template has never been installed', () => {
     const { fs, calls } = fakeFs({});
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({ ok: false, reason: 'template-not-installed' });
     expect(expectFailure(result).message).toContain('npm ci');
@@ -330,7 +322,7 @@ describe('linkEcosystemPackages', () => {
     const { fs } = builtTree();
     fs.existsSync = withMissingPath(fs.existsSync, path.join(repoRoot, 'packages/mfes/dist/index.js'));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({ ok: false, reason: 'build-missing' });
     const failure = expectFailure(result);
@@ -344,7 +336,7 @@ describe('linkEcosystemPackages', () => {
     const { fs, calls, tree } = builtTree();
     fs.existsSync = withMissingPath(fs.existsSync, path.join(repoRoot, 'packages/gts-plugin/dist/index.js'));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result.ok).toBe(false);
     expect(calls.links).toEqual([]);
@@ -355,7 +347,7 @@ describe('linkEcosystemPackages', () => {
     const { fs } = builtTree();
     fs.existsSync = withMissingPath(fs.existsSync, path.join(repoRoot, 'packages/api/package.json'));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({ ok: false, reason: 'source-missing' });
   });
@@ -370,7 +362,7 @@ describe('linkEcosystemPackages', () => {
       text: '{ "name": "@gears-frontx/mfes"',
     });
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({ ok: false, reason: 'source-missing' });
     expect(expectFailure(result).message).toContain('packages/mfes/package.json is unreadable');
@@ -384,9 +376,9 @@ describe('linkEcosystemPackages', () => {
   it('restores every installed directory when the symlink for the second package fails', () => {
     const { fs, tree } = builtTree();
     const [first, second] = linkedPackageDirs;
-    fs.symlinkSync = failSymlinkAt(fs, path.join(scopeDir, second));
+    fs.cpSync = failSymlinkAt(fs, path.join(scopeDir, second));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({
       ok: false,
@@ -396,7 +388,7 @@ describe('linkEcosystemPackages', () => {
       cleared: [],
       unrestored: [],
     });
-    expect(expectFailure(result).message).toContain(`creating the @gears-frontx/${second} symlink failed`);
+    expect(expectFailure(result).message).toContain(`copying the local @gears-frontx/${second} build failed`);
     expect(scopeEntries(tree)).toEqual(installedScope);
   });
 
@@ -409,7 +401,7 @@ describe('linkEcosystemPackages', () => {
     const secondLink = path.join(scopeDir, second);
     fs.renameSync = failRenameAt(fs, ({ from }) => from === secondLink);
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({
       ok: false,
@@ -433,10 +425,10 @@ describe('linkEcosystemPackages', () => {
     const { fs, tree } = builtTree();
     const [first, second] = linkedPackageDirs;
     const secondLink = path.join(scopeDir, second);
-    fs.symlinkSync = failSymlinkAt(fs, secondLink);
+    fs.cpSync = failSymlinkAt(fs, secondLink);
     fs.renameSync = failRenameAt(fs, ({ to }) => to === secondLink);
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({
       ok: false,
@@ -462,9 +454,9 @@ describe('linkEcosystemPackages', () => {
     const { fs, tree } = builtTree();
     const [first, second, third] = linkedPackageDirs;
     tree.delete(path.join(scopeDir, first));
-    fs.symlinkSync = failSymlinkAt(fs, path.join(scopeDir, third));
+    fs.cpSync = failSymlinkAt(fs, path.join(scopeDir, third));
 
-    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs, platform: 'linux' });
+    const result = linkEcosystemPackages({ repoRoot, packageDirs: linkedPackageDirs, fs });
 
     expect(result).toMatchObject({
       ok: false,
@@ -476,7 +468,7 @@ describe('linkEcosystemPackages', () => {
     });
     const rollback = expectFailure(result);
     expect(rollback.message).toContain(`rolled @gears-frontx/${second}, @gears-frontx/${third} back to the installed versions`);
-    expect(rollback.message).toContain(`removed the @gears-frontx/${first} symlink, where nothing had been installed to put back`);
+    expect(rollback.message).toContain(`removed the @gears-frontx/${first} copy, where nothing had been installed to put back`);
     // The absent package stays absent; the other two are back at their installed content.
     /** @type {Record<string, string>} */
     const expected = { ...installedScope };
@@ -494,7 +486,7 @@ describe('runCli', () => {
     repoRoot,
     ecosystemRoot: repoRoot,
     packageDirs: linkedPackageDirs,
-    platform: /** @type {NodeJS.Platform} */ ('linux'),
+    templateDirs: [templateDirName],
   };
 
   // With the pins on 0.3.0-alpha.1 the template builds without these links, so
@@ -510,19 +502,17 @@ describe('runCli', () => {
     expect(log.mock.calls.flat().join('\n')).toContain('nothing will tell you when these');
   });
 
-  // Review finding on round 2: the note used to say `npm install` and
-  // `clean:artifacts` "both undo them", which is wrong about the second and
-  // therefore sends a developer to the wrong fix. `npm install` replaces the
-  // links; `clean:artifacts` leaves them and deletes what they resolve through.
-  it('tells `npm install` (links replaced) apart from `clean:artifacts` (linked targets deleted)', () => {
+  // `npm install` replaces the copies; a rebuild of packages/* never reaches
+  // them. Each needs its own remedy, so the note names both.
+  it('tells `npm install` (copies replaced) apart from a rebuild (copies left behind)', () => {
     const { fs } = builtTree();
     const log = vi.fn();
 
     runCli({ ...cliOptions, fs, log, error: vi.fn() });
     const printed = log.mock.calls.flat().join('\n');
 
-    expect(printed).toMatch(/`npm install` inside template-shell[\s\S]*REPLACES/);
-    expect(printed).toMatch(/clean:artifacts[\s\S]*leaves the links in place and deletes the packages\/\*\/dist/);
+    expect(printed).toMatch(/`npm install` inside a template[\s\S]*REPLACES/);
+    expect(printed).toMatch(/rebuild of packages\/\*[\s\S]*does not reach them/);
     expect(printed).toContain('npm run build:packages');
   });
 
@@ -546,7 +536,7 @@ describe('runCli', () => {
     const { fs } = builtTree();
     const error = vi.fn();
 
-    const exitCode = runCli({ repoRoot, packageDirs: [], platform: 'linux', fs, log: vi.fn(), error });
+    const exitCode = runCli({ repoRoot, packageDirs: [], templateDirs: [templateDirName], fs, log: vi.fn(), error });
 
     expect(exitCode).toBe(1);
     expect(error.mock.calls.flat().join('\n')).toContain('no packages/* directory is pinned');
@@ -564,7 +554,7 @@ describe('runCli', () => {
       await writeFile(path.join(realRoot, 'packages', 'api', 'package.json'), '{ "name": broken');
       const error = vi.fn();
 
-      const exitCode = runCli({ repoRoot: realRoot, ecosystemRoot: realRoot, fs: builtTree().fs, platform: 'linux', log: vi.fn(), error });
+      const exitCode = runCli({ repoRoot: realRoot, ecosystemRoot: realRoot, templateDirs: [templateDirName], fs: builtTree().fs, log: vi.fn(), error });
 
       expect(exitCode).toBe(1);
       const printed = error.mock.calls.flat().join('\n');
@@ -579,7 +569,7 @@ describe('runCli', () => {
   // bypass the exit-code contract every other failure here goes through.
   it('reports a mid-run symlink failure as an exit code rather than an exception', () => {
     const { fs } = builtTree();
-    fs.symlinkSync = failSymlinkAt(fs, path.join(scopeDir, linkedPackageDirs[1]));
+    fs.cpSync = failSymlinkAt(fs, path.join(scopeDir, linkedPackageDirs[1]));
     const error = vi.fn();
 
     const exitCode = runCli({ ...cliOptions, fs, log: vi.fn(), error });

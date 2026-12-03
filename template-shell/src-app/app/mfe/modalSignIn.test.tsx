@@ -62,7 +62,7 @@ function makeSignInAggregateWithSecondModal() {
       ...aggregate,
       entries: [
         ...aggregate.entries,
-        { ...signInEntry, id: SECOND_MODAL_ENTRY, exposedModule: './second' },
+        { ...signInEntry, id: SECOND_MODAL_ENTRY },
       ],
       extensions: [
         ...aggregate.extensions,

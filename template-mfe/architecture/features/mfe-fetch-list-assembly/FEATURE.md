@@ -66,7 +66,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 **Actor**: Build author
 
 **Success Scenarios**:
-- The build author builds a microfrontend; the manifest carries `units` and `lists` only, one list per exposed module and per lazy target, and the runtime loads each in one round.
+- The build author builds a microfrontend; the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only, one list per exposed module and per lazy target, and the runtime loads each in one round.
 
 **Error Scenarios**:
 - A fully opaque `import(expr)` is reached: the build reports it with its emitted file and line and leaves the call native.
@@ -74,6 +74,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 - An exposed module does not resolve, or has no entry chunk in the bundle: the build fails naming the expose.
 - An exposed module declares no stylesheet at all while its chunk closure reaches one: the build fails naming the expose.
 - A `__frontx_lazy` call loads a path that is neither a file of the bundle nor a shared package: the build fails naming the chunk and the path.
+- A statically bounded pattern dynamic import in the own code names no emitted own chunk file: the build fails naming the calling chunk and the pattern's prefix and suffix.
 - An own chunk imports a name from a shared specifier that the unit answering it does not export: the build fails naming the chunk, the specifier and the names.
 - An exposed module or a lazy target reaches a shared specifier the producer emitted no fetch list for, or a list names an own chunk the build did not emit: the build fails naming the target and the specifier or chunk.
 - The producer fails — for example on a cycle between shared packages, or on more than one version of a shared package in the shared closure: the build fails with the producer's message (`cpt-template-shell-flow-unit-producer-output-produce`).
@@ -85,7 +86,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 4. [x] - `p1` - Read a rewrite the barrel fallback turned back under its barrel specifier and name, and leave a unit that records no export names unchecked - `inst-read-reverted-imports`
 5. [x] - `p1` - Name every own chunk file after the content hash of its final text, a chunk the barrel fallback rewrote included, and keep every list and import consistent with the final file names - `inst-own-chunk-content-hash`
 6. [x] - `p1` - Compose the lists (`cpt-template-mfe-algo-mfe-fetch-list-assembly-compose`) - `inst-compose`
-7. [x] - `p1` - Record `units` and `lists` in the manifest and no `shared` entry or whole-package file - `inst-record-units-lists`
+7. [x] - `p1` - Record `units` and `lists`, always present, in the manifest, and no `shared` entry or whole-package file; write `exposes[K] = { entries, module, css }` for each exposed module K from the `exposes` build config of `mfe.json`, which names the GTS entries each module serves - `inst-record-units-lists`
 8. [x] - `p1` - **RETURN** the manifest and the opaque-import report - `inst-return-manifest`
 
 ## 3. Processes / Business Logic (CDSL)
@@ -100,13 +101,14 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 
 **Steps**:
 1. [x] - `p1` - Merge, for each exposed module, the shared specifiers its chunk closure reaches into one fetch list, deduplicated by location - `inst-merge-expose-list`
-2. [x] - `p1` - Carry `ownChunks` on each list: the own chunks the module or lazy chunk reaches statically, relative to `metaData.publicPath` - `inst-own-chunks`
+2. [x] - `p1` - Carry `ownChunks` on each list: the own chunks the module or lazy chunk reaches statically, relative to `metaData.publicPath`, complete over the static closure because the runtime fails the load when one is omitted - `inst-own-chunks`
 3. [x] - `p1` - Give every lazy target a list of its own, holding only what it needs beyond what every exposed module's list delivers, and named in the `lazy` array of every exposed module's list, because the runtime resolves a lazy key through whichever exposed module's list it loaded - `inst-lazy-lists`
 4. [x] - `p1` - Key a lazy own chunk's list by its emitted chunk location, and a shared package the own code imports dynamically by its bare specifier, the key the runtime looks a bare `__frontx_lazy` argument up under - `inst-lazy-keys`
 5. [x] - `p1` - **IF** two parents reach one lazy target - `inst-two-parents`
    1. [x] - `p1` - Hold one list for the target, keyed by its location, that is the union of what it needs beyond each parent's list - `inst-two-parents-union`
-6. [x] - `p1` - Emit the lazy-import call (`__frontx_lazy`) for every literal and every pattern dynamic import in the microfrontend's own code; a pattern import gets no list, because built file names are hashed and a runtime pattern path never matches one, so the call takes the runtime's no-list rule (FrontX ADR-0012) - `inst-lazy-import-call`
-7. [x] - `p1` - Report every fully opaque `import(expr)` once, with the emitted chunk's file name and the call's line in the emitted code - `inst-opaque-report`
+6. [x] - `p1` - Emit the lazy-import call (`__frontx_lazy`) for every literal and every statically bounded pattern dynamic import in the microfrontend's own code, a pattern call passing its runtime-computed path - `inst-lazy-import-call`
+7. [x] - `p1` - **FOR EACH** statically bounded pattern dynamic import in the own code, give every own chunk file it can name a list of its own, keyed by the file's location relative to `metaData.publicPath` — the location the runtime computes from the call's path against the calling chunk — and named in the `patterns` array of every list whose static closure holds the calling chunk (an exposed module's list, or the lazy or pattern list of the chunk that makes the call); a file matches when it sits in the directory the pattern's prefix names relative to the calling chunk, its name starts with the prefix's last segment and ends with the suffix; each pattern list holds the shared units its file's closure reaches beyond what every exposed module delivers, the own chunks of the file's static closure its parent chain's lists have not delivered, and its own `lazy` and `patterns` for the calls its file makes - `inst-own-pattern-lists`
+8. [x] - `p1` - Report every fully opaque `import(expr)` once, with the emitted chunk's file name and the call's line in the emitted code - `inst-opaque-report`
 8. [x] - `p1` - **RETURN** `units` and `lists`, with shared code described by them alone - `inst-return-units-lists`
 
 ## 4. States (CDSL)
@@ -128,8 +130,10 @@ The build plugin:
 - **MUST** name each lazy list in the `lazy` array of every exposed module's list;
 - **MUST** hold one union list for a target two parents reach;
 - **MUST** name every own chunk file after the content hash of its final text;
-- **MUST** write only `units` and `lists` for shared code;
-- **MUST** emit the `__frontx_lazy` call for every literal and every pattern dynamic import in the microfrontend's own code;
+- **MUST** write only `units` and `lists` for shared code, both always present, and `exposes[K] = { entries, module, css }` from the `exposes` build config of `mfe.json`;
+- **MUST** name every own chunk a target reaches statically in its `ownChunks`;
+- **MUST** emit the `__frontx_lazy` call for every literal and every statically bounded pattern dynamic import in the microfrontend's own code;
+- **MUST** give every own chunk file a pattern dynamic import in the own code can name a list keyed by its location relative to `metaData.publicPath`, named in the `patterns` array of the list whose closure makes the call, and fail the build for a pattern that names no emitted chunk file;
 - **MUST** fail the build when an own chunk imports a name the unit answering the shared specifier does not export;
 - **MUST** give every specifier the chunks import after the barrel fallback a list, and write no unit for a rewrite they no longer import;
 - **MUST** verify its output in its own tests.
@@ -151,6 +155,7 @@ The build plugin:
 - [x] Verified in the plugin's own tests: an own chunk importing a name the answering shared unit does not export fails the build naming the chunk, the specifier and the name, also when the import went through a barrel rewrite the fallback turned back.
 - [x] Verified in the plugin's own tests: an import through a nested barrel that renames a re-export builds, its manifest lists the barrel specifier and the emitted chunk imports the barrel.
 - [x] Verified in the plugin's own tests: a lazy target that two parents reach has one list, the union of what it needs beyond each parent's list.
-- [x] Verified in the plugin's own tests: the manifest carries `units` and `lists` only.
-- [x] Verified in the plugin's own tests: every literal and every pattern dynamic import in the microfrontend's own code is emitted as the `__frontx_lazy` call, and a pattern import gets no list.
+- [x] Verified in the plugin's own tests: the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only, each `exposes[K]` is `{ entries, module, css }` taken from the `mfe.json` `exposes` build config, and `ownChunks` covers every own chunk the target reaches statically.
+- [x] Verified in the plugin's own tests: every literal and every statically bounded pattern dynamic import in the microfrontend's own code is emitted as the `__frontx_lazy` call.
+- [x] Verified in the plugin's own tests: a pattern dynamic import in the own code over two page files that both import a split-out helper chunk yields one list per page keyed by its location relative to `publicPath`, named in the `patterns` array of the calling chunk's list and of the exposed module's list, each carrying the helper in `ownChunks` unless a parent list delivers it; a pattern that names no emitted chunk file fails the build.
 - [x] Verified in the plugin's own tests: every fully opaque `import(expr)` is reported once, with the emitted chunk's file name and the call's line in the emitted code.

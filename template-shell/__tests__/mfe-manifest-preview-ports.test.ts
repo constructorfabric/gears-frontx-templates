@@ -81,7 +81,9 @@ function builtPackage(
           globalName: name,
           publicPath,
         },
-        shared: [],
+        exposes: { './lifecycle': { entries: [entryId], module: 'assets/lifecycle.js', css: [] } },
+        units: [],
+        lists: { './lifecycle': { units: [], ownChunks: [] } },
       },
       entries: [
         {
@@ -89,9 +91,6 @@ function builtPackage(
           requiredProperties: [],
           actions: [],
           domainActions: [],
-          manifest: manifestId,
-          exposedModule: './lifecycle',
-          exposeAssets: { js: { async: [], sync: [] }, css: { async: [], sync: [] } },
         },
       ],
       extensions: [

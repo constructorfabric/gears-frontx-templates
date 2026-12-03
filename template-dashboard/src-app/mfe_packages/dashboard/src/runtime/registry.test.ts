@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
 import { ENTRY_MF_TYPE_ID } from '../contract';
+import { registerBundle } from './register';
 import { WidgetEntryHandler } from './registry';
 
 /*
@@ -26,19 +27,26 @@ const manifestOf = (widget: string): ManifestInstance => {
   return found as ManifestInstance;
 };
 
-/** The entry instance the widgets package serves for one catalog bundle, with its manifest reference replaced. */
-const entryOf = (widget: string, manifest: string): MfeEntryMF =>
-  ({
-    ...IN_BUNDLE_PARTS.instances.find((instance) => String(instance.id) === `${ENTRY_MF_TYPE_ID}frontx.dashboard.mfe.${widget}.v1`),
-    manifest,
-    exposedModule: `./${widget}`,
-  }) as MfeEntryMF;
+/** The entry instance the widgets package serves for one catalog bundle: a pure entity, bound to its manifest by the manifest's `exposes`. */
+const entryOf = (widget: string): MfeEntryMF =>
+  IN_BUNDLE_PARTS.instances.find((instance) => String(instance.id) === `${ENTRY_MF_TYPE_ID}frontx.dashboard.mfe.${widget}.v1`) as unknown as MfeEntryMF;
+
+/** The manifest with the `exposes` record of the metric_card bundle changed. */
+const withExpose = (manifest: ManifestInstance, change: Record<string, unknown>): ManifestInstance => {
+  const exposes = manifest.exposes as Record<string, Record<string, unknown>>;
+  return { ...manifest, exposes: { './metric_card': { ...exposes['./metric_card'], ...change } } };
+};
 
 const stubLifecycle = (): MfeEntryLifecycle => ({ mount() {}, unmount() {} });
 
 /** A type system holding the manifest instance, as the root's registry does for the served file. */
 function typesWith(manifest: ManifestInstance) {
   const types = new GtsPlugin({ isolated: true });
+  registerBundle(types);
+  // The manifest lists its entries by reference, so each entry registers first.
+  for (const record of Object.values(manifest.exposes as Record<string, { entries: string[] }>)) {
+    for (const id of record.entries) types.register(IN_BUNDLE_PARTS.instances.find((instance) => instance.id === id) as { id: string });
+  }
   types.register(manifest);
   return types;
 }
@@ -53,7 +61,7 @@ describe('WidgetEntryHandler', () => {
     const load = vi.spyOn(MfeHandlerMF.prototype, 'load');
     const lifecycle = stubLifecycle();
     const create = vi.fn(() => lifecycle);
-    const entry = entryOf('metric_card', manifestOf('metric_card').id);
+    const entry = entryOf('metric_card');
     const handler = new WidgetEntryHandler({ [entry.id]: create }, new Set(['https://bundles.example.com']));
     await expect(handler.load(entry, 'ext-1')).resolves.toBe(lifecycle);
     expect(create).toHaveBeenCalledTimes(1);
@@ -65,27 +73,25 @@ describe('WidgetEntryHandler', () => {
     const manifest = manifestOf('metric_card');
     const handler = new WidgetEntryHandler({}, new Set(['https://bundles.example.com']));
     handler.attachTypeSystem(typesWith(manifest));
-    const entry = entryOf('metric_card', manifest.id);
+    const entry = entryOf('metric_card');
     await expect(handler.load(entry, 'ext-2')).rejects.toThrow(manifest.metaData.publicPath);
     await expect(handler.load(entry, 'ext-2')).rejects.toThrow(/outside the allowed bundle origins \(https:\/\/bundles\.example\.com\)/);
     expect(load).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a shared module', (manifest: ManifestInstance) => ({ ...manifest, shared: [{ name: 'react', version: '19.2.4', chunkPath: 'https://evil.example.com/react.js' }] }), undefined],
-    ['the shared base', (manifest: ManifestInstance) => ({ ...manifest, metaData: { ...manifest.metaData, sharedBase: 'https://evil.example.com/shared/' } }), undefined],
-    ['a unit of the unit table', (manifest: ManifestInstance) => ({ ...manifest, units: [{ location: '//evil.example.com/unit.js', contentHash: '0'.repeat(64), answers: [], imports: [] }] }), undefined],
-    ['the key of a list', (manifest: ManifestInstance) => ({ ...manifest, units: [], lists: { 'https://evil.example.com/lazy.js': { units: [], ownChunks: [] } } }), undefined],
-    ['an own chunk of a list', (manifest: ManifestInstance) => ({ ...manifest, units: [], lists: { './lifecycle': { units: [], ownChunks: ['//evil.example.com/own.js'] } } }), undefined],
-    ['the entry chunk', (manifest: ManifestInstance) => manifest, { js: { sync: ['https://evil.example.com/x.js'] }, css: { sync: [], async: [] } }],
-    ['a stylesheet', (manifest: ManifestInstance) => manifest, { js: { sync: ['assets/x.js'] }, css: { sync: [], async: ['//evil.example.com/x.css'] } }],
-    ['an entry stylesheet', (manifest: ManifestInstance) => manifest, { js: { sync: ['assets/x.js'] }, css: { sync: ['https://evil.example.com/x.css'], async: [] } }],
-  ])('rejects a bundle on an allowed origin whose %s is addressed on another origin', async (_name, manifestWith, exposeAssets) => {
+    ['the shared base', (manifest: ManifestInstance) => ({ ...manifest, metaData: { ...manifest.metaData, sharedBase: 'https://evil.example.com/shared/' } })],
+    ['a unit of the unit table', (manifest: ManifestInstance) => ({ ...manifest, units: [{ location: '//evil.example.com/unit.js', contentHash: '0'.repeat(64), answers: [], imports: [] }] })],
+    ['the key of a list', (manifest: ManifestInstance) => ({ ...manifest, units: [], lists: { 'https://evil.example.com/lazy.js': { units: [], ownChunks: [] } } })],
+    ['an own chunk of a list', (manifest: ManifestInstance) => ({ ...manifest, units: [], lists: { './metric_card': { units: [], ownChunks: ['//evil.example.com/own.js'] } } })],
+    ['the entry module', (manifest: ManifestInstance) => withExpose(manifest, { module: 'https://evil.example.com/x.js' })],
+    ['a stylesheet', (manifest: ManifestInstance) => withExpose(manifest, { css: ['//evil.example.com/x.css'] })],
+  ])('rejects a bundle on an allowed origin whose %s is addressed on another origin', async (_name, manifestWith) => {
     const load = vi.spyOn(MfeHandlerMF.prototype, 'load');
     const handler = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
     const manifest = manifestWith(manifestOf('metric_card'));
     handler.attachTypeSystem(typesWith(manifest));
-    const entry: MfeEntryMF = { ...entryOf('metric_card', manifest.id), ...(exposeAssets ? { exposeAssets } : {}) };
+    const entry = entryOf('metric_card');
     await expect(handler.load(entry, 'ext-3')).rejects.toThrow(/evil\.example\.com.*outside the allowed bundle origins/);
     expect(load).not.toHaveBeenCalled();
   });
@@ -96,7 +102,7 @@ describe('WidgetEntryHandler', () => {
     const manifest = manifestOf('metric_card');
     const handler = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
     handler.attachTypeSystem(typesWith(manifest));
-    const entry = entryOf('metric_card', manifest.id);
+    const entry = entryOf('metric_card');
     const extensionId = 'gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~0aa9a44b-6e37-4d0e-9b2f-2f5a8f9d1c01';
     await expect(handler.load(entry, extensionId)).resolves.toBe(lifecycle);
     expect(load).toHaveBeenCalledTimes(1);
@@ -114,31 +120,16 @@ describe('WidgetEntryHandler', () => {
     const manifest = manifestOf('metric_card');
     if (publicPath !== undefined) handler.attachTypeSystem(typesWith({ ...manifest, metaData: { ...manifest.metaData, publicPath } }));
     else handler.attachTypeSystem(new GtsPlugin({ isolated: true }));
-    await expect(handler.load(entryOf('metric_card', manifest.id), 'ext-4')).rejects.toThrow(/has no bundle address/);
-    expect(load).not.toHaveBeenCalled();
-  });
-
-  it('rejects a bundle whose shared module has no address', async () => {
-    const load = vi.spyOn(MfeHandlerMF.prototype, 'load');
-    const handler = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
-    const manifest = { ...manifestOf('metric_card'), shared: [{ name: 'react', version: '19.2.4' }] };
-    // The type system would refuse a shared entry with no `chunkPath`, so a stub answers for the manifest.
-    class ManifestOnlyTypes extends GtsPlugin {
-      override getSchema(): NonNullable<ReturnType<GtsPlugin['getSchema']>> {
-        return manifest;
-      }
-    }
-    handler.attachTypeSystem(new ManifestOnlyTypes({ isolated: true }));
-    await expect(handler.load(entryOf('metric_card', manifest.id), 'ext-5')).rejects.toThrow(/names undefined, outside the allowed bundle origins/);
+    await expect(handler.load(entryOf('metric_card'), 'ext-4')).rejects.toThrow(/has no bundle address/);
     expect(load).not.toHaveBeenCalled();
   });
 
   it('never counts a data: address as allowed, even when a "null" origin is in the set', async () => {
     const load = vi.spyOn(MfeHandlerMF.prototype, 'load');
     const handler = new WidgetEntryHandler({}, new Set([globalThis.location.origin, 'null']));
-    const manifest = manifestOf('metric_card');
+    const manifest = withExpose(manifestOf('metric_card'), { css: ['data:text/css,*{}'] });
     handler.attachTypeSystem(typesWith(manifest));
-    const entry: MfeEntryMF = { ...entryOf('metric_card', manifest.id), exposeAssets: { js: { sync: ['assets/x.js'] }, css: { sync: ['data:text/css,*{}'], async: [] } } };
+    const entry = entryOf('metric_card');
     await expect(handler.load(entry, 'ext-6')).rejects.toThrow(/names data:text\/css/);
     expect(load).not.toHaveBeenCalled();
   });
@@ -146,7 +137,7 @@ describe('WidgetEntryHandler', () => {
   it('gives each root its own load key for the same extension, and the same key within one root', async () => {
     const load = vi.spyOn(MfeHandlerMF.prototype, 'load').mockResolvedValue(stubLifecycle());
     const manifest = manifestOf('metric_card');
-    const entry = entryOf('metric_card', manifest.id);
+    const entry = entryOf('metric_card');
     const first = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
     const second = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
     first.attachTypeSystem(typesWith(manifest));

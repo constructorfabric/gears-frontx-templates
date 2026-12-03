@@ -99,11 +99,12 @@ three, on one shared predicate per rule rather than a copy each.
   writes in its `closeBundle` hook: `mfe.json` merged with
   `dist/mf-manifest.json`'s `metaData`/`exposes`, closed to the contract the
   runtime reads: the manifest carries only `id`, `metaData` (`publicPath`,
-  `sharedBase` when the shared output lives under one directory), `units` (every shared unit once)
+  `sharedBase` when the shared output lives under one directory), `exposes`
+  (per exposed module K: `entries` the ids it serves, `module` its entry chunk
+  and `css` its stylesheets), `units` (every shared unit once)
   and `lists` (the fetch list of each exposed module, naming units by content
-  hash); each entry
-  carries `exposeAssets` (`js.sync`, `css.sync`, `css.async`) and names the
-  manifest by its id. The authored `remoteEntry` of `mfe.json` is an input
+  hash). Entries are pure GTS entities: they name no manifest, module or
+  asset. The authored `remoteEntry` of `mfe.json` is an input
   only and is never served.
   `scripts/generate-mfe-manifests.ts` reads **this** file, not
   `mf-manifest.json` directly, and throws if it is missing or was not built by
@@ -183,20 +184,20 @@ what the package owns:
    './x.module.css'`) is extracted by Vite into a CSS file per chunk
    (`build.cssCodeSplit: true`, which every package in `template-mfe` sets),
    and the host injects into the shadow root exactly the CSS files
-   `dist/mfe-manifest.json` lists for the expose (`exposeAssets.css`).
+   `dist/mfe-manifest.json` lists for the expose (`exposes[K].css`).
    `@module-federation/vite` lists only the CSS of the expose's own chunk; when
    several exposes import one styled module, Rollup puts its CSS into a chunk
    they share, and federation lists that file for none of them.
    `vitePluginMfeGts()` completes the lists: every expose gets the CSS files of the
-   chunks it reaches, static imports in `css.sync`, chunks reached only
-   through a dynamic import in `css.async`. The host appends the files in list
-   order, so each list puts a chunk's CSS after the CSS of what it imports,
-   and `css.sync` ends with the expose's own CSS. A CSS-only module several
+   chunks it reaches in one ordered list, `css`: the files of static imports
+   first, then those of chunks reached only through a dynamic import. The host
+   appends the files in list order, so the list puts a chunk's CSS after the
+   CSS of what it imports, and the static part ends with the expose's own CSS. A CSS-only module several
    chunks share (a plain `.css` file imported from more than one place) gets a
    file Vite folds into every importer; it is listed wherever an importer is
    reached, ahead of that importer's own file. A stylesheet imported directly
    through a dynamic import (`import('./theme.css')`) gets a CSS-only chunk
-   Vite removes; its file is listed in `css.async` for every expose that
+   Vite removes; its file is listed in `css` for every expose that
    reaches the import, and Vite turns the import itself into an empty
    module (the lazy-import transform leaves it to Vite). A stylesheet
    imported that way that compiles to no CSS gets an empty chunk Vite
@@ -220,9 +221,9 @@ what the package owns:
    the kit's class names differ, so the host's copy does not match the
    screen's components; where a selector is the same in both, the screen's
    file comes after the adopted copy and wins ties. Kit CSS a screen reaches
-   only through a dynamic import is in `css.async`, so the host appends it
-   after the screen's own `css.sync` styles; on equal specificity a kit rule
-   from such a file wins over a screen rule from `css.sync`. Files federation
+   only through a dynamic import is listed after the screen's own
+   stylesheet in `css`, so on equal specificity a kit rule from such a file
+   wins over a screen rule. Files federation
    already lists for an expose stay in its list, so a stylesheet the expose
    module imports itself, from `node_modules` or not, is delivered.
    The build fails when an expose would get no CSS at all while the chunks it
@@ -283,7 +284,11 @@ font (system-ui) there, and zeroes margin and padding on every element.
   It addresses each package at its preview port; the production copy in `dist/`
   addresses it as `mfe/<name>/`, a path the MFE loader resolves against the
   shell's page (the document), so the file has to be served from the folder
-  of the shell's `index.html`.
+  of the shell's `index.html`. The shell's bootstrap registers the domains,
+  entries and extensions from it at start and registers no manifest: the MFE
+  handler asks the shell's `provideManifest(entryId)` for the manifest that
+  serves an entry the first time that entry loads. The shell fetches the file
+  once for both.
 - `npm run type-check:mfe` (`scripts/run-mfe-type-checks.ts`) type-checks every
   conforming, non-example package independently; it degrades to a no-op when
   none exist. A flagged package is skipped unless

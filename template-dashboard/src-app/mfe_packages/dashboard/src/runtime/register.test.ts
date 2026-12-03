@@ -12,6 +12,15 @@ const DEMO_SERVED_FILE = composeServedFile(DEMO_WITHOUT_BUNDLES, IN_BUNDLE_PARTS
 import { effectiveTraits, registerBundle, registerDashboard, registerServedFile, renderTypeOf, slotOf } from './register';
 import { uuidv5 } from './ids';
 
+/** A copy of a catalog manifest under another id, listing only the given entry: how a product's own bundle binds its entry. */
+const rebound = (manifest: Record<string, unknown>, id: string, entryId: string) => ({
+  ...manifest,
+  id,
+  exposes: Object.fromEntries(
+    Object.entries(manifest.exposes as Record<string, Record<string, unknown>>).map(([key, record]) => [key, { ...record, entries: [entryId] }]),
+  ),
+});
+
 // The registration order of DESIGN §3.6 step 4 and ADR-0003, on the real gts-plugin with reference lookup on.
 
 const PIE = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.pie_chart.v1~';
@@ -558,7 +567,7 @@ describe('the served file', () => {
   it('fails every dashboard when the registry rejects an entry', () => {
     const entry = DEMO_SERVED_FILE.instances.find((instance) => instance.id === PIE_ENTRY)!;
     // A valid entry id whose manifest, a valid id too, is not registered.
-    const broken = { ...entry, id: PIE_ENTRY.replace('pie_chart.v1', 'pie_chart_b.v1'), manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.mfe.none.v1' };
+    const broken = { ...entry, id: PIE_ENTRY.replace('pie_chart.v1', 'pie_chart_b.v1'), actions: ['gts.frontx.mfes.comm.action.v1~frontx.test.action.none.v1~'] };
     const { outcome } = loaded({ ...DEMO_SERVED_FILE, instances: [...DEMO_SERVED_FILE.instances, broken] });
     expect(outcome).toMatchObject({ ok: false, problem: expect.stringMatching(/not found/) });
   });
@@ -621,7 +630,7 @@ describe('the served file in parts', () => {
 
   it('leaves out a part whose entry the registry rejects even when its manifest already registered', () => {
     const pie = bundlePart('pie_chart');
-    const broken = { ...pie, instances: pie.instances.map((instance) => (instance.id === PIE_ENTRY ? { ...instance, manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.mfe.none.v1' } : instance)) };
+    const broken = { ...pie, instances: pie.instances.map((instance) => (instance.id === PIE_ENTRY ? { ...instance, actions: ['gts.frontx.mfes.comm.action.v1~frontx.test.action.none.v1~'] } : instance)) };
     const { types, outcome, lines } = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), broken]);
     expect(lines).toHaveLength(1);
     const result = registerDashboard(types, demoDashboard(), outcome.ok ? outcome.rejected : undefined);
@@ -632,7 +641,7 @@ describe('the served file in parts', () => {
     // The manifest and entry the part registered before its broken entry are its own, not healthy ones: the cells
     // they serve fail with the part line (DESIGN §3.6 step 4), wherever the failing item of the part sits.
     const pie = bundlePart('pie_chart');
-    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 };
+    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 };
     const broken = { ...pie, instances: [...pie.instances, brokenEntry] };
     const { types, outcome, lines } = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), broken]);
     expect(outcome.ok).toBe(true);
@@ -785,7 +794,7 @@ describe('the served file in parts', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const catalogPie = IN_BUNDLE_PARTS.types.find((type) => String(type.$id) === `gts://${PIE}`)!;
     const base = { ...DEMO_WITHOUT_BUNDLES, types: [...DEMO_WITHOUT_BUNDLES.types, catalogPie] };
-    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 };
+    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 };
     const broken = { ...base, instances: [...base.instances, brokenEntry] };
     const sources = new Map<string, string>();
     const first = registerServedFile(types, broken, bundleIds, sources);
@@ -818,7 +827,7 @@ describe('the served file in parts', () => {
         { ...catalogPie, 'x-gts-traits': { ...((catalogPie as { 'x-gts-traits'?: Record<string, unknown> })['x-gts-traits'] ?? {}), entry: PRODUCT_ENTRY } },
         ...bundleTypes('pie_chart').filter((type) => String(type.$id) !== `gts://${PIE}`),
       ],
-      instances: [{ ...catalogManifest, id: PRODUCT_MANIFEST }, { ...catalogEntry, id: PRODUCT_ENTRY, manifest: PRODUCT_MANIFEST }],
+      instances: [rebound(catalogManifest, PRODUCT_MANIFEST, PRODUCT_ENTRY), { ...catalogEntry, id: PRODUCT_ENTRY }],
     };
     const { types, outcome, lines } = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), product]);
     expect(lines).toEqual([]);
@@ -852,7 +861,7 @@ describe('the served file in parts', () => {
         ...moreBaseTypes,
         { ...catalogType, 'x-gts-traits': { ...((catalogType as { 'x-gts-traits'?: Record<string, unknown> })['x-gts-traits'] ?? {}), entry: PRODUCT_ENTRY } },
       ],
-      instances: [...DEMO_WITHOUT_BUNDLES.instances, { ...catalogManifest, id: PRODUCT_MANIFEST }, { ...catalogEntry, id: PRODUCT_ENTRY, manifest: PRODUCT_MANIFEST }],
+      instances: [...DEMO_WITHOUT_BUNDLES.instances, rebound(catalogManifest, PRODUCT_MANIFEST, PRODUCT_ENTRY), { ...catalogEntry, id: PRODUCT_ENTRY }],
     };
     // The part beside the subject part drops the subject bundle's types and instances too, so only the base file's
     // copy stands between the catalog part and its registration.
@@ -892,7 +901,7 @@ describe('the served file in parts', () => {
   describe('a part checked and applied whole', () => {
     const OWN_DASHBOARD = 'gts.frontx.dashboard.dashboard.dashboard.v1~5b1e2d3c-4a5f-4e6d-8c7b-9a0b1c2d3e4f';
     const ownDashboard = { ...demoDashboard(), id: OWN_DASHBOARD, title: 'Pie only' };
-    const badInstance = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 };
+    const badInstance = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 };
     const pieType = () => IN_BUNDLE_PARTS.types.find((type) => String(type.$id) === `gts://${PIE}`)!;
     const dataType = { $id: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~frontx.test.widget_data.shared.v1~', $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [{ $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' }] };
     const failedSlots = (loadedFile: ReturnType<typeof loadedParts>) => {
@@ -991,7 +1000,7 @@ describe('the served file in parts', () => {
     it('leaves out a part that brings an entry a healthy part registered otherwise, and keeps the healthy entry', () => {
       const pie = bundlePart('pie_chart');
       const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
-      const copied = { ...entry, manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.metric_card.v1' };
+      const copied = { ...entry, requiredProperties: [] };
       const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), pie, { types: [], instances: [copied] }]);
       expect(loadedFile.lines).toEqual([expect.stringMatching(/part number 4 of the answer \(the served file is number 1\) is left out: its instance .*pie_chart\.v1 is already registered otherwise$/)]);
       expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
@@ -1002,7 +1011,7 @@ describe('the served file in parts', () => {
       const pie = bundlePart('pie_chart');
       const manifest = pie.instances.find((instance) => instance.id === PIE_MANIFEST)!;
       const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
-      for (const [record, change] of [[manifest, { name: 'otherwise' }], [entry, { exposedModule: './otherwise' }], [ownDashboard, { title: 'Otherwise' }]] as const) {
+      for (const [record, change] of [[manifest, { name: 'otherwise' }], [entry, { actions: [] }], [ownDashboard, { title: 'Otherwise' }]] as const) {
         const what = String(record.id).startsWith('gts.frontx.dashboard.dashboard.') ? 'dashboard' : 'instance';
         const twice = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, instances: [...pie.instances, ownDashboard, { ...record, ...change }] }]);
         expect(twice.lines).toEqual([expect.stringMatching(new RegExp(`pie_chart.* is left out: its ${what} ${String(record.id).replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`))]);
@@ -1028,7 +1037,7 @@ describe('the served file in parts', () => {
 
     it('fails no cell of a later healthy part through what an earlier rejected part left behind', () => {
       const pie = bundlePart('pie_chart');
-      const broken = { ...pie, instances: pie.instances.map((instance) => (instance.id === PIE_ENTRY ? { ...instance, manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.mfe.none.v1' } : instance)) };
+      const broken = { ...pie, instances: pie.instances.map((instance) => (instance.id === PIE_ENTRY ? { ...instance, actions: ['gts.frontx.mfes.comm.action.v1~frontx.test.action.none.v1~'] } : instance)) };
       const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), broken, pie]);
       expect(loadedFile.lines).toHaveLength(1);
       expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
@@ -1054,7 +1063,7 @@ describe('the served file in parts', () => {
       const pieData = IN_BUNDLE_PARTS.types.find((type) => String(type.$id) === `gts://${PIE_DATA}`)!;
       const takeover = { ...demoDashboard(), title: 'Taken over' };
       const declares = { types: [pieData], instances: [takeover] };
-      const registers = { types: [pieData], instances: [{ id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 }] };
+      const registers = { types: [pieData], instances: [{ id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 }] };
       const pie = bundlePart('pie_chart');
       const withoutData = { ...pie, types: pie.types.filter((type) => String(type.$id) !== `gts://${PIE_DATA}`) };
       const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), declares, registers, withoutData]);
@@ -1085,8 +1094,8 @@ describe('the served file in parts', () => {
     });
 
     it.each([
-      ['the stand-in manifest', STAND_IN.instances[0], { name: 'taken_over' }],
-      ['the stand-in entry', STAND_IN.instances[1], { exposedModule: './taken_over' }],
+      ['the stand-in manifest', STAND_IN.instances[1], { name: 'taken_over' }],
+      ['the stand-in entry', STAND_IN.instances[0], { description: 'taken_over' }],
       ['a lifecycle stage of the plugin', loadLifecycleStages()[0] as unknown as Record<string, unknown>, { description: 'otherwise' }],
     ])('leaves out a part that brings %s otherwise, and takes one that brings it alike', (_name, record, change) => {
       const pie = bundlePart('pie_chart');
@@ -1172,8 +1181,8 @@ describe('the served file in parts', () => {
         { $id: `gts://${PRODUCT_DATA}`, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [{ $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' }] },
       ],
       instances: [
-        { ...IN_BUNDLE_PARTS.instances.find((instance) => instance.id === PIE_MANIFEST)!, id: PRODUCT_MANIFEST },
-        { ...IN_BUNDLE_PARTS.instances.find((instance) => instance.id === PIE_ENTRY)!, id: PRODUCT_ENTRY, manifest: PRODUCT_MANIFEST },
+        rebound(IN_BUNDLE_PARTS.instances.find((instance) => instance.id === PIE_MANIFEST)!, PRODUCT_MANIFEST, PRODUCT_ENTRY),
+        { ...IN_BUNDLE_PARTS.instances.find((instance) => instance.id === PIE_ENTRY)!, id: PRODUCT_ENTRY },
       ],
     });
     const myWidget = (uuid: string) => ({ id: `${MY_TYPE}${uuid}`, title: 'Mine', render: {}, data: { params: {}, transform: "{'slices': []}" } });
@@ -1256,7 +1265,7 @@ describe('the served file in parts', () => {
         otherPart(),
         leftOutPiePart(),
         productPart(widgetType(MY_TYPE, PIE)),
-        { ...pie, instances: [...pie.instances, { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 }] },
+        { ...pie, instances: [...pie.instances, { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 }] },
       ]);
       expect(outcome.ok).toBe(true);
       expect(lines).toEqual([expect.stringMatching(PART_LINE), expect.stringMatching(/is left out: the registry rejected it: /)]);

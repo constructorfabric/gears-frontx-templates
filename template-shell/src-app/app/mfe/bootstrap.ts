@@ -1,8 +1,10 @@
 /**
  * MFE Bootstrap
  *
- * Registers the domains the host implements and the extensions of the MFE
- * manifests with the FrontX app.
+ * Registers the domains the host implements and the domains, entries and
+ * extensions of the MFE packages with the FrontX app. No manifest is
+ * registered at boot: the MFE handler asks `provideManifest` for the manifest
+ * that serves an entry the first time that entry loads.
  *
  * MFE manifest configs are fetched at runtime from `generated-mfe-manifests.json`
  * in the shell's own folder (`manifestsUrl`), a public asset produced by
@@ -54,6 +56,59 @@ export function manifestsUrl(base: string, moduleUrl: string): string {
 }
 
 /**
+ * The aggregate, fetched once per page. The bootstrap and `provideManifest`
+ * both read it; neither starts a second request. A failed fetch is not kept,
+ * so a later `provideManifest` call tries again.
+ */
+let aggregate: Promise<MfeManifestConfig[]> | undefined;
+
+/** Where this page's aggregate is served. */
+function aggregateUrl(): string {
+  return manifestsUrl(import.meta.env.BASE_URL, import.meta.url);
+}
+
+/** Fetches the aggregate once and answers the same promise to every caller. */
+function loadAggregate(): Promise<MfeManifestConfig[]> {
+  if (aggregate === undefined) {
+    const url = aggregateUrl();
+    console.info(`[MFE Bootstrap] Fetching MFE manifests from ${url}`);
+    // The aggregate declares the extensions the shell registers at startup:
+    // it is on the critical path to their mounts.
+    aggregate = fetch(url, { priority: 'high' })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(
+            `[MFE Bootstrap] Failed to load MFE manifests from ${url}: ${response.status} ${response.statusText}`,
+          );
+        }
+        return (await response.json()) as MfeManifestConfig[];
+      })
+      .catch((error: unknown) => {
+        aggregate = undefined;
+        throw error;
+      });
+  }
+  return aggregate;
+}
+
+/**
+ * The manifest that serves `entryId`, from the aggregate. The MFE handler
+ * calls it once per entry, when that entry first loads and no registered
+ * manifest serves it; the handler registers the answer and validates it.
+ *
+ * @param entryId - The entry about to load
+ */
+export async function provideManifest(entryId: string): Promise<MfManifest> {
+  for (const config of await loadAggregate()) {
+    const serves = Object.values(config.manifest?.exposes ?? {}).some((expose) =>
+      expose.entries.includes(entryId),
+    );
+    if (serves) return config.manifest;
+  }
+  throw new Error(`[MFE Bootstrap] No manifest in the aggregate serves the entry '${entryId}'`);
+}
+
+/**
  * Shape of each MFE manifest config in the generated JSON.
  * Matches the output of scripts/generate-mfe-manifests.ts. `extensions` is
  * optional because an MFE may declare only loadable entries (with no
@@ -66,6 +121,7 @@ export function manifestsUrl(base: string, moduleUrl: string): string {
  * resolve content-addressed at the runtime store).
  */
 interface MfeManifestConfig {
+  /** Served on demand by `provideManifest`; the bootstrap registers none. */
   manifest: MfManifest;
   domains?: ExtensionDomain[];
   entries: MfeEntryMF[];
@@ -167,7 +223,7 @@ function hostOwnsDomain(registry: MfeRegistry, domainId: string): boolean {
 }
 
 /**
- * Registers one package's manifest, domains and entries, after every
+ * Registers one package's domains and entries, after every
  * package's schemas and before any package's extensions. Runs for every
  * package before any extension is
  * registered, because an extension's `domain` and `entry` are GTS instance
@@ -191,11 +247,10 @@ function registerMfePackageEntities(
     run.disabledOwners.delete(id);
   };
   // register() validates each instance against its schema and throws on
-  // failure; the caller disables the package whose instance threw. Each entry names its manifest by
-  // id, so the manifest is registered first and entries are registered opaquely —
-  // no spread/override needed here.
-  registry.typeSystem.register(config.manifest);
-  // Registration order: every package's schemas, then manifest → domains →
+  // failure; the caller disables the package whose instance threw. Entries
+  // are registered opaquely; the manifest that serves them is not registered
+  // here, the handler asks for it when an entry first loads.
+  // Registration order: every package's schemas, then domains →
   // entries per package, then every package's extensions (`bootstrapMFE`).
   // Domains MUST be registered before any extension references them so the
   // content-addressed dispatcher can resolve target-domain ownership at the
@@ -317,17 +372,7 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
   // delays the manifests. The menu renders its items without icons until the
   // bundle lands (`menuIcons.ts` owns the failure handling).
   startMenuIconsFetch(import.meta.env.BASE_URL, import.meta.url);
-  const aggregateUrl = manifestsUrl(import.meta.env.BASE_URL, import.meta.url);
-  console.info(`[MFE Bootstrap] Fetching MFE manifests from ${aggregateUrl}`);
-  // The aggregate declares the extensions the shell registers at startup:
-  // it is on the critical path to their mounts.
-  const response = await fetch(aggregateUrl, { priority: 'high' });
-  if (!response.ok) {
-    throw new Error(
-      `[MFE Bootstrap] Failed to load MFE manifests from ${aggregateUrl}: ${response.status} ${response.statusText}`,
-    );
-  }
-  const manifests = (await response.json()) as MfeManifestConfig[];
+  const manifests = await loadAggregate();
 
   if (manifests.length === 0) {
     console.warn(
@@ -336,14 +381,14 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
     return;
   }
   // Three passes, each over every package, so no reference to a type,
-  // manifest, domain or entry depends on manifest order: schemas, then
-  // manifests, domains and entries, then extensions. Extensions are checked
+  // domain or entry depends on manifest order: schemas, then
+  // domains and entries, then extensions. Extensions are checked
   // one by one, so one whose type references another extension needs it
   // earlier. A lifecycle hook's action `target` is checked at registration
   // too, so it must be the hooked instance itself or one registered earlier:
   // a domain's hook can target no declared extension, since every domain
   // registers first.
-  // A package whose schemas, manifest, domains or entries the type system
+  // A package whose schemas, domains or entries the type system
   // rejects is disabled alone and takes no part in the later passes.
   const run: BootstrapRun = { disabled: [], disabledOwners: new Map(), registeredBy: new Map() };
   const enabled = registerAllSchemas(registry, manifests, run).filter((config) =>
@@ -355,5 +400,5 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
   if (run.disabled.length > 0) {
     console.warn(`[MFE Bootstrap] Disabled ${run.disabled.length}: ${run.disabled.join(', ')}`);
   }
-  menuLabels.configure(enabled, aggregateUrl, registry.typeSystem);
+  menuLabels.configure(enabled, aggregateUrl(), registry.typeSystem);
 }

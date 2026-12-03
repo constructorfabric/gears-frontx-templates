@@ -3,7 +3,7 @@
  *
  *   chunks `<pkg>@<version>/<path>.<hash>.js`
  *
- * Fetch lists are not files: they are held in the registered manifest,
+ * Fetch lists are not files: they are held in the manifest's `lists`,
  * so nothing here writes a list document.
  */
 

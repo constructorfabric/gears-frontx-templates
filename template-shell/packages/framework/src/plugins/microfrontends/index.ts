@@ -85,12 +85,14 @@ export interface MicrofrontendsConfig {
  * import { createFrontX } from '@gears-frontx/framework';
  * import { microfrontends, MfeHandlerMF } from '@gears-frontx/framework/mfe';
  *
- * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`
- * // and `sidebarDomain` are the host's own entry type ID and domain declaration.
+ * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`,
+ * // `MY_MANIFEST_TYPE` and `sidebarDomain` are the host's own entry type ID,
+ * // manifest type ID and domain declaration; `provideManifest` answers, per
+ * // entry, the manifest that serves it the first time that entry loads.
  * const app = createFrontX()
  *   .use(microfrontends({
  *     typeSystem: myTypeSystem,
- *     mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE)],
+ *     mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE, MY_MANIFEST_TYPE, { provideManifest })],
  *   }))
  *   .build();
  *

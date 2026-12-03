@@ -7,7 +7,7 @@
  *   shell, CSP allows blob: script-src
  *   shell, nonce-based CSP with 'strict-dynamic' + blob:
  *   fixture dists          ports read from each fixture's own
- *                          mfe.json `manifest.remoteEntry`
+ *                          package.json `preview --port`
  *                          (_blank-mfe 3099, demo-mfe 3001, widgets-a 3201,
  *                          widgets-b 3202 at the time of writing)
  *
@@ -170,15 +170,16 @@ function fixtureDirs() {
     .filter((dist) => existsSync(join(dist, 'mfe-manifest.json')));
 }
 
-/** The authored `manifest.remoteEntry` of the package whose built output is `dist`. */
-function authoredRemoteEntry(dist) {
-  const authored = JSON.parse(readFileSync(join(dist, '..', 'mfe.json'), 'utf-8'));
-  return authored.manifest.remoteEntry;
+/** The port the package whose built output is `dist` is served from: its `preview --port`. */
+function previewPortOf(dist) {
+  const pkg = JSON.parse(readFileSync(join(dist, '..', 'package.json'), 'utf-8'));
+  const match = /--port\s+(\d+)/.exec(pkg.scripts?.preview ?? '');
+  if (match === null) throw new Error(`${join(dist, '..', 'package.json')}: scripts.preview names no --port`);
+  return Number(match[1]);
 }
 
-function fixtureOrigin(remoteEntry) {
-  const url = new URL(remoteEntry);
-  return `${SCHEME}://${url.host}`;
+function fixtureOrigin(port) {
+  return `${SCHEME}://localhost:${port}`;
 }
 
 /**
@@ -187,15 +188,15 @@ function fixtureOrigin(remoteEntry) {
  * handler's "auto" guard sees a concrete URL.
  */
 function buildAggregate(fixtures) {
-  const packages = fixtures.map(({ manifest, remoteEntry }) => {
+  const packages = fixtures.map(({ manifest, port }) => {
     const outManifest = {
       ...manifest.manifest,
-      metaData: { ...manifest.manifest.metaData, publicPath: `${fixtureOrigin(remoteEntry)}/` },
+      metaData: { ...manifest.manifest.metaData, publicPath: `${fixtureOrigin(port)}/` },
     };
     return {
       manifest: outManifest,
       ...(manifest.domains !== undefined && { domains: manifest.domains }),
-      entries: (manifest.entries ?? []).map((e) => ({ ...e, manifest: outManifest.id })),
+      entries: manifest.entries ?? [],
       extensions: manifest.extensions ?? [],
       ...(manifest.schemas !== undefined && { schemas: manifest.schemas }),
       ...(manifest.labelDictionaries !== undefined && { labelDictionaries: manifest.labelDictionaries }),
@@ -389,7 +390,7 @@ function listen(label, handler, port, creds) {
 export function startServers() {
   const fixtures = fixtureDirs().map((dist) => ({
     dist,
-    remoteEntry: authoredRemoteEntry(dist),
+    port: previewPortOf(dist),
     manifest: JSON.parse(readFileSync(join(dist, 'mfe-manifest.json'), 'utf-8')),
   }));
   const aggregate = buildAggregate(fixtures);
@@ -457,7 +458,7 @@ export function startServers() {
   );
 
   for (const f of fixtures) {
-    const port = Number(new URL(f.remoteEntry).port);
+    const port = f.port;
     servers.push(
       listen(`fixture:${port}`, (req, res) => {
         const path = pathOf(req);
@@ -478,7 +479,7 @@ export function startServers() {
   }
 
   return {
-    fixtureOrigins: fixtures.map((f) => fixtureOrigin(f.remoteEntry)),
+    fixtureOrigins: fixtures.map((f) => fixtureOrigin(f.port)),
     close: () => Promise.all(servers.map((s) => new Promise((r) => s.close(r)))),
     ready: Promise.all(servers.map((s) => new Promise((r) => s.on('listening', r)))),
   };

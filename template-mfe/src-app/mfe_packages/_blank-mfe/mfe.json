@@ -1,8 +1,12 @@
 {
   "templateExample": true,
+  "exposes": {
+    "./lifecycle": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.blank.mfe.home.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.blank.mfe.manifest.v1",
-    "remoteEntry": "http://localhost:3099/assets/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.blank.mfe.manifest.v1"
   },
   "entries": [
     {
@@ -12,9 +16,7 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.blank.mfe.manifest.v1",
-      "exposedModule": "./lifecycle"
+      "domainActions": []
     }
   ],
   "extensions": [

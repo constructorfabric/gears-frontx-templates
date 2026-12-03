@@ -1494,7 +1494,10 @@ function manifestShape(data) {
     if (!Array.isArray(data[key])) return `"${key}" is not a list`;
     if (data[key].some((x) => !x || typeof x !== 'object' || Array.isArray(x))) return `an item of "${key}" is not an object`;
   }
-  for (const e of data.entries ?? []) if (e.exposedModule !== undefined && typeof e.exposedModule !== 'string') return 'an entry\'s exposedModule is not a text';
+  if (data.exposes !== undefined) {
+    if (!data.exposes || typeof data.exposes !== 'object' || Array.isArray(data.exposes)) return '"exposes" is not an object';
+    if (Object.values(data.exposes).some((ids) => !Array.isArray(ids) || ids.some((id) => typeof id !== 'string'))) return 'an item of "exposes" is not a list of entry ids';
+  }
   for (const x of data.extensions ?? []) {
     if (x.route !== undefined && typeof x.route !== 'string') return 'an extension\'s route is not a text';
     // Every extension of the templates names its domain; the survey reads it as text (a screen is a layout.screen one).
@@ -1533,7 +1536,7 @@ function readScreens(root) {
       else if (data.templateExample === true) reason = 'a template example (templateExample: true in its mfe.json)';
       else if (registered && !registered.has(ext.id)) reason = 'not in public/generated-mfe-manifests.json';
       if (reason) { notShown.push({ package: pkg, route: ext.route, label, reason }); continue; }
-      const module = entries.get(ext.entry)?.exposedModule?.replace(/^\.\//, '');
+      const module = Object.entries(data.exposes ?? {}).find(([, ids]) => ids.includes(ext.entry))?.[0].replace(/^\.\//, '');
       const lifecycle = module && ['.tsx', '.ts'].map((x) => path.join(src, module + x)).find((f) => exists(f));
       const dirs = lifecycle ? [...new Set([...read(lifecycle).matchAll(/screens\/([\w-]+)/g)].map((m) => m[1]))] : [];
       const files = dirs.flatMap((d) => walk(path.join(src, 'screens', d), (f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f)));

@@ -1,17 +1,19 @@
 {
   "templateExample": true,
+  "exposes": {
+    "./lifecycle": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.lazyimport.fixture.home.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.lazyimport.fixture.manifest.v1",
-    "remoteEntry": "http://localhost:3301/assets/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.lazyimport.fixture.manifest.v1"
   },
   "entries": [
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.lazyimport.fixture.home.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.lazyimport.fixture.manifest.v1",
-      "exposedModule": "./lifecycle"
+      "domainActions": []
     }
   ],
   "extensions": [

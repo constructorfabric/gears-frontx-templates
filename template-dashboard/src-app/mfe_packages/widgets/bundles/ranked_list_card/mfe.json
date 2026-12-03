@@ -1,7 +1,11 @@
 {
+  "exposes": {
+    "./ranked_list_card": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.ranked_list_card.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.ranked_list_card.v1",
-    "remoteEntry": "/widgets/ranked_list_card/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.ranked_list_card.v1"
   },
   "entries": [
     {
@@ -13,9 +17,7 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.ranked_list_card.v1",
-      "exposedModule": "./ranked_list_card"
+      "domainActions": []
     }
   ],
   "extensions": [],

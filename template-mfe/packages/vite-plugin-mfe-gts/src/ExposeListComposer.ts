@@ -46,6 +46,25 @@ export interface ExposeListComposerOptions {
    */
   lazyChunkOwnChunks: ReadonlyMap<string, readonly string[]>;
   /**
+   * The own chunk files statically bounded pattern imports in the own
+   * code can name, each keyed by its location relative to `publicPath`:
+   * the shared specifiers its closure reaches, its own chunks beyond its
+   * parent chain's, and the pattern lists its own closure's calls name.
+   */
+  patternTargets?: ReadonlyMap<
+    string,
+    {
+      specifiers: readonly string[];
+      ownChunks: readonly string[];
+      patterns: readonly string[];
+    }
+  >;
+  /**
+   * Exposed module or lazy own chunk → the pattern lists the calls in its
+   * static closure name.
+   */
+  patternCallers?: ReadonlyMap<string, readonly string[]>;
+  /**
    * Fatal-reporting callback: a reached specifier with no emitted
    * list fails the build naming the entry and the specifier (list
    * completeness — never a silent skip).
@@ -72,6 +91,8 @@ export class ExposeListComposer {
       lazyChunkSpecifiers,
       exposeOwnChunks,
       lazyChunkOwnChunks,
+      patternTargets = new Map(),
+      patternCallers = new Map(),
       onError,
     } = options;
     const listOf = (specifier: string): ProducedFetchList | undefined => {
@@ -181,6 +202,36 @@ export class ExposeListComposer {
     // @cpt-end:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-two-parents
     // @cpt-begin:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-lazy-lists
     // @cpt-begin:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-own-chunks
+    // A pattern list holds what its file needs beyond its parent chain;
+    // the lists are created first and wired by key, so a file whose
+    // closure calls a pattern naming itself is a cycle of keys, not of
+    // objects.
+    // @cpt-begin:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-own-pattern-lists
+    const patternLists = new Map<string, ProducedFetchList>();
+    for (const [key, target] of patternTargets) {
+      const delta = mergeItems(target.specifiers, `pattern file "${key}"`, allExposeLocations);
+      patternLists.set(key, {
+        items: [...delta.items.values()].sort((a, b) =>
+          a.location < b.location ? -1 : a.location > b.location ? 1 : 0
+        ),
+        ownChunks: [...target.ownChunks],
+        ...(Object.keys(delta.lazy).length > 0 ? { lazy: delta.lazy } : {}),
+        ...(Object.keys(delta.patterns).length > 0 ? { patterns: delta.patterns } : {}),
+      });
+    }
+    const namePatterns = (list: ProducedFetchList, keys: readonly string[] | undefined): void => {
+      if (keys === undefined || keys.length === 0) return;
+      const named: Record<string, ProducedFetchList> = { ...(list.patterns ?? {}) };
+      for (const key of keys) {
+        const target = patternLists.get(key);
+        if (target !== undefined) named[key] = target;
+      }
+      list.patterns = named;
+    };
+    for (const [key, target] of patternTargets) {
+      namePatterns(patternLists.get(key) as ProducedFetchList, target.patterns);
+    }
+    // @cpt-end:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-own-pattern-lists
     const lazyChunkLists = new Map<string, ProducedFetchList>();
     for (const [fileName, specs] of lazyChunkSpecifiers) {
       const delta = mergeItems(specs, `lazy chunk "${fileName}"`, allExposeLocations);
@@ -190,14 +241,16 @@ export class ExposeListComposer {
       const deltaOwn = (lazyChunkOwnChunks.get(fileName) ?? []).filter(
         (chunk) => !allExposeOwn.has(chunk)
       );
-      lazyChunkLists.set(fileName, {
+      const lazyList: ProducedFetchList = {
         items: [...delta.items.values()].sort((a, b) =>
           a.location < b.location ? -1 : a.location > b.location ? 1 : 0
         ),
         ownChunks: deltaOwn,
         ...(Object.keys(delta.lazy).length > 0 ? { lazy: delta.lazy } : {}),
         ...(Object.keys(delta.patterns).length > 0 ? { patterns: delta.patterns } : {}),
-      });
+      };
+      namePatterns(lazyList, patternCallers.get(fileName));
+      lazyChunkLists.set(fileName, lazyList);
     }
 
     // @cpt-end:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-own-chunks
@@ -213,6 +266,12 @@ export class ExposeListComposer {
         if (merged.lazy[fileName] === undefined) merged.lazy[fileName] = nested;
       }
       // @cpt-end:cpt-template-mfe-algo-mfe-fetch-list-assembly-compose:p1:inst-lazy-keys
+      for (const key of patternCallers.get(expose) ?? []) {
+        const target = patternLists.get(key);
+        if (target !== undefined && merged.patterns[key] === undefined) {
+          merged.patterns[key] = target;
+        }
+      }
       const list: ProducedFetchList = {
         items: [...merged.items.values()].sort((a, b) =>
           a.location < b.location ? -1 : a.location > b.location ? 1 : 0

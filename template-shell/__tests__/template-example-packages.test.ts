@@ -110,7 +110,9 @@ function mfePackage(name: string, options: { templateExample: boolean; port: num
         metaData: {
           publicPath: `http://localhost:${options.port}/`,
         },
-        shared: [],
+        exposes: { './lifecycle': { entries: [`${ENTRY_TYPE}~fixture.${nameToken(name)}.mfe.home.v1`], module: 'assets/lifecycle.js', css: [] } },
+        units: [],
+        lists: { './lifecycle': { units: [], ownChunks: [] } },
       },
       entries: [],
       extensions: [

@@ -49,10 +49,11 @@ export interface FullPresetConfig {
  * import { microfrontends, MfeHandlerMF } from '@gears-frontx/framework/mfe';
  *
  * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`
- * // is the host's own MFE entry type ID.
+ * // and `MY_MANIFEST_TYPE` are the host's own MFE entry and manifest type IDs;
+ * // `provideManifest` answers the manifest that serves an entry when it first loads.
  * const app = createFrontX()
  *   .useAll(full())
- *   .use(microfrontends({ typeSystem: myTypeSystem, mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE)] }))
+ *   .use(microfrontends({ typeSystem: myTypeSystem, mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE, MY_MANIFEST_TYPE, { provideManifest })] }))
  *   .build();
  * ```
  */

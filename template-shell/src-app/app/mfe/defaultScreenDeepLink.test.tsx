@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
 import { SCREEN_DOMAIN, releaseRoutedDomains } from './__test-utils__/releaseRoutedDomains';
+import { exposedModuleOf } from './__test-utils__/exposedModule';
 
 const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.defaultscreen.mfe.manifest.v1';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
@@ -33,7 +34,6 @@ const manifest = {
   metaData: {
     publicPath: 'http://localhost:3999/',
   },
-  shared: [],
 };
 
 /** Registration order: alpha, zulu, mid; the menu's first item is zulu's. */
@@ -51,9 +51,6 @@ const aggregate = () => [
       requiredProperties: [THEME, LANGUAGE],
       actions: [],
       domainActions: [],
-      manifest: manifest.id,
-      exposedModule: `./${screen.name}`,
-      exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
     })),
     extensions: screens.map((screen) => ({
       id: extensionId(screen.name),
@@ -69,7 +66,7 @@ async function buildApp() {
   const react = await import('@gears-frontx/react');
   const mfe = await import('@gears-frontx/react/mfe');
   const { gtsPlugin } = await import('@gears-frontx/gts-plugin');
-  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF } =
+  const { themeSchema, languageCodeSchema, languageSchema, screenLabelsSchema, FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF } =
     await import('../../../src/index');
   // The application schemas `main.tsx` registers before it builds the app;
   // the screen extension type is the screen container's to register.
@@ -83,7 +80,7 @@ async function buildApp() {
       return Promise.resolve({
         mount: (container: Element | ShadowRoot) => {
           const screen = document.createElement('p');
-          screen.textContent = `screen ${entry.exposedModule}`;
+          screen.textContent = `screen ${exposedModuleOf(entry.id)}`;
           container.appendChild(screen);
         },
         unmount: (container: Element | ShadowRoot) => {
@@ -99,7 +96,7 @@ async function buildApp() {
     .use(
       mfe.microfrontends({
         typeSystem: gtsPlugin,
-        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF)],
+        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)],
       }),
     )
     .build();

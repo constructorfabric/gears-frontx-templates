@@ -55,6 +55,12 @@ export const FRONTX_OVERLAY_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.scree
 export const FRONTX_MFE_ENTRY_MF = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~';
 
 /**
+ * Module Federation manifest schema type ID. The manifest that serves an
+ * entry is an instance of it; the handler registers the one the host supplies.
+ */
+export const FRONTX_MFE_MANIFEST_MF = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
+
+/**
  * Screen Extension schema type ID (derived extension type for screen domain).
  * Derives from Extension and adds presentation metadata for navigation menu integration.
  */

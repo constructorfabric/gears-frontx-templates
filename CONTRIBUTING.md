@@ -44,11 +44,11 @@ git clone https://github.com/constructorfabric/gears-frontx.git ../gears-frontx 
 cd ../gears-frontx && npm ci && npm run build:packages                            # after every ecosystem edit
 
 cd ../gears-frontx-templates
-npm run dev:template:link     # point template-shell's node_modules at ../gears-frontx/packages/*/dist
+npm run dev:template:link     # copy ../gears-frontx/packages/*/dist into each template's node_modules
 cd template-shell && npm run dev
 ```
 
-`dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) reads the template's own manifests to find out which registry-pinned packages to repoint, so a newly pinned package needs no change to the script. It never touches `package.json` or `package-lock.json` - only the installed directories under `node_modules`. What each linked directory then resolves through is its `dist/`, which is why the script refuses to link an unbuilt package.
+`dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) reads the template's own manifests to find out which registry-pinned packages to replace, in template-shell, template-mfe and template-dashboard, so a newly pinned package needs no change to the script. It never touches `package.json` or `package-lock.json` - only the installed directories under `node_modules`. Each package is copied rather than symlinked so it resolves `react` from the template's own tree, and a copy is a snapshot: re-run after rebuilding `packages/*`. What a copied package resolves through is its `dist/`, which is why the script refuses an unbuilt package.
 
 `FRONTX_ECOSYSTEM_DIR` controls where the ecosystem checkout is found, for both `dev:template:link` and `scripts/pin-template-ecosystem-to-local.mjs`: set it explicitly, or rely on the default `../gears-frontx` sibling shown above.
 

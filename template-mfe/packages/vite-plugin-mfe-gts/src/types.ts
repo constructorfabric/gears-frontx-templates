@@ -4,10 +4,10 @@
  * producer-side descriptions of files the plugin reads and writes, not
  * contract re-declarations — the manifest fields the plugin emits are
  * typed through `@gears-frontx/mfes` type-only imports where a contract
- * type exists (`MfManifest`, `MfeEntryMF`).
+ * type exists (`MfManifest`).
  */
 
-import type { MfManifest, MfeEntryMF } from '@gears-frontx/mfes';
+import type { MfManifest } from '@gears-frontx/mfes';
 
 /** Assets of one expose or shared entry in `mf-manifest.json`. */
 export interface FederationAssets {
@@ -51,8 +51,6 @@ export interface MfeJsonEntry {
   requiredProperties?: string[];
   actions?: string[];
   domainActions?: string[];
-  manifest: string;
-  exposedModule: string;
   [key: string]: unknown;
 }
 
@@ -87,9 +85,14 @@ export interface MfeJsonShare {
 /** The `mfe.json` of an MFE package. */
 export interface MfeJson {
   templateExample?: boolean;
-  /** Federation exposes (`'./name'` → module path) when not passed via options. */
-  exposes?: Record<string, string>;
-  manifest: { id: string; remoteEntry: string };
+  /**
+   * The `exposes` build config: each exposed module name (`'./name'`)
+   * → the ids of the entries it serves. The federation module paths come
+   * from the plugin's `exposes` option, never from here.
+   */
+  exposes?: Record<string, string[]>;
+  /** The manifest identifier the build serves the manifest under. */
+  manifest: { id: string };
   domains?: MfeJsonDomain[];
   entries: MfeJsonEntry[];
   extensions?: MfeJsonExtension[];
@@ -97,15 +100,14 @@ export interface MfeJson {
   share?: MfeJsonShare;
 }
 
-/** One enriched entry: the declared entry plus its expose assets. */
-export type EnrichedMfeJsonEntry = MfeJsonEntry & {
-  exposeAssets: MfeEntryMF['exposeAssets'];
-};
-
-/** The `dist/mfe-manifest.json` document the plugin writes. */
-export type EnrichedMfeJson = Omit<MfeJson, 'manifest' | 'entries'> & {
+/**
+ * The `dist/mfe-manifest.json` document the plugin writes: the authored
+ * file with `manifest` completed into the served manifest (which carries
+ * `exposes[K] = { entries, module, css }`) and the `exposes` build config
+ * consumed. Entries stay pure GTS entities.
+ */
+export type EnrichedMfeJson = Omit<MfeJson, 'manifest' | 'exposes'> & {
   manifest: MfManifest;
-  entries: EnrichedMfeJsonEntry[];
 };
 
 /**
@@ -129,6 +131,13 @@ export interface CapturedChunk {
   dynamicImports: string[];
   /** Deliverable stylesheet module ids, for the undeclared-CSS guard. */
   cssModules: string[];
+  /**
+   * The statically bounded pattern dynamic imports the chunk's own code
+   * makes, as emitted lazy-import calls: each fixed prefix and suffix of
+   * its template literal. The prefix is relative to the chunk, the base
+   * the runtime resolves the computed path against.
+   */
+  patternCalls?: Array<{ prefix: string; suffix: string }>;
   /**
    * Set on the entry recorded for a CSS-only chunk Vite removed: it
    * carries the chunk's CSS linkage but no JavaScript file was emitted

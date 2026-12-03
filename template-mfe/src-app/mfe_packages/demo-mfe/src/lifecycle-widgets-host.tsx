@@ -10,9 +10,11 @@
  *
  * Discovery follows the runtime-fetch contract: this nested app
  * fetches the same `generated-mfe-manifests.json` the host bootstrap fetches.
- * For each MFE package in the global manifest, schemas / manifest / domains /
+ * For each MFE package in the global manifest, schemas / domains /
  * entries are registered opaquely on the nested type system (order:
- * schemas → manifest → domains → entries → extensions). The widgets domain
+ * schemas → domains → entries → extensions). No manifest is registered here:
+ * the nested app's MFE handler asks `provideManifest` for the manifest that
+ * serves an entry the first time that entry loads. The widgets domain
  * instance is located in the registered domains by its GTS instance ID, then
  * the nested app takes ownership via `registry.registerDomain(domain, factory)`.
  * Extensions whose `domain` matches the widgets domain are registered opaquely
@@ -71,12 +73,59 @@ import {
   languageSchema,
   extensionScreenSchema,
   FRONTX_MFE_ENTRY_MF,
+  FRONTX_MFE_MANIFEST_MF,
   screenDomain,
 } from './shellContract';
 import styles from './lifecycle-widgets-host.module.css';
 
 const WIDGET_PING_ACTION_TYPE =
   'gts.frontx.mfes.comm.action.v1~frontx.widgets.test.widget_ping.v1~';
+
+/** Where the aggregate is served; the same file the host bootstrap fetches. */
+const AGGREGATE_URL = '/generated-mfe-manifests.json';
+
+/**
+ * The aggregate of the latest bootstrap. The bootstrap and `provideManifest`
+ * both read it; neither starts a second request while it is held. A failed
+ * fetch is not kept, so a later call tries again.
+ */
+let aggregate: Promise<MfeManifestConfig[]> | undefined;
+
+function fetchAggregate(): Promise<MfeManifestConfig[]> {
+  console.info(`[demo-mfe widgets-host] Fetching MFE manifests from ${AGGREGATE_URL}`);
+  const pending = fetch(AGGREGATE_URL)
+    .then(async (response) => {
+      if (!response.ok) {
+        throw new Error(
+          `[demo-mfe widgets-host] Failed to load MFE manifests from ${AGGREGATE_URL}: ${response.status} ${response.statusText}`,
+        );
+      }
+      return (await response.json()) as MfeManifestConfig[];
+    })
+    .catch((error: unknown) => {
+      if (aggregate === pending) aggregate = undefined;
+      throw error;
+    });
+  aggregate = pending;
+  return pending;
+}
+
+/**
+ * The manifest that serves `entryId`, from the aggregate. The MFE handler
+ * calls it once per entry, when that entry first loads and no registered
+ * manifest serves it; the handler registers the answer and validates it.
+ *
+ * @param entryId - The entry about to load
+ */
+export async function provideManifest(entryId: string): Promise<MfManifest> {
+  for (const config of await (aggregate ?? fetchAggregate())) {
+    const serves = Object.values(config.manifest?.exposes ?? {}).some((expose) =>
+      expose.entries.includes(entryId),
+    );
+    if (serves) return config.manifest;
+  }
+  throw new Error(`[demo-mfe widgets-host] No manifest in the aggregate serves the entry '${entryId}'`);
+}
 
 // The one app of this runtime: each extension instance is its own loaded copy
 // of this bundle, so this copy builds exactly one app, here at module level.
@@ -89,7 +138,7 @@ export const widgetsHostApp = createFrontX()
   .use(effects())
   .use(microfrontends({
     typeSystem: gtsPlugin,
-    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF)],
+    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest })],
   }))
   .use(queryCacheShared())
   .use(mock())
@@ -174,9 +223,9 @@ class WidgetsDomainFactory extends ExtensionDomainImplementationFactory {
  *   2. First pass: register every package's schemas opaquely on the child
  *      type system so derived-schema chains resolve regardless of package
  *      iteration order.
- *   3. Second pass: for each package, register manifest, domains, then
+ *   3. Second pass: for each package, register domains, then
  *      entries opaquely on the child type system (order:
- *      schemas → manifest → domains → entries → extensions). While iterating
+ *      schemas → domains → entries → extensions). While iterating
  *      domains, locate the widgets domain by its GTS instance ID so the
  *      nested app can take ownership of it via `registry.registerDomain(...)`.
  *   4. Take ownership of the widgets domain (registerDomain on the nested
@@ -187,9 +236,9 @@ class WidgetsDomainFactory extends ExtensionDomainImplementationFactory {
  *      extension already registered.
  *
  * GTS entities flow through unchanged — no spread, no override, no
- * decomposition, no L4 reconstruction. Each entry names its registered
- * manifest by id and the host registers the manifest first, so entries are
- * registered opaquely without any consumer-side spread. The widgets
+ * decomposition, no L4 reconstruction. Entries are registered opaquely
+ * without any consumer-side spread; the manifest that serves one is supplied
+ * by `provideManifest` when the entry first loads. The widgets
  * domain instance is authored once in `demo-mfe/mfe.json` (`domains[]`) and
  * arrives here through the same fetched manifest pipeline as every other GTS
  * entity.
@@ -211,16 +260,7 @@ export async function bootstrapWidgetsRuntime(
     );
   }
 
-  console.info(
-    '[demo-mfe widgets-host] Fetching MFE manifests from /generated-mfe-manifests.json',
-  );
-  const response = await fetch('/generated-mfe-manifests.json');
-  if (!response.ok) {
-    throw new Error(
-      `[demo-mfe widgets-host] Failed to load MFE manifests from /generated-mfe-manifests.json: ${response.status} ${response.statusText}`,
-    );
-  }
-  const manifests = (await response.json()) as MfeManifestConfig[];
+  const manifests = await fetchAggregate();
 
   // A package whose registration the type system rejects is disabled alone:
   // it is reported and left out of the later passes, and every other package
@@ -270,7 +310,6 @@ export async function bootstrapWidgetsRuntime(
   let widgetsDomain: ExtensionDomain | undefined;
   for (const config of enabled) {
     try {
-      registry.typeSystem.register(config.manifest);
       for (const domain of config.domains ?? []) {
         registry.typeSystem.register(domain);
         if (domain.id === WIDGETS_DOMAIN_ID) {

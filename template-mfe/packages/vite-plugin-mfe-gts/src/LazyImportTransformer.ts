@@ -288,6 +288,54 @@ export class LazyImportTransformer {
     return found;
   }
 
+  /**
+   * The fixed prefix and suffix of every `__frontx_lazy(...)` call whose
+   * argument is a statically bounded template literal, in a parsed chunk:
+   * the pattern calls of the chunk's own code as emitted.
+   */
+  static lazyPatternCalls(
+    node: unknown,
+    found: Array<{ prefix: string; suffix: string }> = []
+  ): Array<{ prefix: string; suffix: string }> {
+    if (!node || typeof node !== 'object') return found;
+    if (Array.isArray(node)) {
+      for (const child of node) LazyImportTransformer.lazyPatternCalls(child, found);
+      return found;
+    }
+    const astNode = node as AstNode;
+    if (astNode.type === 'CallExpression') {
+      const callee = astNode.callee as AstNode | undefined;
+      const arg = (astNode.arguments as AstNode[] | undefined)?.[0];
+      if (
+        callee?.type === 'Identifier' &&
+        callee.name === '__frontx_lazy' &&
+        arg !== undefined &&
+        LazyImportTransformer.isBoundedPattern(arg)
+      ) {
+        const quasis = arg.quasis as Array<{ value?: { cooked?: unknown } }>;
+        const cooked = (quasi: { value?: { cooked?: unknown } }): string =>
+          typeof quasi.value?.cooked === 'string' ? quasi.value.cooked : '';
+        found.push({
+          prefix: cooked(quasis[0]),
+          suffix: cooked(quasis[quasis.length - 1]),
+        });
+      }
+    }
+    for (const key of Object.keys(astNode)) {
+      if (
+        key === 'loc' ||
+        key === 'range' ||
+        key === 'start' ||
+        key === 'end' ||
+        key === 'type'
+      ) {
+        continue;
+      }
+      LazyImportTransformer.lazyPatternCalls(astNode[key], found);
+    }
+    return found;
+  }
+
   /** The string a constant lazy-call argument evaluates to. */
   private static constantString(node: AstNode | undefined): string | undefined {
     if (node === undefined) return undefined;

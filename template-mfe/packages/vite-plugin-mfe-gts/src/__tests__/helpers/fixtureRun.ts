@@ -99,14 +99,15 @@ export default defineConfig({
   put(
     path.join(run.dir, 'mfe.json'),
     JSON.stringify({
-      manifest: { id: 'fixture.manifest', remoteEntry: 'remoteEntry.js' },
-      entries: Object.keys(params.exposes).map((exposedModule, i) => ({
+      manifest: { id: 'fixture.manifest' },
+      exposes: Object.fromEntries(
+        Object.keys(params.exposes).map((exposedModule, i) => [exposedModule, [`fixture.entry${i}`]])
+      ),
+      entries: Object.keys(params.exposes).map((_exposedModule, i) => ({
         id: `fixture.entry${i}`,
         requiredProperties: [],
         actions: [],
         domainActions: [],
-        manifest: 'fixture.manifest',
-        exposedModule,
       })),
       extensions: [],
       schemas: [],

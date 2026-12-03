@@ -78,9 +78,13 @@ export const FILES = {
   'src-app/app/api/AccountsApiService.ts': 'export class AccountsApiService {}\n',
   'src-app/app/api/mocks.ts': 'export const accountMocks = {};\n',
   'src-app/mfe_packages/team-mfe/mfe.json': JSON.stringify({
+    exposes: {
+      './lifecycle-home': ['gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.home.v1'],
+      './lifecycle-docs': ['gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.docs.v1'],
+    },
     entries: [
-      { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.home.v1', exposedModule: './lifecycle-home' },
-      { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.docs.v1', exposedModule: './lifecycle-docs' },
+      { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.home.v1' },
+      { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~team.docs.v1' },
     ],
     extensions: [screen('team', 'docs', 'Docs', '/docs', 20), screen('team', 'home', 'Home', '/home', 10)],
   }, null, 2),
@@ -96,7 +100,8 @@ export const FILES = {
 };
 
 const mfe = (ns, id, screens) => JSON.stringify({
-  entries: [{ id: `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~${ns}.${id}.v1`, exposedModule: './lifecycle' }],
+  exposes: { './lifecycle': [`gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~${ns}.${id}.v1`] },
+  entries: [{ id: `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~${ns}.${id}.v1` }],
   extensions: screens.map(([sid, label, route, order]) => ({ ...screen(ns, sid, label, route, order), entry: `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~${ns}.${id}.v1` })),
 }, null, 2);
 

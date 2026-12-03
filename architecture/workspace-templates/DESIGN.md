@@ -413,7 +413,7 @@ sequenceDiagram
     Shell-->>Browser: member rendered, every menu entry already labeled
 ```
 
-**Description**: The primary flow this design specifies. No step here is new runtime mechanism: domain admission, menu construction, and route resolution are the shell's own concrete use of capability the runtime and the router behind its router port already provide generically, and this flow dispatches none of the actions this family adds and opens no channel of its own. A screen member wrapped and applied to the project after the shell's own release still resolves correctly, because the shell's menu and the router both read whatever is currently registered, never a set fixed at the shell's own build time. Note what the diagram does not contain: no member sends the shell anything. Every label the menu renders came in with the admitted extension set as static `presentation` data, so a member whose remote has not been loaded - which, on this flow, is every member but the routed one - is labeled exactly like the one that has (§3.2, Menu Label Dictionary; §2.3, O4).
+**Description**: The primary flow this design specifies. Domain admission, menu construction, and route resolution are the shell's own concrete use of capability the runtime and the router behind its router port provide generically, and this flow dispatches none of the actions this family adds and opens no channel of its own. A screen member wrapped and applied to the project after the shell's own release still resolves correctly, because the shell's menu and the router both read whatever is currently registered, never a set fixed at the shell's own build time. Note what the diagram does not contain: no member sends the shell anything. Every label the menu renders came in with the admitted extension set as static `presentation` data, so a member whose remote has not been loaded - which, on this flow, is every member but the routed one - is labeled exactly like the one that has (§3.2, Menu Label Dictionary; §2.3, O4).
 
 ### 3.7 Database schemas & tables
 
@@ -442,7 +442,8 @@ Requested as a concrete check for `cpt-frontx-workspace-templates-fr-screen-doma
 
 ```json
 {
-  "manifest": { "id": "...", "remoteEntry": "http://localhost:<port>/assets/remoteEntry.js" },
+  "manifest": { "id": "..." },
+  "exposes": { "./lifecycle-contacts": ["gts.frontx.mfes.mfe.entry.v1~...~frontx.workspace.mfe.contacts.v1"] },
   "labelDictionaries": [{ "language": "de", "file": "labels/de.json" }],
   "entries": [
     {
@@ -452,9 +453,7 @@ Requested as a concrete check for `cpt-frontx-workspace-templates-fr-screen-doma
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "...",
-      "exposedModule": "./lifecycle-contacts"
+      "domainActions": []
     }
   ],
   "extensions": [
@@ -473,9 +472,9 @@ Requested as a concrete check for `cpt-frontx-workspace-templates-fr-screen-doma
 }
 ```
 
-The block is the authored `mfe.json`. `manifest.remoteEntry` is an authoring input and the entry carries no `exposeAssets`; the build completes the file and serves a manifest of exactly `id`, `metaData` (`publicPath`, `sharedBase?`), `units?` and `lists?`, and entries that add `exposeAssets` (`js.sync`, `css.sync`, `css.async`) to the fields written here, with `manifest` naming a registered manifest by id. The runtime trusts each declared `contentHash` as the sharing key.
+The block is the authored `mfe.json`. The entry is a GTS entity holding its `id`, `requiredProperties`, `actions` and `domainActions`; the top-level `exposes` build config binds it, mapping each exposed module to its entry ids. The build completes the file and serves a manifest of exactly `id`, `exposes`, `metaData` (`publicPath`, `sharedBase?`), `units` and `lists`, with `exposes[K] = { entries, module, css }` written from that config; `units` and `lists` are always present, and `ownChunks` on each list covers the static closure (an omission fails the load). A manifest outside this contract is rejected and only that MFE fails to load. The shell registers domains, entries and extensions eagerly from its aggregate and registers no manifest at boot: it builds `new MfeHandlerMF(entryBaseTypeId, manifestTypeId, config)`, passing the manifest type id as the second argument and a `provideManifest(entryId)` that returns the entry's manifest from the aggregate (fetched once), which the handler calls only when no registered manifest serves the entry. The runtime trusts each declared `contentHash` as the sharing key.
 
-One field in this shape is new: the top-level `labelDictionaries`, which points at the MFE's served `labels/de.json`, an instance of the dictionary type (§3.3); English needs no dictionary, it is `presentation.label`. `entries[].actions` is empty because this screen handles no action. A screen that sends `set_language` (§1.2) lists it in its entry's `domainActions`, as the demo-mfe settings entry does; the runtime's contract check refuses such an entry for a domain that does not list the action, and the shell's screen domain lists it and handles it. Every other field is unchanged: `domain` is the existing screen extension domain identifier; `requiredProperties` names the same two shared properties (`theme`, `language`) every screen entry in this repository already declares; the top-level `route` and `presentation.label`, `.icon`, `.order` are the same four fields the screen extensions already in this repository carry. Beyond that field and its dictionary file, what is new is convention layered on top, stated as obligations rather than schema (§2.3):
+Beyond the standard screen extension fields, the shape carries the top-level `labelDictionaries`, which points at the MFE's served `labels/de.json`, an instance of the dictionary type (§3.3); English needs no dictionary, it is `presentation.label`. `entries[].actions` is empty because this screen handles no action. A screen that sends `set_language` (§1.2) lists it in its entry's `domainActions`, as the demo-mfe settings entry does; the runtime's contract check refuses such an entry for a domain that does not list the action, and the shell's screen domain lists it and handles it. Every other field is the standard screen extension shape: `domain` is the screen extension domain identifier; `requiredProperties` names the two shared properties (`theme`, `language`) every screen entry in this repository declares; the top-level `route` and `presentation.label`, `.icon`, `.order` are the four fields every screen extension in this repository carries. Beyond that field and its dictionary file, the rest is convention layered on top, stated as obligations rather than schema (§2.3):
 
 | Member | Reserved order band | Declared route |
 |---|---|---|

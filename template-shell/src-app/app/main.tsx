@@ -10,6 +10,7 @@ import {
   languageSchema,
   screenLabelsSchema,
   FRONTX_MFE_ENTRY_MF,
+  FRONTX_MFE_MANIFEST_MF,
 } from '../../src/index';
 import { Toaster } from '@/app/components/ui/sonner';
 import { layout } from '@/app/layout/state';
@@ -34,6 +35,7 @@ import { draculaTheme } from '@/app/themes/dracula';
 import { draculaLargeTheme } from '@/app/themes/dracula-large';
 import { applyPersistedTheme } from '@/app/themes/themePersistence';
 import { publishThemeAndLanguage } from '@/app/mfe/sharedProperties';
+import { provideManifest } from '@/app/mfe/bootstrap'; // Serves the manifest of an entry the first time it loads
 import { stampAppliedThemeId } from '@/app/themes/themeIdAttribute';
 
 // Register application-specific GTS schemas before constructing the FrontX app.
@@ -67,7 +69,7 @@ const app = createFrontX()
   .use(devAuthPlugins())
   .use(microfrontends({
     typeSystem: gtsPlugin,
-    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF)],
+    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest })],
   }))
   .build();
 

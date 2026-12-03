@@ -1,7 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
@@ -9,16 +7,22 @@ import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
 
 /**
- * Compatibility: the current shell registers and loads a microfrontend built
- * by an older producer, and one manifest or entry that fails registration
- * disables only its own microfrontend.
+ * Compatibility: a microfrontend built by an older producer is rejected, and
+ * only that microfrontend fails to load.
  *
  * `fixtures/old-producer-blank-mfe` is a real older build: its manifest holds
- * `shared[]` and the older-producer fields and no `units` or `lists`, and its
- * `publicPath` is "auto". It is served from its own origin next to the
- * current shell; its manifest reaches the shell the way every manifest does,
- * through the aggregate `generated-mfe-manifests.json`, which the shell's own
- * `ManifestGenerator` resolves ("auto" included) from the build output.
+ * `shared[]` and the older-producer fields and no `exposes`, `units` or
+ * `lists`. It is served from its own origin next to the current shell. The
+ * shell registers entities eagerly and asks `provideManifest` for the manifest
+ * that serves an entry the first time that entry loads, so the older build
+ * reaches the shell the way every manifest does: the aggregate
+ * `generated-mfe-manifests.json` is rewritten so the older manifest is the one
+ * that serves the blank MFE's entry. The type system rejects that manifest when
+ * the handler registers it, the load of the blank MFE fails, and every other
+ * microfrontend of the aggregate loads.
+ *
+ * The generator's refusal of a build without `exposes` is covered by
+ * `template-shell/__tests__/mfe-manifest-older-producer.test.ts`.
  *
  * Runs on HTTP/1.1 only: the fixture origin is plain HTTP.
  */
@@ -28,22 +32,31 @@ test.skip(process.env.E2E_PROTOCOL === 'h2', 'the older-producer origin is plain
 const SHELL = `http://localhost:${SHELL_PORT}`;
 const OLD_ORIGIN = 'http://localhost:3098';
 const FIXTURE = resolve(import.meta.dirname, 'fixtures', 'old-producer-blank-mfe');
-const SHELL_DIR = resolve(import.meta.dirname, '..', 'template-shell');
 const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
 };
 
+interface Manifest {
+  id: string;
+  metaData: { publicPath: string };
+  shared?: unknown[];
+  exposes?: Record<string, unknown>;
+}
 interface PackageConfig {
-  manifest: { id: string; metaData: { publicPath: string }; shared?: unknown[] };
-  entries: Array<Record<string, unknown>>;
-  extensions?: Array<Record<string, unknown>>;
+  manifest: Manifest;
+  entries: Array<{ id: string }>;
+  extensions?: Array<{ id: string; entry: string }>;
 }
 
+/** The older build's own manifest, as the older producer wrote it. */
+const emitted = JSON.parse(readFileSync(join(FIXTURE, 'emitted', 'mfe-manifest.json'), 'utf-8')) as {
+  manifest: Manifest;
+  entries: Array<Record<string, unknown>>;
+};
+
 let server: Server;
-let workspace: string;
-let oldPackage: PackageConfig;
 
 test.beforeAll(async () => {
   server = createServer((req, res) => {
@@ -69,32 +82,10 @@ test.beforeAll(async () => {
     res.end(readFileSync(file));
   });
   await new Promise<void>((done) => server.listen(3098, done));
-
-  // The shell's own generator aggregates the older build, resolving its
-  // "auto" publicPath to the origin that serves it. It reads a package's
-  // output from `dist/`, so the fixture's output is laid out there.
-  workspace = mkdtempSync(join(tmpdir(), 'compat-older-producer-'));
-  const oldBlank = join(workspace, 'src-app', 'mfe_packages', 'old-blank-mfe');
-  mkdirSync(join(oldBlank, 'dist'), { recursive: true });
-  cpSync(join(FIXTURE, 'mfe.json'), join(oldBlank, 'mfe.json'));
-  cpSync(join(FIXTURE, 'emitted', 'mfe-manifest.json'), join(oldBlank, 'dist', 'mfe-manifest.json'));
-  mkdirSync(join(workspace, 'public'));
-  execFileSync(
-    join(SHELL_DIR, 'node_modules', '.bin', 'tsx'),
-    [join(SHELL_DIR, 'scripts', 'generate-mfe-manifests.ts'), '--base-url', OLD_ORIGIN],
-    { cwd: workspace, stdio: 'pipe', env: { ...process.env, FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1' } },
-  );
-  // The older build is a template example, which the generator includes under
-  // `FRONTX_INCLUDE_TEMPLATE_EXAMPLES`.
-  oldPackage = (
-    JSON.parse(readFileSync(join(workspace, 'public', 'generated-mfe-manifests.json'), 'utf-8')) as PackageConfig[]
-  )[0];
-  expect(oldPackage).toBeDefined();
 });
 
 test.afterAll(async () => {
   await new Promise((done) => server.close(done));
-  rmSync(workspace, { recursive: true, force: true });
 });
 
 /** Serves the shell an aggregate built from the server's own, as `change` rewrites it. */
@@ -110,121 +101,66 @@ async function serveAggregate(page: Page, change: (served: PackageConfig[]) => P
   });
 }
 
-/** The older build replaces the current blank MFE: both declare the same ids. */
-const withOldBlank = (served: PackageConfig[]): PackageConfig[] => [
-  ...served.filter((config) => config.manifest.id !== oldPackage.manifest.id),
-  oldPackage,
-];
+/** True for the package the older build replaces: the current blank microfrontend. */
+const isBlank = (config: PackageConfig): boolean =>
+  config.extensions?.some((extension) => extension.id === BLANK_HOME_EXTENSION_ID) === true;
 
-async function boot(page: Page): Promise<string[]> {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(`${SHELL}/`);
-  await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
-  return errors;
-}
+/**
+ * The older manifest serves the blank MFE's entry: the older build's own
+ * manifest, its `publicPath` resolved to the origin that serves it, carries the
+ * `exposes` naming the entry (the older producer wrote none, so the aggregate
+ * is what binds the entry to it).
+ */
+const olderManifestServesBlank = (served: PackageConfig[]): PackageConfig[] =>
+  served.map((config) =>
+    isBlank(config)
+      ? {
+          ...config,
+          manifest: {
+            ...emitted.manifest,
+            metaData: { ...emitted.manifest.metaData, publicPath: `${OLD_ORIGIN}/` },
+            exposes: config.manifest.exposes,
+          },
+        }
+      : config,
+  );
 
-test('the manifest the older build wrote carries shared[] and no unit table', () => {
-  expect(oldPackage.manifest.metaData.publicPath).toBe(`${OLD_ORIGIN}/`);
-  expect(Array.isArray(oldPackage.manifest.shared) && oldPackage.manifest.shared.length > 0).toBe(true);
-  expect('units' in oldPackage.manifest).toBe(false);
-  expect('lists' in oldPackage.manifest).toBe(false);
+test('the manifest the older build wrote carries shared[] and no exposes or unit table', () => {
+  expect(emitted.manifest.metaData.publicPath).toBe('auto');
+  expect(Array.isArray(emitted.manifest.shared) && emitted.manifest.shared.length > 0).toBe(true);
+  expect('exposes' in emitted.manifest).toBe(false);
+  expect('units' in emitted.manifest).toBe(false);
+  expect('lists' in emitted.manifest).toBe(false);
 });
 
-test('an older-producer microfrontend registers and mounts in the current shell, loaded through shared[]', async ({ page }) => {
-  await serveAggregate(page, withOldBlank);
+test('the older manifest is rejected: only the blank MFE fails to load and every other MFE loads', async ({ page }) => {
+  await serveAggregate(page, olderManifestServesBlank);
   const oldRequests: string[] = [];
   page.on('request', (r) => {
     if (r.url().startsWith(OLD_ORIGIN)) oldRequests.push(new URL(r.url()).pathname);
   });
-  const errors = await boot(page);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${SHELL}/`);
+  await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
 
-  await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
-  await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID, 60_000);
-
-  // The older build's whole-package entries came from its own origin.
-  expect(oldRequests.some((p) => p.startsWith('/shared/'))).toBe(true);
-  expect(oldRequests.some((p) => p.startsWith('/assets/lifecycle-'))).toBe(true);
-  expect(errors).toEqual([]);
-});
-
-test('a manifest that fails registration leaves the shell, the older build and another microfrontend working', async ({ page }) => {
-  const broken: PackageConfig = {
-    // No publicPath: the type system rejects the manifest at registration.
-    manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~compat.broken.mfe.manifest.v1', metaData: {} as { publicPath: string } },
-    entries: [
-      {
-        id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~compat.broken.mfe.home.v1',
-        requiredProperties: [],
-        actions: [],
-        domainActions: [],
-        manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~compat.broken.mfe.manifest.v1',
-        exposedModule: './lifecycle',
-        exposeAssets: { js: { sync: ['assets/none.js'] }, css: { sync: [], async: [] } },
-      },
-    ],
-    extensions: [],
-  };
-  await serveAggregate(page, (served) => [broken, ...withOldBlank(served)]);
-  const disabled: string[] = [];
-  page.on('console', (m) => {
-    if (m.type() === 'error' && m.text().includes('Disabling')) disabled.push(m.text());
-  });
-  const errors = await boot(page);
-
-  // Another microfrontend of the same aggregate mounts.
+  // Another microfrontend of the aggregate loads and mounts.
   await page.getByTestId(menuItemTestId(HELLO_WORLD_EXTENSION_ID)).click();
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);
 
-  // So does the older build.
+  // The blank MFE's load is refused for its manifest: the screen slot shows
+  // the load failure, the blank screen never mounts, and nothing of the older
+  // build is fetched from its origin.
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
-  await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID, 60_000);
+  await expect(page.getByText('This screen could not be loaded')).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.locator(`[data-mfe-screen-container] [data-extension-id="${BLANK_HOME_EXTENSION_ID}"]`),
+  ).toHaveCount(0);
+  expect(oldRequests).toEqual([]);
 
-  // The broken package is the only thing the shell disabled.
-  await expect
-    .poll(() => disabled.some((text) => text.includes('compat.broken.mfe.manifest')))
-    .toBe(true);
-  expect(disabled).toHaveLength(1);
+  // The failure stays with the blank MFE: the shell is alive and the other
+  // microfrontend loads again.
+  await page.getByTestId(menuItemTestId(HELLO_WORLD_EXTENSION_ID)).click();
+  await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);
   expect(errors).toEqual([]);
-});
-
-test('the older manifest and entry register unmodified, as the older producer wrote them', async ({ page }) => {
-  // The fixture's own files, byte for byte: `publicPath` stays "auto" and
-  // every older-producer field stays in place; nothing resolves or strips them.
-  const emitted = JSON.parse(readFileSync(join(FIXTURE, 'emitted', 'mfe-manifest.json'), 'utf-8')) as {
-    manifest: Record<string, unknown>;
-    entries: Array<Record<string, unknown>>;
-  };
-  // The current build of the same microfrontend is left out of the aggregate,
-  // so the older ids are registered once, by this test.
-  await serveAggregate(page, (served) => served.filter((config) => config.manifest.id !== oldPackage.manifest.id));
-  await boot(page);
-
-  const registered = await page.evaluate(
-    ({ manifest, entries }) => {
-      // The shell's registry, read from the React tree the way a component reads it.
-      type Fiber = { memoizedProps?: any; child?: Fiber; sibling?: Fiber };
-      const root = document.getElementById('root') as any;
-      const key = Object.keys(root).find((k) => k.startsWith('__reactContainer$'));
-      if (!key) throw new Error('no React container on #root');
-      let registry: any;
-      const stack: Fiber[] = [root[key]];
-      while (stack.length > 0 && registry === undefined) {
-        const fiber = stack.pop()!;
-        const props = fiber.memoizedProps;
-        registry = props?.app?.mfeRegistry ?? props?.value?.mfeRegistry ?? props?.value?.app?.mfeRegistry;
-        if (fiber.sibling) stack.push(fiber.sibling);
-        if (fiber.child) stack.push(fiber.child);
-      }
-      if (!registry) throw new Error('the shell registry was not found in the React tree');
-      registry.typeSystem.register(manifest);
-      for (const entry of entries) registry.typeSystem.register(entry);
-      return { manifest: manifest.id, entries: entries.length };
-    },
-    { manifest: emitted.manifest, entries: emitted.entries },
-  );
-
-  expect(registered.manifest).toBe(oldPackage.manifest.id);
-  expect(registered.entries).toBeGreaterThan(0);
-  expect((emitted.manifest.metaData as { publicPath: string }).publicPath).toBe('auto');
 });

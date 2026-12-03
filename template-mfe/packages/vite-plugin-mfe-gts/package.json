@@ -1,6 +1,6 @@
 {
   "name": "@gears-frontx/vite-plugin-mfe-gts",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Type-system-dependent Vite plugin for a FrontX MFE build. Derives the shared set via @gears-frontx/unit-producer's SharedSetResolver, externalizes it by root package name, mints shared units, enriches the federation manifest into the closed served manifest and entry assets, rewrites lazy dynamic imports to __frontx_lazy, attributes CSS to exposes, and validates manifest entities by registering them with @gears-frontx/gts-plugin",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -27,12 +27,12 @@
   },
   "dependencies": {
     "@gears-frontx/gts-plugin": "0.7.1",
-    "@gears-frontx/unit-producer": "0.1.0-alpha.2"
+    "@gears-frontx/unit-producer": "0.1.0-alpha.3"
   },
   "devDependencies": {
     "@gears-frontx/gts-plugin": "0.7.1",
     "@gears-frontx/mfes": "0.7.1",
-    "@gears-frontx/unit-producer": "0.1.0-alpha.2",
+    "@gears-frontx/unit-producer": "0.1.0-alpha.3",
     "@module-federation/vite": "1.20.5",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "4.1.4",

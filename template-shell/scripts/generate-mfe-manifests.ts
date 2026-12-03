@@ -14,19 +14,18 @@
  * The enriched mfe-manifest.json already contains all required data, in the
  * closed served contract:
  * - manifest.id, manifest.metaData (publicPath, sharedBase?)
- * - manifest.units? and manifest.lists?; manifest.shared[] (name, version,
- *   chunkPath, contentHash?) only in a manifest an older producer wrote
- * - entries[].exposeAssets: js.sync, css.sync, css.async
+ * - manifest.exposes: each exposed module K → { entries, module, css? }
+ * - manifest.units and manifest.lists
+ * - entries: pure GTS entity instances (no manifest, module or asset fields)
  *
  * Pipeline per MFE package:
  *   1. Read dist/mfe-manifest.json — enriched by the build plugin
  *   2. Refuse the run when any identifier in it is not a parseable GTS id, so a
  *      typo fails the build instead of the host's bootstrap
  *   3. Inject resolved publicPath (overrides build-time placeholder)
- *   4. Copy shared dep `chunkPath` entries unchanged from the enriched manifest
- *   5. Map entries to MfeEntryMF shape; each entry's `manifest` is the
- *      identifier of the package's manifest, which the config carries beside
- *      its entries and the host registers before them
+ *   4. Copy the expose records, unit table and fetch lists unchanged from the enriched manifest
+ *   5. Pass entries through as pure GTS entities; the manifest that serves
+ *      them travels beside them and is registered on demand by the host
  *
  * A package whose `mfe.json` declares `"templateExample": true` is left out of
  * the aggregate entirely: it is content the template ships to be read and
@@ -87,16 +86,10 @@ interface RawMetaData {
 type RawUnits = SharedDepUnit[];
 type RawLists = Record<string, SharedDepFetchList>;
 
-interface RawShared {
-  name: string;
-  version: string;
-  chunkPath: string;
-  contentHash?: string;
-}
-
-interface RawExposeAssets {
-  js: { sync: string[] };
-  css: { async: string[]; sync: string[] };
+interface RawExpose {
+  entries: string[];
+  module: string;
+  css?: string[];
 }
 
 interface RawEntry {
@@ -105,9 +98,6 @@ interface RawEntry {
   optionalProperties?: string[];
   actions: string[];
   domainActions: string[];
-  manifest: string;
-  exposedModule: string;
-  exposeAssets: RawExposeAssets;
 }
 
 interface RawExtension {
@@ -136,10 +126,9 @@ interface RawDomain {
 interface RawManifest {
   id: string;
   metaData: RawMetaData;
-  /** Whole-package entries an older producer wrote; a current producer writes none. */
-  shared?: RawShared[];
-  units?: RawUnits;
-  lists?: RawLists;
+  exposes: Record<string, RawExpose>;
+  units: RawUnits;
+  lists: RawLists;
 }
 
 /** Enriched mfe-manifest.json shape produced by the vitePluginMfeGts Vite plugin (`@gears-frontx/vite-plugin-mfe-gts`). */
@@ -157,27 +146,15 @@ interface RawEnrichedMfeJson {
 // local so the script has no dependency on @gears-frontx packages at run time)
 // ---------------------------------------------------------------------------
 
-interface OutMfManifestShared {
-  name: string;
-  version: string;
-  chunkPath: string;
-  contentHash?: string;
-}
-
 interface OutMfManifest {
   id: string;
   metaData: {
     publicPath: string;
     sharedBase?: string;
   };
-  shared?: OutMfManifestShared[];
-  units?: RawUnits;
-  lists?: RawLists;
-}
-
-interface OutMfManifestAssets {
-  js: { sync: string[] };
-  css: { async: string[]; sync: string[] };
+  exposes: Record<string, RawExpose>;
+  units: RawUnits;
+  lists: RawLists;
 }
 
 interface OutMfeEntryMF {
@@ -186,9 +163,6 @@ interface OutMfeEntryMF {
   optionalProperties?: string[];
   actions: string[];
   domainActions: string[];
-  manifest: string;
-  exposedModule: string;
-  exposeAssets: OutMfManifestAssets;
 }
 
 interface OutMfeManifestConfig {
@@ -359,12 +333,13 @@ export class ManifestGenerator {
 
     const mfeJson = this.readEnrichedMfeJson(pkgPath, packageDir);
     this.assertRequiredCollectionsArePresent(mfeJson, packageDir);
+    this.assertManifestExposesEntries(mfeJson, packageDir);
     this.assertGtsIdsAreValid(mfeJson, pkgPath, packageDir);
     const labelDictionaries = this.validateLabelDictionaries(mfeJson, pkgPath, packageDir);
     const publicPath = this.resolvePublicPath(mfeJson, pkgPath, packageDir);
 
     const outManifest = this.buildManifest(mfeJson.manifest, this.atPreviewPort(publicPath, packageDir));
-    const outEntries = this.buildEntries(mfeJson.entries, outManifest, packageDir);
+    const outEntries = this.buildEntries(mfeJson.entries);
 
     return {
       manifest: outManifest,
@@ -500,6 +475,22 @@ export class ManifestGenerator {
         `incomplete build rather than a package without any: an MFE that contributes ` +
         `nothing still writes an empty array. Rebuild the package.`
     );
+  }
+
+  /**
+   * Refuse a manifest that names no exposed module. `exposes` is how the
+   * served manifest says which entries it serves; a build that wrote none is
+   * an older producer's, and the host could never bind its entries.
+   */
+  private assertManifestExposesEntries(mfeJson: RawEnrichedMfeJson, packageDir: string): void {
+    const exposes = mfeJson.manifest.exposes;
+    if (exposes === null || typeof exposes !== 'object' || Object.keys(exposes).length === 0) {
+      throw new Error(
+        `[${packageDir}] ${this.mfeManifestPath} manifest carries no 'exposes'. ` +
+          `A manifest names the entries each exposed module serves; rebuild the package with a ` +
+          `current vitePluginMfeGts plugin (@gears-frontx/vite-plugin-mfe-gts).`
+      );
+    }
   }
 
   /**
@@ -639,64 +630,30 @@ export class ManifestGenerator {
         // Inject resolved publicPath — overrides the "/" placeholder from the build
         publicPath,
         // The shared-file base the producer recorded, when it did: unit
-        // locations and whole-package chunkPaths resolve against
+        // locations resolve against
         // it instead of publicPath. Copied through unchanged — the runtime
-        // applies the same resolution rules as for chunkPath.
+        // applies the same resolution rules as for any unit location.
         ...(rawManifest.metaData.sharedBase !== undefined
           ? { sharedBase: rawManifest.metaData.sharedBase }
           : {}),
       },
-      // A manifest an older producer wrote carries whole-package entries;
-      // one a current producer wrote carries none. Only the fields the
-      // runtime reads are copied, so no older-producer field is carried on.
-      ...(rawManifest.shared !== undefined
-        ? {
-            shared: rawManifest.shared.map((s) => ({
-              name: s.name,
-              version: s.version,
-              chunkPath: s.chunkPath,
-              ...(s.contentHash !== undefined ? { contentHash: s.contentHash } : {}),
-            })),
-          }
-        : {}),
-      // The unit table and the fetch list per exposed module pass through
-      // unchanged. The runtime reads the list, requests its missing units
+      // The expose records, the unit table and the fetch lists pass through
+      // unchanged: the served manifest names the entries each exposed module
+      // serves, and the runtime reads the list, requests its missing units
       // together with the entry module in one round and mints them in order.
-      ...(rawManifest.units !== undefined ? { units: rawManifest.units } : {}),
-      ...(rawManifest.lists !== undefined ? { lists: rawManifest.lists } : {}),
+      exposes: rawManifest.exposes,
+      units: rawManifest.units,
+      lists: rawManifest.lists,
     };
   }
 
-  private buildEntries(
-    entries: RawEntry[],
-    outManifest: OutMfManifest,
-    packageDir: string
-  ): OutMfeEntryMF[] {
+  private buildEntries(entries: RawEntry[]): OutMfeEntryMF[] {
     return entries.map((entry) => {
-      if (!entry.exposeAssets) {
-        throw new Error(
-          `[${packageDir}] Entry "${entry.id}" has no exposeAssets. ` +
-            `This usually means the manifest was not enriched by the build plugin. ` +
-            `Rebuild the MFE package and ensure the vitePluginMfeGts plugin (@gears-frontx/vite-plugin-mfe-gts) is configured.`
-        );
-      }
-
       const out: OutMfeEntryMF = {
         id: entry.id,
         requiredProperties: entry.requiredProperties,
         actions: entry.actions,
         domainActions: entry.domainActions,
-        manifest: outManifest.id,
-        exposedModule: entry.exposedModule,
-        exposeAssets: {
-          js: {
-            sync: entry.exposeAssets.js.sync,
-          },
-          css: {
-            async: entry.exposeAssets.css.async,
-            sync: entry.exposeAssets.css.sync,
-          },
-        },
       };
 
       if (entry.optionalProperties !== undefined) {
@@ -781,6 +738,9 @@ function collectGtsIds(mfeJson: RawEnrichedMfeJson): LocatedGtsId[] {
   };
 
   add('manifest.id', mfeJson.manifest.id);
+  Object.entries(mfeJson.manifest.exposes ?? {}).forEach(([key, expose]) => {
+    addEach(`manifest.exposes[${key}].entries`, expose.entries);
+  });
 
   mfeJson.domains?.forEach((domain, index) => {
     const at = `domains[${index}]`;
@@ -800,7 +760,6 @@ function collectGtsIds(mfeJson: RawEnrichedMfeJson): LocatedGtsId[] {
   mfeJson.entries.forEach((entry, index) => {
     const at = `entries[${index}]`;
     add(`${at}.id`, entry.id);
-    add(`${at}.manifest`, entry.manifest);
     addEach(`${at}.requiredProperties`, entry.requiredProperties);
     addEach(`${at}.optionalProperties`, entry.optionalProperties);
     addEach(`${at}.actions`, entry.actions);

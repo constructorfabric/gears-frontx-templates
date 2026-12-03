@@ -21,7 +21,7 @@ describe('ShellCacheFill after the realm cache is published', () => {
     const BASE = 'https://host.test/';
 
     // The handler publishes first, with a budget below the text's size.
-    new MfeHandlerMF('gts.test.handler.v1~', { sharedDepTextCacheMaxBytes: 16 });
+    new MfeHandlerMF('gts.test.handler.v1~', 'gts.test.manifest.v1~', { sharedDepTextCacheMaxBytes: 16 });
 
     const report = await ShellCacheFill.run(
       {

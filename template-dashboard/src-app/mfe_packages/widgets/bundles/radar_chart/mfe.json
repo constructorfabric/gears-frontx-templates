@@ -1,7 +1,11 @@
 {
+  "exposes": {
+    "./radar_chart": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.radar_chart.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radar_chart.v1",
-    "remoteEntry": "/widgets/radar_chart/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radar_chart.v1"
   },
   "entries": [
     {
@@ -13,9 +17,7 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radar_chart.v1",
-      "exposedModule": "./radar_chart"
+      "domainActions": []
     }
   ],
   "extensions": [],

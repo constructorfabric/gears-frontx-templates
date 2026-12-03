@@ -29,9 +29,31 @@
       ]
     }
   ],
+  "exposes": {
+    "./lifecycle-helloworld": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.helloworld.v1"
+    ],
+    "./lifecycle-profile": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.profile.v1"
+    ],
+    "./lifecycle-theme": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.theme.v1"
+    ],
+    "./lifecycle-widgets-host": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.widgets_host.v1"
+    ],
+    "./lifecycle-uikit": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.uikit.v1"
+    ],
+    "./lifecycle-settings": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.settings.v1"
+    ],
+    "./lifecycle-signin": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.signin.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-    "remoteEntry": "http://localhost:3001/assets/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1"
   },
   "domains": [
     {
@@ -67,9 +89,7 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-helloworld"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.profile.v1",
@@ -80,9 +100,7 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.demo.action.refresh_profile.v1~"
       ],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-profile"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.theme.v1",
@@ -91,17 +109,13 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-theme"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.widgets_host.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-widgets-host"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.uikit.v1",
@@ -110,9 +124,7 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-uikit"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.settings.v1",
@@ -123,9 +135,7 @@
       "actions": [],
       "domainActions": [
         "gts.frontx.mfes.comm.action.v1~frontx.screensets.chrome.set_language.v1~"
-      ],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-settings"
+      ]
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.signin.v1",
@@ -134,9 +144,7 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1",
-      "exposedModule": "./lifecycle-signin"
+      "domainActions": []
     }
   ],
   "extensions": [

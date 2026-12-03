@@ -29,7 +29,6 @@ function store(): typeof gtsPlugin {
   // An instance reference must find its entity, so the screen domain and each
   // screen's entry are on the store before the screens that name them.
   plugin.register(screenDomain);
-  plugin.register(manifest);
   plugin.register(entry(profileEntry));
   plugin.register(entry(blankEntry));
   plugin.register({
@@ -51,21 +50,11 @@ function store(): typeof gtsPlugin {
 
 const profileEntry = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.demo.mfe.profile.v1';
 const blankEntry = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.blank.mfe.home.v1';
-const manifest = {
-  id: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1',
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-  shared: [],
-};
 const entry = (id: string) => ({
   id,
   requiredProperties: [],
   actions: [],
   domainActions: [],
-  manifest: manifest.id,
-  exposedModule: './screen',
-  exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
 });
 
 afterEach(() => vi.unstubAllGlobals());

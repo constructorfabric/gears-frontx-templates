@@ -17,18 +17,17 @@ function plugin() {
   const gts = new GtsPlugin({ isolated: true });
   for (const schema of BUNDLE_SCHEMAS) gts.registerSchema(schema);
   gts.register({
-    id: TEST_MANIFEST,
-    metaData: { publicPath: '/' },
-    shared: [],
-  });
-  gts.register({
     id: TEST_ENTRY,
     requiredProperties: [],
     actions: [],
     domainActions: [],
-    manifest: TEST_MANIFEST,
-    exposedModule: './test',
-    exposeAssets: { js: { sync: ['test.js'] }, css: { sync: [], async: [] } },
+  });
+  gts.register({
+    id: TEST_MANIFEST,
+    metaData: { publicPath: '/' },
+    exposes: { './test': { entries: [TEST_ENTRY], module: 'test.js', css: [] } },
+    units: [],
+    lists: { './test': { units: [], ownChunks: [] } },
   });
   gts.registerSchema({
     $id: `gts://${TEST_WIDGET}`,

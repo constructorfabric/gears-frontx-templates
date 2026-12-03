@@ -36,12 +36,12 @@ declare global {
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
 const MFE_PACKAGES = path.resolve('template-mfe', 'src-app', 'mfe_packages');
 
-/** The port a fixture MFE is served from, read from its own manifest. */
+/** The port a fixture MFE is served from, read from its package's `preview --port`. */
 function fixturePort(packageName: string): number {
-  const authored = JSON.parse(
-    fs.readFileSync(path.join(MFE_PACKAGES, packageName, 'mfe.json'), 'utf-8'),
-  );
-  return Number(new URL(authored.manifest.remoteEntry).port);
+  const pkg = JSON.parse(fs.readFileSync(path.join(MFE_PACKAGES, packageName, 'package.json'), 'utf-8'));
+  const match = /--port\s+(\d+)/.exec(pkg.scripts?.preview ?? '');
+  if (match === null) throw new Error(`${packageName}: scripts.preview names no --port`);
+  return Number(match[1]);
 }
 
 /** The blank home screen is served by the `_blank-mfe` fixture. */

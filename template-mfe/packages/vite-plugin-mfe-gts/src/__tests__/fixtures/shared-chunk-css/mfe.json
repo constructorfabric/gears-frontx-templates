@@ -1,26 +1,29 @@
 {
   "manifest": {
-    "id": "fixture.manifest",
-    "remoteEntry": "remoteEntry.js"
+    "id": "fixture.manifest"
   },
   "entries": [
     {
       "id": "fixture.a",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "fixture.manifest",
-      "exposedModule": "./lifecycle-a"
+      "domainActions": []
     },
     {
       "id": "fixture.b",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "fixture.manifest",
-      "exposedModule": "./lifecycle-b"
+      "domainActions": []
     }
   ],
   "extensions": [],
-  "schemas": []
+  "schemas": [],
+  "exposes": {
+    "./lifecycle-a": [
+      "fixture.a"
+    ],
+    "./lifecycle-b": [
+      "fixture.b"
+    ]
+  }
 }

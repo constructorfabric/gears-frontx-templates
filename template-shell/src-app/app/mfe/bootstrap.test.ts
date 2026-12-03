@@ -480,12 +480,13 @@ describe('bootstrapMFE (host-app)', () => {
     expect(registerSchema).toHaveBeenCalledWith(schemaActionA);
     expect(registerSchema).toHaveBeenCalledWith(schemaActionB);
     expect(registerSchema).toHaveBeenCalledWith(schemaUnrelated);
-    // Schemas land before the manifest — entry registration reads the
+    // Schemas land before the entries — entry registration reads the
     // type system later, so the types it names resolve.
     expect(
       registerSchema.mock.invocationCallOrder[0],
     ).toBeLessThan(registerInstance.mock.invocationCallOrder[0]);
-    expect(registerInstance).toHaveBeenCalledWith(manifestEntity);
+    // The manifest is not registered at boot: the handler asks for it on demand.
+    expect(registerInstance).not.toHaveBeenCalledWith(manifestEntity);
     expect(registerInstance).toHaveBeenCalledWith(entry);
     expect(registerExtension).toHaveBeenCalledWith(ext);
   });
@@ -539,15 +540,15 @@ describe('bootstrapMFE (host-app)', () => {
     };
     const schemaIndex = registerSchema.mock.calls.findIndex(([schema]) => (schema as { $id?: string }).$id === pingSchema.$id);
     expect(schemaIndex).toBeGreaterThan(-1);
-    expect(registerSchema.mock.invocationCallOrder[schemaIndex]).toBeLessThan(orderOf('manifest.widget'));
+    expect(registerSchema.mock.invocationCallOrder[schemaIndex]).toBeLessThan(orderOf('entry.widget'));
     expect(orderOf('widgets-domain')).toBeLessThan(orderOf('ext.widget'));
     expect(orderOf('entry.widget')).toBeLessThan(orderOf('ext.widget'));
   });
 
-  it('disables only the package whose manifest the type system rejects, and registers every other package', async () => {
+  it('disables only the package whose entry the type system rejects, and registers every other package', async () => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     registerInstance.mockImplementation((instance: { id: string }) => {
-      if (instance.id === 'manifest.broken') throw new Error('rejected manifest');
+      if (instance.id === 'entry.broken') throw new Error('rejected entry');
     });
     const goodExt = { id: 'ext.good', domain: 'screen-domain', entry: 'entry.good' };
     const brokenExt = { id: 'ext.broken', domain: 'screen-domain', entry: 'entry.broken' };
@@ -681,14 +682,14 @@ describe('bootstrapMFE (host-app)', () => {
   it('logs one summary naming every package and extension it disabled', async () => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     registerInstance.mockImplementation((instance: { id: string }) => {
-      if (instance.id === 'manifest.broken') throw new Error('rejected manifest');
+      if (instance.id === 'entry.broken') throw new Error('rejected entry');
     });
     registerExtension.mockImplementation(async (extension: { id: string }) => {
       if (extension.id === 'ext.bad') throw new Error('rejected extension');
     });
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [], extensions: [] },
+        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [] },
         {
           manifest: { id: 'manifest.good' },
           entries: [],
@@ -796,11 +797,11 @@ describe('bootstrapMFE (host-app)', () => {
   it('hands the menu only the packages that were not disabled', async () => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     registerInstance.mockImplementation((instance: { id: string }) => {
-      if (instance.id === 'manifest.broken') throw new Error('rejected manifest');
+      if (instance.id === 'entry.broken') throw new Error('rejected entry');
     });
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [], extensions: [], labelDictionaries: [{ id: 'labels.broken' }] },
+        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [], labelDictionaries: [{ id: 'labels.broken' }] },
         {
           manifest: { id: 'manifest.good' },
           entries: [],

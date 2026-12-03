@@ -18,6 +18,9 @@ import {
 } from '@gears-frontx/mfes';
 
 import { ENTRY_MF_TYPE_ID } from '../contract';
+
+/** The manifest type the widget bundles' served manifests are registered under. */
+const MANIFEST_TYPE_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
 import { WIDGETS_DOMAIN } from '../gts';
 
 /*
@@ -32,7 +35,7 @@ export type WidgetEntries = Readonly<Record<string, () => MfeEntryLifecycle>>;
 
 /**
  * Loads each widget entry from its own bundle with the FrontX MF handler
- * (DESIGN §3.3 Widget bundles): the manifest the entry names gives the
+ * (DESIGN §3.3 Widget bundles): the manifest that lists the entry gives the
  * bundle's address, and every generated extension gets its own evaluation of
  * the bundle and of its shared dependencies. A bundle that fails to load or
  * whose lifecycle throws fails only the cells of that extension, at mount.
@@ -42,7 +45,7 @@ export type WidgetEntries = Readonly<Record<string, () => MfeEntryLifecycle>>;
  * left in the page rather than in the widget's shadow root.
  */
 export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
-  private readonly mf = new MfeHandlerMF(ENTRY_MF_TYPE_ID);
+  private readonly mf = new MfeHandlerMF(ENTRY_MF_TYPE_ID, MANIFEST_TYPE_ID);
   /**
    * The FrontX MF handler keeps loads in a page-wide cache keyed by the id it is given, for the page's life.
    * Generated extension ids are the same in every root that shows a widget, so the key carries this handler's own
@@ -68,15 +71,16 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   async load(entry: MfeEntryMF, extensionId: string): Promise<MfeEntryLifecycle> {
     const create = this.entries[entry.id];
     if (create) return create();
-    const manifest = this.typeSystem?.getSchema(entry.manifest) as MfManifest | undefined;
+    // The manifest is found by lookup: the registered manifest whose `exposes` records list the entry's id.
+    const manifest = this.manifestServing(entry.id);
+    const expose = Object.values(manifest?.exposes ?? {}).find((record) => record?.entries?.includes(entry.id));
     const publicPath = manifest?.metaData?.publicPath;
     // Module Federation writes "auto" when a build sets no publicPath; it names no address.
     if (typeof publicPath !== 'string' || !publicPath || publicPath === 'auto') throw new Error(`the bundle of entry ${entry.id} has no bundle address: its manifest is missing or has no publicPath`);
     // Every file the handler fetches resolves against the bundle's base: the base itself, the shared modules (under
     // the shared base, which resolves against the bundle's base, through the manifest's unit table) and the entry's
-    // chunks and stylesheets. A shared module, the shared base, a unit or an asset may be written as an absolute
-    // address, so each is checked; a relative address cannot leave the origin of what it resolves against.
-    const assets = entry.exposeAssets;
+    // module and stylesheets. The shared base, a unit, a list key, an own chunk or an asset may be written as an
+    // absolute address, so each is checked; a relative address cannot leave the origin of what it resolves against.
     const unitTable = manifest as
       | {
           metaData?: { sharedBase?: unknown };
@@ -93,8 +97,8 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
         key,
         ...(Array.isArray(list?.ownChunks) ? (list.ownChunks as unknown[]) : []),
       ]),
-      ...(manifest?.shared ?? []).map((shared) => shared?.chunkPath),
-      ...[assets?.js?.sync, assets?.css?.sync, assets?.css?.async].flatMap((list) => (Array.isArray(list) ? list : [])),
+      expose?.module,
+      ...(Array.isArray(expose?.css) ? expose.css : []),
     ];
     let base: URL | undefined;
     try {
@@ -117,6 +121,16 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
     const stray = files.findIndex(outside);
     if (stray !== -1) throw new Error(`the bundle of entry ${entry.id} names ${String(files[stray])}, outside the allowed bundle origins (${allowed})`);
     return this.mf.load(entry, `${extensionId}#root-${this.scope}`);
+  }
+
+  /** The registered manifest that serves an entry, or undefined when none does. */
+  private manifestServing(entryId: string): MfManifest | undefined {
+    for (const id of this.typeSystem?.query(`${MANIFEST_TYPE_ID}*`) ?? []) {
+      const schema = this.typeSystem?.getSchema(id) as MfManifest | undefined;
+      const serves = Object.values(schema?.exposes ?? {}).some((record) => Array.isArray(record?.entries) && record.entries.includes(entryId));
+      if (serves) return schema;
+    }
+    return undefined;
   }
 }
 

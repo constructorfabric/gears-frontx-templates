@@ -2,13 +2,6 @@
   "types": [],
   "instances": [
     {
-      "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.missing_bundle.v1",
-      "metaData": {
-        "publicPath": "/widgets/missing_bundle/"
-      },
-      "shared": []
-    },
-    {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.missing_bundle.v1",
       "requiredProperties": [
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~",
@@ -17,18 +10,27 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.missing_bundle.v1",
-      "exposedModule": "./missing_bundle",
-      "exposeAssets": {
-        "js": {
-          "sync": [
-            "assets/lifecycle-missing.js"
-          ]
-        },
-        "css": {
-          "sync": [],
-          "async": []
+      "domainActions": []
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.missing_bundle.v1",
+      "metaData": {
+        "publicPath": "/widgets/missing_bundle/"
+      },
+      "exposes": {
+        "./missing_bundle": {
+          "entries": [
+            "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.missing_bundle.v1"
+          ],
+          "module": "assets/lifecycle-missing.js",
+          "css": []
+        }
+      },
+      "units": [],
+      "lists": {
+        "./missing_bundle": {
+          "units": [],
+          "ownChunks": []
         }
       }
     },

@@ -76,9 +76,8 @@ const WIDGETS_DOMAIN = {
 
 /**
  * Shaped to satisfy the real `mf_manifest.v1~` GTS schema (required:
- * id/metaData/shared, with metaData itself requiring
- * publicPath) — the lean `{id, remoteEntry}`
- * shape in `demo-mfe/mfe.json` is only the pre-generation authoring form;
+ * id/exposes/metaData/units/lists, with metaData itself requiring
+ * publicPath). `demo-mfe/mfe.json` is only the authoring form;
  * `scripts/generate-mfe-manifests.ts` enriches it to this shape before the
  * runtime ever registers it, and the schema validates the enriched shape.
  */

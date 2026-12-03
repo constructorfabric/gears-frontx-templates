@@ -17,6 +17,15 @@ import { DashboardRoot, RENDER_RESERVED_FIELDS } from './DashboardRoot';
 import { fetchHost, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf } from './ids';
 
+/** A copy of a catalog manifest under another id, listing only the given entry: how a product's own bundle binds its entry. */
+const rebound = (manifest: Record<string, unknown>, id: string, entryId: string) => ({
+  ...manifest,
+  id,
+  exposes: Object.fromEntries(
+    Object.entries(manifest.exposes as Record<string, Record<string, unknown>>).map(([key, record]) => [key, { ...record, entries: [entryId] }]),
+  ),
+});
+
 /*
  * The runtime on the real FrontX registry and gts-plugin, in a simulated DOM:
  * the demo dashboard through the mock host, with stand-in widget entries that
@@ -144,7 +153,7 @@ describe('Dashboard on the real registry', () => {
         { ...catalogPie, 'x-gts-traits': { ...((catalogPie as { 'x-gts-traits'?: Record<string, unknown> })['x-gts-traits'] ?? {}), entry: PRODUCT_ENTRY } },
         ...BUNDLE_TYPES.pie_chart.filter((type) => String(type.$id) !== `gts://${PIE}`),
       ],
-      instances: [{ ...catalogManifest, id: PRODUCT_MANIFEST }, { ...catalogEntry, id: PRODUCT_ENTRY, manifest: PRODUCT_MANIFEST }],
+      instances: [rebound(catalogManifest, PRODUCT_MANIFEST, PRODUCT_ENTRY), { ...catalogEntry, id: PRODUCT_ENTRY }],
     };
     const otherParts = {
       types: IN_BUNDLE_PARTS.types.filter((type) => !BUNDLE_TYPES.pie_chart.includes(type)),
@@ -2652,7 +2661,7 @@ describe('refresh and dispose of the root', () => {
     const catalogPie = IN_BUNDLE_PARTS.types.find((type) => String(type.$id) === `gts://${PIE}`)!;
     // The catalog pie type comes in the base file, so the root registers it from the served file.
     const base = { ...DEMO_WITHOUT_BUNDLES, types: [...DEMO_WITHOUT_BUNDLES.types, catalogPie] };
-    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', manifest: 7 };
+    const brokenEntry = { id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken.v1', actions: 7 };
     const withRedefinedPie = [base, { types: [{ ...catalogPie, description: 'otherwise' }], instances: [] }];
     // A first load the registry fails on a base instance, or one that succeeds; then the base file again with a part.
     const answers: unknown[] = [byRefresh ? base : { ...base, instances: [...base.instances, brokenEntry] }, withRedefinedPie];

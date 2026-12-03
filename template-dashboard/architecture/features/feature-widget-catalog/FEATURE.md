@@ -283,7 +283,7 @@ The pie, the radar, the waterfall and the feed widgets run this check themselves
 
 The system **MUST** ship 15 widget types, each a closed derived GTS type with `unevaluatedProperties: false`, setting `entry` and (for data widgets) `data_type`, with `render` of its own render type: `summary_card`, `metric_card`, `ranked_list_card`, `progress_list_card`, `radial_progress`, `grid`, `cartesian_chart`, `pie_chart`, `radar_chart`, `treemap_chart`, `waterfall_chart`, `activity_feed`, `funnel_chart`, `heatmap` (derived from `data_widget`), and `markdown_card` (derived from the widget base, forbidding `data`, carrying its text in `render`).
 
-Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; the FrontX manifest pipeline adds `exposeAssets` when the bundle is built. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
+Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; the bundle's manifest binds the entry through its `exposes` record. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
 
 **Implements**: `cpt-frontx-dashboard-fr-widget-catalog`, `cpt-frontx-dashboard-usecase-add-fix-widget`.
 
@@ -333,7 +333,7 @@ Each widget entry **MUST** follow the widget-author obligations of `cpt-frontx-d
 - Empty state: the widget owns it. When its data meets the empty condition of its data type, the widget shows "No data to show" inside its cell, and the cell frame stays. The wording is the widget's own English text, not a localized one (widget contract FEATURE, entry declaration).
 - The `grid`, `heatmap`, `cartesian_chart`, `pie_chart`, `radar_chart`, `waterfall_chart` and `activity_feed` widgets run their own cross-checks (`cpt-frontx-dashboard-algo-widget-catalog-grid-checks`, `cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks`, `cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks`, `cpt-frontx-dashboard-algo-widget-catalog-card-checks` for the pie, the radar, the waterfall, which checks each total against the running sum before it and the running sum against the finite range, and the feed, which checks each item's time), `radial_progress` checks its `target` and `current` ([radial_progress](#radial_progress)), and `funnel_chart` and `treemap_chart` check that no stage or item value is negative ([funnel_chart](#funnel_chart), [treemap_chart](#treemap_chart)); each shows their own cannot-be-shown state when one fails: the static "This widget cannot be shown" with no error text, exposed as text to assistive technology, as `cpt-frontx-dashboard-dod-widget-contract-obligations` specifies (English, like every widget-owned wording).
 - Chart tooltips are built from text, never HTML strings.
-- Widget links: the `metric_card` foot link, the `ranked_list_card` row links, the `grid` link values and the `activity_feed` item titles go through one shared link rule. It reads a target the way the browser URL parser does (tabs and line breaks removed, leading and trailing controls and spaces trimmed) and takes `https:`, `http:`, `mailto:` and a path from the site root (`/...`, not `//`). Any other target (`javascript:`, `data:`, `vbscript:` or another scheme, a protocol-relative target, a relative target that does not start with `/`, an unparsable one) shows the link text alone and writes one console line naming the kind of target, never any of its text: the `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `ftp:` schemes by name, any other scheme as an unsupported scheme; the cell does not fail. A link text with no visible character (empty, only spaces, only invisible characters such as zero-width marks, the word joiner, the byte order mark, the soft hyphen, the braille pattern blank or the musical null notehead, or only combining marks) shows as plain text with no link and no tab stop, and writes no console line: a link needs a name. A link to another origin opens in a new tab without access to its opener (`rel="noopener noreferrer"`), and its accessible name ends with "(opens in a new tab)", the widget's own English text; any other link opens in the same tab. For the grid this replaced its earlier rule: a relative target that does not start with `/` is no longer a link, a link on the same origin no longer opens a new tab, and a `mailto:` target is now a link.
+- Widget links: the `metric_card` foot link, the `ranked_list_card` row links, the `grid` link values and the `activity_feed` item titles go through one shared link rule. It reads a target the way the browser URL parser does (tabs and line breaks removed, leading and trailing controls and spaces trimmed) and takes `https:`, `http:`, `mailto:` and a path from the site root (`/...`, not `//`). Any other target (`javascript:`, `data:`, `vbscript:` or another scheme, a protocol-relative target, a relative target that does not start with `/`, an unparsable one) shows the link text alone and writes one console line naming the kind of target, never any of its text: the `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `ftp:` schemes by name, any other scheme as an unsupported scheme; the cell does not fail. A link text with no visible character (empty, only spaces, only invisible characters such as zero-width marks, the word joiner, the byte order mark, the soft hyphen, the braille pattern blank or the musical null notehead, or only combining marks) shows as plain text with no link and no tab stop, and writes no console line: a link needs a name. A link to another origin opens in a new tab without access to its opener (`rel="noopener noreferrer"`), and its accessible name ends with "(opens in a new tab)", the widget's own English text; any other link opens in the same tab.
 - Colour is never the only signal: the heatmap's numeric scale, progress values as text (in a progress card, a radial progress and a grid progress column), the trend icon, the status text in its badge (in a ranked card and a grid badge column), the signed reference difference, the tone of an `activity_feed` item named in text beside its mark, and naming in legends and tooltips.
 - Legends: a legend takes at most half of its chart (its height above or below the plot, its width beside it) and scrolls beyond that, so the plot or the pie keeps room in a short cell.
 - Small cells: a chart lower than 200 px (a small low cell) is compact. A widget `description` line takes 24 px from a low cell's body: the body is 78 px high instead of 102 px. A compact `cartesian_chart` draws its x ticks horizontally whatever `tick_angle` asks, thinning them out to fit, and leaves out the legend of a single series, which only repeats the cell's title. A compact `pie_chart` moves a legend asked above or below it to its right, and leaves the legend out when the chart is also narrower than 240 px. A compact `cartesian_chart` keeps its orientation, percent stack and reference lines with their labels, keeps the dots of its extreme marks but leaves out their value labels, which would cover the plot's few rows, and halves the largest bubble radius (9 px instead of 18 px). A low cell whose body also holds the drill-down button and a description line leaves a chart's plot at most 12 px high: there a reference label can fall on the axis ticks and bubbles do not fit, so a chart with drill-down, reference lines or bubble sizes belongs in a high cell. In each case the tooltip and the text alternative still name every value. A `radial_progress` in a low cell leaves out its caption (`center_label`), so the numbers keep the hole. A `radar_chart` in a cell of any height, low or high, hides all its axis labels when the longest one cannot fit between its circle and the edge of the chart or its legend, and keeps them in the tooltip and the text alternative. A `treemap_chart` in a low cell leaves out the labels and values `value_labels: auto` would hide (a tile writes its text only while the tile fits it), and keeps every name in the tooltips and the text alternative; a group header that its group box cannot fit is left out, and the group stays in the tile tooltips. A `funnel_chart` in a low cell leaves out the values `value_labels: auto` would show, and keeps its conversions while each label keeps at least 3 em (or its whole width, if shorter) beside them; a stage lower than 26 px writes its text line beside its bar instead of over it, and one lower than 16 px leaves out its whole text line, label, value and conversion, and keeps its bar; a bar is never lower than 8 px, so stages that do not fit even as bare 8 px bars scroll inside the widget's body. A `waterfall_chart` in a low cell leaves out the value labels `value_labels: auto` would show (a label shows only while the bar is wide enough for it, estimated from its length), and keeps every change in the tooltips and the text alternative. A `grid` never gets lower than its header, a few rows and its pager; in a lower cell the cell scrolls. A grid link keeps its text and its link icon on one line. An `activity_feed` keeps its title, its time and its text on wrapping rows that never overflow the cell, and scrolls its list inside the cell.
@@ -381,7 +381,7 @@ Every schema is a full JSON block with `$schema` `https://json-schema.org/draft/
 
 ### MFE entries
 
-One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], `requiredProperties` (theme and language), `manifest` (its bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1`), and `exposedModule` `./<widget_type>`; the FrontX manifest pipeline adds `exposeAssets` when the bundle is built.
+One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). The bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
 
 **Entry instances:**
 
@@ -395,9 +395,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.summary_card.v1",
-  "exposedModule": "./summary_card"
+  "domainActions": []
 }
 ```
 
@@ -411,9 +409,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.metric_card.v1",
-  "exposedModule": "./metric_card"
+  "domainActions": []
 }
 ```
 
@@ -427,9 +423,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.ranked_list_card.v1",
-  "exposedModule": "./ranked_list_card"
+  "domainActions": []
 }
 ```
 
@@ -443,9 +437,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.progress_list_card.v1",
-  "exposedModule": "./progress_list_card"
+  "domainActions": []
 }
 ```
 
@@ -459,9 +451,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radial_progress.v1",
-  "exposedModule": "./radial_progress"
+  "domainActions": []
 }
 ```
 
@@ -475,9 +465,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.grid.v1",
-  "exposedModule": "./grid"
+  "domainActions": []
 }
 ```
 
@@ -491,9 +479,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.cartesian_chart.v1",
-  "exposedModule": "./cartesian_chart"
+  "domainActions": []
 }
 ```
 
@@ -507,9 +493,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.pie_chart.v1",
-  "exposedModule": "./pie_chart"
+  "domainActions": []
 }
 ```
 
@@ -523,9 +507,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radar_chart.v1",
-  "exposedModule": "./radar_chart"
+  "domainActions": []
 }
 ```
 
@@ -539,9 +521,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.treemap_chart.v1",
-  "exposedModule": "./treemap_chart"
+  "domainActions": []
 }
 ```
 
@@ -555,9 +535,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.waterfall_chart.v1",
-  "exposedModule": "./waterfall_chart"
+  "domainActions": []
 }
 ```
 
@@ -571,9 +549,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.activity_feed.v1",
-  "exposedModule": "./activity_feed"
+  "domainActions": []
 }
 ```
 
@@ -587,9 +563,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.funnel_chart.v1",
-  "exposedModule": "./funnel_chart"
+  "domainActions": []
 }
 ```
 
@@ -603,9 +577,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.heatmap.v1",
-  "exposedModule": "./heatmap"
+  "domainActions": []
 }
 ```
 
@@ -619,15 +591,13 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.markdown_card.v1",
-  "exposedModule": "./markdown_card"
+  "domainActions": []
 }
 ```
 
 **Entry id table:**
 
-| # | Widget type | Entry id | `exposedModule` |
+| # | Widget type | Entry id | Exposed module (in `mfe.json` `exposes`) |
 |---|-------------|----------|-----------------|
 | 1 | `summary_card` | `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.summary_card.v1` | `./summary_card` |
 | 2 | `metric_card` | `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.metric_card.v1` | `./metric_card` |
@@ -2177,7 +2147,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
 **Cross-references**:
 - Presentation: the x and y categories follow the order of their first appearance in the delivered rows. The heatmap shows its colour scale with numbers, and the tooltip of each cell shows its x, y, and value, so values do not depend on colour alone. A null value leaves its cell empty. In matrix mode each x label stands centred under its column while the widest label fits its column; when it does not, as the hour labels of a narrow cell, only every second column is named (every third, and so on, while even that is too narrow), each named label whole under its own column and clear of the next one, and the tiles still name every category. A named last label ends at the grid's end, and a first label that centring would push past the grid's start starts at its column; such an edge label stands nearer its named neighbour, and the step counts that too, so it stays as clear of it. With so few columns that no step lets a label stand whole, only the first column is named, at most as wide as all the columns, and its text is cut; a single column's label ends at the grid's end, at most as wide as its column and the room left of it. The colour scale is built from kit tokens of the active scope. The heatmap has an accessible name (the widget's own English default "Chart": the root passes the renderer no cell label, gears-frontx-templates#105) and a text alternative of the delivered x, y and values.
 - Calendar mode: with `mode` `calendar` the heatmap draws one tile per day, a column per week and a row per weekday from `week_start` (Monday by default), the short month names over the columns and every second weekday named beside the rows. The calendar covers the weeks from the one holding the earliest date to the one holding the latest; days of those weeks outside the delivered range have no tile, and a day inside it without a row, or with a null value, is an empty tile. A month is named over the first week that starts in it (the first week, over its first delivered day), its label as wide as the weeks up to the next month, so no two labels overlap; a month label narrower than two weeks, possible only at the ends, is left out, and the tiles of those days still name their dates. A tile is a square of the largest size that lets every week fit the cell's width and the month row and seven weekdays fit its height, from 4 px up to 1.25 rem (2 rem with `show_cell_values`), so five months of weeks do not scroll sideways even in a small cell. When even 4 px tiles are wider than the cell, as a range of several years in a narrow cell, the calendar scrolls sideways inside its own box and the cell keeps its width; only then is the box a stop of the Tab order, a region named as the heatmap, which the arrow keys scroll. The box never scrolls up and down, so a wheel over it still scrolls the page or the cell. A calendar wants a high cell: a low cell leaves too little height for seven weekday rows, so there its tiles take the 4 px floor, the box keeps the month row and seven tile rows whole, and the cell scrolls vertically. With `show_cell_values` a value is written whole or not at all: the widget measures each tile as it is laid out and hides a value its tile would cut; the tile still names its value. Each tile names its date (medium date style of the host language) and its value. The colour scale, `min_value`, `max_value`, `show_cell_values` and the scale legend work as in matrix mode; `x_axis_label` stands under the calendar and names the date column of the data view, and `y_axis_label` has no place in calendar mode. The text alternative and the data view list the delivered dates and values, without a y column.
-- Data type change: `y` of a row is no longer required. It stays `string`, `number` or `null`; matrix mode treats an omitted `y` like a null one, and calendar mode needs it omitted or null.
+- Row `y`: optional, and `string`, `number` or `null` when present; matrix mode treats an omitted `y` like a null one, and calendar mode needs it omitted or null.
 - Drill-down: with `drill_down` true the heatmap offers the chart data view (`ChartShell` and `DataView`, as `pie_chart` and `cartesian_chart` do): a button above the heatmap switches to the values table and back, and a click on a tile, or Enter or Space on it, opens the table with that tile's row picked, opened and marked. Only then are the tiles buttons, reached by Tab in date order, week by week (matrix mode: in y lines), each named as its tile; a button tile keeps the tile's text size, line height and tabular figures; a tile without a delivered row stays an image, with nothing to open. With `drill_down` absent or false no tile is clickable or focusable.
 - Min/max check: when `min_value` is greater than `max_value`, the widget shows its own cannot-be-shown state (`cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks`).
 - Calendar checks: `week_start` with the matrix mode, a calendar row with a `y` that is not null, and a calendar row whose `x` is not a `YYYY-MM-DD` date each fail the widget's own check, with the same outcome (`cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks`).

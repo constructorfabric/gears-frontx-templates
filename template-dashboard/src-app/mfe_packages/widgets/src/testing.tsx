@@ -7,7 +7,9 @@ import { createWidgetLifecycle, type WidgetRenderer } from './lifecycle';
 export const entryIdOf = (widgetType: string) => `${ENTRY_MF_TYPE_ID}frontx.dashboard.mfe.${widgetType}.v1`;
 
 interface BundleSource {
-  manifest: { id: string; remoteEntry: string };
+  manifest: { id: string };
+  /** The exposed modules and the entry ids each serves: the build config the producer writes into the served manifest. */
+  exposes: Record<string, string[]>;
   entries: Array<Record<string, unknown> & { id: string }>;
   /** The widget, render and data types the bundle declares, as its built part carries them. */
   schemas?: ServedFile['types'];
@@ -15,7 +17,11 @@ interface BundleSource {
 
 const renderers = import.meta.glob<WidgetRenderer>('../bundles/*/lifecycle.tsx', { eager: true, import: 'render' });
 const sources = import.meta.glob<BundleSource>('../bundles/*/mfe.json', { eager: true, import: 'default' });
-const bundles = Object.entries(sources).map(([file, source]) => ({ source, render: renderers[file.replace(/mfe\.json$/, 'lifecycle.tsx')] }));
+const bundles = Object.entries(sources).map(([file, source]) => ({
+  source,
+  name: file.match(/bundles\/([^/]+)\/mfe\.json$/)?.[1] ?? file,
+  render: renderers[file.replace(/mfe\.json$/, 'lifecycle.tsx')],
+}));
 
 /*
  * Tests only (the `./testing` export of the package). The catalog widgets reach a dashboard as
@@ -44,14 +50,14 @@ export const BUNDLE_TYPES: Readonly<Record<string, ServedFile['types']>> = Objec
  */
 export const IN_BUNDLE_PARTS: ServedFile = {
   types: bundles.flatMap(({ source }) => source.schemas ?? []),
-  instances: bundles.flatMap(({ source }) => [
+  instances: bundles.flatMap(({ source, name }) => [
     {
       id: source.manifest.id,
-      metaData: {
-        publicPath: new URL('./', new URL(source.manifest.remoteEntry, 'http://localhost/')).pathname,
-      },
-      shared: [],
+      metaData: { publicPath: `/widgets/${name}/` },
+      exposes: Object.fromEntries(Object.entries(source.exposes).map(([key, entries]) => [key, { entries, module: 'lifecycle.js', css: [] }])),
+      units: [],
+      lists: Object.fromEntries(Object.keys(source.exposes).map((key) => [key, { units: [], ownChunks: [] }])),
     },
-    ...source.entries.map((entry) => ({ ...entry, exposeAssets: { js: { sync: ['lifecycle.js'] }, css: { sync: [], async: [] } } })),
+    ...source.entries,
   ]),
 };

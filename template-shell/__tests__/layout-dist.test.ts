@@ -63,7 +63,9 @@ function builtPackage(name: string, port: number, manifestId: string = manifestI
         metaData: {
           publicPath: `http://localhost:${port}/`,
         },
-        shared: [{ name: 'react', version: '19.2.4', chunkPath: 'shared/react.js' }],
+        exposes: { './lifecycle': { entries: [entryId], module: 'assets/lifecycle-abc123.js', css: [] } },
+        units: [],
+        lists: { './lifecycle': { units: [], ownChunks: [] } },
       },
       entries: [
         {
@@ -71,9 +73,6 @@ function builtPackage(name: string, port: number, manifestId: string = manifestI
           requiredProperties: [],
           actions: [],
           domainActions: [],
-          manifest: manifestId,
-          exposedModule: './lifecycle',
-          exposeAssets: { js: { sync: ['assets/lifecycle-abc123.js'] }, css: { async: [], sync: [] } },
         },
       ],
       extensions: [{ id: `${EXTENSION_TYPE}~fixture.${token(name)}.screens.home.v1`, domain: SCREEN_DOMAIN, entry: entryId }],

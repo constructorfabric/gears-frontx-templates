@@ -49,10 +49,12 @@ settings itself:
   modules by the same rules (kept on the barrel, with the reason, when
   no produced unit answers them);
 - enriches `dist/mfe-manifest.json` into the closed served contract:
-  the manifest carries only `id`, `metaData` (`publicPath`, `sharedBase`),
-  `units` and `lists`; each entry carries `exposeAssets`
-  (`js.sync`, `css.sync`, `css.async`). The authored `remoteEntry` of
-  `mfe.json` is an input only and is never served;
+  the manifest carries exactly `id`, `exposes`, `metaData` (`publicPath`,
+  `sharedBase`), `units` and `lists` (the last two always present, one list
+  per exposed module). Each `exposes[K]` is `{ entries, module, css }`, with
+  `entries` taken from the `exposes` build config of `mfe.json` (exposed
+  module to entry ids); entries stay pure GTS entities. No `shared`,
+  `remoteEntry` or `name` is served;
 - validates every `mfe.json` schema and entity by registering it with a
   `TypeSystemPlugin` (`@gears-frontx/gts-plugin`, isolated store) — the
   type system's verdict, never a regex;
@@ -84,8 +86,9 @@ export default defineConfig({
 });
 ```
 
-Exposes come from the `exposes` option or, absent that, `mfe.json`'s
-`exposes` field. Options (all optional): `exposes`, `root` (where
+The `exposes` option maps each exposed module to its module path;
+`mfe.json`'s `exposes` maps each exposed module to the ids of the entries it
+serves. Options (all optional): `exposes`, `root` (where
 `package.json`/`mfe.json` are read; defaults to `process.cwd()`),
 `include`, `exclude`, `sharedOutDir`, `barrelRewriteExclude`, `cacheDir`
 (build-machine cache directory for the producer computation; defaults to

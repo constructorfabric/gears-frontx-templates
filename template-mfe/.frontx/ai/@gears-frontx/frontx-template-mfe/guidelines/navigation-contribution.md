@@ -34,8 +34,8 @@ shared screen domain — verbatim from `demo-mfe`:
 - `domain` — always the fixed shared screen domain for menu entries; never a
   domain you invent.
 - `entry` — must reference an entry declared in the same package's
-  `entries[]`, whose `exposedModule` names the lifecycle module your
-  `vite.config.ts` exposes through Module Federation.
+  `entries[]`, and the package's `exposes` map lists that entry's id under the
+  lifecycle module your `vite.config.ts` exposes through Module Federation.
 
 ## `route` and `presentation` semantics
 

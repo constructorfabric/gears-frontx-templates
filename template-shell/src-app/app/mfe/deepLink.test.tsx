@@ -27,10 +27,12 @@ import {
   languageSchema,
   screenLabelsSchema,
   FRONTX_MFE_ENTRY_MF,
+  FRONTX_MFE_MANIFEST_MF,
 } from '../../../src/index';
 import { MfeScreenContainer } from './MfeScreenContainer';
 import { screenState } from './screenState';
 import { gtsPlugin, FRONTX_ACTION_MOUNT_EXT } from '@gears-frontx/gts-plugin';
+import { exposedModuleOf } from './__test-utils__/exposedModule';
 
 const SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1';
 const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.deeplink.mfe.manifest.v1';
@@ -46,7 +48,6 @@ const manifest = {
   metaData: {
     publicPath: 'http://localhost:3999/',
   },
-  shared: [],
 };
 
 const screens = ['overview', 'orders'] as const;
@@ -59,9 +60,6 @@ const aggregate = [
       requiredProperties: [THEME, LANGUAGE],
       actions: [],
       domainActions: [],
-      manifest: manifest.id,
-      exposedModule: `./${name}`,
-      exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
     })),
     extensions: screens.map((name, index) => ({
       id: extensionId(name),
@@ -79,7 +77,7 @@ class InlineMfeHandler extends MfeHandlerMF {
     return Promise.resolve({
       mount: (container: Element | ShadowRoot) => {
         const screen = document.createElement('p');
-        screen.textContent = `screen ${entry.exposedModule}`;
+        screen.textContent = `screen ${exposedModuleOf(entry.id)}`;
         container.appendChild(screen);
       },
       unmount: (container: Element | ShadowRoot) => {
@@ -117,7 +115,7 @@ describe('a deep link through the real router', () => {
     window.history.replaceState(null, '', '/?screen=orders');
     const app = createFrontX()
       .useAll(presets.full())
-      .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF)] }))
+      .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)] }))
       .build();
 
     const { container } = render(

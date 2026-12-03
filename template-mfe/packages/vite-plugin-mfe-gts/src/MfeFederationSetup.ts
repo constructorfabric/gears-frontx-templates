@@ -6,10 +6,12 @@
  * mechanism, never MF 2.0 sharing, provides shared dependencies — a
  * user-configured federation plugin is a build error), and the manifest
  * is always emitted because the enriched `mfe-manifest.json` builds on
- * it; no federated type bundle is generated (`dts: false`). The only thing an MFE still declares is its `exposes` map — via
- * plugin options or `mfe.json`'s `exposes` field.
+ * it; no federated type bundle is generated (`dts: false`). The only thing an MFE still declares is its `exposes` map
+ * (exposed module → module path), through the plugin options; `mfe.json`'s
+ * `exposes` is a different thing — the build config naming each exposed
+ * module's entry ids.
  *
- * The setup reads `package.json` and `mfe.json` from the package root at
+ * The setup reads `package.json` from the package root at
  * construction (the Vite config file runs with the package root as
  * `cwd`), builds the `@module-federation/vite` plugin array and keeps
  * the returned objects so `MfeGtsPlugin` can tell them apart from a
@@ -21,8 +23,6 @@ import * as path from 'node:path';
 
 import { federation } from '@module-federation/vite';
 import type { Plugin } from 'vite';
-
-import type { MfeJson } from './types';
 
 /** The federation options the setup fixes; only `exposes` varies. */
 export interface MfeFederationSettings {
@@ -43,8 +43,7 @@ export class MfeFederationSetup {
         MfeFederationSetup.readPackageName(packageRoot)
       ),
       filename: 'remoteEntry.js',
-      exposes:
-        exposes ?? MfeFederationSetup.readMfeJsonExposes(packageRoot),
+      exposes,
       shared: {},
       manifest: true,
     };
@@ -112,19 +111,5 @@ export class MfeFederationSetup {
       );
     }
     return name;
-  }
-
-  /** `exposes` from `mfe.json`, when the file declares one. */
-  private static readMfeJsonExposes(
-    packageRoot: string
-  ): Record<string, string> | undefined {
-    const file = path.join(packageRoot, 'mfe.json');
-    if (!fs.existsSync(file)) return undefined;
-    try {
-      const json = JSON.parse(fs.readFileSync(file, 'utf-8')) as MfeJson;
-      return json.exposes;
-    } catch {
-      return undefined;
-    }
   }
 }

@@ -23,7 +23,6 @@ const manifest = {
   metaData: {
     publicPath: 'http://localhost:3999/',
   },
-  shared: [],
 };
 
 const aggregate = [
@@ -35,9 +34,6 @@ const aggregate = [
         requiredProperties: [THEME, LANGUAGE],
         actions: [],
         domainActions: [],
-        manifest: manifest.id,
-        exposedModule: './overview',
-        exposeAssets: { js: { sync: ['assets/screen.js'] }, css: { sync: [], async: [] } },
       },
     ],
     extensions: [

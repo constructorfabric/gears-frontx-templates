@@ -15,6 +15,9 @@ export const FRONTX_SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screen
 /** MfeEntryMF schema type id (Module Federation variant). */
 export const FRONTX_MFE_ENTRY_MF = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~';
 
+/** MfManifest schema type id. */
+export const FRONTX_MFE_MANIFEST_MF = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
+
 /** Theme shared property type id. */
 export const FRONTX_SHARED_PROPERTY_THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 

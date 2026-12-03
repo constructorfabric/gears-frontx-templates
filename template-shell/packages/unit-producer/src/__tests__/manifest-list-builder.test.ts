@@ -37,6 +37,43 @@ describe('ManifestListBuilder', () => {
     expect(built.lists['assets/lazy.js']).toEqual({ units: [b.contentHash], ownChunks: ['assets/own.js'] });
   });
 
+  it('holds lists that name each other by key, a list naming itself included', () => {
+    const first: ProducedFetchList = { items: [a], ownChunks: [] };
+    const second: ProducedFetchList = { items: [b], ownChunks: [] };
+    first.patterns = { 'assets/first.js': first, 'assets/second.js': second };
+    second.patterns = { 'assets/first.js': first };
+    const built = ManifestListBuilder.build(
+      { './one': { items: [], ownChunks: [], patterns: { 'assets/first.js': first } } },
+      fail
+    );
+    expect(built.lists['assets/first.js']!.patterns).toEqual(['assets/first.js', 'assets/second.js']);
+    expect(built.lists['assets/second.js']!.patterns).toEqual(['assets/first.js']);
+  });
+
+  it('returns exactly units and lists, both present and empty for no roots, with no exposes, shared, remoteEntry or name field', () => {
+    const built = ManifestListBuilder.build({}, fail);
+    expect(built).toEqual({ units: [], lists: {} });
+    expect(Object.keys(built).sort()).toEqual(['lists', 'units']);
+    const filled = ManifestListBuilder.build({ './one': { items: [a], ownChunks: [] } }, fail);
+    expect(Object.keys(filled).sort()).toEqual(['lists', 'units']);
+    for (const field of ['exposes', 'shared', 'remoteEntry', 'name', 'buildInfo', 'type', 'globalName']) {
+      expect(field in filled).toBe(false);
+    }
+  });
+
+  it('writes one list per root and passes each list\'s ownChunks through unchanged', () => {
+    const built = ManifestListBuilder.build(
+      {
+        './one': { items: [a], ownChunks: ['assets/x.js', 'assets/y.js'] },
+        './two': { items: [], ownChunks: [] },
+      },
+      fail
+    );
+    expect(Object.keys(built.lists).sort()).toEqual(['./one', './two']);
+    expect(built.lists['./one']!.ownChunks).toEqual(['assets/x.js', 'assets/y.js']);
+    expect(built.lists['./two']).toEqual({ units: [], ownChunks: [] });
+  });
+
   it('holds a pattern-import list under the matching file location, named in the `patterns` array of the list that reaches it', () => {
     const built = ManifestListBuilder.build(
       {

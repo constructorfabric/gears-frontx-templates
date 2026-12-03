@@ -65,10 +65,8 @@ interface ManifestOverrides {
   labelDictionaries?: unknown;
   /** Extra fields merged into the enriched `manifest` object (e.g. `lists`). */
   manifestExtras?: Record<string, unknown>;
-  /** The enriched manifest's `shared[]` entries; empty by default. */
-  shared?: unknown[];
-  /** Writes the manifest with no `shared` key, as a current producer does. */
-  omitShared?: boolean;
+  /** Writes the manifest with no `exposes`, as an older producer does. */
+  omitExposes?: boolean;
   /** The built manifest's `metaData.publicPath`; a concrete address by default. */
   publicPath?: string;
   /** The authored mfe.json `manifest.remoteEntry`, when the case has one. */
@@ -98,7 +96,15 @@ function mfePackageWithIds(overrides: ManifestOverrides): void {
         metaData: {
           publicPath: overrides.publicPath ?? 'http://localhost:3010/',
         },
-        ...(overrides.omitShared ? {} : { shared: overrides.shared ?? [] }),
+        ...(overrides.omitExposes
+          ? {}
+          : {
+              exposes: {
+                './lifecycle': { entries: [overrides.entryId ?? VALID_ENTRY_ID], module: 'assets/lifecycle.js', css: [] },
+              },
+            }),
+        units: [],
+        lists: { './lifecycle': { units: [], ownChunks: [] } },
         ...(overrides.manifestExtras ?? {}),
       },
       ...(overrides.labelDictionaries !== undefined && { labelDictionaries: overrides.labelDictionaries }),
@@ -113,9 +119,6 @@ function mfePackageWithIds(overrides: ManifestOverrides): void {
                     requiredProperties: [],
                     actions: [],
                     domainActions: [],
-                    manifest: manifestId,
-                    exposedModule: './lifecycle',
-                    exposeAssets: { js: { sync: ['assets/lifecycle.js'] }, css: { async: [], sync: [] } },
                   },
                 ],
           }),
@@ -394,7 +397,7 @@ describe('ManifestGenerator - GTS identifier validation', () => {
       extensionId: FOUR_TOKEN_EXTENSION_ID,
     });
 
-    expect(messageFromRefusal()).toContain('3 invalid GTS identifier(s)');
+    expect(messageFromRefusal()).toContain('2 invalid GTS identifier(s)');
   });
 
   it('accepts an id carrying the optional minor version, which a five-token-exact rule would reject', () => {
@@ -426,57 +429,48 @@ describe('ManifestGenerator - fetch-list manifest fields', () => {
 
     const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{
       manifest: { units?: unknown; lists?: unknown };
-      entries: Array<{ manifest: string }>;
+      entries: Array<Record<string, unknown>>;
     }>;
     expect(aggregate[0].manifest.units).toEqual(units);
     expect(aggregate[0].manifest.lists).toEqual(lists);
-    expect(aggregate[0].entries[0].manifest).toBe(VALID_MANIFEST_ID);
+    // An entry is a pure GTS entity: nothing in it binds it to a manifest or a module.
+    expect(Object.keys(aggregate[0].entries[0]).sort()).toEqual(['actions', 'domainActions', 'id', 'requiredProperties']);
   });
 
-  it('writes no units or lists field when the build composed none', () => {
+  it('writes the expose records the build composed, entries first', () => {
     mfePackageWithIds({});
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: Record<string, unknown> }>;
-    expect('units' in aggregate[0].manifest).toBe(false);
-    expect('lists' in aggregate[0].manifest).toBe(false);
+    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{
+      manifest: { exposes: Record<string, { entries: string[]; module: string; css?: string[] }> };
+    }>;
+    expect(aggregate[0].manifest.exposes).toEqual({
+      './lifecycle': { entries: [VALID_ENTRY_ID], module: 'assets/lifecycle.js', css: [] },
+    });
   });
 
-  it('aggregates a manifest that carries no shared entry, and writes none', () => {
-    mfePackageWithIds({ omitShared: true });
+  it('refuses a manifest that carries no exposes, as an older producer wrote it', () => {
+    mfePackageWithIds({ omitExposes: true });
 
-    generate();
+    expect(() => generate()).toThrow(/carries no 'exposes'/);
+  });
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: Record<string, unknown> }>;
-    expect('shared' in aggregate[0].manifest).toBe(false);
+  it('refuses an invalid entry id named by an expose record', () => {
+    mfePackageWithIds({ manifestExtras: { exposes: { './lifecycle': { entries: ['not-a-gts-id'], module: 'a.js' } } } });
+
+    expect(() => generate()).toThrow(/manifest\.exposes\[\.\/lifecycle\]\.entries\[0\]/);
   });
 
   it('carries only the closed manifest fields into the aggregate', () => {
     mfePackageWithIds({
-      shared: [
-        {
-          name: 'react',
-          version: '19.2.4',
-          chunkPath: 'shared/react.js',
-          unwrapKey: null,
-          requires: [],
-          graphFile: { location: 'shared/react.graph.json', contentHash: 'ff' },
-        },
-      ],
-      manifestExtras: { entryRoots: { './lifecycle': [] }, lazyChunkRoots: {} },
+      manifestExtras: { entryRoots: { './lifecycle': [] }, lazyChunkRoots: {}, shared: [] },
     });
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{
-      manifest: Record<string, unknown> & { shared: Array<Record<string, unknown>> };
-    }>;
-    expect('entryRoots' in aggregate[0].manifest).toBe(false);
-    expect('lazyChunkRoots' in aggregate[0].manifest).toBe(false);
-    expect('graphFile' in aggregate[0].manifest.shared[0]).toBe(false);
-    expect('requires' in aggregate[0].manifest.shared[0]).toBe(false);
-    expect('unwrapKey' in aggregate[0].manifest.shared[0]).toBe(false);
+    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: Record<string, unknown> }>;
+    expect(Object.keys(aggregate[0].manifest).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
   });
 
   describe('publicPath when the build wrote the "auto" placeholder', () => {

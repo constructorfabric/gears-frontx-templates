@@ -109,8 +109,6 @@ describe('GtsEntityValidator — references the build-time store cannot resolve'
       requiredProperties: ['gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~'],
       actions: [],
       domainActions: [],
-      manifest: 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.test.mfe.manifest.v1',
-      exposedModule: './lifecycle',
     };
     // A screen extension's derived type is registered by the host, not
     // by the type system's own schemas.

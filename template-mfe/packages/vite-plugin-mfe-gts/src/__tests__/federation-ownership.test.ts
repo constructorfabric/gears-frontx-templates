@@ -2,7 +2,7 @@
  * Federation ownership: `vitePluginMfeGts` configures
  * `@module-federation/vite` itself — name derived from the MFE's
  * `package.json`, `remoteEntry.js` fixed, exposes from the plugin
- * options or `mfe.json`, `shared` always `{}` (user-configured
+ * options, `shared` always `{}` (user-configured
  * federation sharing is a build error), `manifest` always `true` — and
  * owns the build settings remote loading requires (`esnext`, no
  * modulePreload, `minify`, `cssCodeSplit`), warning when a user override
@@ -116,16 +116,11 @@ describe('MfeFederationSetup', () => {
     expect(MfeFederationSetup.deriveName('@scope/3d-widgets')).toBe('mfe3dWidgets');
   });
 
-  it('fixes filename, shared {} and manifest; takes exposes from mfe.json', () => {
-    const root = makeMfeRoot({
-      name: '@scope/my-mfe',
-      mfeJson: {
-        manifest: { id: 'x', remoteEntry: 'r' },
-        entries: [],
-        exposes: { './lifecycle': './src/lifecycle.ts' },
-      },
-    });
-    const settings = new MfeFederationSetup(root).getSettings();
+  it('fixes filename, shared {} and manifest; takes the module paths from the options', () => {
+    const root = makeMfeRoot({ name: '@scope/my-mfe' });
+    const settings = new MfeFederationSetup(root, {
+      './lifecycle': './src/lifecycle.ts',
+    }).getSettings();
     expect(settings).toEqual({
       name: 'myMfe',
       filename: 'remoteEntry.js',
@@ -135,18 +130,15 @@ describe('MfeFederationSetup', () => {
     });
   });
 
-  it('prefers option exposes over mfe.json', () => {
+  it('never reads module paths from mfe.json: its exposes names entry ids, not modules', () => {
     const root = makeMfeRoot({
       mfeJson: {
-        manifest: { id: 'x', remoteEntry: 'r' },
-        entries: [],
-        exposes: { './from-json': './src/a.ts' },
+        manifest: { id: 'x' },
+        entries: [{ id: 'e' }],
+        exposes: { './lifecycle': ['e'] },
       },
     });
-    const settings = new MfeFederationSetup(root, {
-      './from-options': './src/b.ts',
-    }).getSettings();
-    expect(settings.exposes).toEqual({ './from-options': './src/b.ts' });
+    expect(new MfeFederationSetup(root).getSettings().exposes).toBeUndefined();
   });
 
   it('fails when package.json carries no name', () => {

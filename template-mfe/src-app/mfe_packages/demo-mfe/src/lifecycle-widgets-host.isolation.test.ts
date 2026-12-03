@@ -58,8 +58,8 @@ afterEach(() => {
 });
 
 describe('bootstrapWidgetsRuntime — one rejected package or extension disables only itself', () => {
-  it('disables the package whose manifest the type system rejects and registers every other package', async () => {
-    const { app, registered, registeredExtensions } = build(['manifest.broken']);
+  it('disables the package whose entry the type system rejects and registers every other package', async () => {
+    const { app, registered, registeredExtensions } = build(['entry.broken']);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const widgetExt = { id: 'ext.widget', domain: WIDGETS_DOMAIN_ID, entry: 'entry.widget' };
     serve([
@@ -69,7 +69,8 @@ describe('bootstrapWidgetsRuntime — one rejected package or extension disables
 
     await expect(bootstrapWidgetsRuntime(app)).resolves.toBe(widgetsDomain);
 
-    expect(registered).toContain('manifest.good');
+    expect(registered).toContain('entry.widget');
+    expect(registered).not.toContain('manifest.good');
     expect(registered).not.toContain('entry.broken');
     expect(registeredExtensions).toEqual(['ext.widget']);
   });

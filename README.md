@@ -82,11 +82,11 @@ git clone https://github.com/constructorfabric/gears-frontx.git ../gears-frontx
 cd ../gears-frontx && npm ci && npm run build:packages && cd -
 
 export FRONTX_ECOSYSTEM_DIR=../gears-frontx   # or rely on the default: the sibling is found automatically
-npm run dev:template:link                      # repoints template-shell's installed pins at ../gears-frontx/packages/*/dist
+npm run dev:template:link                      # copies ../gears-frontx/packages/*/dist over the registry pins installed in template-shell, template-mfe and template-dashboard
 cd template-shell && npm run dev
 ```
 
-`dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) only repoints the directories inside `template-shell/node_modules` that the template pins to the registry - it reads the template's own manifests to find out which those are, so a newly pinned package is linked without editing the script. It never writes `package.json` or `package-lock.json`. Run `npm ci` inside `template-shell` to go back to the pinned registry versions - there is no `--unlink`.
+`dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) only replaces the directories inside `template-shell/node_modules`, `template-mfe/node_modules` and `template-dashboard/node_modules` that each template pins to the registry, with a copy of the local package (a symlink would resolve `react` from the ecosystem checkout and give the template a second React) - it reads the template's own manifests to find out which those are, so a newly pinned package is linked without editing the script. It never writes `package.json` or `package-lock.json`. Re-run it after rebuilding `packages/*`, since a copy is a snapshot. Run `npm ci` inside the template to go back to the pinned registry versions - there is no `--unlink`.
 
 **Forgetting to relink is silent**: the template builds, type-checks, and tests green against the published pins on its own, so a missing relink produces no error - it just means the ecosystem edits you're testing aren't the code being run. If a template-side result contradicts a change you just made in the sibling checkout, suspect the link first.
 

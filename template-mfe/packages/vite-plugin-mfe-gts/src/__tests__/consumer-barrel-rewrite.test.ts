@@ -35,7 +35,7 @@ beforeAll(() => {
   );
   write(
     join(root, 'mfe.json'),
-    JSON.stringify({ manifest: { id: 'x', remoteEntry: 'r' }, entries: [], share: { barrelRewrite: { exclude: ['kept-whole'] } } })
+    JSON.stringify({ manifest: { id: 'x' }, entries: [], share: { barrelRewrite: { exclude: ['kept-whole'] } } })
   );
   const pkg = (name: string): void => {
     const dir = join(root, 'node_modules', name);

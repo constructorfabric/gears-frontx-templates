@@ -1,7 +1,11 @@
 {
+  "exposes": {
+    "./broken_init": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.broken_init.v1"
+    ]
+  },
   "manifest": {
-    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.broken_init.v1",
-    "remoteEntry": "/widgets/broken_init/remoteEntry.js"
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.broken_init.v1"
   },
   "entries": [
     {
@@ -10,10 +14,10 @@
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~",
         "gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~"
       ],
-      "actions": ["gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.test.widgets.broken_init.v1",
-      "exposedModule": "./broken_init"
+      "actions": [
+        "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
+      ],
+      "domainActions": []
     }
   ],
   "extensions": [],

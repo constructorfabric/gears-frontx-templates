@@ -24,8 +24,9 @@ export class GtsEntityValidator {
   }
 
   /**
-   * Validates the package's `mfe.json` entities in declaration order —
-   * schemas first so later registrations resolve them: the type system
+   * Validates the package's `mfe.json` entities — schemas first so later
+   * registrations resolve them, the entries before the manifest whose
+   * `exposes` reference them: the type system
    * accepts a schema only when its GTS type id is well-formed, and
    * registers an instance only when it validates against its type's
    * schema. Throws (fails the build) on the first rejection, naming the
@@ -46,15 +47,15 @@ export class GtsEntityValidator {
       }
     }
     const instances: Array<[string, unknown]> = [
-      ...(mfeJson.manifest !== undefined
-        ? ([['manifest', mfeJson.manifest]] as Array<[string, unknown]>)
-        : []),
       ...(mfeJson.domains ?? []).map(
         (domain) => ['domain', domain] as [string, unknown]
       ),
       ...(mfeJson.entries ?? []).map(
         (entry) => ['entry', entry] as [string, unknown]
       ),
+      ...(mfeJson.manifest !== undefined
+        ? ([['manifest', mfeJson.manifest]] as Array<[string, unknown]>)
+        : []),
       ...(mfeJson.extensions ?? []).map(
         (extension) => ['extension', extension] as [string, unknown]
       ),

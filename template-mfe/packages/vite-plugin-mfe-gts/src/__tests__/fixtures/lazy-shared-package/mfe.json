@@ -1,18 +1,20 @@
 {
   "manifest": {
-    "id": "fixture.manifest",
-    "remoteEntry": "remoteEntry.js"
+    "id": "fixture.manifest"
   },
   "entries": [
     {
       "id": "fixture.lazy",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "fixture.manifest",
-      "exposedModule": "./lifecycle"
+      "domainActions": []
     }
   ],
   "extensions": [],
-  "schemas": []
+  "schemas": [],
+  "exposes": {
+    "./lifecycle": [
+      "fixture.lazy"
+    ]
+  }
 }
