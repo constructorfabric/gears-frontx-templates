@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@gears-frontx/routing": "0.4.1",
-    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.3",
+    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.4",
     "@module-federation/vite": "1.20.5",
     "@testing-library/react": "16.3.2",
     "@testing-library/user-event": "^14.6.1",

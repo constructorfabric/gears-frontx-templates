@@ -20,7 +20,7 @@
   "devDependencies": {
     "@gears-frontx/gts-plugin": "0.7.1",
     "@gears-frontx/mfes": "0.7.1",
-    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.3",
+    "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.4",
     "@module-federation/vite": "1.20.5",
     "typescript": "5.9.3",
     "vite": "6.4.6"
