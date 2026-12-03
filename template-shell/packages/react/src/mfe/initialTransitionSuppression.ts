@@ -27,7 +27,8 @@
  *   appended in the same task as mount, and the previous mount's host clones
  *   are removed by adoption), so the deadline is the bound for any other case.
  * - A link without an `href` or with the `disabled` attribute requests nothing
- *   and never fires `load` or `error`, so it is not tracked.
+ *   and never fires `load` or `error`, so it is not tracked; if its `href` is
+ *   set or `disabled` removed while suppression is active, it is tracked then.
  * - Deadline: 2 seconds from insertion; on expiry the style is removed and one
  *   warning is logged, unless the commit had happened and no link was pending
  *   (only the settle frames had not run).
@@ -123,6 +124,13 @@ export function startInitialTransitionSuppression(shadowRoot: ShadowRoot): Initi
 
   const observer = new MutationObserver((records) => {
     records.forEach((record) => {
+      if (record.type === 'attributes') {
+        const target = record.target;
+        if (target instanceof Element && target.matches(STYLESHEET_LINK) && target.getRootNode() === shadowRoot) {
+          trackLink(target);
+        }
+        return;
+      }
       record.addedNodes.forEach((node) => forEachStylesheetLink(node, trackLink));
       record.removedNodes.forEach((node) =>
         forEachStylesheetLink(node, (link) => {
@@ -131,7 +139,12 @@ export function startInitialTransitionSuppression(shadowRoot: ShadowRoot): Initi
       );
     });
   });
-  observer.observe(shadowRoot, { childList: true, subtree: true });
+  observer.observe(shadowRoot, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['href', 'disabled'],
+  });
 
   const timer = setTimeout(() => {
     if (done) return;
