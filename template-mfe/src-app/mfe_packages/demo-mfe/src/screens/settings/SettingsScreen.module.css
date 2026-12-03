@@ -5,8 +5,10 @@
  * KitThemedLifecycle re-anchors onto this shadow root's host.
  */
 
-.screen {
-  background-color: var(--background);
+/* Temporary white-page workaround pending UI kit background correction: the screen root paints var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
+.screen,
+.screen[data-theme] {
+  background-color: var(--surface);
   color: var(--foreground);
   display: flex;
   flex-direction: column;

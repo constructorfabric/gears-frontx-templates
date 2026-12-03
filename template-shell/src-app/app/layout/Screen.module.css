@@ -1,7 +1,8 @@
+/* Temporary white-page workaround pending UI kit background correction: page areas paint var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
 .screen {
   display: flex;
   flex-direction: column;
   flex: 1 1 0%;
   overflow: hidden;
-  background-color: var(--background);
+  background-color: var(--surface);
 }
