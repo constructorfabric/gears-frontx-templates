@@ -11,7 +11,7 @@ The skill for everything visual in a FrontX app; its sibling `frontx-design-prop
 ## Binding essentials
 
 - Kit first: components and tokens from `@gears-frontx/ui-kit` (read its installed `llms.txt`).
-- Before choosing or drawing an interactive control, read [Component choice in the component reference](references/components.md) and the relevant installed kit docs. Choose by the documented interaction, including selection and keyboard behavior; reuse an existing control only after that check. Do not override kit internals to fit a page or drawing.
+- Before choosing, drawing, building or reviewing a page solution, read "Pattern choice" in [the component reference](references/components.md) and the relevant installed kit docs, and "Patterns in use" in [the design record reference](references/design-md.md). Do not override kit internals to fit a page or drawing.
 - The visual reference is the kit only: its installed components, `llms.txt` and component docs. Match them; import no look from anywhere else.
 - Style outside kit components with CSS Modules on kit tokens. No Tailwind, no other utility-class framework, no home-made utility classes; the kit's own `utilities.css` classes are allowed.
 - A pattern the kit lacks is a recorded kit gap, never a local look-alike.
@@ -49,7 +49,7 @@ A request that spans rows runs them in this order: place, theme, build, verify, 
 - `references/frontx-context.md` - where a screen lives: MFE package, menu entry, sub-routes, shell chrome, shadow-root styles.
 - `references/app-screens.md` - APP-001 to APP-005 on a FrontX screen and how to check each.
 - `references/state-completeness.md` - loading, empty, error and full per data region; the other states; how to force and check them.
-- `references/design-md.md` - the DESIGN.md format, when to read it, the project's record of control patterns, its name check and contrast run, how to review a change to it.
+- `references/design-md.md` - the DESIGN.md format, when to read it, the project's record of page patterns, its name check and contrast run, how to review a change to it.
 - `references/move-page.md` - adapting a page from another app: what to take from the source and what to rebuild on the target shell and kit.
 
 `references/`, topic files (foundations, layout and accessibility for every screen; the others when the screen has that content; all of them when unsure):
@@ -59,7 +59,7 @@ A request that spans rows runs them in this order: place, theme, build, verify, 
 - `references/typography.md` - type roles and floors, copy and labels, numbers, truncation, icons.
 - `references/color.md` - colour jobs, status and selection, light and dark themes, chart palettes.
 - `references/motion.md` - motion jobs, kit motion tokens, reduced motion, interaction feedback.
-- `references/components.md` - anatomy of buttons, fields, overlays, tabs, tables and cards.
+- `references/components.md` - pattern choice and reuse across pages; anatomy of buttons, fields, overlays, tabs, tables and cards.
 - `references/patterns.md` - fallback compositions: sign-in, form, table, dashboard, inspector, log, timeline.
 - `references/data.md` - metrics, KPI anatomy, charts, distributions, tables, dashboard grid, data honesty.
 

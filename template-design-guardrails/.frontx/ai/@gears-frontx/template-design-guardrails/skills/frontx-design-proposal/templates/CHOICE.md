@@ -29,7 +29,7 @@ The hand-off between the proposal and the build (references/record.md). Fill eve
 - Open questions: <each question with the part it touches; separate with "; ">
 - Ready answers: <for each open question its number, then its ready answers as the answer block shows them, the suggested one marked "(suggested)"; separate the answers with ", " and the questions with "; ">
 - Decisions: <each choice the page draws, with its source and state: "<choice> (<the request | the survey | your feedback | our proposal>): <accepted | proposed | open q-n>"; separate with "; ">
-- Reuses: <each reused part and its kit component, checked against the installed component docs; name an existing implementation when reused. Then "New:" and each new part with its kit component or a recorded kit gap. Include or link the rationale for materially ambiguous control choices.>
+- Reuses: <each reused solution with its entry in DESIGN-PATTERNS.md, or its kit components or composition and the screen that uses it when no entry exists, checked against the installed component docs. Then "New:" and each proposed solution with its kit components or composition, or a recorded kit gap. Include or link the choice record for choices with plausible alternatives, and any conflicts.>
 - Optional parts: <for each of flow, storyboard, guarantees and position cue: "added" or "not added", then why, from its rule in references/page-parts.md; separated by semicolons>
 
 Delete the Option lines with one design.

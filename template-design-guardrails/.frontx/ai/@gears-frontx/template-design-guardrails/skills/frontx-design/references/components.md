@@ -1,38 +1,48 @@
 # Component anatomy and interaction
 
-## Component choice
+## Pattern choice
 
-State what the control selects, whether selection is optional or required,
-and what changes after selection. Before choosing a component, read the
-project's recorded patterns in DESIGN-PATTERNS.md at the project root, if
-present, and inspect existing controls with the same job and selection
-model. An absent file means no patterns have been recorded yet; it does
-not remove the requirement to inspect existing controls.
+Use the same solution for the same job across the project's pages. Apply
+this rule to every page solution, including page frames, headers, card
+families, lists, controls and state presentations. Define the job by the
+task, content and behavior it serves, not by the page or component name. Use
+different solutions for different jobs when their requirements differ.
 
-Reuse a matching pattern's component, variant and composition, including
-count badges and responsive behavior, when it meets the current kit,
-accessibility and task requirements. A neighbouring page is precedent for
+Before choosing, drawing or building a solution, read `DESIGN-PATTERNS.md`
+at the project root if present, and inspect existing solutions for the same
+job. Inspect them even when no pattern is recorded. For a selection control,
+state what it selects, whether one or several values may be selected,
+whether selection is optional or required, and what changes after selection.
+
+Reuse a matching pattern's components, variants and composition, including
+content hierarchy, alignment, density, states and responsive behavior, when
+it meets the task, applicable selection, accessibility and kit requirements.
+Reuse its implementation where it fits. A neighbouring page is precedent for
 the same job, not evidence of suitability for a different job.
 
-If existing patterns disagree or a matching pattern fails a requirement,
-record the conflict and the governing requirement before choosing.
-Identify affected usages and report any remaining differences. Otherwise,
-use the installed kit docs to choose and record a new pattern.
+If existing solutions disagree or a matching pattern fails a requirement,
+record the conflict and the governing requirement. Resolve the conflict
+under `sourcePrecedence` and `sourcePrecedenceScope` in
+`rules/design-contract.json` before proceeding with that choice. Identify
+affected usages and report any differences that remain; recording a
+difference does not waive a gate.
 
-To choose a new pattern, state also whether one or several values may be
-selected, then use the installed kit inventory to find plausible
-candidates. Before writing or drawing the control, read each shortlisted
-candidate's documented purpose, selection model, required composition,
-keyboard behavior and relevant responsive guidance. Read further when those
-sections do not settle the choice. Choose the documented fit. The record of
-a pattern, and the checks it passes before it is recorded, are in
-`references/design-md.md`, "Patterns in use".
+When no suitable pattern exists, use the installed kit inventory to find
+components or compositions that fit. Before writing or drawing them, read
+each shortlisted candidate's documented purpose, required composition and
+responsive guidance. For interactive parts, also read its keyboard and focus
+behavior; for selection controls, read its selection model. Read further
+when those sections do not settle the choice. Choose the documented fit and
+use supported kit parts for composition. Follow "Patterns in use" in
+`references/design-md.md` before adding an implemented pattern to the
+project record.
 
-For a control choice with plausible alternatives, record the chosen
-component and a short reason, then the alternatives actually considered and
-one reason each was rejected. Cite the installed doc path and section
-supporting each reason. Keep this once in the component map or proposal
-record and link it from the final handoff. Do not invent alternatives for an
+For a choice with plausible alternatives, record the chosen solution and a
+short reason, then the alternatives actually considered and one reason each
+was rejected. Cite the installed doc path and section supporting each
+component reason, and the requirement or project pattern supporting each
+composition reason. Keep this once in the component map or proposal record
+and link it from the final handoff. Do not invent alternatives for an
 unambiguous choice.
 
 Configure kit components through documented props, variants and supported

@@ -34,7 +34,7 @@ A state the data cannot produce is not built: a "could not load" state on a page
 
 ## 3. Build and verify
 
-Before any design decision the record leaves open, read the project's recorded patterns (`../frontx-design/references/design-md.md`, "Patterns in use"). A block whose job has a recorded pattern is built as that pattern; where the record's "Blocks" names another component for it, the difference goes into the build's hand-off.
+Before building, read the project's recorded patterns (`../frontx-design/references/design-md.md`, "Patterns in use") and check every block through "Pattern choice" in `../frontx-design/references/components.md`. Build a block with its job's recorded pattern only when that pattern meets the block's task, applicable selection, accessibility and kit requirements. If patterns disagree or a matching pattern fails a requirement, resolve the conflict through Pattern choice before building that block. Where the resolved choice differs from the proposal's "Blocks", list the difference and its reason in the build's hand-off.
 
 Run the build and verify rows of `../frontx-design/SKILL.md`, every gate in full: `../frontx-design/references/generate.md` (states, every width, self-review), `../frontx-design/references/verify.md` (static check, the browser check at every width and both themes, the closing pass) and `../frontx-design/references/review.md`. Build from the hand-off:
 

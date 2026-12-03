@@ -15,26 +15,24 @@ closing report are in `SKILL.md`; this file is the procedure.
    components in use; when they are large, read the headings first and pull
    only the sections for those components. The visual reference is the kit
    only: its installed components, `llms.txt` and component docs. Match
-   them; import no look from anywhere else. Before choosing any interactive
-   control, apply Component choice in `references/components.md`.
+   them; import no look from anywhere else. Apply "Pattern choice" in
+   `references/components.md` before choosing, drawing or building any page
+   solution.
 3. Name the primary user job, the dominant action, the data dependencies and
    the failure states.
-4. Reuse the app's established page frame, including its heading structure,
-   content column and spacing rhythm, where it fits the new page and the
-   applicable gates. Reuse an existing screen or control implementation only
-   after checking that its component's documented purpose and behavior fit
-   the new task. Choose controls through `references/components.md`,
-   Component choice: a neighbouring page is precedent for a control with
-   the same job, never a reason to use its control for a different job.
-   With no suitable existing composition, use
-   `references/patterns.md` or explain why a new one is needed.
+4. Apply "Pattern choice" in `references/components.md` to the page frame
+   and every part within it. Reuse the app's established heading structure,
+   content column and spacing rhythm where they meet the task and applicable
+   gates. When no suitable existing composition remains after that check,
+   use `references/patterns.md` or record why a new composition is needed.
 
 Then state a short plan:
 
 - screen job and primary action; composition pattern;
-- a component map: every visible pattern paired with the kit component or
-  composition that renders it; what the map cannot place is a kit gap
-  (SYS-005), not guessed at and not rebuilt locally;
+- a component map: every visible pattern paired with its entry in
+  `DESIGN-PATTERNS.md`, or with the kit component or composition proposed
+  for its job; what the map cannot place is a kit gap (SYS-005), not guessed
+  at and not rebuilt locally;
 - grid and the shared alignment lines; the wide, medium and narrow
   transformation of each region (LAY-001, APP-005);
 - the data regions and their states (`references/state-completeness.md`);
@@ -70,7 +68,7 @@ a recorded product reason.
 
 - Import `@gears-frontx/ui-kit/theme.css` once at the application entry.
 - Compose with kit components and native semantic elements. The styling
-  boundary is in `references/components.md`, Component choice: never
+  boundary is in `references/components.md`, "Pattern choice": never
   override kit internals (SYS-001).
 - Build semantic structure and interaction first, visual polish after.
 - Write every visual value in a CSS Module as a kit token (`var(--space-4)`,
@@ -127,7 +125,14 @@ a recorded product reason.
 
 1. Component reuse and token use: run the static check
    (`references/verify.md`, "Static check") on the screen's package and fix
-   what it reports; then component-state coverage (APP-004).
+   what it reports; then component-state coverage (APP-004). Compare each
+   page solution with `DESIGN-PATTERNS.md` and existing pages serving the
+   same job. Raise "same job, different solution on another page" as a
+   finding when the difference has no resolved requirement conflict under
+   "Pattern choice" in `references/components.md`. Name the job, both
+   locations, the difference, its impact and the correction. Check
+   composition, variants, states and responsive behavior as well as
+   component names. Report comparisons not made as unverified.
 2. Hierarchy, alignment lines, spacing rhythm, density, redundant copy.
 3. Each width in `references/app-screens.md`; without inventing a mobile
    information architecture.
@@ -177,16 +182,18 @@ reachable without observing it.
 Changed files; a pass or gap line for each Implement rule (each of the eight
 accessibility items on its own line); the result of each self-review check;
 states; responsive behavior; and every open or unverified gate with the
-surface or state it concerns and why. The handoff ends with the page
-address or local file path and its availability, as the rendered check
-section says. The review and both checks are
-advisory by default. Asked to gate a build or block a merge, set up the gate
-in `references/verify.md` ("Gate a build") where the person names it, and
-still return the findings. A control choice with plausible alternatives
-is recorded as Component choice in `references/components.md` says: the
-handoff links that record in the proposal record, or, in a direct build
-whose component map lives only in the plan, states the chosen component,
-its reason and the rejected alternatives itself. A control pattern this
-build introduces or changes is recorded in `DESIGN-PATTERNS.md` once it
-has passed the checks of `references/design-md.md`, "Patterns in use",
-and the handoff links the entry.
+surface or state it concerns and why. The handoff ends with the page address
+or local file path and its availability, as the rendered check section says.
+The review and both checks are advisory by default. Asked to gate a build or
+block a merge, set up the gate in `references/verify.md` ("Gate a build")
+where the person names it, and still return the findings.
+
+Record a choice with plausible alternatives as "Pattern choice" in
+`references/components.md` says. Link its record from the handoff; in a
+direct build whose component map lives only in the plan, put the chosen
+solution, its reason and the rejected alternatives with their reasons in the
+handoff itself. Record each pattern this build introduces or changes in
+`DESIGN-PATTERNS.md` after it passes "Patterns in use" in
+`references/design-md.md`. Link the entries reused, introduced or changed,
+including existing patterns first recorded by this build. Report conflicts,
+affected usages and any differences that remain.
