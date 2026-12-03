@@ -24,6 +24,13 @@ const POPUP_SLOT_TEST_ID = `extension-domain-slot-${POPUP_DOMAIN_ID}`;
 // The unmount action type id the layer's close button and Escape send.
 const FRONTX_ACTION_UNMOUNT_EXT_ID = 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~';
 
+// The style gate's error card reloads the page through this seam
+// (`pageReload.ts`); jsdom implements no navigation.
+const mockReloadPage = vi.hoisted(() => vi.fn());
+vi.mock('./pageReload', () => ({
+  reloadPage: () => mockReloadPage(),
+}));
+
 vi.mock('./bootstrap', () => ({
   bootstrapMFE: (...args: never[]) => mockBootstrapMFE(...args),
 }));
@@ -224,6 +231,152 @@ describe('MfeScreenContainer', () => {
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
     }
+  });
+
+  describe('the style gate around the slots', () => {
+    // The fake slot above is a plain div, so a fragment is mounted the way the
+    // runtime does it: a host built with its shadow root and stylesheet links
+    // while detached, then put into the slot. jsdom loads no stylesheet; the
+    // cases fire `load` and `error` on the links themselves.
+    function mountFragment(slot: HTMLElement, hrefs: string[]): HTMLLinkElement[] {
+      const host = document.createElement('div');
+      host.setAttribute('data-extension-id', 'fragment');
+      const root = host.attachShadow({ mode: 'open' });
+      const links = hrefs.map((href) => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        root.appendChild(link);
+        return link;
+      });
+      root.appendChild(document.createElement('main'));
+      slot.appendChild(host);
+      return links;
+    }
+
+    const gateOf = (slot: HTMLElement): HTMLElement | null => slot.closest('[data-mfe-style-gate]');
+
+    // A stylesheet that arrives: the browser attaches the link's sheet, then
+    // fires `load`; the watch counts a `load` only while the link holds it.
+    function fireLoad(link: HTMLLinkElement): void {
+      const sheet = { href: link.href, cssRules: [] } as unknown as CSSStyleSheet;
+      Object.defineProperty(link, 'sheet', { configurable: true, get: () => sheet });
+      link.dispatchEvent(new Event('load'));
+    }
+
+    beforeEach(() => {
+      mockReloadPage.mockReset();
+    });
+
+    it('wraps the screen slot in a gate that stays closed while nothing is mounted', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      await act(async () => {});
+
+      const gate = gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID));
+      expect(gate).not.toBeNull();
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(gate?.hasAttribute('inert')).toBe(true);
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('wraps the modal slot in a gate of its own that stays closed while nothing is mounted', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      await act(async () => {});
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      const gate = gateOf(popupSlot);
+      expect(gate).not.toBeNull();
+      expect(gate).not.toBe(gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID)));
+      expect(gate?.closest('[data-modal-layer]')).not.toBeNull();
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(gate?.hasAttribute('inert')).toBe(true);
+    });
+
+    it('keeps a mounted screen hidden behind a loader until its stylesheets load, then shows it', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/screen.css']);
+      });
+
+      const gate = gateOf(slot);
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(gate?.hasAttribute('inert')).toBe(true);
+      expect(screen.getByRole('status').textContent).toBe('Loading');
+
+      await act(async () => {
+        fireLoad(links[0]);
+      });
+
+      expect(gate?.getAttribute('data-mfe-styles')).toBe('applied');
+      expect(gate?.hasAttribute('inert')).toBe(false);
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('shows the error card in place of a screen whose stylesheet fails, and its Retry reloads the page', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/missing.css']);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+
+      expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      const alert = screen.getByRole('alert');
+      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
+
+      fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+      expect(mockReloadPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
+      const MODAL_ID =
+        'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.example.modals.terms.v1';
+      app.mfeRegistry = {
+        getExtensionsForDomain: (domainId: string) =>
+          domainId === POPUP_DOMAIN_ID
+            ? [{ id: MODAL_ID, presentation: { label: 'Terms of use', size: 'medium', cancelable: false } }]
+            : [],
+        executeActionsChain: vi.fn(),
+      } as never;
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { modalState } = await import('./modalDomain');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(popupSlot, ['/assets/modal.css']);
+        modalState.set(MODAL_ID);
+      });
+
+      const dialog = screen.getByRole('dialog');
+      expect(gateOf(popupSlot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(within(dialog).getByRole('status')).not.toBeNull();
+      // Only the gate around the slot is inert, not the panel that holds focus.
+      expect(dialog.closest('[inert]')).toBeNull();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      await act(async () => {
+        fireLoad(links[0]);
+      });
+      expect(gateOf(popupSlot)?.getAttribute('data-mfe-styles')).toBe('applied');
+    });
   });
 
   describe('a screen that failed to load', () => {
@@ -759,6 +912,10 @@ describe('MfeScreenContainer', () => {
       screen.getByTestId(POPUP_SLOT_TEST_ID).appendChild(host);
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = '<input name="user" /><button type="submit">Sign in</button>';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 
@@ -799,6 +956,10 @@ describe('MfeScreenContainer', () => {
         '<div style="display: none"><input name="nested" /></div>' +
         '<input name="ghost" style="visibility: hidden" />' +
         '<input name="off" disabled />';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 
@@ -829,6 +990,10 @@ describe('MfeScreenContainer', () => {
       shadow.innerHTML =
         '<input name="user" /><button type="submit">Sign in</button>' +
         '<input name="ghost" style="visibility: hidden" />';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 
