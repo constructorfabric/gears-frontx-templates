@@ -26,8 +26,11 @@
  *   it. With the framework's mount path this does not occur (its links are
  *   appended in the same task as mount, and the previous mount's host clones
  *   are removed by adoption), so the deadline is the bound for any other case.
+ * - A link without an `href` or with the `disabled` attribute requests nothing
+ *   and never fires `load` or `error`, so it is not tracked.
  * - Deadline: 2 seconds from insertion; on expiry the style is removed and one
- *   warning is logged.
+ *   warning is logged, unless the commit had happened and no link was pending
+ *   (only the settle frames had not run).
  * - `dispose` cancels listeners, the timer, the frames and the observer and
  *   removes the style; every callback of a disposed instance does nothing.
  *
@@ -104,6 +107,9 @@ export function startInitialTransitionSuppression(shadowRoot: ShadowRoot): Initi
 
   const trackLink = (link: Element): void => {
     if (done || seen.has(link)) return;
+    // A link with no address, or a disabled one, requests nothing and so never
+    // fires load or error: it is not awaited.
+    if (!link.getAttribute('href') || link.hasAttribute('disabled')) return;
     seen.add(link);
     const onSettled = (): void => settle(link);
     link.addEventListener('load', onSettled);
@@ -133,9 +139,13 @@ export function startInitialTransitionSuppression(shadowRoot: ShadowRoot): Initi
       committed ? null : 'the first React commit',
       pending.size > 0 ? `${pending.size} stylesheet link(s) that fired neither load nor error` : null,
     ].filter(Boolean);
-    console.warn(
-      `[ThemeAwareReactLifecycle] Initial transition suppression removed at its ${DEADLINE_MS} ms deadline, still waiting for ${waitingFor.join(' and ')}; colour transitions may be visible on this screen's first frames.`
-    );
+    // Empty when only the two settle frames did not run (requestAnimationFrame
+    // is paused in a hidden tab): nothing awaited is missing, so no warning.
+    if (waitingFor.length > 0) {
+      console.warn(
+        `[ThemeAwareReactLifecycle] Initial transition suppression removed at its ${DEADLINE_MS} ms deadline, still waiting for ${waitingFor.join(' and ')}; colour transitions may be visible on this screen's first frames.`
+      );
+    }
     finish();
   }, DEADLINE_MS);
 

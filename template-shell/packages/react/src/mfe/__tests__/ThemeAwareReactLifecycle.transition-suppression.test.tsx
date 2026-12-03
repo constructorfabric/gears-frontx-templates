@@ -15,6 +15,8 @@ import type { ChildMfeBridge } from '@gears-frontx/framework/mfe';
 const SUPPRESSION_SELECTOR = 'style[data-frontx-initial-transition-suppression]';
 const SUPPRESSION_CSS = '*, *::before, *::after { transition: none !important; }';
 const DEADLINE_MS = 2000;
+/** The fake clock's frame step: each advanceTimersToNextFrame from mount moves it this far. */
+const FRAME_MS = 16;
 
 const HOST_LINK_HREF = 'https://shell.test/assets/shell.css';
 const MFE_LINK_HREF = 'https://remote.test/assets/screen.css';
@@ -175,6 +177,7 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
   });
 
   it('waits for the cloned host link as well as the framework link after the commit', async () => {
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
     appendHostLink();
     const shadowRoot = newShadowRoot();
     const frameworkLink = appendFrameworkLink(shadowRoot);
@@ -191,8 +194,10 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     fire(clone, 'load');
     nextFrame();
     expect(suppression(shadowRoot)).not.toBeNull();
+    expect(disconnect).not.toHaveBeenCalled();
     nextFrame();
     expect(suppression(shadowRoot)).toBeNull();
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it('counts an error event as settled', async () => {
@@ -215,8 +220,12 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     const Lifecycle = defineLifecycle(() => <p>content</p>);
 
     await mount(new Lifecycle(app), shadowRoot);
+    // Commit and two frames do not end suppression while a link is pending.
+    nextFrame();
+    nextFrame();
+    expect(suppression(shadowRoot)).not.toBeNull();
     act(() => {
-      vi.advanceTimersByTime(DEADLINE_MS - 1);
+      vi.advanceTimersByTime(DEADLINE_MS - 1 - 2 * FRAME_MS);
     });
     expect(suppression(shadowRoot)).not.toBeNull();
     act(() => {
@@ -228,29 +237,61 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     expect(String(warn.mock.calls[0]?.[0])).toMatch(/transition suppression.*2000 ms.*stylesheet/i);
   });
 
-  it('bounds a link that had finished loading before mount by the deadline, since it fires no further event', async () => {
-    // The known gap: a link already loaded when mount starts fires nothing
-    // more, and readiness is never read from link.sheet, so only the deadline
-    // ends suppression for it.
+  it('removes the style at the deadline without a warning when only the settle frames did not run', async () => {
+    // As in a hidden tab, where requestAnimationFrame callbacks are paused.
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 1);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const shadowRoot = newShadowRoot();
-    appendFrameworkLink(shadowRoot, 'https://remote.test/assets/loaded-earlier.css');
+    const frameworkLink = appendFrameworkLink(shadowRoot);
+    const Lifecycle = defineLifecycle(() => <p>content</p>);
+
+    await mount(new Lifecycle(app), shadowRoot);
+    fire(frameworkLink, 'load');
+    expect(suppression(shadowRoot)).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(DEADLINE_MS + 1);
+    });
+
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not await a disabled host stylesheet link', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const inactiveTheme = stylesheetLink('https://shell.test/assets/inactive-theme.css');
+    inactiveTheme.setAttribute('disabled', '');
+    document.head.appendChild(inactiveTheme);
+    const shadowRoot = newShadowRoot();
+    const Lifecycle = defineLifecycle(() => <p>content</p>);
+
+    await mount(new Lifecycle(app), shadowRoot);
+    expect(adoptedClone(shadowRoot, inactiveTheme.href).hasAttribute('disabled')).toBe(true);
+    nextFrame();
+    nextFrame();
+
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not await a stylesheet link without an href', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const shadowRoot = newShadowRoot();
+    const noAddress = document.createElement('link');
+    noAddress.rel = 'stylesheet';
+    shadowRoot.appendChild(noAddress);
     const Lifecycle = defineLifecycle(() => <p>content</p>);
 
     await mount(new Lifecycle(app), shadowRoot);
     nextFrame();
     nextFrame();
-    expect(suppression(shadowRoot)).not.toBeNull();
 
-    act(() => {
-      vi.advanceTimersByTime(DEADLINE_MS);
-    });
     expect(suppression(shadowRoot)).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('cancels everything on unmount before completion, so a late event or timer does nothing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
     const shadowRoot = newShadowRoot();
     const frameworkLink = appendFrameworkLink(shadowRoot);
     const Lifecycle = defineLifecycle(() => <p>content</p>);
@@ -258,10 +299,13 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
 
     await mount(lifecycle, shadowRoot);
     expect(suppression(shadowRoot)).not.toBeNull();
+    expect(disconnect).not.toHaveBeenCalled();
     await act(async () => {
       await lifecycle.unmount(shadowRoot);
     });
     expect(suppression(shadowRoot)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledTimes(1);
 
     fire(frameworkLink, 'load');
     shadowRoot.appendChild(stylesheetLink(LATE_LINK_HREF));
@@ -309,6 +353,37 @@ describe('ThemeAwareReactLifecycle startup transition suppression', () => {
     fire(secondLink, 'load');
     nextFrame();
     nextFrame();
+    expect(suppression(shadowRoot)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('settles the previous mount host clones that adoption removes on a remount', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    appendHostLink();
+    const shadowRoot = newShadowRoot();
+    const Lifecycle = defineLifecycle(() => <p>content</p>);
+    const lifecycle = new Lifecycle(app);
+
+    await mount(lifecycle, shadowRoot);
+    const firstClone = adoptedClone(shadowRoot);
+    fire(firstClone, 'load');
+    nextFrame();
+    nextFrame();
+    expect(suppression(shadowRoot)).toBeNull();
+
+    await act(async () => {
+      await lifecycle.unmount(shadowRoot);
+    });
+    // The first clone is still in the shadow root when the new instance starts,
+    // so it is tracked, and it never fires again; adoption then removes it.
+    await mount(lifecycle, shadowRoot);
+    const secondClone = adoptedClone(shadowRoot);
+    expect(secondClone).not.toBe(firstClone);
+    expect(firstClone.isConnected).toBe(false);
+    fire(secondClone, 'load');
+    nextFrame();
+    nextFrame();
+
     expect(suppression(shadowRoot)).toBeNull();
     expect(warn).not.toHaveBeenCalled();
   });
