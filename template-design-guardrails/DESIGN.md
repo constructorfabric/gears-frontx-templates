@@ -304,7 +304,7 @@ Rules marked **MUST** are required. **SHOULD** rules may be changed only when th
 - Responsive behavior without shrinking controls or labels into ambiguity.
 - Keyboard access, visible focus, semantic HTML, accessible names, useful validation copy, and WCAG 2.2 AA contrast.
 - Loading, empty, error, restricted, partial, and success states where data or actions can produce them.
-- Real component reuse instead of visually imitated controls.
+- Real reuse of components and compositions for the same job across pages, not visual imitation.
 - Motion that explains state or spatial change, uses the motion tokens, and respects reduced-motion preferences.
 - Measurable review evidence: violated rule ID, location, impact, and correction.
 
@@ -320,7 +320,7 @@ Extra steps: a project that needs steps the kit's scales do not carry (a bigger 
 
 ## Patterns in use
 
-The control patterns this app uses (which component, variant and composition does which job) are recorded in `DESIGN-PATTERNS.md` at the project root. The project owns that file and this template never ships it: it appears with the first recorded pattern, and until then no pattern is recorded, though existing controls are still inspected. Read it before any design decision and record a pattern once it is implemented and checked; the rule and the entry format are in `references/design-md.md`, "Patterns in use".
+Apply "Pattern choice" in `references/components.md` to every page solution: reuse the same solution for the same job when it meets the task, applicable selection, accessibility and kit requirements. Read `DESIGN-PATTERNS.md` at the project root before any design decision and inspect existing solutions even when that file is absent. Keep the file project-owned; this template never ships or replaces it. Follow `references/design-md.md`, "Patterns in use", for its entry format and the checks required before recording an implemented pattern.
 
 ## Do's and Don'ts
 

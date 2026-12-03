@@ -9,15 +9,14 @@ any design decision, read the target project's recorded patterns
 (`references/design-md.md`, "Patterns in use").
 
 Preserve required content and behavior while expressing the page in the
-target app's shell, layout conventions and installed kit. Preserve
-supplied final copy under references/typography.md. Choose target
-controls by job: map what each source control does to the target
-project's recorded pattern for that job, then to the installed kit docs
-through references/components.md. A source library's or component's
-name or appearance is never the reason for a choice. Record every
-difference in interaction from the source in the existing handoff. Do
-not import an incompatible visual system or recreate it by overriding
-kit internals.
+target app's shell, layout conventions and installed kit. Preserve supplied
+final copy under references/typography.md. Map each source solution's job to
+the target project's patterns through "Pattern choice" in
+references/components.md, including the page frame, headers, card families,
+lists, controls and state presentations. A source library's or component's
+name or appearance is never the reason for a choice. Record every difference
+in interaction from the source in the existing handoff. Do not import an
+incompatible visual system or recreate it by overriding kit internals.
 
 Record intentional changes and unresolved conflicts in the existing
 handoff. Follow the normal gate and source-precedence rules; source
