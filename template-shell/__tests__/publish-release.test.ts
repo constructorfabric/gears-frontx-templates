@@ -187,6 +187,19 @@ function facadeFailingOnIndexHtml(): Record<string, unknown> {
   };
 }
 
+/** The real facade whose lock removal fails: other paths still go through `nodeFs`. */
+function facadeFailingOnLockRemoval(): Record<string, unknown> {
+  return {
+    ...nodeFs,
+    removeFile(path: string) {
+      if (path.endsWith('.lock')) {
+        throw new Error('injected: the lock removal failed');
+      }
+      nodeFs.removeFile(path);
+    },
+  };
+}
+
 /**
  * The real facade with a recorder on the renames: every write lands through a
  * temporary name and a same-folder rename, so the destinations of the renames
@@ -830,6 +843,74 @@ describe('the release lock', () => {
 
     expect(result.pruned).toBe(2);
     expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it('publishes into a folder whose parent does not exist yet', () => {
+    distA(join(root, 'dist-a'));
+
+    publishRelease({ from: join(root, 'dist-a'), to: join(root, 'new', 'site'), now: T1 });
+
+    expect(existsSync(join(root, 'new', 'site', INDEX_FILE))).toBe(true);
+    expect(existsSync(join(root, 'new', 'site.releases.json'))).toBe(true);
+    expect(existsSync(join(root, 'new', 'site.releases.json.lock'))).toBe(false);
+  });
+
+  it('publishes with a state file in a folder that does not exist yet', () => {
+    distA(join(root, 'dist-a'));
+    const records = join(root, 'records', 'state.json');
+
+    publishRelease({ from: join(root, 'dist-a'), to: site, statePath: records, now: T1 });
+
+    expect(existsSync(records)).toBe(true);
+    expect(existsSync(`${records}.lock`)).toBe(false);
+  });
+
+  it('refuses a prune whose state file folder does not exist with the missing-state message, and creates no folder', () => {
+    distA(join(root, 'dist-a'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const records = join(root, 'records', 'state.json');
+
+    let message = '';
+    try {
+      pruneReleases({ to: site, statePath: records, now: T3 });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/does not exist, so nothing was published/);
+    expect(message).not.toContain('ENOENT');
+    expect(existsSync(join(root, 'records'))).toBe(false);
+  });
+
+  it('keeps the error of the run when removing the lock fails too', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const fs: Record<string, unknown> = {
+      ...facadeFailingOnLockRemoval(),
+      rename(from: string, to: string) {
+        if (to.endsWith(`/${INDEX_FILE}`)) {
+          throw new Error(`injected: the rename onto ${to} failed`);
+        }
+        nodeFs.rename(from, to);
+      },
+    };
+
+    expect(() => publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs })).toThrow(/index\.html/);
+  });
+
+  it('reports a failed lock removal when the run itself succeeded', () => {
+    distA(join(root, 'dist-a'));
+
+    expect(() =>
+      publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs: facadeFailingOnLockRemoval() }),
+    ).toThrow(/the lock removal failed/);
+
+    // The failed removal left the lock behind; take it down so the normal
+    // publish below is not refused for a lock that is not a run's own.
+    rmSync(lockFile(), { force: true });
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(() => prune({ now: T3, fs: facadeFailingOnLockRemoval() })).toThrow(/the lock removal failed/);
   });
 });
 

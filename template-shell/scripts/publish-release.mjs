@@ -56,7 +56,9 @@
  * prune is running over the folder, or an earlier run died and left the
  * file behind, and once no step is running it can be removed by hand. The
  * script never removes the lock by itself. A dry run takes no lock and
- * writes nothing.
+ * writes nothing. The publish step creates the state file's folder when it
+ * is missing before it takes the lock; a prune whose state file's folder is
+ * missing is refused as a prune without a state file, and creates no folder.
  *
  * A first publish over a folder that already holds an earlier build may take
  * `--adopt-existing`: every file already there is recorded as one earlier
@@ -323,12 +325,13 @@ export function publishRelease(options) {
   // on any thrown error alike. A dry run takes no lock and writes nothing.
   if (dryRun) return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
   const lockPath = releaseLockPath(statePath);
+  // A first publish may name a state file whose folder does not exist yet;
+  // the run creates it, as it did before the lock existed.
+  fs.mkdirRecursive(dirname(lockPath));
   acquireReleaseLock(fs, lockPath, now);
-  try {
-    return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
-  } finally {
-    fs.removeFile(lockPath);
-  }
+  return withReleaseLock(fs, lockPath, () =>
+    runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now }),
+  );
 }
 
 /**
@@ -541,12 +544,12 @@ export function pruneReleases(options) {
   // and writes nothing.
   if (dryRun) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
   const lockPath = releaseLockPath(statePath);
+  // A prune writes nothing on a refusal, so it never creates a folder: with
+  // the state file's folder missing, the state file cannot exist either, and
+  // the run below refuses the prune for exactly that.
+  if (!fs.exists(dirname(lockPath))) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
   acquireReleaseLock(fs, lockPath, now);
-  try {
-    return runPrune({ fs, to, statePath, dryRun, keepDays, now });
-  } finally {
-    fs.removeFile(lockPath);
-  }
+  return withReleaseLock(fs, lockPath, () => runPrune({ fs, to, statePath, dryRun, keepDays, now }));
 }
 
 /**
@@ -952,6 +955,36 @@ function acquireReleaseLock(fs, lockPath, now) {
         'behind. Once you are certain no publish or prune is running, remove the file by hand and run again.',
     );
   }
+}
+
+/**
+ * Runs one step under the target's lock and removes the lock after the run,
+ * successful or failed, always. The run's own outcome wins: when the removal
+ * fails too, its error is thrown only over a run that succeeded, and is
+ * dropped when the run itself threw, whose error the caller sees instead.
+ *
+ * @param {FsFacade} fs
+ * @param {string} lockPath
+ * @param {() => PublishResult | PruneResult} run
+ * @returns {PublishResult | PruneResult}
+ */
+function withReleaseLock(fs, lockPath, run) {
+  let result;
+  let runError;
+  try {
+    result = run();
+  } catch (error) {
+    runError = error;
+  }
+  try {
+    fs.removeFile(lockPath);
+  } catch (removalError) {
+    // A failed removal is reported only when the run itself succeeded: its
+    // error must not bury the error the run threw.
+    if (runError === undefined) throw removalError;
+  }
+  if (runError !== undefined) throw runError;
+  return result;
 }
 
 function readState(fs, statePath) {
