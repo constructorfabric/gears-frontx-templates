@@ -37,7 +37,7 @@ Extra steps: a project that needs steps the kit's scales do not carry (a bigger 
 | Draw an illustration for a block's picture slot | `references/illustration.md`; it copies `templates/iso.ts`, `templates/iso-parts.tsx`, `templates/iso.module.css` and `templates/iso-scene.tsx` and checks with `scripts/check-iso-scene.mjs` |
 | Close any task | `templates/handoff.md`, plus `templates/state-inventory.md` for a screen |
 
-A request that spans rows runs them in this order: place, theme, build, verify, review, DESIGN.md, close. The theme, build and review rows read `DESIGN.md` at the project root first. Surface: application screens by default. On marketing and documentation pages every gate binds except APP-001 and APP-002, which only advise; documentation pages also load `references/typography.md`.
+A request that spans rows runs them in this order: place, theme, build, verify, review, DESIGN.md, close. The theme, build, adapt, proposal and review rows read `DESIGN.md` at the project root first, and the project's recorded patterns as `references/design-md.md` says. Surface: application screens by default. On marketing and documentation pages every gate binds except APP-001 and APP-002, which only advise; documentation pages also load `references/typography.md`.
 
 ## Map
 
@@ -49,7 +49,7 @@ A request that spans rows runs them in this order: place, theme, build, verify, 
 - `references/frontx-context.md` - where a screen lives: MFE package, menu entry, sub-routes, shell chrome, shadow-root styles.
 - `references/app-screens.md` - APP-001 to APP-005 on a FrontX screen and how to check each.
 - `references/state-completeness.md` - loading, empty, error and full per data region; the other states; how to force and check them.
-- `references/design-md.md` - the DESIGN.md format, when to read it, its name check and contrast run, how to review a change to it.
+- `references/design-md.md` - the DESIGN.md format, when to read it, the project's record of control patterns, its name check and contrast run, how to review a change to it.
 - `references/move-page.md` - adapting a page from another app: what to take from the source and what to rebuild on the target shell and kit.
 
 `references/`, topic files (foundations, layout and accessibility for every screen; the others when the screen has that content; all of them when unsure):

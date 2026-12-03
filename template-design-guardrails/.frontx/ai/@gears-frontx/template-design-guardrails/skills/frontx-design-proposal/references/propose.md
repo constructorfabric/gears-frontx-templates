@@ -59,7 +59,7 @@ The survey reads CSS approximately: it does not track quotes inside declaration 
 
 ## 2. Frame the request
 
-Before drawing any interactive control, apply Component choice in ../frontx-design/references/components.md: the control is chosen by its documented interaction, not by a neighbouring page or an available drawing block. Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire.
+Before any design decision, read the project's recorded patterns (`../frontx-design/references/design-md.md`, "Patterns in use"): `DESIGN-PATTERNS.md` at the project root, which the survey lists among the design files when the project has one. Before drawing any interactive control, apply Component choice in ../frontx-design/references/components.md: the control is chosen by its job and its documented interaction; a recorded project pattern or a neighbouring page is precedent only for the same job, and an available drawing block is never a reason. Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire.
 
 Write down, in the person's words where possible:
 
