@@ -228,6 +228,9 @@ describe('MfeScreenContainer', () => {
       await settleBootstrap();
 
       act(() => screenLoadFailure.report('ext.orders', 'push'));
+      // The failure's release check answers (unchanged here), and only then
+      // does the card render.
+      await act(async () => {});
 
       const alert = screen.getByRole('alert');
       expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
@@ -244,6 +247,9 @@ describe('MfeScreenContainer', () => {
         render(<MfeScreenContainer />);
         await settleBootstrap();
         act(() => screenLoadFailure.report('ext.orders', history));
+        // The failure's release check answers (unchanged here), and only then
+        // does the card with the Retry control render.
+        await act(async () => {});
 
         fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
@@ -264,6 +270,10 @@ describe('MfeScreenContainer', () => {
       render(<MfeScreenContainer />);
       await settleBootstrap();
       act(() => screenLoadFailure.report('ext.orders', 'push'));
+      // The failure's release check answers (unchanged here), and only then
+      // does the card render; the history step must drop it again.
+      await act(async () => {});
+      expect(screen.getByRole('alert')).not.toBeNull();
 
       act(() => {
         window.dispatchEvent(new PopStateEvent('popstate'));
@@ -309,6 +319,9 @@ describe('MfeScreenContainer', () => {
       await settleBootstrap();
 
       act(() => screenLoadFailure.report('ext.orders', 'push'));
+      // The failure's release check answers (unchanged here), and only then
+      // does the card render.
+      await act(async () => {});
 
       expect(screen.getByRole('button', { name: 'custom error state' })).not.toBeNull();
       // The wrapper is what carries the load-failure gutter (the errorState
@@ -336,6 +349,54 @@ describe('MfeScreenContainer', () => {
       await act(async () => {});
     }
 
+    /** Renders the settled container, reports one failed screen mount, and holds the check's answer. */
+    async function renderWithPendingCheck(): Promise<{
+      answer: (outcome: 'unchanged' | 'reloading' | 'new-version') => void;
+      reportFailure: (extensionId: string) => void;
+    }> {
+      let answer!: (outcome: 'unchanged' | 'reloading' | 'new-version') => void;
+      mockCheckRelease.mockImplementation(
+        () =>
+          new Promise<'unchanged' | 'reloading' | 'new-version'>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      return { answer, reportFailure: (extensionId: string) => act(() => screenLoadFailure.report(extensionId, 'push')) };
+    }
+
+    it('renders no card at all while the check for this failure has not answered', async () => {
+      const { answer } = await renderWithPendingCheck();
+
+      // Neither card is in the document: a card shown before the answer would
+      // only be replaced by the answer's own card.
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+
+      await act(async () => {
+        answer('unchanged');
+      });
+      expect(screen.getByRole('alert')).not.toBeNull();
+      expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull();
+    });
+
+    it('shows the new-version card once the pending check answers new-version', async () => {
+      const { answer } = await renderWithPendingCheck();
+
+      await act(async () => {
+        answer('new-version');
+      });
+
+      const alert = screen.getByRole('alert');
+      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('A new version is available');
+      expect(within(alert).getByRole('button', { name: 'Reload' })).not.toBeNull();
+    });
+
     it('asks the release check once, with the address built from the failed extension', async () => {
       mockScreenTargetUrl.mockReturnValue(TARGET_URL);
       await renderWithFailedScreen();
@@ -359,6 +420,103 @@ describe('MfeScreenContainer', () => {
       await renderWithFailedScreen();
 
       expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('puts the new-version card up when the reload does not happen within the grace', async () => {
+      vi.useFakeTimers();
+      const assign = vi.fn();
+      const realLocation = window.location;
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+      try {
+        mockScreenTargetUrl.mockReturnValue(TARGET_URL);
+        mockCheckRelease.mockResolvedValue('reloading');
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        const { screenLoadFailure } = await import('./screenLoadFailure');
+        render(<MfeScreenContainer />);
+        await settleBootstrap();
+        act(() => screenLoadFailure.report('ext.orders', 'push'));
+        await act(async () => {});
+        expect(screen.queryByRole('alert')).toBeNull();
+
+        // Inside the grace the visit still sees no card: the navigation is
+        // expected to take the page away.
+        act(() => {
+          vi.advanceTimersByTime(2999);
+        });
+        expect(screen.queryByRole('alert')).toBeNull();
+
+        // The navigation did not happen (a cancelled beforeunload prompt, a
+        // blocked navigation): the card comes back, and its Reload control
+        // targets the address the check was started with.
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        const alert = screen.getByRole('alert');
+        expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('A new version is available');
+        expect(within(alert).queryByRole('button', { name: 'Retry' })).toBeNull();
+        fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+        expect(assign).toHaveBeenCalledTimes(1);
+        expect(assign).toHaveBeenCalledWith(TARGET_URL);
+      } finally {
+        Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves nothing from an older failure when a new failure comes before the grace ends', async () => {
+      vi.useFakeTimers();
+      try {
+        mockScreenTargetUrl.mockReturnValue(TARGET_URL);
+        mockCheckRelease.mockResolvedValueOnce('reloading').mockResolvedValueOnce('unchanged');
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        const { screenLoadFailure } = await import('./screenLoadFailure');
+        render(<MfeScreenContainer />);
+        await settleBootstrap();
+        act(() => screenLoadFailure.report('ext.orders', 'push'));
+        await act(async () => {});
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+
+        // Another screen fails: the old failure's grace must not put its
+        // new-version card up over the new one.
+        act(() => screenLoadFailure.report('ext.billing', 'push'));
+        await act(async () => {});
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+
+        expect(screen.queryByText('A new version is available')).toBeNull();
+        expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves nothing behind when the container unmounts inside the grace', async () => {
+      vi.useFakeTimers();
+      try {
+        mockScreenTargetUrl.mockReturnValue(TARGET_URL);
+        mockCheckRelease.mockResolvedValue('reloading');
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        const { screenLoadFailure } = await import('./screenLoadFailure');
+        const view = render(<MfeScreenContainer />);
+        await settleBootstrap();
+        act(() => screenLoadFailure.report('ext.orders', 'push'));
+        await act(async () => {});
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+
+        view.unmount();
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+
+        expect(screen.queryByRole('alert')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('offers the new version and a Reload control when the check says a new version is available', async () => {

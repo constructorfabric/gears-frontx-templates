@@ -18,7 +18,10 @@
  *
  * A screen that fails to load or mount (`screenLoadFailure`, reported by the
  * screen domain's mount handler) and a failed bootstrap (the manifest aggregate
- * unreachable) show the `LoadFailed` error state instead of an empty page. Its
+ * unreachable) show the `LoadFailed` error state instead of an empty page. A
+ * failed screen's card waits for the release check below to answer (no card
+ * renders while it is out); a failed bootstrap is not a release check and its
+ * card shows at once. Its
  * Retry mounts the failed screen again with the failed action's own history
  * intent, so a failed menu click still adds its entry and a mount the address
  * drove writes nothing. A failed bootstrap is not safe to repeat in the same
@@ -90,6 +93,14 @@ function PlainNewVersion({ onReload }: { onReload: () => void }) {
     </div>
   );
 }
+
+/**
+ * How long the container waits, once the check has answered that the page is
+ * reloading itself for the new release, before it concludes the navigation
+ * did not happen - a `beforeunload` prompt the visitor cancelled, a blocked
+ * navigation - and puts the new-version card up for that same failure.
+ */
+const RELOAD_GRACE_MS = 3000;
 
 export interface MfeScreenContainerProps {
   /** The error state a failed screen or bootstrap shows; `App.tsx` passes the UI Kit one (`ScreenLoadFailed`). */
@@ -423,12 +434,16 @@ export function MfeScreenContainer({
 
   // The release recovery (`releaseRecovery.ts`): once a screen's load has
   // failed terminally, the shell asks the published list whether the site was
-  // released. Two pieces of state carry the answer to the render: the page is
-  // reloading itself for the new release (the card stands down, so the visit
-  // sees no flash of the failure card before the navigation), and a new
-  // version is available without a reload (the alternative card below). The
-  // check's outcomes are the module's (`ReleaseRecoveryOutcome`); no value is
-  // added to any state union here.
+  // released. While the check for this failure is still out, no card renders
+  // at all, so the visit never sees a card the answer would replace; the
+  // wait is bounded by the check's own time limit (`CHECK_TIMEOUT_MS` there,
+  // 5 s, which resolves 'unchanged'). Three pieces of state carry the answer
+  // to the render: the page is reloading itself for the new release (no card
+  // while it lasts; the grace timer below puts the new-version card up when
+  // the navigation does not happen), a new version is available without a
+  // reload (the alternative card below), and which failure the answer was
+  // given for. The check's outcomes are the module's
+  // (`ReleaseRecoveryOutcome`); no value is added to any state union here.
   const [reloadingForRelease, setReloadingForRelease] = useState(false);
   const [newVersionAvailable, setNewVersionAvailable] = useState(false);
   const newVersionUrl = useRef<string | undefined>(undefined);
@@ -450,6 +465,11 @@ export function MfeScreenContainer({
     // screen.
     const targetUrl = screenTargetUrl(loadFailure.extensionId) ?? window.location.href;
     let cancelled = false;
+    // The grace timer of a 'reloading' answer, cleared in the cleanup below:
+    // when it fires and the failure is still this one, the navigation the
+    // check asked for did not happen, and the new-version card goes up for
+    // the same target address.
+    let reloadGrace: ReturnType<typeof setTimeout> | undefined;
     checkReleaseAfterLoadFailure({ targetUrl }).then((outcome) => {
       if (cancelled) return;
       // Both flags are written on every answer, so an earlier failure's
@@ -458,9 +478,19 @@ export function MfeScreenContainer({
       setReloadingForRelease(outcome === 'reloading');
       setNewVersionAvailable(outcome === 'new-version');
       setReleaseAnswerFor(loadFailure);
+      if (outcome === 'reloading') {
+        // A timer callback is not the effect body, so the state writes here
+        // are allowed (`react-hooks/set-state-in-effect`).
+        reloadGrace = setTimeout(() => {
+          newVersionUrl.current = targetUrl;
+          setReloadingForRelease(false);
+          setNewVersionAvailable(true);
+        }, RELOAD_GRACE_MS);
+      }
     });
     return () => {
       cancelled = true;
+      if (reloadGrace !== undefined) clearTimeout(reloadGrace);
       // The failure is gone (a new mount cleared it, Back, a Retry that
       // succeeded) while the check may still run: supersede it, so a changed
       // list cannot reload the tab onto the screen the visitor left.
@@ -483,8 +513,11 @@ export function MfeScreenContainer({
     if (newVersionUrl.current !== undefined) window.location.assign(newVersionUrl.current);
   };
 
-  // One error state at a time: a failed bootstrap wins, since no screen can
-  // mount without it.
+  // One error state at a time, and none while the release check for this
+  // failure is still out: a card shown before the answer would only be
+  // replaced by the answer's own card. A failed bootstrap is not a release
+  // check, so its card shows at once.
+  const cardAnswered = bootstrapFailed || releaseAnswerCurrent;
   let retryFailed: (() => void) | undefined;
   if (bootstrapFailed) retryFailed = () => window.location.reload();
   else if (loadFailure) retryFailed = retryScreen;
@@ -492,7 +525,7 @@ export function MfeScreenContainer({
   return (
     <>
       <div className={styles.container} data-mfe-screen-container>
-        {retryFailed && !reloadingForThisFailure ? (
+        {retryFailed && cardAnswered && !reloadingForThisFailure ? (
           <div className={styles.errorState}>
             {newVersionForThisFailure ? (
               <NewVersion onReload={reloadToNewVersion} />

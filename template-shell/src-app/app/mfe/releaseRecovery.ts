@@ -12,14 +12,20 @@
  * The container calls `checkReleaseAfterLoadFailure` once that failure is
  * terminal. The check fetches the list again from the URL the boot fetched it
  * from (`rememberReleaseList`, which `bootstrap.ts` hands the fetched text
- * to). An unchanged list, a failed request and an unreadable one all resolve
+ * to). Until the check answers, the container renders no card at all, so the
+ * visit never sees one the answer replaces; the wait is bounded by the
+ * check's own time limit (`CHECK_TIMEOUT_MS` below). An unchanged list, a
+ * failed request and an unreadable one all resolve
  * `'unchanged'` and the visit keeps today's load-failed card. A changed list
  * means the site was released, and then:
  *
  * - mode `'reload'` (the default): the tab reloads itself once, straight onto
  *   the screen the visitor asked for (`location.replace(targetUrl)`), and the
- *   check resolves `'reloading'`, so the container keeps its loading
- *   presentation instead of flashing the failure card. One reload per tab: the
+ *   check resolves `'reloading'`, so the container keeps showing no card
+ *   instead of flashing the failure card. The navigation can still not happen
+ *   (a `beforeunload` prompt the visitor cancels, a blocked navigation), so
+ *   the container starts a grace timer on this answer and puts the
+ *   new-version card up when it fires. One reload per tab: the
  *   latch below is written before the navigation and never cleared by this
  *   module, so every later detection in the same tab resolves
  *   `'new-version'`.
@@ -46,8 +52,9 @@ import { AUTOMATIC_RELOAD_WINDOW_MS } from './automaticReload';
 import { screenDomain } from '../../../src/index';
 
 /**
- * What one check resolved to. `'reloading'` is the one outcome the visit
- * sees no card for: the navigation has already been asked for.
+ * What one check resolved to. `'reloading'` means the navigation has already
+ * been asked for: the container shows no card for it, and only its own grace
+ * timer brings a card back, when the navigation does not happen.
  */
 export type ReleaseRecoveryOutcome = 'unchanged' | 'reloading' | 'new-version';
 
