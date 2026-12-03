@@ -11,13 +11,13 @@ closing report are in `SKILL.md`; this file is the procedure.
    `DESIGN.md` and, when present, `DESIGN-PATTERNS.md` at the project root
    before any design decision (`references/design-md.md`, "Patterns in
    use").
-2. Read the installed `@gears-frontx/ui-kit/llms.txt` and the docs of the
-   components in use; when they are large, read the headings first and pull
-   only the sections for those components. The visual reference is the kit
-   only: its installed components, `llms.txt` and component docs. Match
-   them; import no look from anywhere else. Apply "Pattern choice" in
-   `references/components.md` before choosing, drawing or building any page
-   solution.
+2. Read "Kit in use" in `references/components.md`, then the installed
+   `@gears-frontx/ui-kit/llms.txt` and the docs of the components in use;
+   when they are large, read the headings first and pull only the sections
+   for those components. The visual reference is the kit only: its installed
+   components, `llms.txt` and component docs. Match them; import no look
+   from anywhere else. Apply "Pattern choice" in `references/components.md`
+   before choosing, drawing or building any page solution.
 3. Name the primary user job, the dominant action, the data dependencies and
    the failure states.
 4. Apply "Pattern choice" in `references/components.md` to the page frame

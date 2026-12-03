@@ -8,11 +8,12 @@ families, lists, controls and state presentations. Define the job by the
 task, content and behavior it serves, not by the page or component name. Use
 different solutions for different jobs when their requirements differ.
 
-Before choosing, drawing or building a solution, read `DESIGN-PATTERNS.md`
-at the project root if present, and inspect existing solutions for the same
-job. Inspect them even when no pattern is recorded. For a selection control,
-state what it selects, whether one or several values may be selected,
-whether selection is optional or required, and what changes after selection.
+Before choosing, drawing or building a solution, read "Kit in use" below,
+read `DESIGN-PATTERNS.md` at the project root if present, and inspect
+existing solutions for the same job. Inspect them even when no pattern is
+recorded. For a selection control, state what it selects, whether one or
+several values may be selected, whether selection is optional or required,
+and what changes after selection.
 
 Reuse a matching pattern's components, variants and composition, including
 content hierarchy, alignment, density, states and responsive behavior, when
@@ -52,6 +53,28 @@ overrides, to change its appearance or behavior. Using a token value does
 not make an internal override supported. If the public API cannot express
 the required result, record a kit gap and compose from supported parts
 without imitating or patching the component.
+
+## Kit in use
+
+Read the UI base in `rules/design-contract.json`, the project's `DESIGN.md`,
+the installed kit inventory and relevant component docs before choosing
+components or tokens. Use the kit named by the contract and its supported
+project theme. Use its documented components, variants and compositions
+where they meet the task; keep the existing styling boundary and kit-gap
+rules.
+
+When the user supplies a kit, read its inventory, docs and relevant
+implementations too. Check whether its components, tokens and styling
+requirements fit the current contract and checks. Reuse supplied
+compositions that fit through "Pattern choice".
+
+If the supplied kit requires a different UI base or conflicts with a binding
+rule, record the requested kit, the conflicting rule and what support is
+missing in the proposal's open questions or the build handoff. Keep use of
+that kit unresolved until the contract and tooling support it. Do not
+silently substitute the default kit, mix the kits, or claim support from a
+prose change. Apply `sourcePrecedence` only within `sourcePrecedenceScope`;
+keep every non-waivable gate binding.
 
 ## Every interactive component
 
