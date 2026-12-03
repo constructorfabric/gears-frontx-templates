@@ -1,10 +1,11 @@
 import React from 'react';
+import frontxMark from './frontx-mark.svg';
 
-/** The FrontX mark, served from public/. */
+/** The FrontX mark, an SVG file imported from this folder. */
 export const FrontXLogoIcon: React.FC<{ className?: string }> = ({ className = '' }) => {
   return (
     <img
-      src={`${import.meta.env.BASE_URL}frontx-mark.svg`}
+      src={frontxMark}
       width={30}
       height={30}
       alt=""
