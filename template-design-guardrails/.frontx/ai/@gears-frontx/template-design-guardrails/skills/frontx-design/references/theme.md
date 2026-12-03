@@ -14,14 +14,11 @@ it never brings a parallel token set.
 ## Decide the kind
 
 1. **On the kit palette.** The theme declares the shell's own tokens (left
-   menu, spacing, shadows, transitions, `--radius-none`) and at
-   most a few kit tokens it overrides on purpose, such as a brand
-   `--primary`. The shell's `light`, `dark` and `default` override none.
-2. **A palette of its own.** A theme that repaints the page surface
-   (`--background`), like the shell's Dracula themes
-   (`src-app/app/themes/draculaPalette.ts`), overrides every colour token the
-   kit declares for its appearance. A token left out resolves to the kit's
-   value, and a kit component then paints in two palettes.
+   menu, spacing, shadows, transitions, `--radius-none`) and no kit colour
+   token. The shell's `light`, `dark` and `default` override none.
+2. **A palette of its own.** Only the template's shipped Dracula themes
+   (`src-app/app/themes/draculaPalette.ts`) are palettes of their own; a
+   project does not author a colour theme.
 
 Shape is one knob: override `--radius`, never the derived `--radius-*` steps.
 Start from the existing theme of the same kind in `src-app/app/themes/`, and
