@@ -103,7 +103,6 @@ test("records whether import(blobUrl) works under 'strict-dynamic' (informationa
   console.log(`STRICT_DYNAMIC_BLOB_IMPORT_RESULT=${result}`);
   // Informational: assert only that the probe produced a verdict.
   expect(result).toMatch(/^blob-import:/);
-
 });
 
 test('records revoked-blob import behaviour (informational)', async ({ page }) => {
