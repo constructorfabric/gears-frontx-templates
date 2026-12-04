@@ -50,3 +50,12 @@ Only the person's own reply selects. A recommendation, an answer the page picked
 6. When the check is clean and Status reads `selected`, go on at once, in the same turn, with "Hand-off" in `references/build.md`: control returns to the flow that invoked the step, which builds the chosen page now. A clean selected record never ends the turn on its own.
 
 The proposal page is not changed after the answer: it records what was shown.
+
+## Marks
+
+An offer and a decline leave no drawing, so each is recorded as a small mark in the page folder `.frontx/proposals/<page-id>/` (the page id chosen as for a proposal):
+
+- `offered.md`, written when the offer is made: `# Offered`, `- Date: <YYYY-MM-DD>`, `- Offer: "<the offer line as shown>"`, `- Request: "<the pending build request, word for word, line breaks as ` / `>"`.
+- `declined.md`, written when the person refuses or asks to build at once: `# Declined`, `- Date: <YYYY-MM-DD>`, `- Person's words: "<the reply, word for word, line breaks as ` / `>"`.
+
+Marks are never removed. A revision folder, once made, decides over both marks.
