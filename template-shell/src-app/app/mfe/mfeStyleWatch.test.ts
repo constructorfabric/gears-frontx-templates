@@ -293,6 +293,38 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('keeps waiting while a layer statement rule precedes an @import that still travels', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    // jsdom exposes no CSSLayerStatementRule, so the rule is faked by the
+    // constructor name the walk in `sheetComplete` reads.
+    const layerRule = { constructor: { name: 'CSSLayerStatementRule' } };
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [layerRule, { styleSheet: null }] }) as unknown as CSSStyleSheet,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+  });
+
+  it('does not wait for an @import that follows a style rule, where no import may sit', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    const styleRule = { selectorText: 'div', style: {} };
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [styleRule, { styleSheet: null }] }) as unknown as CSSStyleSheet,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
   it('closes on an address change of a loaded link until that link fires its own load', async () => {
     const { slot, stop, isOpen } = setup();
     stopWatch = stop;
@@ -448,6 +480,24 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(false);
 
     fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps a loaded link applied when only disabled is set and removed, with no new load', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // The page disables the link and enables it back: nothing of the request
+    // for the address changed, so the earlier load still stands.
+    links[0].setAttribute('disabled', '');
+    links[0].removeAttribute('disabled');
+    await flushObservers();
+
     expect(isOpen()).toBe(true);
   });
 
