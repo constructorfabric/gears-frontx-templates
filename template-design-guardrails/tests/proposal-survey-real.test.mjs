@@ -349,7 +349,7 @@ describe('survey-app.mjs matches class names whole', () => {
   });
 
   it('resolves the shell\'s page background without the screen\'s own token bridge: the shell is outside the screen', () => {
-    const result = survey.survey(withoutScreenBg(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --background: #123456;\n')));
+    const result = survey.survey(withoutScreenBg(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --surface: #123456;\n')));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#ffffff', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
   });
 

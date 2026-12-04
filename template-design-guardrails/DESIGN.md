@@ -280,7 +280,7 @@ Template version: `0.1.0-alpha.9`\
 UI base: `@gears-frontx/ui-kit`  
 Scope: interface generation and advisory design review
 
-The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme and in the product theme, and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
+The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme (a product theme carries no colour value), and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
 
 ## The design skill
 
@@ -355,7 +355,7 @@ Below 768 px the shell menu starts collapsed to its 56 px icon rail beside the s
 
 ## Iteration Guide
 
-- Change the look through the kit or a theme (`references/theme.md`), never through this file's front matter. The front matter names tokens, so a product theme that sets new values for them needs no edit here. After a kit upgrade, run the frontx-design skill's `scripts/check-design-md.mjs`, add or drop the names it reports, set `version` to the new kit version, review the change as its `references/design-md.md` describes, and commit it.
+- Change the look through the kit, or through a theme for non-colour tokens only (`references/theme.md`), never through this file's front matter. Colours change only in the kit. After a kit upgrade, run the frontx-design skill's `scripts/check-design-md.mjs`, add or drop the names it reports, set `version` to the new kit version, review the change as its `references/design-md.md` describes, and commit it.
 - Change one screen or component at a time and verify it rendered before the next.
 - Product-specific design decisions go into the product's own documents, linked from here, not into this template-owned file.
 
