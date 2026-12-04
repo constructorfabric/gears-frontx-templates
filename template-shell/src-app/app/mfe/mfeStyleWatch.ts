@@ -80,7 +80,10 @@ type LinkReading = 'applied' | 'pending' | 'failed';
  * browser attaches a link's sheet before the files it `@import`s arrive, so
  * an attached sheet alone is not enough. A sheet whose rules cannot be read
  * (another origin) is taken as loaded: it is attached, and its imports cannot
- * be seen from here.
+ * be seen from here. The walk stops at the first rule that is neither an
+ * import nor a `@layer` statement rule, since CSS allows `@import` only
+ * before every other rule but a `@layer` statement one (`@charset` is not
+ * exposed in the CSSOM).
  */
 function sheetComplete(sheet: CSSStyleSheet): boolean {
   let rules: CSSRuleList;
@@ -90,8 +93,14 @@ function sheetComplete(sheet: CSSStyleSheet): boolean {
     return true;
   }
   for (const rule of Array.from(rules)) {
-    // `styleSheet` is a property of `@import` rules only.
-    if (!('styleSheet' in rule)) continue;
+    // `styleSheet` is a property of `@import` rules only. The layer check
+    // reads the constructor name because `instanceof CSSLayerStatementRule`
+    // cannot hold where the class is not exposed (jsdom) or the rule is a
+    // fake, and it holds in browsers, whose DOM classes are not renamed.
+    if (!('styleSheet' in rule)) {
+      if (rule.constructor.name !== 'CSSLayerStatementRule') break;
+      continue;
+    }
     const imported = (rule as CSSImportRule).styleSheet;
     if (!imported || !sheetComplete(imported)) return false;
   }
@@ -216,17 +225,20 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
 
   /**
    * Uses what the mutation records carry before the slot is read. A changed
-   * `href`, `rel` or `disabled` on a link the watch knows starts a new
-   * request, even when the address ends where it was (A to B to A, or `rel`
-   * removed and set back between two readings), so the link's remembered
-   * outcome is forgotten and only its own next `load` counts. A style
-   * element whose text changed starts its imports again, so an earlier
-   * failure of it no longer stands.
+   * `href` or `rel` on a link the watch knows starts a new request, even
+   * when the address ends where it was (A to B to A, or `rel` removed and
+   * set back between two readings), so the link's remembered outcome is
+   * forgotten and only its own next `load` counts. A `disabled` change
+   * starts nothing: the link requests nothing while it is disabled, so
+   * `readLink` answers applied for it anyway, and an earlier `load` for the
+   * same address still stands. A style element whose text changed starts
+   * its imports again, so an earlier failure of it no longer stands.
    */
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       const target = mutation.target;
       if (mutation.type === 'attributes' && target instanceof HTMLLinkElement) {
+        if (mutation.attributeName !== 'href' && mutation.attributeName !== 'rel') continue;
         const record = records.get(target);
         if (record !== undefined) {
           record.outcome = undefined;

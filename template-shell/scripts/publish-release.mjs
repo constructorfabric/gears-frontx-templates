@@ -982,19 +982,22 @@ function acquireReleaseLock(fs, lockPath, now) {
 function withReleaseLock(fs, lockPath, run) {
   let result;
   let runError;
+  let runFailed = false;
   try {
     result = run();
   } catch (error) {
+    runFailed = true;
     runError = error;
   }
   try {
     fs.removeFile(lockPath);
   } catch (removalError) {
     // A failed removal is reported only when the run itself succeeded: its
-    // error must not bury the error the run threw.
-    if (runError === undefined) throw removalError;
+    // error must not bury the error the run threw. The flag and not the
+    // error value answers, since a run may throw a falsy one (`undefined`).
+    if (!runFailed) throw removalError;
   }
-  if (runError !== undefined) throw runError;
+  if (runFailed) throw runError;
   return result;
 }
 

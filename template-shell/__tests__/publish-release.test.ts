@@ -795,6 +795,28 @@ describe('the release lock', () => {
     expect(read(INDEX_FILE)).toContain('release B');
   });
 
+  it('throws when the run throws undefined, and still removes the lock', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    // The run's own failure carries no error value: a facade method that
+    // throws undefined. The run still counts as failed, so its failure is
+    // reported and the lock still comes down.
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      rename(from: string, to: string) {
+        if (to.endsWith(`/${INDEX_FILE}`)) {
+          throw undefined;
+        }
+        nodeFs.rename(from, to);
+      },
+    };
+
+    expect(() => publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs })).toThrow();
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
   it('takes no lock and writes nothing on a dry run, even with a lock already there', () => {
     distA(join(root, 'dist-a'));
     writeFileSync(lockFile(), '424242 2026-01-01T00:00:00.000Z\n');
