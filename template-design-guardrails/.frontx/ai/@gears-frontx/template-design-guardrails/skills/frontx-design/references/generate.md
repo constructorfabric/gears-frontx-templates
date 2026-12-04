@@ -25,6 +25,16 @@ closing report are in `SKILL.md`; this file is the procedure.
    content column and spacing rhythm where they meet the task and applicable
    gates. When no suitable existing composition remains after that check,
    use `references/patterns.md` or record why a new composition is needed.
+5. Decide where each data field comes from. The project's own design files
+   (DESIGN.md and any design contract beside it) decide how a screen gets its
+   data: where they say no network calls, sample data in a module of the
+   screen or no data service, follow them and remove what the scaffold brings
+   against them. Where they say nothing, a field that needs a new data request
+   gets a data service that returns mock data, and the hand-off says no API is
+   agreed; never invent an endpoint. A proposal record's "Data fields" is one
+   input to this step: each field is "exists today" (a service the app has),
+   "sample data in the project" (a sample-data module the screen reads with no
+   request) or "needs a new data request".
 
 Then state a short plan:
 
@@ -48,6 +58,29 @@ alternative so one reply settles it; on an unclear reply ask one follow-up,
 then apply the conservative default and flag it. For any other gap, state the
 conservative visual assumption and go on (for example, hide a feature rather
 than guess its enabled state).
+
+## Building from a proposal record
+
+A build that starts from a `frontx-design-proposal` record (its CHOICE.md has
+Status `selected` and passed that skill's record check) takes the record as
+the request:
+
+- "Regions" gives the layout at each width; "Blocks" gives the kit component
+  of each part; "States to build" gives the state inventory
+  (`templates/state-inventory.md`); "Requested changes" and "Answers" apply
+  on top of the drawing.
+- Each "Kit gaps" item is built from the kit's tokens and components as
+  `references/components.md` says, and named in the hand-off.
+- Where the choice resolved through "Pattern choice" differs from the record's
+  "Blocks", list the difference and its reason in the hand-off.
+- A drawing is a sketch: where the real kit differs from it (a component's
+  size, spacing, a variant the kit does not have, a phone layout the shell
+  handles itself), the kit wins. Build the kit's way and list each difference
+  in the hand-off under "Differences from a proposal drawing"; never restyle
+  a kit component to match a drawing, and never hide a difference.
+- The drawings are not evidence for the built page; only the verify row's
+  checks are.
+- The record stays as it is; the hand-off names it under "Source record".
 
 ## Delegation
 

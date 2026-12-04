@@ -195,7 +195,8 @@ describe('the SKILL.md map', () => {
 
 describe('paths other templates cite into the skill', () => {
   // Other templates name a skill file in full (`skills/frontx-design/references/generate.md`) or, in a
-  // paragraph that names the `frontx-design` skill, relative to it ("that skill's `references/generate.md`").
+  // paragraph that names a bundle skill, relative to it ("that skill's `references/generate.md`"). A
+  // paragraph may cite both skills of the bundle, so a relative path is held when either skill holds it.
   const repo = path.join(template, '..');
   const FULL_PATH = /skills\/frontx-design\/((?:[\w.-]+\/)*[\w.-]+\.\w+)/g;
   const cited = (text) =>
@@ -214,6 +215,7 @@ describe('paths other templates cite into the skill', () => {
         .map((rel) => path.join(dir, rel)),
     )
     .flatMap((file) => [...new Set(cited(readText(file)))].map((rel) => [path.relative(repo, file), rel]));
+  const skillDirs = [skill, path.join(bundle, 'skills/frontx-design-proposal')];
 
   it('finds the citations other templates make today', () => {
     expect(citations).toContainEqual([
@@ -223,7 +225,7 @@ describe('paths other templates cite into the skill', () => {
   });
 
   it.each(citations)('%s cites %s, which the skill holds', (_file, rel) => {
-    expect(existsSync(path.join(skill, rel))).toBe(true);
+    expect(skillDirs.some((dir) => existsSync(path.join(dir, rel)))).toBe(true);
   });
 });
 
@@ -237,6 +239,12 @@ describe('the bundle declares two compact skills', () => {
       expect(entry.path).toBe(`skills/${entry.id}`);
       expect(existsSync(path.join(bundle, entry.path, 'SKILL.md'))).toBe(true);
     }
+  });
+
+  it('declares only the proposal skill as a step that runs before a page is built', () => {
+    const byId = Object.fromEntries(extension.entries.map((entry) => [entry.id, entry]));
+    expect(byId['frontx-design-proposal'].stage).toBe('before-build');
+    expect('stage' in byId['frontx-design']).toBe(false);
   });
 
   it('keeps only skills/ at the bundle root, and only the declared skills under it', () => {
