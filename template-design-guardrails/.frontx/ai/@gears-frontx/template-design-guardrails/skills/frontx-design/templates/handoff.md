@@ -7,6 +7,7 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 ## Built
 
 - <file or screen>: <what changed, one line each>
+- Source record: <proposal record folder and revision the build consumed, or "none">
 
 ## Page access
 
@@ -35,3 +36,4 @@ Everything that was not seen rendered, with the reason.
 - Kit gaps (SYS-005): <pattern the kit lacks, how it was composed instead>
 - Product decisions pending: <decision, recommended default, who decides>
 - Conflicts with a never gate: <decision that collided with the gate, raised with whom>
+- Differences from a proposal drawing: <each difference and its reason; or "none">

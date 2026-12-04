@@ -1,7 +1,7 @@
 ---
 name: frontx-design-proposal
 version: 0.8.0
-description: Use before a new page or screen is built, when the person wants to see or choose its look first, or offer it once when they have neither seen nor described that look - draw it on one local HTML page in the app's own look and the person's language, ask, record the answer, then build from the record.
+description: Use before a new page or screen is built, when the person wants to see or choose its look first, or offer it once when they have neither seen nor described that look - draw it on one local HTML page in the app's own look and the person's language, ask, record the answer, then hand the build back.
 ---
 
 # FrontX design proposal
@@ -10,12 +10,10 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 
 ## Binding essentials
 
-- When it runs: at once when the person asked to see the page or options first; otherwise offered once, in one short line in the person's language, for new screens whose look they have neither seen nor described, and taken only on a yes; the offer ends the turn, and the next reply decides; no offer for a small change or a look already given (`references/offer.md`).
+- When it runs: at once when the person asked to see the page or options first; otherwise offered once, in one short line in the person's language, for new screens whose look they have neither seen nor described, and taken only on a yes; the offer ends the turn; a yes takes the step, a refusal or a wish to build at once returns control to the build, and silence or an unrelated request leaves it paused; no offer for a small change or a look already given (`references/offer.md`).
 - Everything the person sees is in their own language, the frame's own words too: the answer form's `data-phrase-*` and the start's `data-start` give them, English only by default (`references/page-parts.md`, "The page's language").
 - Drawn, not built: no MFE package, no dev server, no build, no screenshot of a running app and no browser are needed to make the proposal. Real code is written only after the person has chosen, by `../frontx-design/SKILL.md`.
 - One design by default. Two or three options only for a part with a real trade-off (how a list is laid out, where an action lives); never options for decoration.
-- Before choosing or drawing a page solution, read "Kit in use" and "Pattern choice" in [the component reference](../frontx-design/references/components.md) and the relevant installed kit docs, and "Patterns in use" in [the design record reference](../frontx-design/references/design-md.md). Do not override kit internals to fit a page or drawing.
-- Drawings are composed only from the drawing kit, `templates/draw/`, in the app's values that `scripts/survey-app.mjs` prints. A pattern with no drawing block is sketched from the nearest blocks with its intended kit component named; it is a kit gap only when the installed kit lacks it.
 - Mobile first: every option and screen is drawn on a phone, then on a desktop, both in full and with their own notes; a phone drawing is never hidden in a disclosure, and every option shows the same views (`references/page-parts.md`, "Phone and desktop").
 - Every option and screen shows the same dense, believable sample data, inside the app window with its navigation.
 - Fast and complete: a part of the page appears only when it has something true to say, so a one-screen request gives a short page. Budget, to be measured: about 7 to 10 minutes for one page, 10 to 15 for several screens; blocks are composed, thumbnails are copies, the scripts survey and check.
@@ -39,7 +37,7 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 | Propose a page or feature | `references/propose.md`; parts in `references/page-parts.md`; blocks in `references/drawing-kit.md` |
 | Record the answer | `references/record.md` |
 | Change the proposal after feedback | `references/revise.md` |
-| Build from the record | `references/build.md`, then `../frontx-design/SKILL.md` |
+| Read the record and hand off | `references/build.md` ("Find the record", Status, hand-off); from the recorded choice control returns to the flow that invoked the step, which builds through `../frontx-design/SKILL.md` |
 
 ## Map
 
@@ -49,9 +47,9 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 - `references/revise.md` - the next revision after feedback, edited by sections.
 - `references/drawing-kit.md` - every block, the kit component it stands for, the custom properties.
 - `references/record.md` - the record folder, revisions, CHOICE.md, recording the answer.
-- `references/build.md` - from the record to a built and verified page.
+- `references/build.md` - find the record, read its Status, hand the build back to the flow that invoked this step.
 - `templates/proposal.html` - the page skeleton: the top bar with the FrontX mark, the frame, one light theme on a white page with neutral greys, so only the drawings carry the app's colours, the drawing kit, the script (pins and leader lines, thumbnails, tips, named scroll boxes, a flow's connectors, the position cue, the rendered layout check), sections, the optional parts commented where they go.
-- `templates/draw/draw.css` and `templates/draw/blocks.html` - the drawing kit.
+- `templates/draw/draw.css` and `templates/draw/blocks.html` - the drawing kit: drawings are composed only from it, in the app's values that `scripts/survey-app.mjs` prints; a pattern with no drawing block is sketched from the nearest blocks with its intended kit component named, and it is a kit gap only when the installed kit lacks it.
 - `templates/CHOICE.md` - the record.
 - `scripts/survey-app.mjs` - screens, kit use, services, design files and the app's look; `--help` prints the flags.
 - `scripts/check-proposal.mjs` - checks a page or a revision folder; exit 0 clean, 1 findings, 2 input error.
@@ -62,4 +60,4 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 
 ## Every task ends with
 
-The revision folder path and the last line of `scripts/check-proposal.mjs` on it; for a build, the closing items of `../frontx-design/SKILL.md`.
+The revision folder path and the last line of `scripts/check-proposal.mjs` on it.

@@ -47,5 +47,6 @@ Only the person's own reply selects. A recommendation, an answer the page picked
    - States to build: every state from the page's States section; a state the data cannot produce ("could not load" with no request) is not listed.
    - Kit gaps: each pattern the installed kit itself lacks, or `none`; a missing drawing block is not a kit gap (`references/drawing-kit.md`).
 5. Check the folder again; a selected record is clean only with the person's words, a known option, a date and every hand-off field filled.
+6. When the check is clean and Status reads `selected`, go on at once, in the same turn, with "Hand-off" in `references/build.md`: control returns to the flow that invoked the step, which builds the chosen page now. A clean selected record never ends the turn on its own.
 
 The proposal page is not changed after the answer: it records what was shown.

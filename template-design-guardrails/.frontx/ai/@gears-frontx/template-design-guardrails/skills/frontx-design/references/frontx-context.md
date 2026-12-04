@@ -22,12 +22,25 @@ When a statement here and one of those files differ, the file wins.
 - A new package is copied from the blank scaffold
   `src-app/mfe_packages/_blank-mfe/` by the MFE template's `add-mfe-package`
   skill; do not hand-build one.
+- A screen built from a `frontx-design-proposal` record goes into a new
+  package when the record's "Route" names one, created by that
+  `add-mfe-package` skill with every step of it, and otherwise into the
+  existing package "Route" names.
 - Screens sit in `src/screens/<screen>/` as a component plus its CSS Module
   (`HomeScreen.tsx` and `HomeScreen.module.css` in the scaffold). The
   scaffold's stylesheet is the reference for screen styling: kit tokens only,
   and a comment wherever a literal is unavoidable.
 - A screen receives the bridge from its lifecycle and reads the current theme
   and language through it.
+- A new screen in an existing package gets its folder under the package's
+  `src/screens/` and its entry in the package's lifecycle.
+- After a screen is added or its `mfe.json` entry changes, regenerate the MFE
+  manifests as the `add-mfe-package` skill's step that regenerates them does
+  (`npm run generate:mfe-manifests`).
+- Verify the package as the `add-mfe-package` skill's verify step does, and
+  remove the scaffold residue and its tests that the new screen replaces. Name
+  those steps by what they do, never by their number: that skill may renumber
+  them.
 
 ## Registration and the menu
 
@@ -43,6 +56,8 @@ When a statement here and one of those files differ, the file wins.
 - Design consequence: the label is short and names the screen's job; the icon
   comes from the kit's icon family (lucide); `order` places the screen among
   the others and is coordinated across packages.
+- From a proposal record: its "Route" is the entry's `route`, and its "Menu
+  place" gives the `presentation` block's `label` and `order`.
 
 ## Routes inside a screen
 
