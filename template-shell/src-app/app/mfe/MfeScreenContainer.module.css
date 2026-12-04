@@ -99,7 +99,7 @@
 }
 
 /* Temporary white-page workaround pending UI kit background correction: page areas paint var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
-.modalSlot > [data-extension-id] {
+.modalPanelFull .modalSlot > [data-extension-id] {
   background-color: var(--surface);
 }
 
