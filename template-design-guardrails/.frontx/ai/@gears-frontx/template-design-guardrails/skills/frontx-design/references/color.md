@@ -19,6 +19,11 @@ screens colour sits on data, not chrome (APP-001).
   a control or a state.
 - Accent is scarce: one selected item plus one primary action, not five
   competing accent regions.
+- Check control text, required boundaries and focus indicators against the
+  actual surface beneath them, in each applicable state and theme. Use a
+  documented variant and semantic token pairing that meets COL-001; colour
+  inversion alone is not proof of contrast. If no supported pairing works,
+  record the gap.
 
 ## Status
 

@@ -1,7 +1,8 @@
+/* Temporary white-page workaround pending UI kit background correction: page areas paint var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
 .sidebar {
   width: 20rem;
   border-left: 1px solid var(--border);
-  background-color: var(--background);
+  background-color: var(--surface);
   /* The collapse tokens are declared per theme in src-app/app/themes and for
      the --uikit none build in src-app/app/themes/none-build.css. */
   transition: all var(--transition-base) var(--transition-easing);

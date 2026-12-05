@@ -1,0 +1,113 @@
+/* The style gate around a slot (MfeStyleGate.tsx, mfeStyleWatch.ts). The
+   frame and the gate are flex columns that pass the slot's room down to it,
+   so the slot keeps the sizes MfeScreenContainer.module.css gives it: the
+   screen slot's `height: 100%` resolves against the gate, and the modal
+   slot's `flex: 1 1 0%; min-height: 0; overflow: auto` flexes inside it. */
+.frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The screen: the full height of the scroller, where the slot was. */
+.frameScreen {
+  height: 100%;
+}
+
+/* The modal: the room the slot took in the panel's flex column. */
+.frameModal {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.gate {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Closed unless the watch has written the applied mark: the default is the
+   hidden one, so whatever the watch does not foresee stays hidden. Two
+   properties, because one is not enough on its own. A fragment's shadow
+   root carries `:host { all: initial }`, which resets inherited properties
+   on the host, so `visibility: hidden` set here would be turned back to
+   visible on the host and the fragment would show. `opacity` is not
+   inherited: it applies to this element and everything painted inside it,
+   and nothing inside can undo it. `visibility` stays as well, for what sits
+   in the slot outside a shadow root. The watch also makes the gate `inert`,
+   so what is hidden takes no pointer, no focus and no place in the
+   accessibility tree. */
+.gate:not([data-mfe-styles='applied']) {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* A failed slot shows the error card in the gate's place; the hidden
+   fragment keeps no room under it. */
+.frameFailed > .gate {
+  display: none;
+}
+
+/* The loader while the stylesheets travel: over the hidden slot, and drawn
+   only after a short delay, so a stylesheet that arrives at once shows no
+   loader at all. */
+.loader {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  animation: loader-appear 150ms ease-out 300ms forwards;
+}
+
+.spinner {
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: loader-turn 800ms linear infinite;
+}
+
+/* The loader's words, for assistive technology only. */
+.label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The error card: the same gutter as the container's own error state. */
+.failed {
+  padding: 0 var(--frontx-screen-inline-padding, var(--space-4));
+}
+
+@keyframes loader-appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes loader-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* No spinning for visitors who ask for less motion, and no fade: the loader
+   still waits for the same delay before it shows. */
+@media (prefers-reduced-motion: reduce) {
+  .loader {
+    animation: loader-appear 0s linear 300ms forwards;
+  }
+
+  .spinner {
+    animation: none;
+  }
+}

@@ -56,7 +56,9 @@
  * prune is running over the folder, or an earlier run died and left the
  * file behind, and once no step is running it can be removed by hand. The
  * script never removes the lock by itself. A dry run takes no lock and
- * writes nothing.
+ * writes nothing. The publish step creates the state file's folder when it
+ * is missing before it takes the lock; a prune whose state file's folder is
+ * missing is refused as a prune without a state file, and creates no folder.
  *
  * A first publish over a folder that already holds an earlier build may take
  * `--adopt-existing`: every file already there is recorded as one earlier
@@ -323,12 +325,13 @@ export function publishRelease(options) {
   // on any thrown error alike. A dry run takes no lock and writes nothing.
   if (dryRun) return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
   const lockPath = releaseLockPath(statePath);
+  // A first publish may name a state file whose folder does not exist yet;
+  // the run creates it, as it did before the lock existed.
+  fs.mkdirRecursive(dirname(lockPath));
   acquireReleaseLock(fs, lockPath, now);
-  try {
-    return runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now });
-  } finally {
-    fs.removeFile(lockPath);
-  }
+  return withReleaseLock(fs, lockPath, () =>
+    runPublish({ fs, from, to, statePath, dryRun, adoptExisting, keepDays, now }),
+  );
 }
 
 /**
@@ -541,12 +544,25 @@ export function pruneReleases(options) {
   // and writes nothing.
   if (dryRun) return runPrune({ fs, to, statePath, dryRun, keepDays, now });
   const lockPath = releaseLockPath(statePath);
+  // With the state file's folder missing, the state file cannot exist
+  // either, so the prune is refused here, before any read, and without the
+  // lock, so nothing runs unlocked.
+  if (!fs.exists(dirname(lockPath))) throw missingStateRefusal(statePath);
   acquireReleaseLock(fs, lockPath, now);
-  try {
-    return runPrune({ fs, to, statePath, dryRun, keepDays, now });
-  } finally {
-    fs.removeFile(lockPath);
-  }
+  return withReleaseLock(fs, lockPath, () => runPrune({ fs, to, statePath, dryRun, keepDays, now }));
+}
+
+/**
+ * The refusal a prune meets when the state file is not there: this script has
+ * published nothing yet, so there is nothing to prune.
+ *
+ * @param {string} statePath
+ * @returns {PublishError}
+ */
+function missingStateRefusal(statePath) {
+  return new PublishError(
+    `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
+  );
 }
 
 /**
@@ -560,9 +576,7 @@ function runPrune(run) {
   const { fs, to, statePath, dryRun, keepDays, now } = run;
 
   if (!fs.exists(statePath)) {
-    throw new PublishError(
-      `The state file ${statePath} does not exist, so nothing was published by this script yet and there is nothing to prune.`,
-    );
+    throw missingStateRefusal(statePath);
   }
   const state = readState(fs, statePath);
 
@@ -952,6 +966,39 @@ function acquireReleaseLock(fs, lockPath, now) {
         'behind. Once you are certain no publish or prune is running, remove the file by hand and run again.',
     );
   }
+}
+
+/**
+ * Runs one step under the target's lock and removes the lock after the run,
+ * successful or failed, always. The run's own outcome wins: when the removal
+ * fails too, its error is thrown only over a run that succeeded, and is
+ * dropped when the run itself threw, whose error the caller sees instead.
+ *
+ * @param {FsFacade} fs
+ * @param {string} lockPath
+ * @param {() => PublishResult | PruneResult} run
+ * @returns {PublishResult | PruneResult}
+ */
+function withReleaseLock(fs, lockPath, run) {
+  let result;
+  let runError;
+  let runFailed = false;
+  try {
+    result = run();
+  } catch (error) {
+    runFailed = true;
+    runError = error;
+  }
+  try {
+    fs.removeFile(lockPath);
+  } catch (removalError) {
+    // A failed removal is reported only when the run itself succeeded: its
+    // error must not bury the error the run threw. The flag and not the
+    // error value answers, since a run may throw a falsy one (`undefined`).
+    if (!runFailed) throw removalError;
+  }
+  if (runFailed) throw runError;
+  return result;
 }
 
 function readState(fs, statePath) {

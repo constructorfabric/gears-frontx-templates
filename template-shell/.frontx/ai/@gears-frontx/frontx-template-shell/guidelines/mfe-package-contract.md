@@ -254,6 +254,14 @@ what the package owns:
    Module: the string carries no class map, so components reading
    `styles.frame` get `undefined`.
 
+Kit popups (Select, Popover, DropdownMenu, Combobox, Dialog, Tooltip,
+Toaster) are placed inside the screen's shadow root by the template's
+kit-aware lifecycles (the blank MFE's lifecycle and demo-mfe's
+`KitThemedLifecycle`), which wrap the screen in the kit's
+`PortalContainerProvider` with the mount container. A lifecycle that extends
+`ThemeAwareReactLifecycle` directly does the same in its `renderContent`.
+Pass `container` to an overlay only to place it somewhere else.
+
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands
 after the UI-kit component CSS and its element resets (`button { background:

@@ -10,7 +10,10 @@
  * tokens; the screen's markup carries no other class names.
  */
 
-.screen {
+/* Temporary white-page workaround pending UI kit background correction: the screen root paints var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
+.screen,
+.screen[data-theme] {
+  background-color: var(--surface);
   display: flex;
   flex-direction: column;
   gap: var(--space-6);

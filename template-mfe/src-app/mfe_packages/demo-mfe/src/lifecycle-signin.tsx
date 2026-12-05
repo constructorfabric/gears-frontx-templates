@@ -10,7 +10,7 @@ class SignInLifecycle extends KitThemedLifecycle {
     super(signInApp);
   }
 
-  protected renderContent(bridge: ChildMfeBridge): React.ReactNode {
+  protected renderScreen(bridge: ChildMfeBridge): React.ReactNode {
     return <SignInModal bridge={bridge} auth={signInApp.auth} />;
   }
 }

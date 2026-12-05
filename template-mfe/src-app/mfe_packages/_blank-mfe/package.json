@@ -15,7 +15,7 @@
     "test:unit:watch": "vitest --watch"
   },
   "dependencies": {
-    "@gears-frontx/react": "0.2.0-alpha.19",
+    "@gears-frontx/react": "0.2.0-alpha.20",
     "@gears-frontx/ui-kit": "0.7.1",
     "@tanstack/react-query": "5.101.4",
     "react": "19.2.4",

@@ -143,6 +143,20 @@
   height: 100%;
 }
 
+/* The header's brand mark sits larger than a menu item's icon and holds the
+   mark image at its own box. */
+.logoIcon {
+  width: 1.875rem;
+  height: 1.875rem;
+  flex-shrink: 0;
+}
+
+.logoIcon > img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .header {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,74 @@
+/**
+ * The style gate around a slot the shell mounts fragments into: the gate
+ * element keeps what the slot holds hidden and inert until every stylesheet
+ * of the mounted fragment is applied (`mfeStyleWatch.ts` decides, and writes
+ * the gate's mark itself). While the stylesheets travel the frame shows a
+ * small loader; when one fails, or is still on its way after the bound, it
+ * shows the shell's error card, whose Retry loads the page again. If the
+ * stylesheets arrive after all, the gate opens and the card goes. The
+ * fragment is never shown without its styles.
+ *
+ * The state below drives only the loader and the card. The gate is rendered
+ * `inert` and is hidden by its CSS from the first commit, before the watch
+ * starts, so it is closed before anything can be mounted inside it.
+ */
+
+import { useCallback, useState, type ComponentType, type ReactNode } from 'react';
+import { useShellWord } from '@/app/i18n/useShellWord';
+import type { LoadFailedProps } from './loadFailedText';
+import { watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
+import { reloadPage } from './pageReload';
+import styles from './MfeStyleGate.module.css';
+
+/** The loader's words, from the shell namespace, with the plain English word until it loads. */
+const LOADING_KEY = 'shell:fragment.loading';
+const LOADING_TEXT = 'Loading';
+
+export interface MfeStyleGateProps {
+  /** The slot: an `ExtensionDomainSlot`. */
+  children: ReactNode;
+  /** The error card shown in the slot's place when a stylesheet does not arrive. */
+  LoadFailed: ComponentType<LoadFailedProps>;
+  /** `screen` fills the scroller; `modal` takes the room the slot took in the modal panel. */
+  variant: 'screen' | 'modal';
+}
+
+export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProps) {
+  const [state, setState] = useState<MfeStylesState>('empty');
+  const loadingLabel = useShellWord(LOADING_KEY, LOADING_TEXT);
+
+  // A ref callback, not an effect: the watch starts in the commit that puts
+  // the gate into the document, before a fragment can be mounted into the
+  // slot inside it, and its cleanup stops the watch with the gate closed.
+  const gateRef = useCallback((gate: HTMLDivElement | null) => {
+    if (gate === null) return undefined;
+    return watchMfeStyles(gate, { onState: setState });
+  }, []);
+
+  const frameClassName = [
+    styles.frame,
+    variant === 'modal' ? styles.frameModal : styles.frameScreen,
+    state === 'failed' ? styles.frameFailed : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div className={frameClassName}>
+      {state === 'failed' ? (
+        <div className={styles.failed}>
+          <LoadFailed onRetry={reloadPage} />
+        </div>
+      ) : null}
+      <div ref={gateRef} className={styles.gate} data-mfe-style-gate="" inert>
+        {children}
+      </div>
+      {state === 'pending' ? (
+        <div className={styles.loader} role="status">
+          <span className={styles.spinner} aria-hidden="true" />
+          <span className={styles.label}>{loadingLabel}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

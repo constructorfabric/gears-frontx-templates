@@ -7,6 +7,15 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 ## Built
 
 - <file or screen>: <what changed, one line each>
+- Source record: <proposal record folder and revision the build consumed, or "none">
+
+## Page access
+
+- Address: <page URL or local file path>; <running, stopped after verification, or not verified>
+- Start again: <verified start command> in <working directory>, then <how to open the page>; when the app could not be started, the documented command marked "not verified" with the reason; or "not needed"
+- Pattern choices: <link to the choice record; in a direct build, the chosen solution, its reason and each rejected alternative with its reason; or "none">
+- Patterns in use: <links to `DESIGN-PATTERNS.md` entries reused, introduced or changed, including existing patterns first recorded by this build; or "none">
+- Pattern conflicts: <job, governing requirement, resolution, affected usages and any remaining differences; or "none">
 
 ## Checked
 
@@ -27,3 +36,4 @@ Everything that was not seen rendered, with the reason.
 - Kit gaps (SYS-005): <pattern the kit lacks, how it was composed instead>
 - Product decisions pending: <decision, recommended default, who decides>
 - Conflicts with a never gate: <decision that collided with the gate, raised with whom>
+- Differences from a proposal drawing: <each difference and its reason; or "none">

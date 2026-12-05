@@ -31,9 +31,15 @@ best (a source finding still makes it `revise` or `blocked`).
    nor the code settles them, ask, or mark the assumption unconfirmed in the
    report. When the target or scope is ambiguous in a way that changes what
    is evaluated, ask; otherwise state the assumption.
-3. Check real component reuse in the source; looking alike is not reuse. The
-   static check (`references/verify.md`, "Static check") lists native
-   elements and literal values; run it, then judge what it cannot see.
+3. Check real component reuse in the source; looking alike is not reuse.
+   Compare each page solution with `DESIGN-PATTERNS.md` and existing pages
+   serving the same job, and raise "same job, different solution on another
+   page" when no resolved requirement conflict under "Pattern choice" in
+   `references/components.md` explains the difference; name the job, both
+   locations, the difference, its impact and the correction. Report
+   comparisons not made as unverified. The static check
+   (`references/verify.md`, "Static check") lists native elements and
+   literal values; run it, then judge what it cannot see.
 4. Inspect every available width and state; an absent one is unverified.
 
 For spacing, alignment and size, measure the render (element rects, computed

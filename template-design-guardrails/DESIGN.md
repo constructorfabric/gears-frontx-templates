@@ -170,7 +170,8 @@ elevation:
   panel-shadow: "var(--panel-shadow)"
 components:
   body:
-    backgroundColor: "{colors.background}"
+    # Temporary white-page workaround pending UI kit background correction: back to {colors.background} when the kit's light --background is white.
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.foreground}"
     typography: "{typography.body}"
   card:
@@ -279,7 +280,7 @@ Template version: `0.1.0-alpha.9`\
 UI base: `@gears-frontx/ui-kit`  
 Scope: interface generation and advisory design review
 
-The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme and in the product theme, and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
+The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme (a product theme carries no colour value), and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
 
 ## The design skill
 
@@ -304,7 +305,7 @@ Rules marked **MUST** are required. **SHOULD** rules may be changed only when th
 - Responsive behavior without shrinking controls or labels into ambiguity.
 - Keyboard access, visible focus, semantic HTML, accessible names, useful validation copy, and WCAG 2.2 AA contrast.
 - Loading, empty, error, restricted, partial, and success states where data or actions can produce them.
-- Real component reuse instead of visually imitated controls.
+- Real reuse of components and compositions for the same job across pages, not visual imitation.
 - Motion that explains state or spatial change, uses the motion tokens, and respects reduced-motion preferences.
 - Measurable review evidence: violated rule ID, location, impact, and correction.
 
@@ -316,7 +317,11 @@ Install this template into an existing FrontX shell project with `frontx add @ge
 
 When authoring or changing a shell theme, follow `references/theme.md`; theme token format is a contract with the UI kit, and violations render as broken components rather than errors.
 
-Extra steps: a project that needs steps the kit's scales do not carry (a bigger type role, a wider spacing step, a taller control) or tokens of its own page surface declares them in its theme file under `src-app/app/themes/`, as one more step of a kit scale family (`--space-12`, `--text-display-xl-size`, `--control-height-xl`). A project's own tokens that are not a kit scale step (layout widths, gutters, its own type roles) live in the theme file too, under the `--app-` prefix (`--app-gutter`, `--app-hero-size`); any other unknown name the shell's theme checks reject. A literal step declared anywhere else is a SYS-002 finding where the check can tell the step's kind: a literal on a kinded property (a `font-size` or the `font` shorthand's size seat, a margin, padding or gap, a border-radius, a shadow, a transition or animation), a literal in a local custom property definition (`--x: ...`, a CSS Modules `@value`, a `style` custom property) whose own name names the kind (`--card-radius`, `--my-gap`) or whose references read in a kinded property across the scanned style sheets (a step declared in one style sheet and spent in another is reported the same; a step declared in a style sheet and spent in a script style, or the reverse, is not followed), and a literal a `var()` carries as its fallback (`var(--x, 64px)`). A definition whose name and use sites are silent declares no kind and is not reported; the check never reads `src-app/app/themes/` itself for literal steps (its native-element gate still reads sources there). Changing the page surface alone means a `--background` in the theme file (and a `--foreground` when the kit's no longer reads on it): the kit's palette stays for every other colour token, and the theme is not a palette of its own. Overriding any other kit colour token does make it one, and then every colour token of the appearance must be mapped, because a mixed palette risks unreadable pairs; the shell's theme checks enforce both halves. What a project theme changes on a screen: its extra steps and its non-colour tokens reach the screen, because nothing inside the shadow root re-declares them and the theme host attribute carries the theme's values onto the screen host. Its colours do not: colours inside a screen follow the kit's light or dark scope, so a project theme's page surface changes the shell and the screen host, not a screen's own kit surfaces.
+Extra steps: a project that needs steps the kit's scales do not carry (a bigger type role, a wider spacing step, a taller control) declares them in its theme file under `src-app/app/themes/`, as one more step of a kit scale family (`--space-12`, `--text-display-xl-size`, `--control-height-xl`). A project's own tokens that are not a kit scale step (layout widths, gutters, its own type roles) live in the theme file too, under the `--app-` prefix (`--app-gutter`, `--app-hero-size`), never a colour; any other unknown name the shell's theme checks reject. A literal step declared anywhere else is a SYS-002 finding where the check can tell the step's kind: a literal on a kinded property (a `font-size` or the `font` shorthand's size seat, a margin, padding or gap, a border-radius, a shadow, a transition or animation), a literal in a local custom property definition (`--x: ...`, a CSS Modules `@value`, a `style` custom property) whose own name names the kind (`--card-radius`, `--my-gap`) or whose references read in a kinded property across the scanned style sheets (a step declared in one style sheet and spent in another is reported the same; a step declared in a style sheet and spent in a script style, or the reverse, is not followed), and a literal a `var()` carries as its fallback (`var(--x, 64px)`). A definition whose name and use sites are silent declares no kind and is not reported; the check never reads `src-app/app/themes/` itself for literal steps (its native-element gate still reads sources there). A project theme declares no colour token: colours come from the kit, and a project does not repaint the page surface or any other colour in its theme. What a project theme changes on a screen: its extra steps and its non-colour tokens reach the screen, because nothing inside the shadow root re-declares them and the theme host attribute carries the theme's values onto the screen host. Its colours do not: colours inside a screen follow the kit's light or dark scope.
+
+## Patterns in use
+
+Apply "Pattern choice" in `references/components.md` to every page solution: reuse the same solution for the same job when it meets the task, applicable selection, accessibility and kit requirements. Read `DESIGN-PATTERNS.md` at the project root before any design decision and inspect existing solutions even when that file is absent. Keep the file project-owned; this template never ships or replaces it. Follow `references/design-md.md`, "Patterns in use", for its entry format and the checks required before recording an implemented pattern.
 
 ## Do's and Don'ts
 
@@ -324,6 +329,7 @@ Do:
 
 - Compose screens from kit components; paint them only through the tokens above, such as `{colors.primary}` for the one primary action of a region and `{colors.muted-foreground}` for secondary text.
 - Style anything outside kit components with CSS Modules on kit tokens (`var(--space-4)`, `var(--foreground)`).
+- Colours come only from the UI kit's tokens: no colour literals, no colour variables of the project; a project theme adds or re-declares no colours. The template's own shipped themes are the only colour themes.
 - Keep chrome on neutral surface and border tokens and put colour on data and status (APP-001).
 - Record a pattern the kit lacks as a kit gap and compose it from kit parts.
 
@@ -349,7 +355,7 @@ Below 768 px the shell menu starts collapsed to its 56 px icon rail beside the s
 
 ## Iteration Guide
 
-- Change the look through the kit or a theme (`references/theme.md`), never through this file's front matter. The front matter names tokens, so a product theme that sets new values for them needs no edit here. After a kit upgrade, run the frontx-design skill's `scripts/check-design-md.mjs`, add or drop the names it reports, set `version` to the new kit version, review the change as its `references/design-md.md` describes, and commit it.
+- Change the look through the kit, or through a theme for non-colour tokens only (`references/theme.md`), never through this file's front matter. Colours change only in the kit. After a kit upgrade, run the frontx-design skill's `scripts/check-design-md.mjs`, add or drop the names it reports, set `version` to the new kit version, review the change as its `references/design-md.md` describes, and commit it.
 - Change one screen or component at a time and verify it rendered before the next.
 - Product-specific design decisions go into the product's own documents, linked from here, not into this template-owned file.
 

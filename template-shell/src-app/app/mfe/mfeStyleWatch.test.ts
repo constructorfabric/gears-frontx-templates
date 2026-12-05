@@ -1,0 +1,568 @@
+/**
+ * The style watch of a shell slot (`mfeStyleWatch.ts`): the gate around the
+ * slot carries `data-mfe-styles="applied"` only while a fragment is mounted
+ * and every stylesheet in its shadow root is applied.
+ *
+ * jsdom loads no stylesheet: a link's `sheet` stays null and no `load` or
+ * `error` fires on its own. The cases below dispatch those events on the
+ * links themselves and, where the watch reads a sheet, define one on the link.
+ * Mutation observer callbacks run as microtasks, so each case lets the
+ * pending microtasks run before it asserts.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { MFE_STYLES_ATTRIBUTE, watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
+
+/** Lets the mutation observer callbacks queued so far run. */
+async function flushObservers(): Promise<void> {
+  for (let round = 0; round < 3; round += 1) await Promise.resolve();
+}
+
+/** A stylesheet link as the MFE handler appends it to a shadow root. */
+function stylesheetLink(href: string): HTMLLinkElement {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  return link;
+}
+
+/**
+ * A fragment host the way the runtime builds one: the shadow root is
+ * attached and filled while the host is detached, then the host goes into
+ * the slot.
+ */
+function fragmentHost(hrefs: string[]): { host: HTMLElement; links: HTMLLinkElement[] } {
+  const host = document.createElement('div');
+  host.setAttribute('data-extension-id', 'fragment');
+  const root = host.attachShadow({ mode: 'open' });
+  const links = hrefs.map((href) => {
+    const link = stylesheetLink(href);
+    root.appendChild(link);
+    return link;
+  });
+  const content = document.createElement('p');
+  content.textContent = 'fragment content';
+  root.appendChild(content);
+  return { host, links };
+}
+
+/** A fake attached sheet whose single `@import` holds `imported` (null while it travels). */
+function sheetWithImport(imported: CSSStyleSheet | null): CSSStyleSheet {
+  return { cssRules: [{ styleSheet: imported }] } as unknown as CSSStyleSheet;
+}
+
+const emptySheet = (): CSSStyleSheet => ({ cssRules: [] }) as unknown as CSSStyleSheet;
+
+/** Gives `link` a sheet for `href` (its current address unless given) the way a browser attaches one. */
+function giveSheet(link: HTMLLinkElement, href: string | null = link.href): void {
+  const sheet = { href, cssRules: [] } as unknown as CSSStyleSheet;
+  Object.defineProperty(link, 'sheet', { configurable: true, get: () => sheet });
+}
+
+/**
+ * A stylesheet that arrives: the browser attaches its sheet, then fires
+ * `load`. The watch counts a `load` only while the link holds its own sheet.
+ */
+function fireLoad(link: HTMLLinkElement): void {
+  giveSheet(link);
+  link.dispatchEvent(new Event('load'));
+}
+
+function setup(boundMs?: number) {
+  const gate = document.createElement('div');
+  gate.setAttribute('inert', '');
+  const slot = document.createElement('div');
+  gate.appendChild(slot);
+  document.body.appendChild(gate);
+  const states: MfeStylesState[] = [];
+  const stop = watchMfeStyles(gate, { onState: (state) => states.push(state), boundMs });
+  const isOpen = () => gate.getAttribute(MFE_STYLES_ATTRIBUTE) === 'applied';
+  const lastState = () => states[states.length - 1];
+  return { gate, slot, stop, isOpen, lastState };
+}
+
+let stopWatch: (() => void) | undefined;
+
+afterEach(() => {
+  stopWatch?.();
+  stopWatch = undefined;
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+});
+
+describe('the style watch of a shell slot', () => {
+  it('keeps an empty slot closed', async () => {
+    const { gate, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(gate.hasAttribute('inert')).toBe(true);
+    expect(lastState()).toBe('empty');
+  });
+
+  it('keeps a host whose stylesheets are on their way closed and inert', async () => {
+    const { gate, slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+
+    slot.appendChild(fragmentHost(['/assets/screen.css']).host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(gate.hasAttribute('inert')).toBe(true);
+    expect(lastState()).toBe('pending');
+  });
+
+  it('opens once every stylesheet has loaded, not before', async () => {
+    const { gate, slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/chunk.css']);
+    slot.appendChild(host);
+    await flushObservers();
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[1]);
+    expect(isOpen()).toBe(true);
+    expect(gate.hasAttribute('inert')).toBe(false);
+    expect(lastState()).toBe('applied');
+  });
+
+  it('opens for a host with no stylesheets', async () => {
+    const { gate, slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+
+    slot.appendChild(fragmentHost([]).host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+    expect(gate.hasAttribute('inert')).toBe(false);
+    expect(lastState()).toBe('applied');
+  });
+
+  it('does not wait for a link with no address or a disabled link, which request nothing', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/off.css']);
+    links[0].setAttribute('disabled', '');
+    const noAddress = document.createElement('link');
+    noAddress.rel = 'stylesheet';
+    host.shadowRoot?.appendChild(noAddress);
+
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('gives failed and stays closed when a stylesheet fails', async () => {
+    const { gate, slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+
+    fireLoad(links[0]);
+    links[1].dispatchEvent(new Event('error'));
+
+    expect(isOpen()).toBe(false);
+    expect(gate.hasAttribute('inert')).toBe(true);
+    expect(lastState()).toBe('failed');
+  });
+
+  it('gives failed and stays closed after the bound, and opens when the stylesheet arrives later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { slot, stop, isOpen, lastState } = setup(1000);
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/slow.css']);
+    slot.appendChild(host);
+    await flushObservers();
+
+    vi.advanceTimersByTime(999);
+    expect(lastState()).toBe('pending');
+
+    vi.advanceTimersByTime(1);
+    expect(lastState()).toBe('failed');
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(lastState()).toBe('applied');
+    expect(isOpen()).toBe(true);
+  });
+
+  it('starts a new bound for another fragment that enters the slot', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { slot, stop, lastState } = setup(1000);
+    stopWatch = stop;
+    const first = fragmentHost(['/assets/first.css']);
+    slot.appendChild(first.host);
+    await flushObservers();
+    vi.advanceTimersByTime(800);
+
+    first.host.remove();
+    slot.appendChild(fragmentHost(['/assets/second.css']).host);
+    await flushObservers();
+    vi.advanceTimersByTime(800);
+
+    expect(lastState()).toBe('pending');
+    vi.advanceTimersByTime(200);
+    expect(lastState()).toBe('failed');
+  });
+
+  it('closes again when a stylesheet is added after the reveal', async () => {
+    const { gate, slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    host.shadowRoot?.appendChild(stylesheetLink('/assets/lazy-chunk.css'));
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(gate.hasAttribute('inert')).toBe(true);
+    expect(lastState()).toBe('pending');
+  });
+
+  it('does not open over the next fragment when a stylesheet of the one that left loads', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const first = fragmentHost(['/assets/first.css']);
+    slot.appendChild(first.host);
+    await flushObservers();
+
+    // The registry destroys the first screen's host and puts the next one in.
+    first.host.remove();
+    const next = fragmentHost(['/assets/next.css']);
+    slot.appendChild(next.host);
+    await flushObservers();
+
+    fireLoad(first.links[0]);
+    expect(isOpen()).toBe(false);
+
+    fireLoad(next.links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps the gate closed while an attached sheet still waits for its @import', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    const importRule = { styleSheet: null as CSSStyleSheet | null };
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [importRule] }) as unknown as CSSStyleSheet,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+
+    // The import arrives with an import of its own still travelling.
+    importRule.styleSheet = sheetWithImport(null);
+    host.shadowRoot?.appendChild(document.createElement('span'));
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // Every import holds its sheet: applied without a load event seen.
+    importRule.styleSheet = sheetWithImport(emptySheet());
+    host.shadowRoot?.appendChild(document.createElement('span'));
+    await flushObservers();
+    expect(isOpen()).toBe(true);
+  });
+
+  it('takes a sheet whose rules cannot be read (another origin) as loaded', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/other-origin.css']);
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({
+        get cssRules(): CSSRuleList {
+          throw new DOMException('cross-origin', 'SecurityError');
+        },
+      }),
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps waiting while a layer statement rule precedes an @import that still travels', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    // jsdom exposes no CSSLayerStatementRule, so the rule is faked by the
+    // constructor name the walk in `sheetComplete` reads.
+    const layerRule = { constructor: { name: 'CSSLayerStatementRule' } };
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [layerRule, { styleSheet: null }] }) as unknown as CSSStyleSheet,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+  });
+
+  it('does not wait for an @import that follows a style rule, where no import may sit', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    const styleRule = { selectorText: 'div', style: {} };
+    Object.defineProperty(links[0], 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [styleRule, { styleSheet: null }] }) as unknown as CSSStyleSheet,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('closes on an address change of a loaded link until that link fires its own load', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // The link still holds the old address's sheet, complete: it must not count.
+    const lightHref = links[0].href;
+    links[0].href = '/assets/dark.css';
+    giveSheet(links[0], lightHref);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('ignores a late load of the old address while the link holds no sheet, and opens on the new sheet', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // The address changes and the browser drops the old sheet; a `load`
+    // queued for the old address arrives after the change was observed.
+    links[0].href = '/assets/dark.css';
+    Object.defineProperty(links[0], 'sheet', { configurable: true, get: () => null });
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    links[0].dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(false);
+
+    // The new address's sheet is attached and its own `load` fires.
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps the gate closed while a cloned style element waits for its @import, and opens when it arrives', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    // A `<style>` cloned from the host document, whose `@import` travels.
+    const style = document.createElement('style');
+    style.textContent = "@import url('/assets/fonts.css');";
+    const importRule = { styleSheet: null as CSSStyleSheet | null };
+    Object.defineProperty(style, 'sheet', {
+      configurable: true,
+      get: () => ({ cssRules: [importRule] }) as unknown as CSSStyleSheet,
+    });
+    host.shadowRoot?.appendChild(style);
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+
+    // The import arrives: the browser attaches its sheet and fires `load` on the style element.
+    importRule.styleSheet = emptySheet();
+    style.dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(true);
+  });
+
+  it('does not wait for a style element without imports', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const style = document.createElement('style');
+    style.textContent = ':host { color: inherit; }';
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => emptySheet() });
+    host.shadowRoot?.appendChild(style);
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('gives failed and stays closed when the import of a style element fails', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const style = document.createElement('style');
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => sheetWithImport(null) });
+    host.shadowRoot?.appendChild(style);
+    slot.appendChild(host);
+    await flushObservers();
+
+    style.dispatchEvent(new Event('error'));
+
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('failed');
+  });
+
+  it('closes when the text of a style element is rewritten with an import still travelling', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const style = document.createElement('style');
+    style.textContent = ':host { color: inherit; }';
+    let sheet = emptySheet();
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => sheet });
+    host.shadowRoot?.appendChild(style);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(true);
+
+    // Only the text node changes: a characterData mutation, no child added.
+    sheet = sheetWithImport(null);
+    (style.firstChild as Text).data = "@import url('/assets/fonts.css');";
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+  });
+
+  it('keeps the gate closed while an adopted sheet waits for its @import', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    let adopted = [sheetWithImport(null)];
+    Object.defineProperty(host.shadowRoot as ShadowRoot, 'adoptedStyleSheets', {
+      configurable: true,
+      get: () => adopted,
+    });
+    slot.appendChild(host);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+
+    adopted = [sheetWithImport(emptySheet())];
+    host.shadowRoot?.appendChild(document.createElement('span'));
+    await flushObservers();
+    expect(isOpen()).toBe(true);
+  });
+
+  it('closes when rel is removed and restored on a loaded link, until that link loads again', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // The browser starts a new request for the same address.
+    links[0].removeAttribute('rel');
+    links[0].setAttribute('rel', 'stylesheet');
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps a loaded link applied when only disabled is set and removed, with no new load', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // The page disables the link and enables it back: nothing of the request
+    // for the address changed, so the earlier load still stands.
+    links[0].setAttribute('disabled', '');
+    links[0].removeAttribute('disabled');
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('closes when the address goes to another and back in one task, until the link loads again', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    links[0].setAttribute('href', '/assets/dark.css');
+    links[0].setAttribute('href', '/assets/light.css');
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('reads the slot again after a load it does not count: a first load whose sheet names another address opens through the sheet', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // A redirected stylesheet reported under another address, complete.
+    giveSheet(links[0], 'http://localhost:3000/assets/screen.0a1b2c.css');
+    links[0].dispatchEvent(new Event('load'));
+
+    expect(isOpen()).toBe(true);
+  });
+
+  it('leaves the gate closed when the watch stops', async () => {
+    const { gate, slot, stop, isOpen } = setup();
+    slot.appendChild(fragmentHost([]).host);
+    await flushObservers();
+    expect(isOpen()).toBe(true);
+
+    stop();
+
+    expect(isOpen()).toBe(false);
+    expect(gate.hasAttribute('inert')).toBe(true);
+    // Nothing reopens it afterwards.
+    slot.appendChild(fragmentHost([]).host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+  });
+});
+
+describe('the style gate stylesheet', () => {
+  // Vitest hands CSS module imports back without their rules, so the closed
+  // default is read from the file itself, comments dropped.
+  const css = readFileSync(createRequire(import.meta.url).resolve('./MfeStyleGate.module.css'), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
+
+  it('hides the gate unless it carries the applied mark, with opacity and visibility on the gate itself', () => {
+    const block = css.match(/\.gate:not\(\[data-mfe-styles='applied'\]\)\s*\{([^}]*)\}/);
+    expect(block).not.toBeNull();
+    expect(block?.[1]).toMatch(/opacity:\s*0\s*;/);
+    expect(block?.[1]).toMatch(/visibility:\s*hidden\s*;/);
+  });
+});

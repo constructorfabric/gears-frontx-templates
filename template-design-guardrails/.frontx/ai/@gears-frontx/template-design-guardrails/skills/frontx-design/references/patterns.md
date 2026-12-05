@@ -1,7 +1,8 @@
 # Screen compositions
 
-Take the nearest existing product composition first. Use these only when
-the app has no approved equivalent.
+Apply "Pattern choice" in `references/components.md` to existing product
+compositions first. Use these fallbacks only when no existing composition
+fits the job and its requirements.
 
 ## Sign-in
 
