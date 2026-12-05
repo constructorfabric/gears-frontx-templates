@@ -258,11 +258,11 @@ describe('the inline boot-fallback script of the page', () => {
   it("ignores a failing icon link: a non-boot rel must not reveal the overlay", () => {
     boot('/');
 
-    // The page's own `<link rel="icon" href="/vite.svg">` 404s on a sub-path
+    // The page's own `<link rel="icon" href="/frontx-mark.svg">` 404s on a sub-path
     // deployment; the failure overlay must not flash for it on every boot.
     const icon = document.createElement('link');
     icon.rel = 'icon';
-    icon.href = '/vite.svg';
+    icon.href = '/frontx-mark.svg';
     failResource(icon);
 
     expect(shown()).toBe(false);

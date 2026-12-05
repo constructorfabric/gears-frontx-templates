@@ -710,7 +710,8 @@ export function sanitizeSvg(source) {
   if (!shapes) return { error: 'the SVG draws no shape' };
   const svg = writeSvg(out);
   if (svg === null) return { error: 'an id of the SVG cannot be renamed apart from the ids of the page' };
-  if (svg.length > SVG_CAP) return { error: `the cleaned SVG is ${svg.length} bytes, over the ${SVG_CAP} byte cap` };
+  const svgBytes = Buffer.byteLength(svg, 'utf8');
+  if (svgBytes > SVG_CAP) return { error: `the cleaned SVG is ${svgBytes} bytes, over the ${SVG_CAP} byte cap` };
   return { svg, removed: [...removed] };
 }
 
@@ -1793,8 +1794,26 @@ function readBrandMark(root, files) {
       if (!target.file) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from ${target.spec}, outside the app: drawn as the accent square` };
       return markFromFile(root, target.file, `${name}, imported by ${rel(root, file)}`);
     }
-    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)")/.exec(code);
+    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\})/.exec(code);
     if (img) {
+      // A template string of the build's base URL and a file name, as a built app's Header writes it
+      // (`${import.meta.env.BASE_URL}frontx-mark.svg`, `BASE_URL` alone taken too): the file in the
+      // app's public/ folder, where Vite serves it from. An absolute src (`/frontx-mark.svg`) is the
+      // same public file, which resolveImport below resolves.
+      const template = img[3] !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\/?(\/?[\w][\w./-]*)$/.exec(img[3]) : null;
+      if (img[3] !== undefined && !template) {
+        // A template literal the survey cannot resolve (dynamic parts, other variables, a name the
+        // capture cannot match): the accent square, as before the BASE_URL branch existed.
+        return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${img[3]}): drawn as the accent square` };
+      }
+      if (template) {
+        const name = template[1].replace(/^\//, '');
+        const inside = !name.split('/').includes('..');
+        if (!inside) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${img[3]}): drawn as the accent square` };
+        const publicFile = path.join(root, 'public', name);
+        if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[3]}): the app's public/ folder holds no ${name}: drawn as the accent square` };
+        return markFromFile(root, publicFile, `the image in ${rel(root, file)}`);
+      }
       const target = img[1] ? importOf(root, file, code, img[1]) : { spec: img[2], file: resolveImport(root, file, img[2]) };
       if (!target?.file) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[1] ?? img[2]}): drawn as the accent square` };
       return markFromFile(root, target.file, `the image in ${rel(root, file)}`);

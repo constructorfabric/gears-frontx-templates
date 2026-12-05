@@ -552,3 +552,72 @@ describe('survey-app.mjs on the stock shell', () => {
     expect(links.mismatch).toBe(true);
   });
 });
+
+describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
+  const MARK = readFileSync(path.join(repo, 'template-shell/public/frontx-mark.svg'));
+
+  /**
+   * The stock shell with the layout's Header replaced by one that draws the mark from an img whose src
+   * attribute is written the way a project's Header writes it, and the mark in the app's public/ folder
+   * (or not, for the missing-file cases).
+   */
+  const headerApp = (srcAttr, { publicMark = true, mark = MARK } = {}) => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/layout/Header.tsx'), `export const Header = () => (\n  <header className="header">\n    <img className="mark" ${srcAttr} alt="" width={30} height={30} />\n    <span className="name">FrontX</span>\n  </header>\n);\n`);
+    if (publicMark) {
+      mkdirSync(path.join(root, 'public'), { recursive: true });
+      writeFileSync(path.join(root, 'public/frontx-mark.svg'), mark);
+    }
+    return root;
+  };
+
+  it('reads a template string of the build base URL and a file name as the file in public/', () => {
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}'));
+    expect([result.brandMark.kind, result.brandMark.file, result.chrome.mark]).toEqual(['svg', 'public/frontx-mark.svg', 'svg']);
+    expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
+  });
+
+  it('reads a template string of BASE_URL alone and a file name the same way', () => {
+    const result = survey.survey(headerApp('src={`${BASE_URL}/frontx-mark.svg`}'));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+  });
+
+  it('reads an absolute src as the file in public/', () => {
+    const result = survey.survey(headerApp('src="/frontx-mark.svg"'));
+    expect([result.brandMark.kind, result.brandMark.file, result.chrome.mark]).toEqual(['svg', 'public/frontx-mark.svg', 'svg']);
+    expect(result.brandMark.why).toContain('the image in src-app/app/layout/Header.tsx');
+  });
+
+  it.each([
+    ['a template literal with dynamic parts after the base URL', 'src={`${BASE_URL}img/${name}.svg`}', '(${BASE_URL}img/${name}.svg)'],
+    ['a template literal of another variable than the base URL', 'src={`${CDN_URL}/logo.png`}', '(${CDN_URL}/logo.png)'],
+  ])('draws the accent square, never crashing, for %s', (what, srcAttr, shown) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx the survey cannot read ${shown}: drawn as the accent square`);
+  });
+
+  it('names the missing public file for a template string src, drawing the accent square, not crashing', () => {
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}', { publicMark: false }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (${import.meta.env.BASE_URL}frontx-mark.svg): the app\'s public/ folder holds no frontx-mark.svg: drawn as the accent square');
+  });
+
+  it('names the missing public file for an absolute src the same way', () => {
+    const result = survey.survey(headerApp('src="/frontx-mark.svg"', { publicMark: false }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (/frontx-mark.svg): drawn as the accent square');
+  });
+
+  it('refuses a public SVG whose cleaned output is over the byte cap: a long non-ASCII id counts in bytes, not characters', () => {
+    // 40000 'é' are 40000 characters but 80000 UTF-8 bytes: a cap measured on the string's length
+    // would pass this mark, the byte cap on the cleaned output refuses it.
+    const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30"><path id="${'é'.repeat(40000)}" d="M0 0h30v30h-30z" fill="#0641AD"/></svg>\n`;
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}', { mark }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toMatch(
+      /^the logo public\/frontx-mark\.svg \(the image in src-app\/app\/layout\/Header\.tsx\) cannot be inlined \(the cleaned SVG is (\d+) bytes, over the 65536 byte cap\): drawn as the accent square$/,
+    );
+    expect(Number(/the cleaned SVG is (\d+) bytes/.exec(result.brandMark.why)[1])).toBeGreaterThan(65536);
+  });
+});
