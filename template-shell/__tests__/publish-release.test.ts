@@ -106,7 +106,7 @@ function distA(dir: string): void {
     [SHARED_UNIT]: 'react unit',
     'mfe/x/remoteEntry.js': 'A remote',
     'mfe/x/assets/lifecycle-aw4bhpiR.js': 'A lifecycle',
-    'vite.svg': '<svg />',
+    'frontx-mark.svg': '<svg />',
   });
 }
 
@@ -124,7 +124,7 @@ function distB(dir: string): void {
     [SHARED_UNIT]: 'react unit',
     'mfe/x/remoteEntry.js': 'B remote',
     'mfe/x/assets/lifecycle-Zz81kq9L.js': 'B lifecycle',
-    'vite.svg': '<svg />',
+    'frontx-mark.svg': '<svg />',
   });
 }
 
@@ -260,7 +260,7 @@ describe('publishRelease', () => {
     expect(read('mfe/x/assets/lifecycle-Zz81kq9L.js')).toBe('B lifecycle');
     expect(read(SHARED_UNIT)).toBe('react unit');
     expect(read('mfe/x/remoteEntry.js')).toBe('B remote');
-    expect(read('vite.svg')).toBe('<svg />');
+    expect(read('frontx-mark.svg')).toBe('<svg />');
 
     const state = readState();
     expect(state.releases).toHaveLength(2);
@@ -304,10 +304,10 @@ describe('publishRelease', () => {
     expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(true);
     expect(existsSync(join(site, 'assets/index-Q9xY2bWv.js'))).toBe(true);
     expect(existsSync(join(site, 'mfe/x/assets/lifecycle-Zz81kq9L.js'))).toBe(true);
-    expect(existsSync(join(site, 'vite.svg'))).toBe(true);
+    expect(existsSync(join(site, 'frontx-mark.svg'))).toBe(true);
     expect(readState().releases).toHaveLength(3);
     // Only A's two own files wait for a prune; B's files and the files B and
-    // C share (the fill chunk, the shared unit, `vite.svg`) stay covered.
+    // C share (the fill chunk, the shared unit, `frontx-mark.svg`) stay covered.
     expect(third.prunable).toBe(2);
     expect(third.kept).toBe(5);
   });
@@ -637,7 +637,7 @@ describe('pruneReleases', () => {
     // A file the current release also names stays.
     expect(read(SHARED_UNIT)).toBe('react unit');
     expect(read('assets/frontx-shell-fill-BFSHwnBf.js')).toBe('A fill');
-    expect(read('vite.svg')).toBe('<svg />');
+    expect(read('frontx-mark.svg')).toBe('<svg />');
     expect(readState().releases.map((record) => record.id)).toEqual([second.releaseId]);
     expect(readState().releases).toHaveLength(1);
   });
@@ -1075,7 +1075,7 @@ describe('isHashedName', () => {
       ['generated-packages.json', false],
       ['mfe/x/mfe-manifest.1a2b3c4d.json', false],
       ['index.html', false],
-      ['vite.svg', false],
+      ['frontx-mark.svg', false],
       ['mfe/x/labels/en.json', false],
       ['assets/logo.svg', false],
     ];
