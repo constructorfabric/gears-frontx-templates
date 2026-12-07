@@ -9,11 +9,12 @@
  *   before the look file, no fallback over a broken look.json, no link read;
  * - the skeleton's runtime helpers (stripFit, answerText) at their edge
  *   cases, lifted out of the skeleton's own script blocks;
- * - the restored page styles: the skeleton's style blocks and draw.css equal
- *   the original skill's, the examples' style blocks, inline styles and SVG
- *   paint equal the original skill's examples', the app-look block is one
- *   .d-app rule of --d-* values, and the skeleton's draw block is draw.css
- *   unchanged;
+ * - the restored page styles, read from this skill alone: the skeleton's
+ *   frame and draw style blocks and draw.css pinned by sha256, the examples'
+ *   frame and draw blocks equal to the skeleton's, each example's app-look
+ *   block, inline styles and SVG paint pinned per example by sha256, the
+ *   app-look block one .d-app rule of --d-* values, the skeleton's draw
+ *   block draw.css unchanged, and no product mark in the frame;
  * - the shape of the skill folder, installed beside the template's own
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
@@ -21,6 +22,7 @@
 import { readdirSync, readFileSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -34,10 +36,12 @@ const examples = () => readdirSync(path.join(skill, 'assets/proposals')).flatMap
   return readdirSync(dir).filter((name) => /^r\d+$/.test(name) && statSync(path.join(dir, name)).isDirectory())
     .map((rev) => path.join(dir, rev));
 });
+// One traversal over the whole skill folder, assets included, deduplicated: the examples
+// are part of what this skill ships, so every scan below reads them like any other file.
 const ownFiles = (dir = skill) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-  if (e.isDirectory()) return e.name === 'assets' ? [] : ownFiles(path.join(dir, e.name));
+  if (e.isDirectory()) return ownFiles(path.join(dir, e.name));
   return [path.relative(skill, path.join(dir, e.name)).split(path.sep).join('/')];
-});
+}).filter((rel, i, all) => all.indexOf(rel) === i);
 
 describe('the design-choice-page skill checks its own examples and skeleton', () => {
   it('checks every worked example revision folder clean', () => {
@@ -190,25 +194,34 @@ describe('the look file loader of checkTarget', () => {
 
 describe('the restored page styles', () => {
   const page = readText(path.join(skill, 'templates/proposal.html'));
-  // The original skill the page's look was restored from: its style blocks and draw.css are the
-  // truth for every CSS value; only text lines may differ (a comment naming this skill or the
-  // look file, the look placeholder, and the top bar mark markup without the host's wordmark),
-  // so the comparison strips comments from both sides first.
-  const original = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
-  expect(existsSync(original), `the original skill is missing at ${original}; this comparison reads the vendored .frontx copy`).toBe(true);
+  // The frame and draw style blocks and draw.css were copied from the frontx-design-proposal
+  // bundle's templates/proposal.html and templates/draw/draw.css at commit a7f02664, with the
+  // product mark's two .topbar-logo rules removed from the skeleton and from every example.
+  // Nothing reads the bundle any more: the bytes this skill ships are pinned here by sha256
+  // instead. Comments are stripped before hashing, as the comparison they replaced did; the
+  // frame pin covers every colour value of the page frame.
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  const styleBlocks = (page) => [...page.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
+  const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
     // The app-look block of the skeleton is the {{APP_LOOK}} placeholder, an allowed text line, not CSS.
     .filter(([_, id, css]) => !css.includes('{{'))
     .map(([_, id, css]) => [id, withoutComments(css)]);
+  const blockCss = (pageText, id, label) => {
+    const css = styleBlocks(pageText).find(([blockId]) => blockId === id)?.[1];
+    expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
+    return css;
+  };
+  const FRAME_PIN = '8394d83c36e362c621d5a7f9682c0275e647c5a06b30b177405699898b0a7d92';
+  const DRAW_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
+  const DRAW_CSS_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
 
-  it('keeps the skeleton\'s style blocks and draw.css equal to the original\'s', () => {
+  it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned bytes', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
-    // so the equality below cannot pass vacuously.
+    // so the pins below cannot pass vacuously.
     expect(styleBlocks(page).map(([id]) => id)).toEqual(['frame', 'draw']);
-    expect(styleBlocks(page)).toEqual(styleBlocks(readText(path.join(original, 'templates/proposal.html'))));
-    expect(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))))
-      .toBe(withoutComments(readText(path.join(original, 'templates/draw/draw.css'))));
+    expect(sha256(blockCss(page, 'frame', 'the skeleton')), 'the skeleton\'s frame block').toBe(FRAME_PIN);
+    expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_PIN);
+    expect(sha256(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))).trimEnd()), 'templates/draw/draw.css').toBe(DRAW_CSS_PIN);
   });
 
   it('carries draw.css unchanged in the skeleton', () => {
@@ -216,54 +229,107 @@ describe('the restored page styles', () => {
     expect(draw).toBe(readText(path.join(skill, 'templates/draw/draw.css')).trimEnd());
   });
 
-  it('keeps every example\'s style blocks, inline styles and SVG paint equal to the original\'s', () => {
-    // A changed but valid value (say --w: 50% turned into 51%) renders differently and is
-    // still a finding-free page for the checker, so the examples are held to the original
-    // skill's examples exactly: every style block with its comments stripped, every inline
-    // style attribute value and every SVG fill or stroke attribute with its name kept
-    // (for example `fill=currentColor`), in document order. Each list is checked non-empty,
-    // so a broken extraction cannot pass vacuously.
-    const rel = (folder) => path.relative(path.join(skill, 'assets/proposals'), folder);
-    const blocks = (page) => [...page.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
-      .map(([_, id, css]) => [id, withoutComments(css)]);
-    const markup = (page) => page.replace(/<style id="[\w-]+">[\s\S]*?<\/style>/g, ' ');
-    const inlineStyles = (page) => [...markup(page).matchAll(/\sstyle="([^"]*)"/g)].map((m) => m[1]);
-    const paint = (page) => [...markup(page).matchAll(/\b(fill|stroke)=(["'])([^"']*)\2/g)].map((m) => `${m[1]}=${m[3]}`);
+  it('keeps every example\'s frame and draw blocks equal to the skeleton\'s', () => {
+    const rel = (folder) => path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/');
     const folders = examples();
-    const originalFolders = readdirSync(path.join(original, 'assets/proposals')).flatMap((name) => readdirSync(path.join(original, 'assets/proposals', name))
-      .filter((rev) => /^r\d+$/.test(rev) && statSync(path.join(original, 'assets/proposals', name, rev)).isDirectory())
-      .map((rev) => `${name}/${rev}`));
-    expect(folders.map(rel).sort(), 'the example folders the two skills hold').toEqual(originalFolders.sort());
+    expect(folders.map(rel).sort(), 'the example folders').toEqual(['account-settings/r1', 'docs-redesign/r1', 'invite-teammate/r1', 'team-tasks/r1', 'team-tasks/r2']);
     expect(folders.length, 'the example folders compared').toBe(5);
     for (const folder of folders) {
+      const label = rel(folder);
       const mine = readText(path.join(folder, 'proposal.html'));
-      const theirs = readText(path.join(original, 'assets/proposals', rel(folder), 'proposal.html'));
-      expect(blocks(mine).length, `${rel(folder)}: style blocks found`).toBeGreaterThan(0);
-      expect(blocks(mine), `${rel(folder)}: style blocks`).toEqual(blocks(theirs));
-      expect(inlineStyles(mine).length, `${rel(folder)}: inline style attributes found`).toBeGreaterThan(0);
-      expect(inlineStyles(mine), `${rel(folder)}: inline style attribute values`).toEqual(inlineStyles(theirs));
-      expect(paint(mine).length, `${rel(folder)}: SVG paint attributes found`).toBeGreaterThan(0);
-      expect(paint(mine), `${rel(folder)}: SVG fill and stroke attributes`).toEqual(paint(theirs));
+      expect(styleBlocks(mine).map(([id]) => id), `${label}: style blocks found`).toEqual(['frame', 'draw', 'app-look']);
+      expect(blockCss(mine, 'frame', label), `${label}: frame block`).toBe(blockCss(page, 'frame', 'the skeleton'));
+      expect(blockCss(mine, 'draw', label), `${label}: draw block`).toBe(blockCss(page, 'draw', 'the skeleton'));
     }
   });
 
-  it('keeps the top bar mark of the skeleton and of every example equal to the original\'s, the host\'s word aside', () => {
-    // The styles and the paint checks above pass a changed path `d` (the geometry is not paint and
-    // not CSS), so the whole `<svg ...>...</svg>` inside `.topbar-logo` is held to the original
-    // skill's exactly. The wordmark beside it (the original's "FrontX") is not part of the mark.
-    const mark = (page, label) => {
-      const span = /class="topbar-logo">([\s\S]*?)<\/span>/.exec(page)?.[1];
-      expect(span, `${label}: the top bar holds a .topbar-logo span`).toBeTruthy();
-      const svg = /^(<svg[\s\S]*<\/svg>)(?:FrontX)?$/.exec(span.trim())?.[1];
-      expect(svg, `${label}: the .topbar-logo span holds one whole <svg> element`).toBeTruthy();
-      return svg;
+  it('keeps each example\'s app-look block, inline styles and SVG paint at their pinned bytes', () => {
+    // A changed but valid value (say --w: 50% turned into 51%) renders differently and is
+    // still a finding-free page for the checker, so each example's values are pinned by the
+    // sha256 of the extraction the comparison they replaced used: the app-look block with
+    // its comments stripped, every inline style attribute value and every SVG fill or stroke
+    // attribute with its name kept (for example `fill=currentColor`), in document order.
+    // Three examples draw their brands as initials and carry no fill or stroke since the
+    // product mark left the frame: their paint pin is the empty list, so an svg with paint
+    // added anywhere in them fails.
+    const markup = (pageText) => pageText.replace(/<style id="[\w-]+">[\s\S]*?<\/style>/g, ' ');
+    const inlineStyles = (pageText) => [...markup(pageText).matchAll(/\sstyle="([^"]*)"/g)].map((m) => m[1]);
+    const paint = (pageText) => [...markup(pageText).matchAll(/\b(fill|stroke)=(["'])([^"']*)\2/g)].map((m) => `${m[1]}=${m[3]}`);
+    const appLook = (pageText) => withoutComments(pageText.match(/<style id="app-look">\n([\s\S]*?)\n<\/style>/)?.[1] ?? '');
+    const pins = {
+      'account-settings/r1': {
+        appLook: '895b027f5c9bf738ef76bca4509373435240234a28f363d49a29ad517094fdfd',
+        inline: 'd41c2494e1112210be27aa139dd23514bd8ea9315a96f985561843460d0ba4df',
+        paint: 'bad616720d3514c2d3d04170196cc700f1a6989474e5f66ab8c06dc2e650ca94',
+        paintCount: 1,
+      },
+      'docs-redesign/r1': {
+        appLook: '895b027f5c9bf738ef76bca4509373435240234a28f363d49a29ad517094fdfd',
+        inline: '89f09d3af3ff8172ff116a4631ee590eee23d4893179b7e92b4bca2658feaabf',
+        paint: 'bad616720d3514c2d3d04170196cc700f1a6989474e5f66ab8c06dc2e650ca94',
+        paintCount: 1,
+      },
+      'invite-teammate/r1': {
+        appLook: '559c36f532f07df6dd4cf8d9035217f586818bb604b5efdf88f322b8cc094ebf',
+        inline: '0feda2feabd4246d7b28d2b64486b58c1a240266958fd4f0f757164614357716',
+        paint: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+        paintCount: 0,
+      },
+      'team-tasks/r1': {
+        appLook: '559c36f532f07df6dd4cf8d9035217f586818bb604b5efdf88f322b8cc094ebf',
+        inline: 'e497c5841b5fd780a405c45f4a0056d4f4e8b9e035f811e7a414c23cc07aa6e5',
+        paint: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+        paintCount: 0,
+      },
+      'team-tasks/r2': {
+        appLook: '559c36f532f07df6dd4cf8d9035217f586818bb604b5efdf88f322b8cc094ebf',
+        inline: 'c9c350bfcffb527c717aa49b5193d235b6bc4e52b5017c7acafcdf07ec40524f',
+        paint: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+        paintCount: 0,
+      },
     };
-    const originalMark = mark(readText(path.join(original, 'templates/proposal.html')), 'the original skill\'s template');
-    expect(mark(page, 'the skeleton'), 'the skeleton\'s top bar mark').toBe(originalMark);
-    for (const folder of examples()) {
-      const label = path.relative(path.join(skill, 'assets/proposals'), folder);
-      expect(mark(readText(path.join(folder, 'proposal.html')), label), `${label}: top bar mark`).toBe(originalMark);
+    const folders = examples();
+    expect(folders.length, 'the example folders pinned').toBe(5);
+    for (const folder of folders) {
+      const label = path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/');
+      const pin = pins[label];
+      expect(pin, `${label}: no pins recorded`).toBeTruthy();
+      const mine = readText(path.join(folder, 'proposal.html'));
+      const appLookCss = appLook(mine);
+      expect(appLookCss.length, `${label}: app-look block found`).toBeGreaterThan(0);
+      expect(sha256(JSON.stringify(appLookCss)), `${label}: app-look block`).toBe(pin.appLook);
+      const inline = inlineStyles(mine);
+      expect(inline.length, `${label}: inline style attributes found`).toBeGreaterThan(0);
+      expect(sha256(JSON.stringify(inline)), `${label}: inline style attribute values`).toBe(pin.inline);
+      const strokes = paint(mine);
+      expect(strokes.length, `${label}: SVG paint attributes found`).toBe(pin.paintCount);
+      expect(sha256(JSON.stringify(strokes)), `${label}: SVG fill and stroke attributes`).toBe(pin.paint);
     }
+  });
+
+  it('carries no product mark in the skeleton or in any example', () => {
+    // The frame's top bar opens with its title: nothing sits in the mark position before it,
+    // and no .topbar-logo element survives anywhere. The app's own logo inside a drawing
+    // (svg.brand-defs, d-brand) is not a product mark and stays.
+    const pages = [['the skeleton', page], ...examples().map((folder) => [path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/'), readText(path.join(folder, 'proposal.html'))])];
+    for (const [label, text] of pages) {
+      expect(text.includes('topbar-logo'), `${label}: a .topbar-logo element survives`).toBe(false);
+      expect(/<div class="topbar"><div class="topbar-in"><h1 class="topbar-title">/.test(text), `${label}: the top bar does not open with its title`).toBe(true);
+    }
+  });
+
+  it('fails a page that puts an svg mark back into the top bar', () => {
+    // The checker's rule: a page passes with no mark and fails when a product mark (a
+    // .topbar-logo element, or an svg or img in the top bar) is present.
+    const rel = 'assets/proposals/team-tasks/r2/proposal.html';
+    const example = readText(path.join(skill, rel));
+    const withMark = example.replace(
+      '<div class="topbar"><div class="topbar-in"><h1 class="topbar-title">',
+      '<div class="topbar"><div class="topbar-in"><span class="topbar-logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg></span><h1 class="topbar-title">',
+    );
+    expect(withMark, `${rel}: the mark insertion did not apply`).not.toBe(example);
+    const findings = check.checkPage(withMark).findings;
+    expect(findings.some((f) => f.includes('product mark')), `no mark finding among: ${findings.join(' | ')}`).toBe(true);
   });
 });
 
@@ -286,7 +352,11 @@ describe('the shape of the skill folder', () => {
   });
 
   it('resolves every path in its md files inside the skill', () => {
-    for (const rel of [...ownFiles().filter((f) => f.endsWith('.md')), ...examples().map((d) => path.join(path.relative(skill, d), 'CHOICE.md')), ...examples().map((d) => path.join(path.relative(skill, d), 'CHOICE.md').replace(/r\d+/, 'CHOICE.selected.md'))].filter((v, i, a) => a.indexOf(v) === i)) {
+    // One traversal, assets included: the records under assets/proposals are md files of the
+    // skill like the references are, and the selected record beside the revisions is one of them.
+    const mdFiles = ownFiles().filter((f) => f.endsWith('.md'));
+    expect(mdFiles).toContain('assets/proposals/team-tasks/CHOICE.selected.md');
+    for (const rel of mdFiles) {
       const file = path.join(skill, rel);
       if (!existsSync(file)) continue;
       for (const target of readText(file).matchAll(/`([^`\n]*\/[^`\n]+)`/g)) {
@@ -330,7 +400,7 @@ describe('the shape of the skill folder', () => {
 
 describe('the independence of the skill', () => {
   it('names no sibling skill, bundle or FrontX package in any of its files', () => {
-    const forbidden = /frontx|ui-kit|survey-app|tailwind|\bdemo\b/i;
+    const forbidden = /frontx|ui-kit|survey-app|tailwind|\bdemo\b|src-app|mfe\.json|screen extension|fxm-|team-mfe|left-menu|globals\.css|Screen\.module\.css/i;
     const repoUrl = 'https://github.com/constructorfabric/gears-frontx-templates';
     const texts = [...ownFiles().filter((f) => /\.(md|mjs|css|html|json)$/.test(f))].map((f) => [f, readText(path.join(skill, f))]);
     for (const [rel, text] of texts) {

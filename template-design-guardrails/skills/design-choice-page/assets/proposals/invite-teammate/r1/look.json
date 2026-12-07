@@ -44,6 +44,6 @@
   "brandMark": {
     "kind": "initials",
     "file": null,
-    "why": "no logo in src-app/app/layout: drawn as initials"
+    "why": "no logo in the app's layout and chrome: drawn as initials"
   }
 }

@@ -84,9 +84,10 @@
  *   character reference a browser shows as one, such as &rarr;) in a
  *   drawing, a note, a map or a table, where the relation belongs in a drawn
  *   mark or a column;
- * - head: no top bar (.topbar) before main with the top bar's mark of
- *   templates/proposal.html, the page title as its only h1 reading
- *   "Proposal: <title>" (.topbar-title) and the page facts (.topbar-meta);
+ * - head: no top bar (.topbar) before main, a product mark in the top bar
+ *   (a .topbar-logo element, or an svg or img in it), the page title not as
+ *   its only h1 or not reading
+ *   "Proposal: <title>" (.topbar-title), or no page facts (.topbar-meta);
  *   a document <title> that differs from the h1;
  *   a takeaway that is not one sentence, no ask, no line saying these are
  *   drawings; no lang on <html>, or a lang that is not a language tag (two
@@ -1124,7 +1125,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
 
   // top bar: the top bar's mark, the page title as the page's only h1, the page facts
   const topbar = find(root, (n) => hasClass(n, 'topbar'))[0];
-  if (!topbar) add('head', 'no top bar (.topbar) before main with the top bar\'s mark, the title and the page facts');
+  if (!topbar) add('head', 'no top bar (.topbar) before main with the title and the page facts');
   else {
     if (inside(topbar, (a) => a.tag === 'main')) add('head', 'the top bar (.topbar) sits before main, not inside it');
     const h1s = find(root, (n) => n.tag === 'h1');
@@ -1134,9 +1135,9 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const docTitle = find(root, (n) => n.tag === 'title')[0];
     if (title && (!docTitle || norm(textOf(docTitle)) !== norm(textOf(title)))) add('head', `the document <title> "${docTitle ? norm(textOf(docTitle)) : ''}" differs from the h1 "${norm(textOf(title))}"`);
     if (!find(topbar, (n) => hasClass(n, 'topbar-meta')).length) add('head', 'the top bar has no page facts (.topbar-meta): page id, revision, date and the scope chip');
-    const logo = find(topbar, (n) => hasClass(n, 'topbar-logo'))[0];
-    const tplLogo = find(tpl, (n) => hasClass(n, 'topbar-logo'))[0];
-    if (!logo || (tplLogo && serialize(logo) !== serialize(tplLogo))) add('frame', 'the top bar\'s mark (.topbar-logo) differs from templates/proposal.html; keep it as it is');
+    const logo = find(topbar, (n) => hasClass(n, 'topbar-logo'));
+    if (logo.length) add('head', 'the top bar carries a product mark (a .topbar-logo element); the proposal frame has no mark: remove it');
+    else if (find(topbar, (n) => n.tag === 'svg' || n.tag === 'img').length) add('head', 'the top bar carries a mark (an svg or img in the top bar); the proposal frame has no product mark: remove it');
   }
 
   // head

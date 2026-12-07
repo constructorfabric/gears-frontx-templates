@@ -34,7 +34,7 @@ The hand-off between the proposal and the project's own build (references/record
 
 - Kit version: none
 - Template versions: design-choice-page skill 0.1.0
-- Survey: Team Hub, side menu; screens Home /home (order 10) and Docs /docs (order 20) in team-mfe; services AccountsApiService and DocsApiService, no tasks service; theme default, light; DESIGN.md present; full output in look.json
+- Survey: Team Hub, side menu; screens Home /home and Docs /docs; services AccountsApiService and DocsApiService, no tasks service; theme default, light; DESIGN.md present; full output in look.json
 
 ## Selection
 

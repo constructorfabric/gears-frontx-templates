@@ -11,7 +11,7 @@ What the person was shown and what they chose, kept in the project so a later se
   CHOICE.md       the record (templates/CHOICE.md)
 ```
 
-Revisions are `r1`, `r2`, and so on, compared by number (`r10` comes after `r9`); the page id is lower-case letters, digits and single hyphens (checked). The record folder is the project's record folder for proposals: its default is `proposals/` at the project root, unless the project already keeps proposal records elsewhere (then that folder). The record is project documentation: it may be committed, it sits outside `src-app/` and no build includes it. The worked example is `assets/proposals/team-tasks/`: `r1/` replaced after feedback, `r2/` awaiting selection, and `CHOICE.selected.md`, the r2 record once selected.
+Revisions are `r1`, `r2`, and so on, compared by number (`r10` comes after `r9`); the page id is lower-case letters, digits and single hyphens (checked). The record folder is the project's record folder for proposals: its default is `proposals/` at the project root, unless the project already keeps proposal records elsewhere (then that folder). The record is project documentation: it may be committed, it sits outside the app's source tree and no build includes it. The worked example is `assets/proposals/team-tasks/`: `r1/` replaced after feedback, `r2/` awaiting selection, and `CHOICE.selected.md`, the r2 record once selected.
 
 ## Entering again
 

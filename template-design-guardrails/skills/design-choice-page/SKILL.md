@@ -44,7 +44,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 - `references/revise.md` - the next revision after feedback, edited by sections.
 - `references/drawing-kit.md` - every block, the host UI kit component it stands for, the custom properties.
 - `references/record.md` - the record folder and its default, revisions, CHOICE.md, "Entering again", recording the answer.
-- `templates/proposal.html` - the page skeleton: the top bar with the proposal tool's mark, the frame, one light theme on a white page with neutral greys and the frame's own marks (violet notes, blue and red change marks), the drawing kit, the script (pins and leader lines, thumbnails, tips, named scroll boxes, a flow's connectors, the position cue, the rendered layout check), sections, the optional parts commented where they go.
+- `templates/proposal.html` - the page skeleton: the top bar with no product mark in it, the frame, one light theme on a white page with neutral greys and the frame's own marks (violet notes, blue and red change marks), the drawing kit, the script (pins and leader lines, thumbnails, tips, named scroll boxes, a flow's connectors, the position cue, the rendered layout check), sections, the optional parts commented where they go.
 - `templates/draw/draw.css` and `templates/draw/blocks.html` - the drawing kit: drawings are composed only from it, in the app's values from the look file (`references/look.md`); a pattern with no drawing block is sketched from the nearest blocks with its intended kit component named, and it is a kit gap only when the installed kit lacks it.
 - `templates/CHOICE.md` - the record.
 - `scripts/check-proposal.mjs` - checks a page or a revision folder; exit 0 clean, 1 findings, 2 input error.

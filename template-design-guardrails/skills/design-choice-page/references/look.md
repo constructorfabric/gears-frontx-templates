@@ -22,7 +22,7 @@ Extra keys of the look file (`screens`, `lookFrom` and the rest) are allowed and
 
 When the project has no survey tool of its own, read the app yourself and write the six keys:
 
-1. The values of `look`: read the CSS custom properties of `:root` and of the theme scopes (`[data-theme]` and its like), the theme file, and the component library's theme, and map each token to the `--d-*` property it plays; `references/drawing-kit.md` lists every property and what it draws. A desktop size is drawn by the scale rule. Add a source note per value: a `lookFrom` map beside `look`, one source per property name (`"bg": "src-app/app/globals.css --background"`).
+1. The values of `look`: read the CSS custom properties of `:root` and of the theme scopes (`[data-theme]` and its like), the theme file, and the component library's theme, and map each token to the `--d-*` property it plays; `references/drawing-kit.md` lists every property and what it draws. A desktop size is drawn by the scale rule. Add a source note per value: a `lookFrom` map beside `look`, one source per property name (`"bg": "the app's global stylesheet --background"`).
 2. The classes of `variants`: read the app window and its navigation from the layout component, what the header becomes on a phone, and the brand: the logo, or the brand of the app's initials.
 3. `brandDefs`, `brandMark` and `brandHtml`: the app's logo component. When it is a clean inline SVG, `brandDefs` holds it once and `brandHtml` refers to it; when it is not, `brandDefs` and `brandMark` stay `null` and `brandHtml` carries the initials variant, or `""` when the app has no mark.
 4. `appLookCss`: the rule built from the `look` you wrote in step 1, as "The six keys" above shows.

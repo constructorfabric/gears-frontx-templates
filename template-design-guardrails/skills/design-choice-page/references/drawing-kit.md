@@ -8,11 +8,11 @@ Every colour, size and spacing of a block comes from a `--d-*` property on `.d-a
 
 | Property | Read from (app first, kit last) | Used for |
 |---|---|---|
-| `--d-bg` | what the page shows, with the kind of its source (screen, shell, theme or kit): the shown screen root's background, else the shell's page background behind the screen (`.screen` of `layout/Screen.module.css`, then `#root`, then `body`, then `html` of `globals.css`), else the active theme's `--background`, or the kit's when the theme sets none | the page area |
+| `--d-bg` | what the page shows, with the kind of its source (screen, app shell, theme or kit): the shown screen root's background, else the app's page background behind the screen (the screen rule of the app's screen style file, then the app's root element, then `body`, then `html` of the app's global stylesheet), else the active theme's `--background`, or the kit's when the theme sets none | the page area |
 | `--d-surface`, `--d-text`, `--d-muted`, `--d-subtle`, `--d-line` | `--card`, `--foreground`, `--muted-foreground`, `--muted`, `--border` | cards, text, secondary text, quiet fills, lines |
 | `--d-accent`, `--d-accent-text` | `--primary`, `--primary-foreground` | primary button, active tab, underline, bars |
 | `--d-ok`, `--d-warn`, `--d-danger`, `--d-info` and their `-soft` | the kit's status tokens | status badges and alerts |
-| `--d-nav-bg`, `--d-nav-text`, `--d-nav-active`, `--d-nav-active-text` | `--left-menu*` (else the sidebar tokens) | side menu |
+| `--d-nav-bg`, `--d-nav-text`, `--d-nav-active`, `--d-nav-active-text` | the app's navigation colour tokens (else the sidebar tokens) | side menu |
 | `--d-toplink`, `--d-toplink-active` | the header link's colour, plain and active | top header links |
 | `--d-nav-h`, `--d-nav-pad`, `--d-nav-gap`, `--d-nav-size` | the header bar's height and side padding, the gap between links, the link size | top header |
 | `--d-brand-size`, `--d-mark`, `--d-mark-color` | the app name's size, the logo's size, the colour an inlined SVG logo draws in (the shell's colour for the mark, else the colour the menu's own CSS module gives the logo or the menu, else the accent; set only when the logo is an SVG) | brand |
@@ -57,7 +57,7 @@ The `variants` key of `look.json` names the classes; the check fails an app wind
 
 The page carries an SVG logo once: `look.json` gives `brandDefs`, a hidden `<svg class="brand-defs">` holding the logo as `<symbol id="brand-mark">`, pasted once right after `<body>`, and `brandHtml`, whose `d-logo` holds only `<svg aria-hidden="true"><use href="#brand-mark"/></svg>`. Thumbnails, the strip and the enlarged view copy the `use`, so they draw the same logo; the page stays one self-contained file. A small image logo is embedded in each brand as before.
 
-The shell's logo is looked for in `src-app/app/layout` (the header, menu or sidebar component), however the look file was made (the project's survey tool or by hand): a component whose name holds Logo or Mark that the shell imports from the app (its `<svg>`), an inline `<svg>` beside the brand, or an image file the shell imports (`.svg`, `.png`, `.jpg`, `.gif`, `.webp`). What was found is recorded under `brandMark` with the file, and the brand as the drawing writes it under `brandHtml`; every drawn header pastes `brandHtml` as it is.
+The app's logo is looked for in the app's layout and chrome components (the header, menu or sidebar), however the look file was made (the project's survey tool or by hand): a component whose name holds Logo or Mark that the app's chrome imports (its `<svg>`), an inline `<svg>` beside the brand, or an image file the app's chrome imports (`.svg`, `.png`, `.jpg`, `.gif`, `.webp`). What was found is recorded under `brandMark` with the file, and the brand as the drawing writes it under `brandHtml`; every drawn header pastes `brandHtml` as it is.
 
 - An SVG is cleaned and inlined in `d-logo` at `--d-mark` (the logo's size in the app, scaled) in `--d-mark-color`: only shape elements (`svg`, `symbol`, `g`, `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `defs`, gradients, `stop`, `clipPath`, `mask`, `use`) and their drawing attributes stay; scripts, `foreignObject`, `image`, `style`, classes, event handlers and any reference outside the page (a `url()` or `href` not starting with `#`) are removed. The look file names every element it removes, the class, style and event handler attributes, any attribute it does not know, and the values and references it drops; the bookkeeping attributes (`aria-*` but `aria-hidden`, `role`, `focusable`, `tabindex`, `data-*`, `xmlns:*`, `xml:*`, `version`, `key`, `ref`) go quietly. A value may call only `url(#id)`, a colour function (`rgb()`, `rgba()`, `hsl()`, `hsla()`), a transform or `var(--name)` in a colour; any other function, `color-mix()` included, is removed with its attribute. A `use` counts as drawing only when the logo itself defines what it points to. A reference to an element of the page that the logo does not define is removed with its reason too; an id of the logo that the page also uses is renamed `logo-<id>`, with every reference to it, and a logo whose ids cannot be renamed apart from the page's is not inlined. A cleaned SVG over 64 KB is not inlined.
 - An image file of at most 16 KB (16384 bytes) is embedded as a `data:` URI in an `img` inside `d-logo`.
@@ -71,8 +71,8 @@ The right column is what a builder needs later: the kit component and the facts 
 
 | Block | Classes | Stands for |
 |---|---|---|
-| App window, side menu | `d-app`, `d-side`, `d-brand`, `d-navlink`, `d-navlink--active`, `d-navlink--new`, `d-new`, `d-main` | The shell layout: left menu, then the screen. The new page is a screen extension with a menu label and order in its package's `mfe.json`; the shell draws the menu. |
-| App window, top header | `d-app d-app--top`, `d-top`, `d-topend` | The shell header; same extension facts. `d-topend` holds what sits at the far end (an avatar). |
+| App window, side menu | `d-app`, `d-side`, `d-brand`, `d-navlink`, `d-navlink--active`, `d-navlink--new`, `d-new`, `d-main` | The app's layout: its side menu, then the screen. Where the new page sits in the menu (its label and its place) comes from the app's route or menu configuration; the app draws the menu. |
+| App window, top header | `d-app d-app--top`, `d-top`, `d-topend` | The app's header bar; the same facts about where the new page sits in the app's navigation. `d-topend` holds what sits at the far end (an avatar). |
 | Phone window | `d-app d-app--phone`, `d-burger` or `d-top--rows` with `d-toplinks` | The same screen at 390 px, with the app's own phone header; drawn for every option and screen, before the desktop window (`references/page-parts.md`, "Phone and desktop"). |
 | Short window | `d-app d-app--mini` | Any window without the minimum height: navigation and state drawings. |
 | Zoom | `d-app d-app--zoom` | A part already shown in a full drawing, larger or opened (an open select, a dense cell), without the navigation; only in a figure with `data-zoom-of`. Never a thumbnail. |
@@ -80,7 +80,7 @@ The right column is what a builder needs later: the kit component and the facts 
 | Card | `d-card`, `d-card--flush`, `d-card--selected`, `d-h2` | `Card` with `CardHeader`, `CardTitle`, `CardContent`. |
 | Coloured band | `d-band`, `d-band--alt`, `d-band-title` | A full-width section on one of the app's band colours (a hero, a closing band), text in the column, light or dark text from the look file (`--d-band-*`); first or last in `d-main` it meets the header or the window's foot. Built from the app's own section markup and tokens, no kit component. |
 | Section heading | `d-section-title` | A long page's section heading (`Text` with the app's section size), bigger than `d-h2`, its size from the look file (`--d-section`). |
-| Stepper | `d-steps`, `d-step`, `d-step--done`, `d-step--current` | Numbered steps in a row: done (a tick), current (filled), to do. In a phone window the row becomes a vertical list; or draw a `d-select` for the current step. No kit component: name it as a kit gap. |
+| Stepper | `d-steps`, `d-step`, `d-step--done`, `d-step--current` | Numbered steps in a row: done (a tick), current (filled), to do. In a phone window the row becomes a vertical list; or draw a `d-select` for the current step. When the project's component library has no stepper, name it as a kit gap. |
 | Progress bar | `d-progress` (share done in `--w`) | `Progress`, where the kit has one; else a kit gap. |
 | Counters row | `d-stats`, `d-stats--plain`, `d-stat`, `d-stat--selected`, `d-stat__value`, `d-stat__label` | A row of `Card`s with one number and a label each, or the numbers alone (`Text` with the kpi typography). |
 | Table | `d-table`, `d-num`, `d-clip`, inside `d-card d-card--flush` | Table block = kit `Table` (`TableHeader`, `TableRow`, `TableHead`, `TableBody`, `TableCell`) inside a bordered `Card`; numbers right-aligned; a long text cut to one line keeps its full text reachable. |
@@ -91,11 +91,11 @@ The right column is what a builder needs later: the kit component and the facts 
 | Input | `d-input`, `d-input--search`, `d-field`, `d-label` | `Input` in a `Field` with `FieldLabel`. |
 | Select | `d-select` | `Select` with `SelectTrigger` and `SelectValue`. |
 | Checkbox, switch | `d-check`, `d-check--on` (a tick), `d-switch`, `d-switch--on` | `Checkbox`, `Switch`, each with a `Label`. |
-| Alert | `d-alert`, `d-alert--info`, `--warn`, `--danger`, `--ok` | An inline message; no kit component of its own, built from the kit's status tokens. Name it as a kit gap. |
+| Alert | `d-alert`, `d-alert--info`, `--warn`, `--danger`, `--ok` | An inline message; built from the status tokens when the project's component library has no alert of its own. Name it as a kit gap then. |
 | Empty state | `d-empty` inside `d-card` | An empty state: what is missing and one action. |
 | Loading | `d-skel` (width `--w`) | `Skeleton`. |
 | List rows | `d-list`, `d-listrow` | Rows in a bordered `Card`, or the kit's list pattern where the kit has one. |
-| Board column | `d-board`, `d-col`, `d-colhead`, `d-tile` | No kit component: columns of `Card`s; dragging is new behaviour. Name it as a kit gap. |
+| Board column | `d-board`, `d-col`, `d-colhead`, `d-tile` | Columns of `Card`s; dragging is new behaviour. When the project's component library has no board, name it as a kit gap. |
 | Chart placeholder | `d-chart`, `d-bar` (height `--h`) | A chart; the drawing shows only its place and size. Charts follow the project's own data rules when built. |
 | Layout helpers | `d-row`, `d-row--between`, `d-stack`, `d-grid` (`--cols`), `d-grow`, `d-strong`, `d-small` | Layout only; the project's own build uses the kit's layout and the app's spacing tokens. |
 
