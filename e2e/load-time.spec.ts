@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen, hasStyleGate } from './mountedScreen';
 import { applyEnvCpuThrottle } from './cpuThrottle';
 
 /**
@@ -25,9 +25,13 @@ import { applyEnvCpuThrottle } from './cpuThrottle';
  * Pinned throttle profile (the base and head are always measured under the
  * same one): Chrome DevTools "Fast 4G" network preset — ≈9 Mbps down, ≈1.5
  * Mbps up, 150 ms RTT — plus 4x CPU slowdown. MFE load is timed from the
- * mount action (menu click, issued after the default screen has mounted) to
- * the MFE mounted/rendered in the screen container, not to the first
- * remote-entry response.
+ * mount action (menu click, issued after the default screen has mounted and
+ * revealed) to the MFE mounted/rendered in the screen container, not to the
+ * first remote-entry response. Next to load-to-mount the spec records
+ * load-to-reveal (the same timer run until the screen's own
+ * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`) and the
+ * per-sample mount-to-reveal difference; a served tree without the style
+ * gate (the merge base predates it) records the reveal as not measured.
  */
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
@@ -204,15 +208,29 @@ async function measureBoot(page: Page): Promise<number> {
   return Date.now() - t0;
 }
 
-async function measureMfeLoad(page: Page): Promise<number> {
+async function measureMfeLoad(page: Page): Promise<{ mount: number; reveal: number | null }> {
   // The shell mounts the default screen (the menu's first item, Hello World)
   // after boot; the timer starts only once it has, so the sample covers the
-  // clicked MFE's load alone.
+  // clicked MFE's load alone. The default screen's reveal is waited for too:
+  // a sample must not start while the previous screen's stylesheets are
+  // still travelling.
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, MOUNT_TIMEOUT);
+  // A tree without the style gate (the merge base predates it) cannot
+  // measure a reveal: the wait is skipped and the reveal recorded as not
+  // measured.
+  const gate = await hasStyleGate(page);
+  if (gate) {
+    await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID, { timeout: MOUNT_TIMEOUT });
+  }
   const t0 = Date.now();
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID, MOUNT_TIMEOUT);
-  return Date.now() - t0;
+  const mount = Date.now() - t0;
+  if (!gate) {
+    return { mount, reveal: null };
+  }
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID, { timeout: MOUNT_TIMEOUT });
+  return { mount, reveal: Date.now() - t0 };
 }
 
 function median(values: number[]): number {
@@ -226,6 +244,7 @@ test('timing measurement: boot and MFE load-to-mount', async ({
   test.setTimeout(Math.max(1_800_000, RUNS * 40_000));
   const bootSamples: number[] = [];
   const mfeSamples: number[] = [];
+  const mfeRevealSamples: (number | null)[] = [];
   const bootBreakdowns: BootBreakdown[] = [];
 
   for (let i = 0; i < RUNS; i++) {
@@ -237,17 +256,34 @@ test('timing measurement: boot and MFE load-to-mount', async ({
     const b = await measureBoot(page);
     bootSamples.push(b);
     if (i === 0) bootBreakdowns.push(bootBreakdown(net));
-    const m = await measureMfeLoad(page);
-    mfeSamples.push(m);
-    console.log(`run ${i + 1}/${RUNS}: boot=${b}ms mfe=${m}ms`);
+    const { mount, reveal } = await measureMfeLoad(page);
+    mfeSamples.push(mount);
+    mfeRevealSamples.push(reveal);
+    console.log(`run ${i + 1}/${RUNS}: boot=${b}ms mfe=${mount}ms reveal=${reveal ?? 'not measured'}ms`);
     await context.close();
   }
+
+  // Load-to-reveal and the per-sample mount-to-reveal difference. A tree
+  // without the style gate records no reveal: the fields are then absent
+  // from the result and the runner reports the comparison as observational.
+  const revealed = mfeRevealSamples.filter((r): r is number => r !== null);
+  const mountToReveal = revealed.map((r, i) => r - mfeSamples[i]);
+  const revealMeasured = revealed.length === mfeRevealSamples.length && revealed.length > 0;
 
   const result = {
     profile: PROFILE,
     runs: RUNS,
     medianBoot: median(bootSamples),
     medianMfe: median(mfeSamples),
+    revealMeasured,
+    ...(revealMeasured
+      ? {
+          medianMfeReveal: median(revealed),
+          medianMfeMountToReveal: median(mountToReveal),
+          mfeRevealSamples,
+          mfeMountToRevealSamples: mountToReveal,
+        }
+      : {}),
     minBoot: Math.min(...bootSamples),
     minMfe: Math.min(...mfeSamples),
     bootBreakdowns,
@@ -255,5 +291,8 @@ test('timing measurement: boot and MFE load-to-mount', async ({
   };
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   fs.writeFileSync(RESULTS_FILE, JSON.stringify(result, null, 2));
-  console.log(`median boot=${result.medianBoot}ms median mfe=${result.medianMfe}ms`);
+  console.log(
+    `median boot=${result.medianBoot}ms median mfe=${result.medianMfe}ms` +
+      (revealMeasured ? ` median mfe reveal=${result.medianMfeReveal}ms` : ' reveal=not measured'),
+  );
 });

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
 import { BLANK_HOME_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 
@@ -64,6 +64,10 @@ test(`request count (${PROTOCOL}): requests per shell boot and per MFE load`, as
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID, 60_000);
   const afterMfe = (await snapshotCounts(page)).total;
+  // The reveal wait sits after the counted batch: the snapshot above both
+  // read the MFE-load counts and reset the counters, so the requests the
+  // reveal itself issues belong to no recorded window.
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
 
   const result = {
     protocol: PROTOCOL,

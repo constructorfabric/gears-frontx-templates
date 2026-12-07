@@ -2,12 +2,13 @@ import { test, expect, type CDPSession } from '@playwright/test';
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
 import {
   BLANK_HOME_EXTENSION_ID,
+  HELLO_WORLD_EXTENSION_ID,
   UIKIT_ELEMENTS_EXTENSION_ID,
   WIDGETS_HOST_EXTENSION_ID,
   menuItemTestId,
 } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 import { roundsOf, type Req } from './roundsOf';
 import { applyEnvCpuThrottle } from './cpuThrottle';
 import { settle } from './settle';
@@ -156,6 +157,9 @@ test('round-count gate: every load at most one round; one cold load exactly one'
     `boot: ${boot.rounds} unit-fetch round(s), ${bootRequests.length} unit(s) (+${fillRefetches} fill re-fetch(es))`,
   );
   assertAtMostRounds('shell boot', 1, boot.rounds, boot.perRound);
+  // The default screen's reveal is waited for only after the boot batch has
+  // been captured, so the reveal's own requests can never enter the count.
+  await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID);
 
   // Case 2, expose load of the blank home screen (<= 1 round): the
   // expose's list is held in the manifest, so its entry module and any
@@ -172,6 +176,10 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   const expose = roundsOf(requests.slice(beforeExpose, afterExpose));
   console.log(`expose load: ${expose.rounds} unit-fetch round(s)`);
   assertAtMostRounds('expose ./lifecycle (blank home)', 1, expose.rounds, expose.perRound);
+  // The reveal wait sits after the counted batch, so the next case starts
+  // from a settled, visible screen and the reveal's own fetches belong to
+  // no counted slice.
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
 
   // Case 3, lazy target (the UI-kit elements screen, <= 1 round): its lazy
   // element chunks are requested on first use, in at most one round.
@@ -193,6 +201,9 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   // request at least one unit; a click that requests nothing measured nothing.
   expect(lazy.rounds, 'lazy target (UI-kit elements): the click requested no unit').toBeGreaterThan(0);
   assertAtMostRounds('lazy target (UI-kit elements)', 1, lazy.rounds, lazy.perRound);
+  // After the counted batch: the screen is revealed before the next case
+  // navigates on.
+  await waitForRevealedScreen(page, UIKIT_ELEMENTS_EXTENSION_ID);
 
   // Case 4, cold load (exactly 1 round): the widgets host screen. Its
   // nested widgets-fixture-a expose (alpha and beta) and widgets-fixture-b
@@ -208,6 +219,8 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   const cold = roundsOf(requests.slice(beforeCold));
   console.log(`cold load (widgets host): ${cold.rounds} unit-fetch round(s), ${requests.length - beforeCold} unit(s)`);
   assertExactRounds('cold load (widgets host)', 1, cold.rounds, cold.perRound);
+  // After the counted batch: the cold screen is revealed before the spec ends.
+  await waitForRevealedScreen(page, WIDGETS_HOST_EXTENSION_ID);
   // Lists live in the manifest: no list document was requested anywhere.
   expect(listDocumentRequests, 'list documents requested under /shared/').toEqual([]);
 });

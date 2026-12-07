@@ -587,7 +587,10 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
 
   it('judges every guard of every cell, head against base, and passes when the trees measure alike (ratio 1)', async () => {
     const { json, status } = await run();
-    expect(json.verdicts.map((v) => `${v.step} ${v.guard}`)).toEqual([
+    // This table's files record no reveal (no revealMeasured), so every
+    // reveal comparison is an observational record, never judged.
+    const judged = json.verdicts.filter((v) => v.observational !== true);
+    expect(judged.map((v) => `${v.step} ${v.guard}`)).toEqual([
       `${H2('shell+1')} shell boot`,
       `${H2('shell+1')} session shell+1`,
       `${H2('shell+5-sequential')} shell boot`,
@@ -599,8 +602,14 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
       `${HTTP1_4G} HTTP/1.1 fast-4g shell boot`,
       'http1-fast-4g-mfe-load-to-mount MFE load-to-mount',
     ]);
-    expect(json.verdicts).toHaveLength(10);
-    expect(json.verdicts.every((v) => v.pass && v.ratio === 1)).toBe(true);
+    expect(judged).toHaveLength(10);
+    expect(judged.every((v) => v.pass && v.ratio === 1)).toBe(true);
+    expect(json.verdicts.filter((v) => v.observational).map((v) => v.guard).sort()).toEqual([
+      'MFE load-to-reveal',
+      'session reveal shell+1',
+      'session reveal shell+5-parallel-startup',
+      'session reveal shell+5-sequential',
+    ]);
     expect(status).toBe('pass');
   });
 
@@ -617,33 +626,35 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     const within = await run({ head: { [H2('shell+1')]: { medianBoot: 2300, sessionMedians: [0.0001] } } });
     expect(verdict(within.json, H2('shell+1'), 'shell boot').pass).toBe(true);
     const beyond = await run({ head: { [H2('shell+1')]: { medianBoot: 2301, sessionMedians: [0.0001] } } });
-    expect(beyond.json.verdicts.filter((v) => !v.pass).map((v) => `${v.step} ${v.guard}`)).toEqual([`${H2('shell+1')} shell boot`]);
+    // Observational reveal records take no part: only judged verdicts fail.
+    expect(beyond.json.verdicts.filter((v) => v.observational !== true && !v.pass).map((v) => `${v.step} ${v.guard}`)).toEqual([`${H2('shell+1')} shell boot`]);
     expect(beyond.status).toBe('fail');
   });
 
   it('fails the run on a session, a startup-extensions, an HTTP/1.1 boot and an MFE breach', async () => {
+    const failedGuards = (out) => out.json.verdicts.filter((v) => v.observational !== true && !v.pass).map((v) => v.guard);
     const session = await run({ head: { [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [1000, 1000, 1000, 1000, 1000] } } });
-    expect(session.json.verdicts.filter((v) => !v.pass).map((v) => v.guard)).toEqual(['session shell+5-sequential']);
+    expect(failedGuards(session)).toEqual(['session shell+5-sequential']);
     expect(session.status).toBe('fail');
     const startup = await run({ head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2700] } } });
     expect(verdict(startup.json, H2('shell+5-parallel-startup'), 'shell + startup extensions').pass).toBe(false);
     expect(startup.status).toBe('fail');
     const http1 = await run({ head: { [HTTP1_LAN]: { medianBoot: 400 } } });
-    expect(http1.json.verdicts.filter((v) => !v.pass)[0].finding).toMatch(/HTTP\/1\.1 office-lan shell boot.*regressed/);
+    expect(http1.json.verdicts.filter((v) => v.observational !== true && !v.pass)[0].finding).toMatch(/HTTP\/1\.1 office-lan shell boot.*regressed/);
     expect(http1.status).toBe('fail');
     const mfe = await run({ head: { [MFE]: { medianBoot: 9200, medianMfe: 1151 } } });
-    expect(mfe.json.verdicts.filter((v) => !v.pass).map((v) => v.guard)).toEqual(['MFE load-to-mount']);
+    expect(failedGuards(mfe)).toEqual(['MFE load-to-mount']);
     expect(mfe.status).toBe('fail');
   });
 
   it('fails closed when the base has no readable measurement for a guard, and when head has none', async () => {
     const noBase = await run({ base: { [H2('shell+1')]: null } });
-    const failed = noBase.json.verdicts.filter((v) => !v.pass);
+    const failed = noBase.json.verdicts.filter((v) => v.observational !== true && !v.pass);
     expect(failed.map((v) => v.guard)).toEqual(['shell boot', 'session shell+1']);
     expect(failed[0].finding).toMatch(/base measurement.*fails closed/);
     expect(noBase.status).toBe('fail');
     const noHead = await run({ head: { [MFE]: null } });
-    expect(noHead.json.verdicts.filter((v) => !v.pass)[0].finding).toMatch(/head measurement/);
+    expect(noHead.json.verdicts.filter((v) => v.observational !== true && !v.pass)[0].finding).toMatch(/head measurement/);
     expect(noHead.status).toBe('fail');
   });
 
@@ -717,5 +728,195 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     expect(removed).toContain(path.join('head', 'load-time-results-fast-4g.json'));
     expect(removed).toHaveLength(12);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('LoadMatrixRunner — reveal verdicts (load-to-reveal judged like mount; observational when a tree has no style gate)', () => {
+  const H2 = (session) => `h2-fast-4g-gzip-cold-${session}`;
+  const HTTP1_LAN = 'http1-office-lan-none-cold-shell+1';
+  const HTTP1_4G = 'http1-fast-4g-none-cold-shell+1';
+  const MFE = 'mfe-load-to-mount';
+  const MFE_STEP = 'http1-fast-4g-mfe-load-to-mount';
+  const NO_GATE = 'the served tree renders no [data-mfe-style-gate] element';
+
+  /** A cell file whose session held real mounts and measured their reveal. */
+  const cellRevealed = (boot, loads, reveals) => ({
+    medianBoot: boot,
+    sessionMedians: loads,
+    revealMeasured: true,
+    sessionRevealMedians: reveals,
+  });
+  /** A cell file of a tree without the style gate: no reveal recorded. */
+  const cellNoGate = (boot, loads) => ({
+    medianBoot: boot,
+    sessionMedians: loads,
+    revealMeasured: false,
+    revealNotMeasuredReason: NO_GATE,
+  });
+  /** A cell file of the parallel-startup session: no real mount, no reveal. */
+  const cellNoRealMount = (boot, loads) => ({
+    medianBoot: boot,
+    sessionMedians: loads,
+    revealMeasured: false,
+    revealNotMeasuredReason:
+      'the parallel-startup session ends on entry-module completion and holds no real mount to reveal',
+  });
+  const mfeRevealed = (mfe, reveal, delta) => ({
+    medianBoot: 9200,
+    medianMfe: mfe,
+    revealMeasured: true,
+    medianMfeReveal: reveal,
+    medianMfeMountToReveal: delta,
+  });
+  const mfeNoGate = (mfe) => ({
+    medianBoot: 9200,
+    medianMfe: mfe,
+    revealMeasured: false,
+    revealNotMeasuredReason: NO_GATE,
+  });
+
+  /** The base table; both trees measure alike unless a test overrides one side. */
+  const same = {
+    [HTTP1_LAN]: cellNoGate(160, [50]),
+    [HTTP1_4G]: cellNoGate(9200, [50]),
+    [H2('shell+1')]: cellRevealed(2000, [500], [800]),
+    [H2('shell+5-sequential')]: cellRevealed(2000, [800, 800, 800, 800, 800], [1000, 1000, 1000, 1000, 1000]),
+    [H2('shell+5-parallel-startup')]: cellNoRealMount(2000, [2000]),
+    [MFE]: mfeRevealed(1000, 1400, 400),
+  };
+  const nameOf = (file) => {
+    const base = path.basename(file);
+    return base === 'load-time-results-fast-4g.json' ? MFE : base.replace('-measurements.json', '');
+  };
+  const run = async ({ head = {}, base = {} } = {}) => {
+    const dir = makeTmpResultsDir();
+    const readFile = (file) => {
+      const tree = path.basename(path.dirname(file));
+      const table = { ...same, ...(tree === 'head' ? head : base) };
+      const m = table[nameOf(file)];
+      if (m === undefined || m === null) throw new Error('missing');
+      return JSON.stringify(m);
+    };
+    const r = new LoadMatrixRunner({
+      mode: 'gate-cells',
+      stepRunner: fakeStepRunner(),
+      resultsDir: dir,
+      readFile,
+      writeFile: vi.fn(),
+    });
+    try {
+      return await r.run({ runs: 1, trees: TREES });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const verdict = (json, step, guard) => json.verdicts.find((v) => v.step === step && v.guard === guard);
+
+  it('judges the reveal guards next to the mount guards when both trees measure the reveal', async () => {
+    const { json, status } = await run();
+    expect(status).toBe('pass');
+    const mfe = verdict(json, MFE_STEP, 'MFE load-to-reveal');
+    expect(mfe).toBeDefined();
+    expect(mfe.pass).toBe(true);
+    expect(mfe.headMs).toBe(1400);
+    expect(mfe.baseMs).toBe(1400);
+    expect(mfe.observational).toBeUndefined();
+    const single = verdict(json, H2('shell+1'), 'session reveal shell+1');
+    expect(single).toBeDefined();
+    // The session reveal is boot plus the session's load-to-reveal times.
+    expect(single.headMs).toBe(2800);
+    expect(single.pass).toBe(true);
+    const sequential = verdict(json, H2('shell+5-sequential'), 'session reveal shell+5-sequential');
+    expect(sequential).toBeDefined();
+    expect(sequential.headMs).toBe(7000);
+    expect(sequential.pass).toBe(true);
+    // No observational record anywhere when both trees measure the reveal,
+    // apart from the cells that hold no real mount.
+    expect(json.verdicts.filter((v) => v.observational).map((v) => v.guard)).toEqual([
+      'session reveal shell+5-parallel-startup',
+    ]);
+  });
+
+  it('fails the run when head load-to-reveal exceeds the base beyond the noise margin (mount still compared on its own)', async () => {
+    const { json, status } = await run({ head: { [MFE]: mfeRevealed(1000, 1611, 611) } });
+    // 1611 is past 1400 * 1.15 = 1610, so the breach clears the noise margin.
+
+    const reveal = verdict(json, MFE_STEP, 'MFE load-to-reveal');
+    expect(reveal.pass).toBe(false);
+    expect(reveal.finding).toMatch(/MFE load-to-reveal/);
+    expect(reveal.finding).toMatch(/merge base 1400ms/);
+    expect(reveal.headMs).toBe(1611);
+    // The mount guard of the same step is judged independently and passes.
+    expect(verdict(json, MFE_STEP, 'MFE load-to-mount').pass).toBe(true);
+    expect(status).toBe('fail');
+  });
+
+  it('fails the run on a session-reveal breach the same way', async () => {
+    const { json, status } = await run({
+      // 1300 + 2000 = 3300 is past 2800 * 1.15 = 3220, so the breach clears the noise margin.
+      head: { [H2('shell+1')]: cellRevealed(2000, [500], [1300]) },
+    });
+    const reveal = verdict(json, H2('shell+1'), 'session reveal shell+1');
+    expect(reveal.pass).toBe(false);
+    expect(reveal.finding).toMatch(/session reveal shell\+1/);
+    expect(status).toBe('fail');
+  });
+
+  it('reports the reveal comparison as observational, not judged, when the merge base has no style gate', async () => {
+    const { json, status, markdown } = await run({ base: { [MFE]: mfeNoGate(1000), [H2('shell+1')]: cellNoGate(2000, [500]), [H2('shell+5-sequential')]: cellNoGate(2000, [800, 800, 800, 800, 800]) } });
+    expect(status).toBe('pass');
+    const mfe = verdict(json, MFE_STEP, 'MFE load-to-reveal');
+    expect(mfe.observational).toBe(true);
+    expect(mfe.pass).toBeUndefined();
+    expect(mfe.finding).toMatch(/not judged, observational only/);
+    expect(mfe.finding).toMatch(NO_GATE);
+    // Head's number is still reported on the observational line.
+    expect(mfe.headMs).toBe(1400);
+    // The single-mount cell's reveal is observational for the same reason.
+    const single = verdict(json, H2('shell+1'), 'session reveal shell+1');
+    expect(single.observational).toBe(true);
+    expect(single.finding).toMatch(NO_GATE);
+    // The sequential cell's reveal too.
+    expect(verdict(json, H2('shell+5-sequential'), 'session reveal shell+5-sequential').observational).toBe(true);
+    // No judged reveal verdict failed: only the mount guards decide.
+    expect(json.verdicts.filter((v) => v.observational !== true && !v.pass)).toEqual([]);
+    // The output text says so.
+    expect(markdown).toMatch(/OBSERVATIONAL \(not judged\)/);
+    expect(markdown).toMatch(/not judged/);
+  });
+
+  it('reports an observational session reveal on the parallel-startup cell (no real mount to reveal) and still judges nothing for it', async () => {
+    const { json, status } = await run();
+    const parallel = verdict(json, H2('shell+5-parallel-startup'), 'session reveal shell+5-parallel-startup');
+    expect(parallel).toBeDefined();
+    expect(parallel.observational).toBe(true);
+    expect(parallel.finding).toMatch(/holds no real mount/);
+    // The parallel-startup cell's mount guards are still judged.
+    expect(verdict(json, H2('shell+5-parallel-startup'), 'session shell+5-parallel-startup').pass).toBe(true);
+    expect(verdict(json, H2('shell+5-parallel-startup'), 'shell + startup extensions').pass).toBe(true);
+    expect(status).toBe('pass');
+  });
+
+  it('the observational reveal never fails a report-only or a judged run', async () => {
+    const dir = makeTmpResultsDir();
+    const readFile = (file) => {
+      const tree = path.basename(path.dirname(file));
+      const table = { ...same, ...(tree === 'head' ? {} : { [MFE]: mfeNoGate(1000) }) };
+      return JSON.stringify(table[nameOf(file)]);
+    };
+    const r = new LoadMatrixRunner({
+      mode: 'gate-cells',
+      stepRunner: fakeStepRunner(),
+      resultsDir: dir,
+      readFile,
+      writeFile: vi.fn(),
+    });
+    try {
+      const out = await r.run({ runs: 1, trees: TREES, reportOnly: true });
+      expect(out.status).toBe('pass');
+      expect(out.json.verdicts.some((v) => v.observational)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

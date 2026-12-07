@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { LAZY_IMPORT_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 import {
   defaultReleaseA,
   prepareStaleRelease,
@@ -168,6 +168,7 @@ test('T1 a tab opened on A keeps working after B is published over it (over, str
   const { consoleErrors } = watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishOver();
 
@@ -175,6 +176,7 @@ test('T1 a tab opened on A keeps working after B is published over it (over, str
   for (const screen of [release.screen, ...release.moreScreens]) {
     await mountScreen(page, screen.extensionId);
     await waitForMountedScreen(page, screen.extensionId);
+    await waitForRevealedScreen(page, screen.extensionId);
   }
   expect(notFoundSince(stand, mark)).toEqual([]);
   expect(consoleErrors).toEqual([]);
@@ -186,6 +188,7 @@ test('T2 a tab opened on A recovers onto the renamed screen after B replaces A (
   const { documents } = watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishReplace();
 
@@ -195,6 +198,7 @@ test('T2 a tab opened on A recovers onto the renamed screen after B replaces A (
   // itself to get there.
   // red until: recovery on a changed release
   await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+  await waitForRevealedScreen(page, release.screen.extensionId, { timeout: 15_000 });
   expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
   expect(documents.length - documentsBefore).toBe(1);
   await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
@@ -217,6 +221,7 @@ test('T3 the recovery of a changed release asks with a Reload control instead of
   });
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishReplace();
 
@@ -235,6 +240,7 @@ test('T3 the recovery of a changed release asks with a Reload control instead of
 
   await reload.click();
   await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+  await waitForRevealedScreen(page, release.screen.extensionId, { timeout: 15_000 });
   expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
 });
 
@@ -244,6 +250,7 @@ test('T4 a naive host serves a fresh list after a reload and the site recovers (
   watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishReplace();
 
@@ -260,6 +267,9 @@ test('T4 a naive host serves a fresh list after a reload and the site recovers (
   // red until: the list is fetched with no-cache
   const mounted = await mountedScreenId(page);
   expect([release.screen.extensionId, release.bootScreen.extensionId]).toContain(mounted);
+  // The screen the reload produced is only user-visible once its style gate
+  // has opened.
+  await waitForRevealedScreen(page, mounted);
   await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
   expect(notFoundSince(stand, mark)).toEqual([]);
 });
@@ -324,6 +334,7 @@ test('T7 a tab restored from the back-forward cache recovers onto the renamed sc
     });
     await bootShell(page, stand.origin);
     await waitForMountedScreen(page, release.bootScreen.extensionId);
+    await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
     await page.goto(`${other.origin}/`);
     stand.publishReplace();
@@ -343,6 +354,7 @@ test('T7 a tab restored from the back-forward cache recovers onto the renamed sc
     await mountScreen(page, release.screen.extensionId);
     // red until: recovery
     await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+    await waitForRevealedScreen(page, release.screen.extensionId, { timeout: 15_000 });
     expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
     expect(documents.length - documentsBefore).toBe(1);
     await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
@@ -358,6 +370,7 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
   const { documents } = watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishReplace();
   // The renamed screen's new chunk of release B is gone too, and it is gone
@@ -404,6 +417,7 @@ test('T9 after a normal boot the fallback element is hidden and the address hold
 
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   // The app dismissed the fallback and the address it now owns is the one
   // the page was opened on: no reserved reload parameter, ever.
@@ -423,6 +437,7 @@ test('T10 an address with the reserved parameter mounts the screen it names and 
   // the visitor asked for plus the reserved parameter.
   await page.goto(`${stand.origin}/?screen=${release.screen.token}&${RESERVED_RELOAD_PARAM}=1`);
   await waitForMountedScreen(page, release.screen.extensionId);
+  await waitForRevealedScreen(page, release.screen.extensionId);
 
   expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
   expect(new URL(page.url()).searchParams.has(RESERVED_RELOAD_PARAM)).toBe(false);
@@ -456,12 +471,14 @@ test('T11 a package first opened after B is published over A is served the manif
   const { consoleErrors } = watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
+  await waitForRevealedScreen(page, release.bootScreen.extensionId);
 
   stand.publishOver();
 
   const mark = stand.server.mark();
   await mountScreen(page, release.screen.extensionId);
   await waitForMountedScreen(page, release.screen.extensionId);
+  await waitForRevealedScreen(page, release.screen.extensionId);
 
   const asked = stand.server.log().slice(mark).map((entry) => entry.path);
   expect(asked).toContain(`/${manifestUrlA}`);
@@ -521,6 +538,7 @@ test('T12 a package published into a built dist mounts, and its manifest is its 
       await bootShell(page, server.origin);
       await mountScreen(page, LAZY_IMPORT_EXTENSION_ID);
       await waitForMountedScreen(page, LAZY_IMPORT_EXTENSION_ID, 60_000);
+      await waitForRevealedScreen(page, LAZY_IMPORT_EXTENSION_ID, { timeout: 60_000 });
       // The whole log from the server's start: nothing of the package precedes its manifest.
       const own = server
         .log()

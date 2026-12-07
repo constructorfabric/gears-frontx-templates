@@ -352,7 +352,9 @@ export class LoadMatrixRunner {
       }
     }
     const verdicts = !dryRun && compared ? this.#verdicts(planned) : [];
-    const exceeded = verdicts.filter((v) => !v.pass);
+    // Observational verdicts (reveal comparisons the trees cannot both
+    // measure) are reported, never judged: they take no part in the status.
+    const exceeded = verdicts.filter((v) => v.observational !== true && !v.pass);
     // A result with zero executed steps is never "pass" — it is
     // "fail" with reason "no steps executed". A dry-run writes NO
     // result JSON (only the markdown plan); the in-memory status is
@@ -422,27 +424,52 @@ export class LoadMatrixRunner {
 
   /**
    * The medians a planned step's measurement file records for a tree: shell
-   * boot, the session (boot plus the session's extension loads) and the MFE
-   * load-to-mount. Each is `undefined` when the file cannot be read or
-   * carries no usable number.
+   * boot, the session (boot plus the session's extension loads), the MFE
+   * load-to-mount, and the reveal numbers (load-to-reveal for the MFE step,
+   * boot plus the session's load-to-reveal times for a cell with real
+   * mounts). Each timing is `undefined` when the file cannot be read, the
+   * tree records no reveal (no style gate) or carries no usable number.
    *
    * @param {string} label
    * @param {PlannedStep} p
-   * @returns {{ boot?: number, session?: number, mfe?: number }}
+   * @returns {{ boot?: number, session?: number, mfe?: number, mfeReveal?: number, mfeMountToReveal?: number, revealSession?: number, revealMeasured?: boolean, revealNotMeasuredReason?: string }}
    * @private
    */
   #medians(label, p) {
     const positive = (v) => (Number.isFinite(v) && v > 0 ? v : undefined);
     try {
       const m = JSON.parse(this.#readFile(path.join(this.#treeResultsDir(label), this.#resultFile(p))));
-      if (p.kind === 'mfe-load-to-mount') return { mfe: positive(Number(m.medianMfe)) };
+      const wantsReveal = m.revealMeasured === true;
+      const notMeasuredReason =
+        typeof m.revealNotMeasuredReason === 'string' ? m.revealNotMeasuredReason : undefined;
+      if (p.kind === 'mfe-load-to-mount') {
+        const mfeReveal = wantsReveal ? positive(Number(m.medianMfeReveal)) : undefined;
+        return {
+          mfe: positive(Number(m.medianMfe)),
+          mfeReveal,
+          mfeMountToReveal: wantsReveal ? positive(Number(m.medianMfeMountToReveal)) : undefined,
+          revealMeasured: mfeReveal !== undefined,
+          revealNotMeasuredReason: mfeReveal !== undefined ? undefined : notMeasuredReason,
+        };
+      }
       const boot = positive(Number(m.medianBoot));
       const loads = Array.isArray(m.sessionMedians) ? m.sessionMedians.map(Number) : [];
       const session =
         boot !== undefined && loads.length > 0 && loads.every(Number.isFinite)
           ? boot + loads.reduce((a, b) => a + b, 0)
           : undefined;
-      return { boot, session };
+      const revealLoads = wantsReveal && Array.isArray(m.sessionRevealMedians) ? m.sessionRevealMedians.map(Number) : [];
+      const revealSession =
+        boot !== undefined && revealLoads.length > 0 && revealLoads.every(Number.isFinite)
+          ? boot + revealLoads.reduce((a, b) => a + b, 0)
+          : undefined;
+      return {
+        boot,
+        session,
+        revealSession,
+        revealMeasured: revealSession !== undefined,
+        revealNotMeasuredReason: revealSession !== undefined ? undefined : notMeasuredReason,
+      };
     } catch {
       return {};
     }
@@ -454,18 +481,51 @@ export class LoadMatrixRunner {
   }
 
   /**
+   * An observational reveal record: the reveal comparison is reported but
+   * never judged. This is the case when the merge base has no style gate
+   * (it predates the gate and records no reveal measurement), when the tree
+   * under test records none, or when the session holds no real mount to
+   * reveal (the parallel-startup cell).
+   *
+   * @param {PlannedStep} p
+   * @param {string} guard
+   * @param {number | undefined} headMs
+   * @param {{ revealNotMeasuredReason?: string }} base
+   * @returns {{ step: string, guard: string, observational: boolean, headMs?: number, finding: string }}
+   * @private
+   */
+  #revealObservational(p, guard, headMs, base) {
+    const reason =
+      base.revealNotMeasuredReason ?? 'the merge base records no reveal measurement (no usable style-gate reveal numbers)';
+    const headPart = headMs !== undefined ? `head ${headMs}ms is reported for observation only` : 'the tree under test records no reveal either';
+    return {
+      step: p.step,
+      guard,
+      observational: true,
+      ...(headMs !== undefined ? { headMs } : {}),
+      finding: `${guard}: not judged, observational only; ${reason}; ${headPart}`,
+    };
+  }
+
+  /**
    * The verdicts of every guard, head judged against base:
    *  - HTTP/1.1 shell boot, office-LAN and Fast 4G, cold;
    *  - on the HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot,
    *    the session (boot plus the session's extension loads), and on the
    *    parallel-startup cell shell + startup extensions (navigation until
    *    the five startup extensions have loaded);
-   *  - MFE load-to-mount.
+   *  - MFE load-to-mount;
+   *  - the reveal numbers, judged exactly as mount is: MFE load-to-reveal,
+   *    and the session reveal on the cells whose session holds real mounts
+   *    (shell+1, shell+5-sequential). A reveal that either tree cannot
+   *    measure (no style gate in the merge base, no real mount in the
+   *    session) is recorded as an observational verdict instead: reported,
+   *    never judged, never failing the run.
    * A measurement that is missing in either tree is a failed verdict (the
    * guard fails closed).
    *
    * @param {PlannedStep[]} planned
-   * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, headMs?: number, baseMs?: number, ratio?: number }>}
+   * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, headMs?: number, baseMs?: number, ratio?: number, observational?: boolean }>}
    * @private
    */
   #verdicts(planned) {
@@ -477,9 +537,19 @@ export class LoadMatrixRunner {
       const head = this.#medians('head', p);
       /** @type {Array<[string, () => import('./LoadGuards.mjs').GuardResult]>} */
       const judgments = [];
+      /** @type {Array<ReturnType<LoadMatrixRunner['#revealObservational']>>} */
+      const observational = [];
       const common = { profile: cell.profile, protocol: cell.protocol, compression: cell.compression };
       if (p.kind === 'mfe-load-to-mount') {
         judgments.push(['MFE load-to-mount', () => guards.judgeMfeLoadToMount({ ...common, headMs: head.mfe, baseMs: base.mfe })]);
+        if (head.mfeReveal !== undefined && base.mfeReveal !== undefined) {
+          judgments.push([
+            'MFE load-to-reveal',
+            () => guards.judgeMfeLoadToReveal({ ...common, headMs: head.mfeReveal, baseMs: base.mfeReveal }),
+          ]);
+        } else {
+          observational.push(this.#revealObservational(p, 'MFE load-to-reveal', head.mfeReveal, base));
+        }
       } else if (cell.protocol === 'http1' && cell.cacheState === 'cold') {
         judgments.push([
           `HTTP/1.1 ${cell.profile} shell boot`,
@@ -501,6 +571,24 @@ export class LoadMatrixRunner {
             'shell + startup extensions',
             () => guards.judgeStartupExtensions({ ...common, headMs: head.session, baseMs: base.session }),
           ]);
+          // The parallel-startup session keeps its entry-module capture
+          // boundary: it holds no real mount, so there is no reveal to judge.
+          observational.push(
+            this.#revealObservational(p, `session reveal ${cell.session}`, undefined, base),
+          );
+        } else if (head.revealSession !== undefined && base.revealSession !== undefined) {
+          judgments.push([
+            `session reveal ${cell.session}`,
+            () =>
+              guards.judgeSessionReveal({
+                ...common,
+                sessionKind: cell.session,
+                headMs: head.revealSession,
+                baseMs: base.revealSession,
+              }),
+          ]);
+        } else {
+          observational.push(this.#revealObservational(p, `session reveal ${cell.session}`, head.revealSession, base));
         }
       }
       for (const [guard, judge] of judgments) {
@@ -526,6 +614,7 @@ export class LoadMatrixRunner {
           });
         }
       }
+      verdicts.push(...observational);
     }
     return verdicts;
   }
@@ -587,12 +676,17 @@ export class LoadMatrixRunner {
     const lines = [];
     for (const { cell: c, kind } of planned) {
       if (kind === 'mfe-load-to-mount') {
-        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount`);
+        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount, MFE load-to-reveal (observational when a tree has no style gate)`);
       } else if (c.protocol === 'http1') {
         lines.push(`- ${c.profile} HTTP/1.1 cold: shell boot`);
       } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
         const guards = ['shell boot', `session ${c.session}`];
-        if (c.session === 'shell+5-parallel-startup') guards.push('shell + startup extensions');
+        if (c.session === 'shell+5-parallel-startup') {
+          guards.push('shell + startup extensions');
+          guards.push(`session reveal ${c.session} (observational: the session holds no real mount)`);
+        } else {
+          guards.push(`session reveal ${c.session} (observational when a tree has no style gate)`);
+        }
         lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')}`);
       }
     }
@@ -652,8 +746,21 @@ export class LoadMatrixRunner {
       lines.push('');
       lines.push('## Load guards (head vs merge base)');
       lines.push('');
+      if (verdicts.some((v) => v.observational === true)) {
+        lines.push(
+          'Reveal comparisons marked OBSERVATIONAL are not judged: the reason is stated on each line. ' +
+            'Reveal is judged only when both trees measured it (each tree renders the style gate and the session holds real mounts).',
+        );
+        lines.push('');
+      }
       for (const v of verdicts) {
-        const mark = v.pass ? 'PASS' : reportOnly ? 'EXCEEDS (report only)' : 'FAIL';
+        const mark = v.observational
+          ? 'OBSERVATIONAL (not judged)'
+          : v.pass
+            ? 'PASS'
+            : reportOnly
+              ? 'EXCEEDS (report only)'
+              : 'FAIL';
         lines.push(`- ${mark} ${v.step}: ${v.finding}`);
       }
     }

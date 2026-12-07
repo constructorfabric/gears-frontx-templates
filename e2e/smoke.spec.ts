@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 
@@ -37,6 +37,9 @@ test('shell boots and blank MFE screen mounts', async ({ page }) => {
 
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
+  // The screen is only user-visible once its style gate has opened: mount
+  // alone resolves while the gate still holds the fragment hidden.
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
 
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
