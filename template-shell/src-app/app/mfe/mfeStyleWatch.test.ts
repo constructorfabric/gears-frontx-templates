@@ -264,13 +264,15 @@ describe('the style watch of a shell slot', () => {
 
     // The import arrives with an import of its own still travelling.
     importRule.styleSheet = sheetWithImport(null);
-    host.shadowRoot?.appendChild(document.createElement('span'));
+    slot.appendChild(document.createElement('div'));
     await flushObservers();
     expect(isOpen()).toBe(false);
 
-    // Every import holds its sheet: applied without a load event seen.
+    // Every import holds its sheet: applied without a load event seen. The
+    // sheet change itself emits no mutation record, so the re-read waits for
+    // the child-list change in the slot.
     importRule.styleSheet = sheetWithImport(emptySheet());
-    host.shadowRoot?.appendChild(document.createElement('span'));
+    slot.appendChild(document.createElement('div'));
     await flushObservers();
     expect(isOpen()).toBe(true);
   });
@@ -459,7 +461,9 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(false);
 
     adopted = [sheetWithImport(emptySheet())];
-    host.shadowRoot?.appendChild(document.createElement('span'));
+    // The adopted-sheet change itself emits no mutation record, so the re-read
+    // waits for the child-list change in the slot.
+    slot.appendChild(document.createElement('div'));
     await flushObservers();
     expect(isOpen()).toBe(true);
   });
@@ -548,6 +552,111 @@ describe('the style watch of a shell slot', () => {
     slot.appendChild(fragmentHost([]).host);
     await flushObservers();
     expect(isOpen()).toBe(false);
+  });
+
+  it('skips the read for a text batch inside a host, which cannot change the result', async () => {
+    const { gate, slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // The watch is created (and reads the slot) before the spies attach, so
+    // any call either spy records comes from a later batch.
+    const gateQueries = vi.spyOn(gate, 'querySelectorAll');
+    const rootQueries = vi.spyOn(host.shadowRoot as ShadowRoot, 'querySelectorAll');
+
+    // A characterData mutation on the fragment's own text: no host moves, no
+    // link or style element arrives, leaves or changes.
+    ((host.shadowRoot as ShadowRoot).querySelector('p')!.firstChild as Text).data = 'fragment content updated';
+    await flushObservers();
+
+    expect(gateQueries).not.toHaveBeenCalled();
+    expect(rootQueries).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(false);
+  });
+
+  it('re-checks when a batch of irrelevant text also brings a stylesheet link', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    ((host.shadowRoot as ShadowRoot).querySelector('p')!.firstChild as Text).data = 'fragment content updated';
+    (host.shadowRoot as ShadowRoot).appendChild(stylesheetLink('/assets/lazy-chunk.css'));
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('pending');
+  });
+
+  it('re-checks when a stylesheet link arrives inside a wrapper element', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(stylesheetLink('/assets/wrapped.css'));
+    (host.shadowRoot as ShadowRoot).appendChild(wrapper);
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('pending');
+  });
+
+  it('resets a loaded link whose address goes to another and back across batches, until it loads again', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    const lightHref = links[0].href;
+    links[0].href = '/assets/dark.css';
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // The address comes back in a later batch, while the link still holds the
+    // complete sheet of that very address: only a fresh `load` may open.
+    links[0].href = lightHref;
+    giveSheet(links[0], lightHref);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('re-checks when a wrapper around a style element is removed', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const style = document.createElement('style');
+    style.textContent = "@import url('/assets/fonts.css');";
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => sheetWithImport(null) });
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(style);
+    (host.shadowRoot as ShadowRoot).appendChild(wrapper);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('pending');
+
+    wrapper.remove();
+    await flushObservers();
+
+    expect(isOpen()).toBe(true);
+    expect(lastState()).toBe('applied');
   });
 });
 

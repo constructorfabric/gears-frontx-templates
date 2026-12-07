@@ -21,8 +21,9 @@
  *   holds all its imports. Nothing is remembered per mount, so an event from
  *   a fragment that has left the slot cannot open the gate over the next one.
  * - The reading runs in a mutation observer callback for every change of the
- *   slot and of each host's shadow root. That callback is a microtask, which
- *   the browser runs before it paints the change, so a link that appears
+ *   slot and of each host's shadow root that can change the reading (a text
+ *   update inside a host, for one, skips it). That callback is a microtask,
+ *   which the browser runs before it paints the change, so a link that appears
  *   after the reveal closes the gate before the frame that would show it.
  * - The mark and `inert` are written to the DOM by the reading itself, in the
  *   same task. React state only follows (the loader and the error card): a
@@ -92,7 +93,8 @@ function sheetComplete(sheet: CSSStyleSheet): boolean {
   } catch {
     return true;
   }
-  for (const rule of Array.from(rules)) {
+  for (let index = 0; index < rules.length; index += 1) {
+    const rule = rules[index];
     // `styleSheet` is a property of `@import` rules only. The layer check
     // reads the constructor name because `instanceof CSSLayerStatementRule`
     // cannot hold where the class is not exposed (jsdom) or the rule is a
@@ -114,6 +116,39 @@ function hostsIn(gate: HTMLElement): Element[] {
 
 function sameHosts(a: readonly Element[], b: readonly Element[]): boolean {
   return a.length === b.length && a.every((host, index) => host === b[index]);
+}
+
+/** Whether a node is a stylesheet link or a style element, or holds one inside. */
+function carriesSheetNode(node: Node): boolean {
+  if (node instanceof HTMLLinkElement || node instanceof HTMLStyleElement) return true;
+  return node instanceof Element && node.querySelector('link, style') !== null;
+}
+
+/**
+ * Whether a mutation batch can change what `check()` reads. Only these can:
+ * a child-list change anywhere in the gate's light-DOM subtree (a fragment
+ * host may come or go), a link or style element arriving in or leaving an
+ * observed shadow root, alone or inside a wrapper, a child-list or
+ * character-data change inside a style element, and any attribute change on
+ * a link (the observer's `attributeFilter` already narrows these to `href`,
+ * `rel` and `disabled`, and a `rel` change counts even when the link stops
+ * being a stylesheet). Text updates, class changes and unrelated element
+ * insertions inside a host cannot, so their batch skips the reading.
+ */
+function batchChangesReading(mutations: readonly MutationRecord[], gate: HTMLElement): boolean {
+  for (const mutation of mutations) {
+    const target = mutation.target;
+    if (mutation.type === 'attributes') {
+      if (target instanceof HTMLLinkElement) return true;
+    } else if (mutation.type === 'childList') {
+      if (gate.contains(target) || target instanceof HTMLStyleElement) return true;
+      if (Array.from(mutation.addedNodes).some(carriesSheetNode)) return true;
+      if (Array.from(mutation.removedNodes).some(carriesSheetNode)) return true;
+    } else if (target.parentElement instanceof HTMLStyleElement) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -249,13 +284,14 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         if (style instanceof HTMLStyleElement) failedStyles.delete(style);
       }
     }
-    check();
+    // adoptedStyleSheets and CSSOM edits emit no mutation records, so they are seen only at the next relevant check (as before the filter they were seen only incidentally).
+    if (batchChangesReading(mutations, gate)) check();
   });
 
   /**
    * Reads the slot as it is now and writes the result. Called for every
-   * mutation of the slot or of a host's shadow root, every link event and
-   * the bound; never from a remembered answer.
+   * mutation batch that can change the reading, every link event and the
+   * bound; never from a remembered answer.
    */
   function check(): void {
     if (stopped) return;
