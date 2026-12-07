@@ -58,10 +58,14 @@
  * that finds the lock already there is refused: either another publish or
  * prune is running over the folder, or an earlier run died and left the
  * file behind, and once no step is running it can be removed by hand. The
- * script never removes the lock by itself. A dry run takes no lock and
- * writes nothing. The publish step creates the state file's folder when it
- * is missing before it takes the lock; a prune whose state file's folder is
- * missing is refused as a prune without a state file, and creates no folder.
+ * script never removes the lock by itself. When the lock cannot be removed
+ * after a run that succeeded, the CLI still prints the run's summary line,
+ * then reports the lock file that is left and exits non-zero: the next
+ * publish or prune is blocked until the file is removed. A dry run takes
+ * no lock and writes nothing. The publish step creates the state file's
+ * folder when it is missing before it takes the lock; a prune whose state
+ * file's folder is missing is refused as a prune without a state file, and
+ * creates no folder.
  *
  * A first publish over a folder that already holds an earlier build may take
  * `--adopt-existing`: every file already there is recorded as one earlier
@@ -135,6 +139,31 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * partial publish.
  */
 class PublishError extends Error {}
+
+/**
+ * A run that landed but whose lock file could not be removed afterwards:
+ * the operation's result is carried in `result`, so the CLI can still print
+ * the operation's summary before it reports the lock that is still there and
+ * exits non-zero. `removalError` is the error the removal threw.
+ */
+export class LockRemovalError extends Error {
+  /**
+   * @param {string} lockPath
+   * @param {unknown} removalError
+   * @param {PublishResult | PruneResult} result
+   */
+  constructor(lockPath, removalError, result) {
+    const removalMessage = removalError instanceof Error ? removalError.message : String(removalError);
+    super(
+      `The lock file ${lockPath} could not be removed: ${removalMessage}. ` +
+        'The next publish or prune is blocked until it is removed.',
+    );
+    this.name = 'LockRemovalError';
+    this.lockPath = lockPath;
+    this.removalError = removalError;
+    this.result = result;
+  }
+}
 
 /**
  * @typedef {Object} FsEntry
@@ -319,7 +348,10 @@ export function publishRelease(options) {
   const now = normalizeNow(options.now);
 
   // Every refusal below happens before the first write, so a refused run
-  // leaves the published folder and the state exactly as it was.
+  // leaves the published folder's content and the state file's content as
+  // they were. The lock below lives in the state file's folder and the run
+  // creates that folder before it takes the lock, so a refused run can
+  // still leave that folder behind; the lock file itself is removed again.
   const from = resolveExistingDir(fs, options.from, '--from');
   const to = resolveTarget(fs, options.to, '--to');
   ensureSeparate(from, to);
@@ -978,13 +1010,15 @@ function acquireReleaseLock(fs, lockPath, now) {
 /**
  * Runs one step under the target's lock and removes the lock after the run,
  * successful or failed, always. The run's own outcome wins: when the removal
- * fails too, its error is thrown only over a run that succeeded, and is
- * dropped when the run itself threw, whose error the caller sees instead.
+ * fails too, its error is raised only over a run that succeeded, as a
+ * `LockRemovalError` that carries the run's result, and is dropped when the
+ * run itself threw, whose error the caller sees instead.
  *
  * @param {FsFacade} fs
  * @param {string} lockPath
  * @param {() => PublishResult | PruneResult} run
  * @returns {PublishResult | PruneResult}
+ * @throws {LockRemovalError} Over a run that succeeded but whose lock could not be removed.
  */
 function withReleaseLock(fs, lockPath, run) {
   let result;
@@ -1002,7 +1036,9 @@ function withReleaseLock(fs, lockPath, run) {
     // A failed removal is reported only when the run itself succeeded: its
     // error must not bury the error the run threw. The flag and not the
     // error value answers, since a run may throw a falsy one (`undefined`).
-    if (!runFailed) throw removalError;
+    // The error carries the run's result so the caller can report what the
+    // operation did before it reports the lock that is still there.
+    if (!runFailed) throw new LockRemovalError(lockPath, removalError, result);
   }
   if (runFailed) throw runError;
   return result;
@@ -1180,8 +1216,9 @@ function parseArgs(argv) {
 }
 
 if (isEntryPoint(import.meta.url)) {
+  let args;
   try {
-    const args = parseArgs(process.argv.slice(2));
+    args = parseArgs(process.argv.slice(2));
     if (args.help) {
       console.log(
         'Usage:\n' +
@@ -1196,7 +1233,15 @@ if (isEntryPoint(import.meta.url)) {
       console.log(formatSummary(publishRelease(args)));
     }
   } catch (err) {
-    console.error(`publish-release: ${err instanceof Error ? err.message : String(err)}`);
+    if (err instanceof LockRemovalError) {
+      // The operation landed: the operator sees its summary first, then the
+      // warning about the lock that is still there. The exit code stays
+      // non-zero: the retained lock is an operational failure to fix by hand.
+      console.log(args.prune ? formatPruneSummary(err.result) : formatSummary(err.result));
+      console.error(`publish-release: ${err.message}`);
+    } else {
+      console.error(`publish-release: ${err instanceof Error ? err.message : String(err)}`);
+    }
     process.exit(1);
   }
 }
