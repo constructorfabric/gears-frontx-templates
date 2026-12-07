@@ -1104,6 +1104,83 @@ describe('MfeScreenContainer', () => {
       expect(document.activeElement).toBe(panel);
     });
 
+    // A fragment whose one stylesheet fails: the gate stays closed and the
+    // error card with its Retry is shown beside it, outside the gate.
+    async function failModalStylesheet(): Promise<HTMLInputElement> {
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      const host = document.createElement('div');
+      host.setAttribute('data-extension-id', 'fragment');
+      const root = host.attachShadow({ mode: 'open' });
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/assets/missing.css';
+      root.appendChild(link);
+      const hiddenField = document.createElement('input');
+      root.appendChild(hiddenField);
+      await act(async () => {
+        slot.appendChild(host);
+      });
+      await act(async () => {
+        link.dispatchEvent(new Event('error'));
+      });
+      expect(document.querySelector('[data-mfe-style-gate]')?.hasAttribute('data-mfe-styles')).toBe(
+        false,
+      );
+      return hiddenField;
+    }
+
+    it('a cancelable modal whose stylesheet failed reaches Retry by Tab, never the hidden content', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+      const hiddenField = await failModalStylesheet();
+
+      const dialog = screen.getByRole('dialog');
+      const panel = dialog.querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      const close = screen.getByRole('button', { name: 'Close' });
+      const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' });
+
+      panel.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(close);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+
+      // Focus left inside the closed gate leaves it for the allowed controls.
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+    });
+
+    it('a non-cancelable modal whose stylesheet failed moves Tab between the panel and Retry', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Session locked', size: 'medium', cancelable: false },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+      await failModalStylesheet();
+
+      const panel = screen.getByRole('dialog').querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' });
+
+      panel.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+    });
+
     it('a focus event inside the closed gate moves no focus, so mount focus stays', async () => {
       stubRegistry({
         id: MODAL_EXTENSION_ID,

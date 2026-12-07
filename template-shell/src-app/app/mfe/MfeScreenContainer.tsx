@@ -242,9 +242,10 @@ function hostInDocument(node: Node): Node {
  * non-cancelable one renders neither. Focus that leaves the layer is brought
  * back into it, and Tab and Shift+Tab wrap between its first and last
  * controls, through the shadow root the modal renders into. While the slot's
- * style gate is closed, the wrap runs over the panel and the close button
- * only: the gate's content is hidden but focusable, so the browser's own Tab
- * move would land in it.
+ * style gate is closed, the wrap runs over the panel and the visible controls
+ * outside the gate (the close button, the error card's Retry): the gate's
+ * content is hidden but focusable, so the browser's own Tab move would land
+ * in it.
  *
  * The layer renders through a portal into `document.body`, not where the
  * component tree puts it: the tree mounts the container inside the layout's
@@ -266,7 +267,6 @@ function ModalExtensionLayer({
 }) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mountedId = useSyncExternalStore(modalState.subscribe, modalState.getSnapshot);
   const presentation = mountedId ? readModalPresentation(registry, mountedId) : undefined;
   const open = mountedId !== undefined;
@@ -334,13 +334,14 @@ function ModalExtensionLayer({
       // focus preserved inside the closed gate (a mounted fragment's own focus
       // survives the close), a native Tab would land in that hidden content or
       // leave the layer. Every move is then decided here, over the allowed
-      // visible controls of the modal - the panel and the close button, in
-      // document order, wrapping - and the native default is prevented, so no
-      // Tab reaches a hidden control. Focus events are not touched: focus that
-      // a fragment sets inside the closed gate stays where it was put.
+      // visible controls of the modal - the panel, then the walk's tab stops
+      // (the close button, and the error card's Retry when a stylesheet
+      // failed: the card sits beside the gate, not in it), in document order,
+      // wrapping - and the native default is prevented, so no Tab reaches a
+      // hidden control. Focus events are not touched: focus that a fragment
+      // sets inside the closed gate stays where it was put.
       if (closedGateIn(layer) !== null) {
-        const closeButton = closeButtonRef.current;
-        const controls: HTMLElement[] = closeButton ? [panel, closeButton] : [panel];
+        const controls: HTMLElement[] = [panel, ...tabbable];
         const current = active instanceof HTMLElement ? controls.indexOf(active) : -1;
         const next =
           current < 0
@@ -404,7 +405,6 @@ function ModalExtensionLayer({
         {open && cancelable ? (
           <button
             type="button"
-            ref={closeButtonRef}
             className={styles.modalClose}
             onClick={unmountMountedModal}
           >

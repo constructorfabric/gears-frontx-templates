@@ -27,4 +27,11 @@ spec holds to keep a gate closed):
 (`@gears-frontx/vite-plugin-mfe-gts`, the toolchain of the other
 `template-mfe` fixtures), committed the way `old-producer-blank-mfe` is. To
 rebuild it: copy `src/`, `mfe.json` and a stub `index.html` into a scratch
-package, run the same vite build, and replace `emitted/`.
+package, run the same vite build, replace `emitted/`, and copy
+`emitted/assets/recheck-probe.css` from the old `emitted/` back into the new
+one.
+
+One file in `emitted/` is not built from `src/`: `assets/recheck-probe.css`,
+a small hand-written stylesheet the spec appends to a revealed fragment's
+shadow root (cases (b) and (d)) to close its gate again. No entry imports it,
+so a rebuild drops it and the spec's request for it would fail.

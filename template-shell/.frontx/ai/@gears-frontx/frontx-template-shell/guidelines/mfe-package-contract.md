@@ -286,6 +286,8 @@ mount container in `mount` before `super.mount`, clear it in `unmount`, and
 wrap the screen in the provider in `renderContent`.
 Pass `container` to an overlay only to place it somewhere else.
 
+Kit popups in a screen (Popover, DropdownMenu, Tooltip, and Select with `alignItemWithTrigger={false}`) portal into the screen's shadow root and stay inside the screen's scroll area. Near its top or bottom edge they open on the other side of the trigger, and a menu's height shrinks to the room that is left, but they never cover the shell header; in a modal they stay inside the viewport the same way. A Popover sets no maximum height of its own, so content taller than the visible area is cut at the bottom: keep popover content short or give it its own scroll area. A trigger inside a transformed or filtered container passes `positionMethod="fixed"`, as the kit documents, so its popup is placed against the viewport.
+
 ### The style gate around the slot: what the shell hides and what it does not
 
 The shell wraps every mount slot in a style gate (`MfeStyleGate`) that stays
@@ -316,8 +318,9 @@ stylesheets are still travelling:
   `opacity`, `pointer-events` or `transition` on the host element, or on a
   dialog or popover it opens, overrides the gate's rules where its
   declaration comes after the gate's: the gate's sheet is an ordinary
-  stylesheet that lands in the shadow root first, and a later `!important`
-  declaration on the same element and property wins.
+  stylesheet appended to the shadow root when the shell discovers the host,
+  and a fragment sheet added later with its own `!important` declaration on
+  the same element and property wins.
 - What the gate's sheet does not reach: the sheet sits in the fragment
   host's shadow root, so it cannot match anything inside a shadow root
   nested in the fragment, and a native modal or popover opened from inside

@@ -483,9 +483,10 @@ export class LoadMatrixRunner {
   /**
    * An observational reveal record: the reveal comparison is reported but
    * never judged. This is the case when the merge base has no style gate
-   * (it predates the gate and records no reveal measurement), when the tree
-   * under test records none, or when the session holds no real mount to
-   * reveal (the parallel-startup cell).
+   * (it predates the gate and records no reveal measurement), or when the
+   * session holds no real mount to reveal (the parallel-startup cell). A tree
+   * under test that records no reveal while the base does is not this case:
+   * its guard fails closed.
    *
    * @param {PlannedStep} p
    * @param {string} guard
@@ -517,7 +518,7 @@ export class LoadMatrixRunner {
    *  - MFE load-to-mount;
    *  - the reveal numbers, judged exactly as mount is: MFE load-to-reveal,
    *    and the session reveal on the cells whose session holds real mounts
-   *    (shell+1, shell+5-sequential). A reveal that either tree cannot
+   *    (shell+1, shell+5-sequential). A reveal the merge base cannot
    *    measure (no style gate in the merge base, no real mount in the
    *    session) is recorded as an observational verdict instead: reported,
    *    never judged, never failing the run.
@@ -525,7 +526,7 @@ export class LoadMatrixRunner {
    * guard fails closed).
    *
    * @param {PlannedStep[]} planned
-   * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, headMs?: number, baseMs?: number, ratio?: number, observational?: boolean }>}
+   * @returns {Array<{ step: string, guard: string, pass?: boolean, finding: string, headMs?: number, baseMs?: number, ratio?: number, observational?: boolean }>}
    * @private
    */
   #verdicts(planned) {
@@ -542,7 +543,10 @@ export class LoadMatrixRunner {
       const common = { profile: cell.profile, protocol: cell.protocol, compression: cell.compression };
       if (p.kind === 'mfe-load-to-mount') {
         judgments.push(['MFE load-to-mount', () => guards.judgeMfeLoadToMount({ ...common, headMs: head.mfe, baseMs: base.mfe })]);
-        if (head.mfeReveal !== undefined && base.mfeReveal !== undefined) {
+        // Observational only when the base lacks the reveal: a base that has it
+        // and a head that does not is a missing measurement, and the guard
+        // fails closed on it.
+        if (base.mfeReveal !== undefined) {
           judgments.push([
             'MFE load-to-reveal',
             () => guards.judgeMfeLoadToReveal({ ...common, headMs: head.mfeReveal, baseMs: base.mfeReveal }),
@@ -576,7 +580,7 @@ export class LoadMatrixRunner {
           observational.push(
             this.#revealObservational(p, `session reveal ${cell.session}`, undefined, base),
           );
-        } else if (head.revealSession !== undefined && base.revealSession !== undefined) {
+        } else if (base.revealSession !== undefined) {
           judgments.push([
             `session reveal ${cell.session}`,
             () =>
@@ -676,7 +680,7 @@ export class LoadMatrixRunner {
     const lines = [];
     for (const { cell: c, kind } of planned) {
       if (kind === 'mfe-load-to-mount') {
-        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount, MFE load-to-reveal (observational when a tree has no style gate)`);
+        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount, MFE load-to-reveal (observational when the merge base has no style gate)`);
       } else if (c.protocol === 'http1') {
         lines.push(`- ${c.profile} HTTP/1.1 cold: shell boot`);
       } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
@@ -685,7 +689,7 @@ export class LoadMatrixRunner {
           guards.push('shell + startup extensions');
           guards.push(`session reveal ${c.session} (observational: the session holds no real mount)`);
         } else {
-          guards.push(`session reveal ${c.session} (observational when a tree has no style gate)`);
+          guards.push(`session reveal ${c.session} (observational when the merge base has no style gate)`);
         }
         lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')}`);
       }
@@ -699,7 +703,7 @@ export class LoadMatrixRunner {
    * @param {number} n
    * @param {StepResult[]} steps
    * @param {'pass' | 'fail' | 'dry-run'} status
-   * @param {Array<{ step: string, pass: boolean, finding: string }>} verdicts
+   * @param {Array<{ step: string, pass?: boolean, finding: string, observational?: boolean }>} verdicts
    * @param {{ compared: boolean, reportOnly: boolean, dryRun: boolean }} context
    * @returns {string}
    * @private

@@ -374,8 +374,11 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(rows).toHaveLength(10);
   });
 
-  it('marks only: the offer bullets decide, and a decline or a skip governs only its own request', () => {
-    expect(rowBy('Marks only')).toContain('governs only the request it records');
+  it('marks only: the offer bullets decide, a decline hands back with no new offer, and a skip governs only its own request', () => {
+    const row = rowBy('Marks only');
+    expect(row).toContain('a decline mark hands back with no new offer');
+    expect(row).toContain('a skip mark governs only the request it records');
+    expect(row).not.toContain('a decline or a skip mark governs');
   });
 
   it('an explicit request to draw after a skip or a decline always starts a proposal', () => {
@@ -410,6 +413,9 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(row).toContain('An interrupted run, not a broken record');
     expect(row).toContain('resume `references/propose.md` into the same folder');
     expect(row).toContain('earliest incomplete step');
+    expect(row).not.toContain('no `CHOICE.md`: step 7');
+    expect(row).toContain('`proposal.html` without `CHOICE.md`: run `check-proposal.mjs` on the folder');
+    expect(row).toContain('a page whose only finding is `CHOICE.md: [record] missing` resumes at step 7');
     expect(row).toContain('never copy the skeleton over an existing `proposal.html`');
     expect(row).toContain('re-run the survey only when `survey.json` is missing or invalid');
   });
@@ -418,6 +424,10 @@ describe('the proposal step\'s record states (finding 10)', () => {
     const row = rowBy('unfinished feedback round over a replaced one');
     expect(row).toContain('Resume `references/revise.md` in the same `r2`');
     expect(row).toContain('never re-copy `r1`');
+    for (const [name, text] of [['record.md', row], ['revise.md', reviseMd]]) {
+      expect(text, name).not.toContain('no `CHOICE.md`: step 3');
+      expect(text, name).toContain('a page whose only finding is `CHOICE.md: [record] missing` resumes at step 3');
+    }
   });
 
   it('a shown or selected record whose proposal.html is gone is a damaged record, reported and never redrawn', () => {
@@ -461,6 +471,10 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(buildMd).not.toContain('or propose first');
     expect(buildMd).toContain('"Offered once" and "No offer" bullets');
     expect(buildMd).toContain('not by restarting this record-first procedure');
+    expect(buildMd).toContain('"Asked for" takes the step at once (`references/propose.md`)');
+    expect(buildMd).toContain('an offer writes the offer line and `offered.md` and ends the turn');
+    expect(buildMd).toContain('a "No offer" case writes `skipped.md` (`references/record.md`, "Marks") and hands the build back');
+    expect(buildMd).not.toContain('a "No offer" case takes the step at once');
   });
 
   it('keeps the old unconditional selected short-circuit sentences out', () => {

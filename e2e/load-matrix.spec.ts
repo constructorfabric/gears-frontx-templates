@@ -10,7 +10,7 @@ import { ParallelCaseChecks } from '../scripts/load-matrix/ParallelCaseChecks.mj
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
 import { HELLO_WORLD_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen, waitForRevealedScreen, hasStyleGate } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen, waitForSettledStylesheets, hasStyleGate } from './mountedScreen';
 import { applyEnvCpuThrottle } from './cpuThrottle';
 import { SESSION_FIXTURES, PARALLEL_STARTUP_ROUTES } from './sessionScreens';
 import { resolveStartupEntries, dispatchStartupLoads } from './startupDispatch';
@@ -258,14 +258,12 @@ async function measureSession(
   if (session === 'shell+1' || session === 'shell+5-sequential' || session === 'shell+5-parallel-startup') {
     // Timings start after the default screen (Hello World) the shell
     // mounts at boot, so the session measures only its own work. No session
-    // includes the default screen. Its reveal is waited for too, so a
-    // session never starts while the previous screen's stylesheets are
-    // still travelling.
+    // includes the default screen. Its stylesheets are waited for too, by
+    // the settle point both trees share (with or without the style gate), so
+    // a session never starts while they are still travelling.
     await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 120_000);
+    await waitForSettledStylesheets(page, HELLO_WORLD_EXTENSION_ID, 120_000);
     gate = await hasStyleGate(page);
-    if (gate) {
-      await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID, { timeout: 120_000 });
-    }
   }
   if (session === 'shell+1') {
     const t0 = Date.now();
@@ -285,10 +283,12 @@ async function measureSession(
       await waitForMountedScreen(page, extensionId, 120_000);
       mounts.push(Date.now() - t0);
       if (gate) {
-        // The next screen is clicked only once this one is revealed.
         await waitForRevealedScreen(page, extensionId, { timeout: 120_000 });
         reveals.push(Date.now() - t0);
       }
+      // The next screen is clicked only once this one's stylesheets have
+      // settled, the same point on both trees.
+      await waitForSettledStylesheets(page, extensionId, 120_000);
     }
   } else if (session === 'shell+5-parallel-startup') {
     // Five startup extensions, populated together right after the shell's

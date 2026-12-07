@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen, waitForRevealedScreen, hasStyleGate } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen, waitForSettledStylesheets, hasStyleGate } from './mountedScreen';
 import { applyEnvCpuThrottle } from './cpuThrottle';
 
 /**
@@ -211,17 +211,15 @@ async function measureBoot(page: Page): Promise<number> {
 async function measureMfeLoad(page: Page): Promise<{ mount: number; reveal: number | null }> {
   // The shell mounts the default screen (the menu's first item, Hello World)
   // after boot; the timer starts only once it has, so the sample covers the
-  // clicked MFE's load alone. The default screen's reveal is waited for too:
-  // a sample must not start while the previous screen's stylesheets are
-  // still travelling.
+  // clicked MFE's load alone. The default screen's stylesheets are waited for
+  // too, by the settle point both trees share (with or without the style
+  // gate): a sample must not start while they are still travelling.
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, MOUNT_TIMEOUT);
+  await waitForSettledStylesheets(page, HELLO_WORLD_EXTENSION_ID, MOUNT_TIMEOUT);
   // A tree without the style gate (the merge base predates it) cannot
   // measure a reveal: the wait is skipped and the reveal recorded as not
   // measured.
   const gate = await hasStyleGate(page);
-  if (gate) {
-    await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID, { timeout: MOUNT_TIMEOUT });
-  }
   const t0 = Date.now();
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID, MOUNT_TIMEOUT);

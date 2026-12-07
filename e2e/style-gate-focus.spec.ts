@@ -105,6 +105,9 @@ test.afterAll(async () => {
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
+/** Every gate armed in the current test, released in the cleanup. */
+const armedGates = new Set<CssGate>();
+
 /**
  * Holds the fixture's stylesheets at the network so a mounted fragment stays
  * behind a closed gate, and releases them by path. Armed before the
@@ -115,6 +118,7 @@ class CssGate {
   private pending = new Map<string, () => void>();
 
   async arm(page: Page): Promise<void> {
+    armedGates.add(this);
     await page.route(`${FIXTURE_ORIGIN}/assets/**`, async (route) => {
       const pathname = new URL(route.request().url()).pathname;
       if (this.holding.has(pathname)) {
@@ -185,7 +189,7 @@ async function waitGate(page: Page, scope: 'screen' | 'modal', open: boolean): P
       // document's own querySelector does not pierce.
       let mounted = false;
       for (const host of document.querySelectorAll(`${selector} [data-extension-id]`)) {
-        if (host.shadowRoot?.querySelector('[data-probe-root]') !== null) mounted = true;
+        if (host.shadowRoot?.querySelector('[data-probe-root]') != null) mounted = true;
       }
       return !gate.hasAttribute('data-mfe-styles') && mounted;
     },
@@ -232,8 +236,12 @@ async function differingBytes(page: Page, a: Buffer, b: Buffer): Promise<number>
   }, { a: a.toString('base64'), b: b.toString('base64') });
 }
 
-test.afterEach(({ page }) => {
-  page.unrouteAll({ behavior: 'ignoreErrors' });
+test.afterEach(async ({ page }) => {
+  // A held request that is never released would keep its route handler
+  // waiting: release them all before the routes go.
+  for (const gate of armedGates) gate.releaseAll();
+  armedGates.clear();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test.describe.configure({ mode: 'serial' });
@@ -281,8 +289,8 @@ test('(b) focus inside the content survives a re-close and its reveal', async ({
     link.href = href;
     host.shadowRoot.appendChild(link);
   }, `${FIXTURE_ORIGIN}${RECHECK_CSS_PATH}`);
-  await twoFrames(page);
   await waitGate(page, 'screen', false);
+  await twoFrames(page);
   expect(await deepActive(page)).toBe('probe-focus');
   await saveShot(page, 'b-reclosed.png');
 
@@ -364,13 +372,13 @@ test('(d) in a shell modal, Tab and Shift+Tab from the panel, the close button a
     link.href = href;
     host.shadowRoot.appendChild(link);
   }, `${FIXTURE_ORIGIN}${RECHECK_CSS_PATH}`);
-  await twoFrames(page);
   await waitGate(page, 'modal', false);
+  await twoFrames(page);
   expect(await deepActive(page)).toBe('probe-focus');
   await saveShot(page, 'd-modal-closed.png');
 
   const landed: string[] = [];
-  const press = async (key: string): Promise<void> => {
+  const press = async (key: string): Promise<string> => {
     await page.keyboard.press(key);
     const where = await deepActive(page);
     landed.push(`${key} -> ${where}`);
@@ -433,7 +441,7 @@ test('(e) a dialog, a popover and the backdrop opened while the gate is closed p
         !gate.hasAttribute('data-mfe-styles') &&
         dialog instanceof HTMLDialogElement &&
         dialog.open &&
-        popover !== null &&
+        popover != null &&
         popover.matches(':popover-open')
       );
     },

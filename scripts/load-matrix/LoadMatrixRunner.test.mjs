@@ -667,7 +667,7 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
 
   it('report-only: a breach is recorded and reported but does not fail the run', async () => {
     const out = await run({ head: { [H2('shell+1')]: { medianBoot: 3000, sessionMedians: [500] } }, reportOnly: true });
-    expect(out.json.verdicts.some((v) => !v.pass)).toBe(true);
+    expect(out.json.verdicts.filter((v) => v.observational !== true).some((v) => !v.pass)).toBe(true);
     expect(out.json.reportOnly).toBe(true);
     expect(out.status).toBe('pass');
     expect(out.markdown).toMatch(/EXCEEDS \(report only\)/);
@@ -731,7 +731,7 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
   });
 });
 
-describe('LoadMatrixRunner — reveal verdicts (load-to-reveal judged like mount; observational when a tree has no style gate)', () => {
+describe('LoadMatrixRunner - reveal verdicts (load-to-reveal judged like mount; observational when the merge base has no style gate)', () => {
   const H2 = (session) => `h2-fast-4g-gzip-cold-${session}`;
   const HTTP1_LAN = 'http1-office-lan-none-cold-shell+1';
   const HTTP1_4G = 'http1-fast-4g-none-cold-shell+1';
@@ -883,6 +883,27 @@ describe('LoadMatrixRunner — reveal verdicts (load-to-reveal judged like mount
     // The output text says so.
     expect(markdown).toMatch(/OBSERVATIONAL \(not judged\)/);
     expect(markdown).toMatch(/not judged/);
+  });
+
+  it('fails closed when the merge base measured the reveal and the tree under test did not', async () => {
+    const { json, status } = await run({
+      head: {
+        [MFE]: mfeNoGate(1000),
+        [H2('shell+1')]: cellNoGate(2000, [500]),
+        [H2('shell+5-sequential')]: cellNoGate(2000, [800, 800, 800, 800, 800]),
+      },
+    });
+    for (const [step, guard] of [
+      [MFE_STEP, 'MFE load-to-reveal'],
+      [H2('shell+1'), 'session reveal shell+1'],
+      [H2('shell+5-sequential'), 'session reveal shell+5-sequential'],
+    ]) {
+      const v = verdict(json, step, guard);
+      expect(v.observational, guard).toBeUndefined();
+      expect(v.pass, guard).toBe(false);
+      expect(v.finding, guard).toMatch(/head measurement/);
+    }
+    expect(status).toBe('fail');
   });
 
   it('reports an observational session reveal on the parallel-startup cell (no real mount to reveal) and still judges nothing for it', async () => {
