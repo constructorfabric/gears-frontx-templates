@@ -445,4 +445,68 @@ describe('blank-mfe lifecycle', () => {
       homeScreenProbe.active = false;
     }
   });
+
+  /*
+   * unmount() clears the recorded container, so a screen rendered after the
+   * unmount observes no portal container and the kit's own default applies.
+   * Without that reset, this hand render would still see the container of the
+   * unmounted mount above.
+   */
+  it('leaves the screen without a portal container after its mount was unmounted', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+      unmount: (container: Element | ShadowRoot) => Promise<void>;
+    };
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRoot, bridge);
+      mountedContainers.push(shadowRoot);
+      expect(homeScreenProbe.recorded).toEqual([shadowRoot]);
+
+      await lifecycle.unmount(shadowRoot);
+
+      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+        b: TestBridge
+      ) => React.ReactNode;
+      homeScreenProbe.recorded.length = 0;
+      render(<>{(renderContent as (b: TestBridge) => React.ReactNode).call(lifecycle, bridge)}</>);
+
+      // No provider above the probe means the kit's own default applies.
+      expect(homeScreenProbe.recorded).toEqual([undefined]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
+
+  /*
+   * A remount into a different container hands the new container to the
+   * screen: the second mount records B, not the container of the first mount.
+   */
+  it('hands the new container to the screen when it remounts after an unmount', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+      unmount: (container: Element | ShadowRoot) => Promise<void>;
+    };
+    const shadowRootA = document.createElement('div').attachShadow({ mode: 'open' });
+    const shadowRootB = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRootA, bridge);
+      mountedContainers.push(shadowRootA);
+      await lifecycle.unmount(shadowRootA);
+      lifecycle.mount(shadowRootB, bridge);
+      mountedContainers.push(shadowRootB);
+
+      expect(homeScreenProbe.recorded).toEqual([shadowRootA, shadowRootB]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
 });

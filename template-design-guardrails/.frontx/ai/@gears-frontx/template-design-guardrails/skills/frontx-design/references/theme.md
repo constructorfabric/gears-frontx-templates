@@ -11,7 +11,10 @@ declares every colour, radius and type token for both appearances. A theme's
 variables apply on top of it on the document root and the kit consumes them
 as they are, so the value format is a contract. A project theme declares no
 colour token; only the template's own shipped themes repaint kit colour
-tokens, and no theme brings a parallel token set.
+tokens, and no theme brings a parallel token set. The one exception: the
+shell's own tokens the template already ships (the `--left-menu*` family)
+stay, as mappings and mixes of kit tokens exactly as the shipped themes
+declare them; no new colour literal and no new colour token.
 
 ## Decide the kind
 
@@ -29,7 +32,10 @@ registering it: the shell's `themes.test.ts` checks every theme there
 against the installed kit.
 
 The kit is the only colour source: a project never maps, ports or invents a
-colour value. When a non-colour kit-consumed token cannot be mapped from the
+colour value. The one exception: the shell's own tokens the template already
+ships (the `--left-menu*` family) stay, as mappings and mixes of kit tokens
+exactly as the shipped themes declare them; no new colour literal and no new
+colour token. When a non-colour kit-consumed token cannot be mapped from the
 context, ask for its value before finishing; if no answer comes, leave the
 kit value and flag it.
 
@@ -80,7 +86,10 @@ the theme as registered but unverified.
 ## Report
 
 A project theme that declares any colour token fails, whatever else it
-passes. Pass or fail for each of the five value-format rules, read from the
+passes. The one exception: the shell's own tokens the template already ships
+(the `--left-menu*` family) stay, as mappings and mixes of kit tokens exactly
+as the shipped themes declare them; no new colour literal and no new colour
+token. Pass or fail for each of the five value-format rules, read from the
 theme's declared values (rule 4 has nothing to check for a theme that
 overrides neither `--primary` nor `--card`); a theme with any rule unchecked
 is not done. Then: theme id and appearance; the kit tokens it overrides and

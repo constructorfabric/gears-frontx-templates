@@ -1,6 +1,6 @@
 ---
 name: frontx-design-proposal
-version: 0.8.0
+version: 0.9.0
 description: Use before a new page or screen is built, when the person wants to see or choose its look first, or offer it once when they have neither seen nor described that look - draw it on one local HTML page in the app's own look and the person's language, ask, record the answer, then hand the build back.
 ---
 
@@ -11,7 +11,7 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 ## Binding essentials
 
 - When it runs: at once when the person asked to see the page or options first; otherwise offered once, in one short line in the person's language, for new screens whose look they have neither seen nor described, and taken only on a yes; the offer ends the turn; a yes takes the step, a refusal or a wish to build at once returns control to the build, and silence or an unrelated request leaves it paused; no offer for a small change or a look already given (`references/offer.md`).
-- The record is the step's only memory: on every entry it reads the page's record first (`references/build.md`, "Find the record"); `selected` for the same pending build, or a decline mark, hands back at once, `awaiting selection` waits, an offer mark means the offer is outstanding, and only a page with no record is a first entry. A request to see the page drawn after a decline starts `r1`; a request that changes a chosen page is a change to a chosen design (`references/offer.md`).
+- The record is the step's only memory: on every entry it reads the page's record first (`references/build.md`, "Find the record"); `selected` for the same pending build, or a decline mark, hands back at once, `awaiting selection` waits, an offer mark means the offer is outstanding, and only a page with no record is a first entry. A request to see the page drawn after a decline starts `r1`; a request that changes a chosen page is a change to a chosen design (`references/build.md`, "Find the record"; `references/propose.md`, step 0).
 - Everything the person sees is in their own language, the frame's own words too: the answer form's `data-phrase-*` and the start's `data-start` give them, English only by default (`references/page-parts.md`, "The page's language").
 - Drawn, not built: no MFE package, no dev server, no build, no screenshot of a running app and no browser are needed to make the proposal. Real code is written only after the person has chosen, by `../frontx-design/SKILL.md`.
 - One design by default. Two or three options only for a part with a real trade-off (how a list is laid out, where an action lives); never options for decoration.

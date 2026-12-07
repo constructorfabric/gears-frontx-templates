@@ -276,7 +276,7 @@ components:
 
 # FrontX design guardrails
 
-Template version: `0.1.0-alpha.9`\
+Template version: `0.1.0-alpha.11`\
 UI base: `@gears-frontx/ui-kit`  
 Scope: interface generation and advisory design review
 
@@ -329,7 +329,7 @@ Do:
 
 - Compose screens from kit components; paint them only through the tokens above, such as `{colors.primary}` for the one primary action of a region and `{colors.muted-foreground}` for secondary text.
 - Style anything outside kit components with CSS Modules on kit tokens (`var(--space-4)`, `var(--foreground)`).
-- Colours come only from the UI kit's tokens: no colour literals, no colour variables of the project; a project theme adds or re-declares no colours. The template's own shipped themes are the only colour themes.
+- Colours come only from the UI kit's tokens: no colour literals, no colour variables of the project; a project theme adds or re-declares no colours. The template's own shipped themes are the only colour themes. The one exception: the shell's own tokens the template already ships (the `--left-menu*` family) stay, as mappings and mixes of kit tokens exactly as the shipped themes declare them; no new colour literal and no new colour token.
 - Keep chrome on neutral surface and border tokens and put colour on data and status (APP-001).
 - Record a pattern the kit lacks as a kit gap and compose it from kit parts.
 

@@ -1,6 +1,6 @@
 ---
 name: frontx-design
-version: 0.3.0
+version: 0.4.0
 description: Use for any visual task in a FrontX app - build, restyle, review or verify a screen or page, author or fix a theme, read or update DESIGN.md. Kit-first rules, the gate registry, references and templates for application, marketing and documentation surfaces.
 ---
 

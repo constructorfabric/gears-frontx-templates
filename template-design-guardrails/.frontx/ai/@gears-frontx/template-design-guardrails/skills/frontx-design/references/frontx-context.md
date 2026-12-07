@@ -112,9 +112,12 @@ When a statement here and one of those files differ, the file wins.
   kit-aware lifecycles (the blank MFE's lifecycle and demo-mfe's
   `KitThemedLifecycle`), which wrap the screen in the kit's
   `PortalContainerProvider` with the mount container. A lifecycle that
-  extends `ThemeAwareReactLifecycle` directly does the same in its
-  `renderContent`. Pass `container` to an overlay only to place it somewhere
-  else.
+  extends `ThemeAwareReactLifecycle` directly must wrap its screen in
+  `PortalContainerProvider` with the mount container itself, the way
+  `KitThemedLifecycle` does: the base class adds no provider, so record the
+  mount container in `mount` before `super.mount`, clear it in `unmount`, and
+  wrap the screen in the provider in `renderContent`. Pass `container` to an
+  overlay only to place it somewhere else.
 
 ## Check
 

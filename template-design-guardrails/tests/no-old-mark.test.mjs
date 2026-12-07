@@ -39,7 +39,9 @@ const trackedTextFiles = () => {
         const stat = lstatSync(full, { throwIfNoEntry: false });
         if (!stat || stat.isSymbolicLink()) continue;
         if (stat.isDirectory()) walk(full);
-        else if (isText(name)) files.push(path.relative(repo, full));
+        // Forward slashes, as git ls-files lists paths and as SELF is built, so the
+        // self-exclusion below matches the walked list on Windows too.
+        else if (isText(name)) files.push(path.relative(repo, full).split(path.sep).join('/'));
       }
     };
     walk(repo);

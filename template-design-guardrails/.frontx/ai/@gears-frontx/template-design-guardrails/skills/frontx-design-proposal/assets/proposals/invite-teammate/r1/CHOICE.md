@@ -33,7 +33,7 @@ The hand-off between the proposal and the build (references/record.md). Fill eve
 ## Versions and survey
 
 - Kit version: @gears-frontx/ui-kit 0.5.0
-- Template versions: template-shell 0.1.0-alpha.9, template-mfe 0.1.0-alpha.8, template-design-guardrails 0.1.0-alpha.9 (applied), frontx-design-proposal skill 0.8.0
+- Template versions: template-shell 0.1.0-alpha.9, template-mfe 0.1.0-alpha.8, template-design-guardrails 0.1.0-alpha.9 (applied), frontx-design-proposal skill 0.9.0
 - Survey: Team Hub, side menu; screens Home /home (order 10) and Docs /docs (order 20) in team-mfe; services AccountsApiService and DocsApiService, no team or invitation service; theme default, light; DESIGN.md present; full output in survey.json
 
 ## Selection
