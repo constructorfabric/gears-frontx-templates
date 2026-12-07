@@ -1,16 +1,19 @@
 /**
  * The style gate around a slot the shell mounts fragments into: the gate
- * element keeps what the slot holds hidden and inert until every stylesheet
- * of the mounted fragment is applied (`mfeStyleWatch.ts` decides, and writes
- * the gate's mark itself). While the stylesheets travel the frame shows a
+ * element keeps what the slot holds hidden until every stylesheet of the
+ * mounted fragment is applied (`mfeStyleWatch.ts` decides, and writes the
+ * gate's mark itself). While the stylesheets travel the frame shows a
  * small loader; when one fails, or is still on its way after the bound, it
  * shows the shell's error card, whose Retry loads the page again. If the
  * stylesheets arrive after all, the gate opens and the card goes. The
  * fragment is never shown without its styles.
  *
- * The state below drives only the loader and the card. The gate is rendered
- * `inert` and is hidden by its CSS from the first commit, before the watch
- * starts, so it is closed before anything can be mounted inside it.
+ * The state below drives only the loader and the card. The gate is hidden by
+ * its CSS from the first commit, before the watch starts, so it is closed
+ * before anything can be mounted inside it. While it is closed its content
+ * is not made `inert`: it stays focusable, so focus set during mount
+ * survives the reveal, and the watch takes the pointer away instead. What
+ * that costs the visitor, the package contract writes down in plain words.
  */
 
 import { useCallback, useState, type ComponentType, type ReactNode } from 'react';
@@ -60,7 +63,7 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
           <LoadFailed onRetry={reloadPage} />
         </div>
       ) : null}
-      <div ref={gateRef} className={styles.gate} data-mfe-style-gate="" inert>
+      <div ref={gateRef} className={styles.gate} data-mfe-style-gate="">
         {children}
       </div>
       {state === 'pending' ? (

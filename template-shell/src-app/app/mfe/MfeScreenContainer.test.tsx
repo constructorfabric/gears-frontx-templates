@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import styles from './MfeScreenContainer.module.css';
+import gateStyles from './MfeStyleGate.module.css';
+import { MFE_GATE_HOST_ATTRIBUTE } from './mfeStyleWatch';
 
 const mockBootstrapMFE = vi.fn();
 const mockUseFrontX = vi.fn();
@@ -277,7 +279,8 @@ describe('MfeScreenContainer', () => {
       const gate = gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID));
       expect(gate).not.toBeNull();
       expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
-      expect(gate?.hasAttribute('inert')).toBe(true);
+      // The closed gate is never `inert`: what it holds stays focusable.
+      expect(gate?.hasAttribute('inert')).toBe(false);
       expect(screen.queryByRole('status')).toBeNull();
     });
 
@@ -293,7 +296,7 @@ describe('MfeScreenContainer', () => {
       expect(gate).not.toBe(gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID)));
       expect(gate?.closest('[data-modal-layer]')).not.toBeNull();
       expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
-      expect(gate?.hasAttribute('inert')).toBe(true);
+      expect(gate?.hasAttribute('inert')).toBe(false);
     });
 
     it('keeps a mounted screen hidden behind a loader until its stylesheets load, then shows it', async () => {
@@ -309,7 +312,11 @@ describe('MfeScreenContainer', () => {
 
       const gate = gateOf(slot);
       expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
-      expect(gate?.hasAttribute('inert')).toBe(true);
+      expect(gate?.hasAttribute('inert')).toBe(false);
+      // The watch marks the host it discovered while the gate is closed: the
+      // closed-gate CSS reads the mark to take the pointer away.
+      const host = slot.querySelector('[data-extension-id]');
+      expect(host?.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
       expect(screen.getByRole('status').textContent).toBe('Loading');
 
       await act(async () => {
@@ -318,6 +325,7 @@ describe('MfeScreenContainer', () => {
 
       expect(gate?.getAttribute('data-mfe-styles')).toBe('applied');
       expect(gate?.hasAttribute('inert')).toBe(false);
+      expect(host?.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(false);
       expect(screen.queryByRole('status')).toBeNull();
     });
 
@@ -341,6 +349,27 @@ describe('MfeScreenContainer', () => {
 
       fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
       expect(mockReloadPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the failed class on the frame when a stylesheet fails, so the hidden slot keeps no room', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/missing.css']);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+
+      const gate = gateOf(slot);
+      expect(gate?.parentElement?.className).toContain(gateStyles.frameFailed);
+      // The failed gate itself is not display:none here; the frame rule hides
+      // the slot under the card through the class above.
+      expect(gate?.hasAttribute('inert')).toBe(false);
     });
 
     it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
@@ -368,7 +397,8 @@ describe('MfeScreenContainer', () => {
       const dialog = screen.getByRole('dialog');
       expect(gateOf(popupSlot)?.hasAttribute('data-mfe-styles')).toBe(false);
       expect(within(dialog).getByRole('status')).not.toBeNull();
-      // Only the gate around the slot is inert, not the panel that holds focus.
+      // No ancestor of the dialog is made `inert`: the closed gate is not,
+      // and the panel keeps taking focus.
       expect(dialog.closest('[inert]')).toBeNull();
       expect(dialog.contains(document.activeElement)).toBe(true);
 

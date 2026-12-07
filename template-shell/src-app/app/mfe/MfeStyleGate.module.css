@@ -30,19 +30,32 @@
 }
 
 /* Closed unless the watch has written the applied mark: the default is the
-   hidden one, so whatever the watch does not foresee stays hidden. Two
-   properties, because one is not enough on its own. A fragment's shadow
-   root carries `:host { all: initial }`, which resets inherited properties
-   on the host, so `visibility: hidden` set here would be turned back to
-   visible on the host and the fragment would show. `opacity` is not
-   inherited: it applies to this element and everything painted inside it,
-   and nothing inside can undo it. `visibility` stays as well, for what sits
-   in the slot outside a shadow root. The watch also makes the gate `inert`,
-   so what is hidden takes no pointer, no focus and no place in the
-   accessibility tree. */
+   hidden one, so whatever the watch does not foresee stays hidden. The gate
+   is painted out with `opacity` alone: it is not inherited, so a fragment's
+   shadow root with its `:host { all: initial }` cannot turn it back on, and
+   nothing painted inside this element can undo it. `transition` is switched
+   off, so the reveal is one frame even where a host stylesheet asks for a
+   fade. What is hidden stays focusable and reachable for assistive
+   technology; that is the accepted cost of keeping focus set during mount
+   alive, and the package contract writes it down in plain words. The pointer
+   is taken away separately, by the rule below and by the sheet the watch
+   keeps in every observed shadow root while closed. */
 .gate:not([data-mfe-styles='applied']) {
   opacity: 0;
-  visibility: hidden;
+  transition: none;
+}
+
+/* While the gate is closed, nothing in it takes a pointer. The hosts are the
+   ones the watch has discovered and marked (`mfeStyleWatch.ts` decides which
+   those are, and discovery does not ask for `data-extension-id`); the
+   `!important` is what beats a fragment's own normal `:host` reset on the
+   host element, and `pointer-events` reaches the shadow tree by inheritance.
+   The first selector covers the slot and the plain light-DOM content in it.
+   A descendant that declares `pointer-events: auto` of its own still takes a
+   click; the package contract documents that. */
+[data-mfe-style-gate]:not([data-mfe-styles='applied']) :not([data-mfe-style-gate-host]),
+[data-mfe-style-gate]:not([data-mfe-styles='applied']) [data-mfe-style-gate-host] {
+  pointer-events: none !important;
 }
 
 /* A failed slot shows the error card in the gate's place; the hidden

@@ -28,10 +28,10 @@
  * page (`bootstrapOnce.ts`), so its Retry reloads the page.
  *
  * Both slots sit inside a style gate (`MfeStyleGate.tsx`, `mfeStyleWatch.ts`):
- * a mounted fragment stays hidden and inert until every stylesheet in its
- * shadow root is applied, so it is never painted without its styles. A
- * stylesheet that fails or does not arrive in time shows `LoadFailed` in the
- * slot's place.
+ * a mounted fragment stays hidden, and takes no pointer, until every
+ * stylesheet in its shadow root is applied, so it is never painted without
+ * its styles. A stylesheet that fails or does not arrive in time shows
+ * `LoadFailed` in the slot's place.
  *
  * When the bootstrap has settled and the address names no screen, the first
  * item of the menu is opened in the address's place (`defaultScreen.ts`), with
@@ -347,8 +347,8 @@ function ModalExtensionLayer({
           </button>
         ) : null}
         {/* The style gate keeps the modal hidden until its stylesheets are
-            applied (`MfeStyleGate.tsx`); only the gate around the slot is
-            inert while closed, not the panel, which keeps taking focus. */}
+            applied (`MfeStyleGate.tsx`); no ancestor of the panel is made
+            `inert`, so the panel keeps taking focus. */}
         {/* The slot reports its root to `modalSlotAttached`: a `mount_ext` into
             the popup domain sent before this attach fails with "no root
             attached for domain" (the sign-in chain's live walk, issue 112), so

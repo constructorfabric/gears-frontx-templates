@@ -286,6 +286,33 @@ mount container in `mount` before `super.mount`, clear it in `unmount`, and
 wrap the screen in the provider in `renderContent`.
 Pass `container` to an overlay only to place it somewhere else.
 
+### The style gate around the slot: what the shell hides and what it does not
+
+The shell wraps every mount slot in a style gate (`MfeStyleGate`) that stays
+closed until every stylesheet the mounted fragment uses is applied. While it
+is closed, the gate paints its content out and takes the pointer away, but it
+does not make the content `inert`. In plain words, while a fragment's
+stylesheets are still travelling:
+
+- Its content is hidden but still focusable. A visitor can reach the hidden
+  controls with Tab, a focused control takes input, and assistive technology
+  sees the content.
+- A click on the hidden content does nothing: the shell marks every fragment
+  host it discovers and sets `pointer-events: none` on those hosts and on the
+  plain light-DOM content of the slot, and its own sheet inside each shadow
+  root does the same for what the fragment renders there. A descendant that
+  declares `pointer-events: auto` of its own still takes a click.
+- Focus set during mount (an `autoFocus` control, a `focus()` call in an
+  effect) survives the reveal, and focus survives a gate that closes again
+  when a late stylesheet arrives. Focus does not survive a style failure (the
+  failed slot gives up its room, `display: none`) or an unmount.
+- A native modal the fragment opens while the gate is closed (`showModal()`,
+  a popover) is painted out by the gate's own sheet, but its modality is not
+  cancelled: the rest of the page, the shell's own controls included, stays
+  inert while that modal is open, even though the modal itself is invisible.
+  A fragment should not open a native modal before its stylesheets are
+  applied.
+
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands
 after the UI-kit component CSS and its element resets (`button { background:

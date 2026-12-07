@@ -25,16 +25,29 @@
  *   update inside a host, for one, skips it). That callback is a microtask,
  *   which the browser runs before it paints the change, so a link that appears
  *   after the reveal closes the gate before the frame that would show it.
- * - The mark and `inert` are written to the DOM by the reading itself, in the
- *   same task. React state only follows (the loader and the error card): a
- *   React render may land a frame later, the mark may not.
+ * - While the gate is closed, the reading also takes the pointer away from
+ *   what it holds: every host it discovered is marked for the closed-gate CSS
+ *   (`MFE_GATE_HOST_ATTRIBUTE`), and every observed shadow root holds one
+ *   import-free sheet of the watch's own, which hides a native modal, a
+ *   popover and their backdrops that the fragment opens before the reveal.
+ *   The mark, the host marks and that sheet are written to the DOM by the
+ *   reading itself, in the same task. React state only follows (the loader
+ *   and the error card): a React render may land a frame later, the mark may
+ *   not.
  * - A stylesheet that fails, or one still pending after the bound, never opens
  *   the gate: the state is `failed`, and the shell shows its error card.
  *
- * The watch writes only to the gate element: never to a host, never inside a
- * shadow root, and it intercepts nothing of the mount. A framework that hides
- * the fragment's `:host` until the same condition holds leaves this watch
- * nothing to add: the gate opens in the same reading.
+ * The gate is not made `inert` while closed: what is hidden stays focusable,
+ * so focus set during mount survives the reveal. What that costs, and what
+ * the closed gate still keeps from the visitor, the package contract writes
+ * down in plain words (`mfe-package-contract.md`).
+ *
+ * The watch writes to the gate element, marks the hosts it discovers with one
+ * attribute and, while the gate is closed, appends its own sheet to each
+ * shadow root it observes. It changes nothing else inside a shadow root and
+ * intercepts nothing of the mount. A framework that hides the fragment's
+ * `:host` until the same condition holds leaves this watch nothing to add:
+ * the gate opens in the same reading.
  */
 
 /** What the slot holds, as far as its stylesheets go. */
@@ -51,6 +64,35 @@ export type MfeStylesState =
 /** The attribute the gate carries while it is open, and its one value. */
 export const MFE_STYLES_ATTRIBUTE = 'data-mfe-styles';
 export const MFE_STYLES_APPLIED = 'applied';
+
+/**
+ * The attribute the watch puts on every fragment host it discovers while the
+ * gate is closed: the closed-gate CSS (`MfeStyleGate.module.css`) reads it to
+ * take the host's pointer away, and the reveal takes the attribute back off.
+ */
+export const MFE_GATE_HOST_ATTRIBUTE = 'data-mfe-style-gate-host';
+
+/**
+ * The attribute that marks the sheet the watch keeps in every shadow root it
+ * observes while the gate is closed, so the readiness check never counts it
+ * as a fragment stylesheet and its own arrival never wakes the reading.
+ */
+export const MFE_GATE_SHEET_ATTRIBUTE = 'data-mfe-style-gate-sheet';
+
+/**
+ * The rules of the sheet the watch keeps in every observed shadow root while
+ * the whole gate is closed. An outer `opacity` cannot paint over the top
+ * layer, so a native modal, a popover or a backdrop the fragment opens while
+ * the gate is closed would show unhidden: these rules hide them where they
+ * live and take their pointer away. The sheet is import-free by construction,
+ * and the closed-gate CSS in the light DOM takes the pointer off the hosts;
+ * this sheet covers what sits inside the shadow roots.
+ */
+const CLOSED_GATE_SHEET_CSS = [
+  ':host { pointer-events: none !important; }',
+  ':modal, :popover-open { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  '::backdrop { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+].join('\n');
 
 /** How long a fragment's stylesheets may stay on their way before the slot shows the error card. */
 export const MFE_STYLES_BOUND_MS = 10_000;
@@ -120,8 +162,26 @@ function sameHosts(a: readonly Element[], b: readonly Element[]): boolean {
 
 /** Whether a node is a stylesheet link or a style element, or holds one inside. */
 function carriesSheetNode(node: Node): boolean {
+  // The watch's own sheet does not count: its insertion and its removal must
+  // not wake the reading.
+  if (node instanceof Element && node.hasAttribute(MFE_GATE_SHEET_ATTRIBUTE)) return false;
   if (node instanceof HTMLLinkElement || node instanceof HTMLStyleElement) return true;
   return node instanceof Element && node.querySelector('link, style') !== null;
+}
+
+/**
+ * The nonce the host document gives its own inline styles, if it gives one:
+ * the same nonce the lifecycle's cloned styles carry, so the sheet the watch
+ * inserts survives the page's CSP where those do.
+ */
+function hostNonce(): string | null {
+  for (const node of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+    // The nonce is a property of the style and link elements the page owns;
+    // the query above already narrows the element kind.
+    const nonce = (node as HTMLStyleElement).nonce;
+    if (nonce) return nonce;
+  }
+  return null;
 }
 
 /**
@@ -153,9 +213,11 @@ function batchChangesReading(mutations: readonly MutationRecord[], gate: HTMLEle
 
 /**
  * Watches `gate`, an element of the shell around a slot, and keeps its mark
- * and its `inert` attribute in step with the stylesheets of the fragments
- * mounted inside. Returns the function that stops the watch; it leaves the
- * gate closed.
+ * in step with the stylesheets of the fragments mounted inside: the mark
+ * opens the gate, and while the gate is closed the watch takes the pointer
+ * away from what the gate holds and keeps its own sheet in every shadow root
+ * it observes. Returns the function that stops the watch; it leaves the gate
+ * closed and takes the host marks and the sheets away.
  */
 export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions = {}): () => void {
   const boundMs = options.boundMs ?? MFE_STYLES_BOUND_MS;
@@ -173,6 +235,34 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
   let boundHosts: Element[] = [];
   let boundTimer: ReturnType<typeof setTimeout> | undefined;
   let boundPassed = false;
+  // The hosts the watch has marked while the gate is closed, and the nonce
+  // for the sheets it inserts, read once from the host document.
+  let markedHosts: Element[] = [];
+  let cachedNonce: string | null | undefined;
+
+  /**
+   * Puts the watch's own sheet into `root`, once: an already inserted sheet
+   * stays, so a check that runs again inserts nothing and the sheet's own
+   * arrival schedules no reading of its own.
+   */
+  const insertOwnedSheet = (root: ShadowRoot): void => {
+    if (root.querySelector(`style[${MFE_GATE_SHEET_ATTRIBUTE}]`) !== null) return;
+    const sheet = document.createElement('style');
+    sheet.setAttribute(MFE_GATE_SHEET_ATTRIBUTE, '');
+    if (cachedNonce === undefined) cachedNonce = hostNonce();
+    if (cachedNonce !== null) sheet.setAttribute('nonce', cachedNonce);
+    sheet.textContent = CLOSED_GATE_SHEET_CSS;
+    root.appendChild(sheet);
+  };
+
+  const removeOwnedSheet = (root: ShadowRoot): void => {
+    root.querySelector(`style[${MFE_GATE_SHEET_ATTRIBUTE}]`)?.remove();
+  };
+
+  const unmarkHosts = (): void => {
+    for (const host of markedHosts) host.removeAttribute(MFE_GATE_HOST_ATTRIBUTE);
+    markedHosts = [];
+  };
 
   const clearBound = () => {
     if (boundTimer !== undefined) clearTimeout(boundTimer);
@@ -322,8 +412,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         else if (reading === 'pending') pending = true;
       }
       // Style elements: the ones the framework clones from the host
-      // document, and any the fragment inserts itself.
+      // document, and any the fragment inserts itself. The watch's own sheet
+      // is not one of them: it is import-free by construction and must never
+      // count towards the reading.
       for (const style of Array.from(root.querySelectorAll('style'))) {
+        if (style.hasAttribute(MFE_GATE_SHEET_ATTRIBUTE)) continue;
         const reading = readStyle(style);
         if (reading === 'failed') failed = true;
         else if (reading === 'pending') pending = true;
@@ -359,7 +452,30 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       if (open) gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_APPLIED);
       else gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
     }
-    gate.toggleAttribute('inert', !open);
+
+    // The pointer suppression and the protection sheet follow the mark in the
+    // same task. While the gate is closed, every host the reading discovered
+    // is marked for the closed-gate CSS and every observed shadow root holds
+    // the watch's own sheet. At the reveal both go; a re-close puts them
+    // back; stopping takes them away. A host that has left the slot is
+    // unmarked through the remembered list, and its sheet leaves with the
+    // tree it sits in.
+    if (open) {
+      unmarkHosts();
+      for (const host of hosts) {
+        if (host.shadowRoot !== null) removeOwnedSheet(host.shadowRoot);
+      }
+    } else {
+      for (const host of hosts) {
+        if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) {
+          host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
+          markedHosts.push(host);
+        }
+      }
+      for (const host of hosts) {
+        if (host.shadowRoot !== null) insertOwnedSheet(host.shadowRoot);
+      }
+    }
 
     if (state !== reported) {
       reported = state;
@@ -376,6 +492,9 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     listeners.abort();
     clearBound();
     gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
-    gate.setAttribute('inert', '');
+    unmarkHosts();
+    for (const host of hostsIn(gate)) {
+      if (host.shadowRoot !== null) removeOwnedSheet(host.shadowRoot);
+    }
   };
 }
