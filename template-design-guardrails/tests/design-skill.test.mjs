@@ -9,7 +9,9 @@
  * against its own files and the frontx-design registry, plus the checks that
  * keep its drawing kit and page skeleton in step.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -347,5 +349,218 @@ describe('the frontx-design-proposal skill', () => {
   it('writes no long dash in any of its text files', () => {
     const texts = [['SKILL.md', proposalMd], ...[...ownFiles, ...assetFiles].map((f) => [f, readText(path.join(proposal, f))])];
     expect(texts.filter(([, text]) => /[\u2013\u2014]/.test(text)).map(([f]) => f)).toEqual([]);
+  });
+});
+
+describe('the proposal step\'s record states (finding 10)', () => {
+  const proposal = path.join(bundle, 'skills/frontx-design-proposal');
+  const ref = (name) => readText(path.join(proposal, 'references', name));
+  const offerMd = ref('offer.md');
+  const buildMd = ref('build.md');
+  const proposeMd = ref('propose.md');
+  const recordMd = ref('record.md');
+  const reviseMd = ref('revise.md');
+  const skillMd = readText(path.join(proposal, 'SKILL.md'));
+
+  const table = recordMd.slice(recordMd.indexOf('## Entering again'), recordMd.indexOf('## Revisions'));
+  const rows = table.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| The record') && !line.startsWith('|---'));
+  const rowBy = (needle) => {
+    const hit = rows.filter((row) => row.includes(needle));
+    expect(hit, needle).toHaveLength(1);
+    return hit[0];
+  };
+
+  it('keeps the entry table in record.md to the ten agreed scenarios', () => {
+    expect(rows).toHaveLength(10);
+  });
+
+  it('marks only: the offer bullets decide, and a decline or a skip governs only its own request', () => {
+    expect(rowBy('Marks only')).toContain('governs only the request it records');
+  });
+
+  it('an explicit request to draw after a skip or a decline always starts a proposal', () => {
+    const row = rowBy('an explicit request to see the page drawn');
+    expect(row).toContain('Always starts a proposal');
+    expect(row).toContain('`references/propose.md` from step 1, as `r1`');
+  });
+
+  it('the same pending build after the hand-off is handed back at once, asking nothing', () => {
+    expect(rowBy('also right after the hand-off')).toContain('hand that revision folder back at once');
+  });
+
+  it('an interrupted implementation continues the same pending build with no new proposal and no redraw', () => {
+    const row = rowBy('stopped before it finished');
+    expect(row).toContain('return the choice at once');
+    expect(row).toContain('no new proposal, no redraw');
+  });
+
+  it('a small change after a finished build follows the No offer rules without reopening the choice', () => {
+    expect(rowBy('a small change to the page already built')).toContain('"No offer" rules apply and the choice is not reopened');
+  });
+
+  it('a substantial new design request is judged by offer.md again and makes a new revision when a proposal follows', () => {
+    const row = rowBy('a substantial new design request');
+    expect(row).toContain('Judged by `references/offer.md` again');
+    expect(row).toContain('makes a new revision');
+  });
+
+  it('an incomplete r1 is resumed into the same folder at its earliest incomplete step, keeping finished parts', () => {
+    const row = rowBy('The highest revision is unfinished');
+    expect(row).toContain('no `proposal.html`; or `proposal.html` without `CHOICE.md`; or a missing or unreadable `survey.json`');
+    expect(row).toContain('An interrupted run, not a broken record');
+    expect(row).toContain('resume `references/propose.md` into the same folder');
+    expect(row).toContain('earliest incomplete step');
+    expect(row).toContain('never copy the skeleton over an existing `proposal.html`');
+    expect(row).toContain('re-run the survey only when `survey.json` is missing or invalid');
+  });
+
+  it('an incomplete r2 over a replaced r1 resumes revise.md in the same folder, never re-copying r1', () => {
+    const row = rowBy('unfinished feedback round over a replaced one');
+    expect(row).toContain('Resume `references/revise.md` in the same `r2`');
+    expect(row).toContain('never re-copy `r1`');
+  });
+
+  it('a shown or selected record whose proposal.html is gone is a damaged record, reported and never redrawn', () => {
+    const row = rowBy('while its `proposal.html` is gone or unreadable');
+    expect(row).toContain('A damaged record: report it and ask the person');
+    expect(row).toContain('never redraw');
+  });
+
+  it('r2 versus r10: revisions compare by number, never as text', () => {
+    const row = rowBy('Revisions `r2` and `r10` both exist');
+    expect(row).toContain('compare by number, never as text');
+    expect(row).toContain('`r10` is the highest');
+  });
+
+  it('records a skip as a mark with date, request and reason, scoped to its own pending request', () => {
+    const marks = recordMd.slice(recordMd.indexOf('## Marks'));
+    expect(marks).toContain('`skipped.md`');
+    expect(marks).toContain('`# Skipped`');
+    expect(marks).toContain('- Date: <YYYY-MM-DD>');
+    expect(marks).toContain('- Request: "<the pending request');
+    expect(marks).toContain('- Reason:');
+    expect(marks).toContain('suppresses a new offer for that same pending request only');
+    expect(marks).toContain('a later distinct request is judged by `references/offer.md` again');
+    expect(marks).toContain('an explicit request to see the page drawn always starts a proposal');
+  });
+
+  it('states the precedence of marks and revisions', () => {
+    const marks = recordMd.slice(recordMd.indexOf('## Marks'));
+    expect(marks).toContain('A revision folder, once made, decides over the marks');
+    expect(marks).toContain('applies only to its own request');
+    expect(marks).toContain('does not reopen, retire or override the chosen revision');
+  });
+
+  it('routes every entry through the record.md entry table', () => {
+    for (const [name, text] of [['offer.md', offerMd], ['build.md', buildMd], ['propose.md', proposeMd], ['SKILL.md', skillMd]]) {
+      expect(text.includes('references/record.md`, "Entering again"'), name).toBe(true);
+    }
+  });
+
+  it('has the no-record branch judge the offer before handing back, with no loop back into the procedure', () => {
+    expect(buildMd).not.toContain('or propose first');
+    expect(buildMd).toContain('"Offered once" and "No offer" bullets');
+    expect(buildMd).toContain('not by restarting this record-first procedure');
+  });
+
+  it('keeps the old unconditional selected short-circuit sentences out', () => {
+    for (const [name, text] of [['offer.md', offerMd], ['build.md', buildMd], ['record.md', recordMd], ['propose.md', proposeMd], ['revise.md', reviseMd], ['SKILL.md', skillMd]]) {
+      const old = text.includes('drawing nothing and asking nothing') || text.includes('draws nothing and asks nothing');
+      expect(old, name).toBe(false);
+    }
+  });
+
+  it('names the skip mark wherever the entry states are listed', () => {
+    expect(buildMd).toContain('only `skipped.md`');
+    expect(offerMd).toContain('skip mark');
+    expect(proposeMd).toContain('skip mark');
+    expect(skillMd).toContain('skip mark');
+    expect(reviseMd).toContain('damaged record');
+  });
+
+  it('says handed to build is not built, and adds no completion date', () => {
+    expect(recordMd).toContain('"Handed to build" is not "built"');
+    expect(recordMd).not.toMatch(/- Built on:/);
+    expect(readText(path.join(proposal, 'templates/CHOICE.md'))).not.toMatch(/- Built on:/);
+  });
+
+  it('finds the highest revision with the build.md one-liner on temp folders', () => {
+    const block = buildMd.slice(buildMd.indexOf('```bash'), buildMd.indexOf('```', buildMd.indexOf('```bash') + 7));
+    const line = block.split('\n').find((l) => l.trim().startsWith("node -e '"));
+    expect(line, 'build.md must carry the node -e highest-revision one-liner').toBeTruthy();
+    const js = line.trim().slice("node -e '".length, -1).replaceAll('<page-id>', 'some-page');
+    const runNew = (setup) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'highest-rev-'));
+      try {
+        const page = path.join(root, '.frontx/proposals/some-page');
+        mkdirSync(page, { recursive: true });
+        setup(page);
+        return execFileSync(process.execPath, ['-e', js], { cwd: root, encoding: 'utf8' });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const rev = (page, name) => mkdirSync(path.join(page, name), { recursive: true });
+    const file = (page, name, body = 'x') => writeFileSync(path.join(page, name), body);
+
+    expect(runNew((page) => {
+      rev(page, 'r1');
+      rev(page, 'r2');
+      rev(page, 'r10');
+      file(page, 'offered.md');
+      file(page, 'declined.md');
+      file(page, 'skipped.md');
+      file(page, 'CHOICE.selected.md');
+    })).toBe('r10\n');
+
+    expect(runNew((page) => {
+      file(page, 'offered.md');
+      file(page, 'skipped.md');
+      file(page, 'declined.md');
+    })).toBe('');
+
+    expect(runNew((page) => {
+      rev(page, 'r1');
+      file(page, 'r3');
+    })).toBe('r1\n');
+    expect(runNew((page) => file(page, 'r3'))).toBe('');
+
+    expect(runNew((page) => {
+      rev(page, 'r2');
+      symlinkSync(path.join(page, 'r2'), path.join(page, 'r9'), 'dir');
+    })).toBe('r2\n');
+    expect(runNew((page) => {
+      rev(page, 'r1');
+      symlinkSync(path.join(page, 'r1'), path.join(page, 'r9'), 'dir');
+    })).toBe('r1\n');
+
+    expect(runNew((page) => {
+      rev(page, 'r01');
+      rev(page, 'r2');
+    })).toBe('r2\n');
+    expect(runNew((page) => rev(page, 'r01'))).toBe('');
+
+    // The old one-liner this replaced fed every name into the sort: on a marks-only
+    // folder it prints the mark, and a file or a symlinked directory named r<n> wins.
+    const runOld = (setup) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'highest-rev-old-'));
+      try {
+        const page = path.join(root, '.frontx/proposals/some-page');
+        mkdirSync(page, { recursive: true });
+        setup(page);
+        const old = 'ls ".frontx/proposals/some-page/" | sort -t r -k 2 -n | tail -n 1';
+        try {
+          return execSync(old, { cwd: root, encoding: 'utf8' });
+        } catch {
+          return '<the old one-liner does not run here>';
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const marksOnly = runOld((page) => file(page, 'offered.md'));
+    expect(marksOnly.trim()).not.toBe('');
+    expect(marksOnly.trim()).not.toBe('r10');
+    expect(runOld((page) => file(page, 'r3')).trim()).not.toBe('');
   });
 });

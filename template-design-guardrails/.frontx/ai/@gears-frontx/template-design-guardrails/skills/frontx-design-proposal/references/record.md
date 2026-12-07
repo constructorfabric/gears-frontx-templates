@@ -13,6 +13,25 @@ What the person was shown and what they chose, kept in the project so a later se
 
 Revisions are `r1`, `r2`, and so on, compared by number (`r10` comes after `r9`); the page id is lower-case letters, digits and single hyphens (checked). The record is project documentation: it may be committed, it sits outside `src-app/` and no build includes it. The worked example is `assets/proposals/team-tasks/`: `r1/` replaced after feedback, `r2/` awaiting selection, and `CHOICE.selected.md`, the r2 record once selected.
 
+## Entering again
+
+On every entry, `references/offer.md`, `references/build.md`, "Find the record", and `references/propose.md`, step 0, read the page's record first and act by this table; it is the one list of the entry states, and the other files link here instead of restating it. Read the page folder `.frontx/proposals/<page-id>/`: its marks and, when one exists, the CHOICE.md of the highest revision (`references/build.md`, "Find the record", finds it). One row applies; when two seem to, the more specific state decides: a damaged record first, then a revision's state over the marks, then the marks.
+
+| The record on entry | The request | The step |
+|---|---|---|
+| Marks only (`offered.md`, `declined.md` or `skipped.md`, no revision folder) | whatever the person now asks | `references/offer.md`'s bullets decide: an offer mark means the offer is outstanding and the current reply decides it; a decline or a skip mark governs only the request it records. |
+| A decline or a skip mark | an explicit request to see the page drawn | Always starts a proposal: `references/propose.md` from step 1, as `r1`. |
+| `selected` | the same pending build, on any later entry, also right after the hand-off | The step is done: hand that revision folder back at once (`references/build.md`, "Hand-off"), asking nothing. |
+| `selected` | the build was started on the choice and stopped before it finished | The same pending build continues: return the choice at once and let the build resume where it stopped; no new proposal, no redraw. |
+| `selected` | a small change to the page already built (a fix, one more field, a text change) | `references/offer.md`'s "No offer" rules apply and the choice is not reopened: the change goes to the build from the request as given. |
+| `selected` | a substantial new design request | Judged by `references/offer.md` again, like any new request; when a proposal follows, it makes a new revision (`references/revise.md`), and the chosen revision keeps its record. |
+| The highest revision is unfinished (no `proposal.html`; or `proposal.html` without `CHOICE.md`; or a missing or unreadable `survey.json`) | continue it | An interrupted run, not a broken record: resume `references/propose.md` into the same folder at its earliest incomplete step (no or invalid `survey.json`: step 1; no `proposal.html`: step 3; no `CHOICE.md`: step 7), keeping every finished part: never copy the skeleton over an existing `proposal.html`, and re-run the survey only when `survey.json` is missing or invalid. |
+| The highest revision is an unfinished feedback round over a replaced one (`r2` incomplete, `r1` `replaced`) | continue it | Resume `references/revise.md` in the same `r2` at the step whose output it lacks (no `proposal.html`: step 2; no `CHOICE.md`: step 3), from the feedback the replaced revision's CHOICE.md records; never re-copy `r1` over the work `r2` already holds. |
+| A record whose CHOICE.md says its page was shown (`awaiting selection`) or `selected`, while its `proposal.html` is gone or unreadable | anything | A damaged record: report it and ask the person; never redraw what the record says was shown. |
+| Revisions `r2` and `r10` both exist | find the latest | Revisions compare by number, never as text: `r10` is the highest, as `r2` is after `r1`. |
+
+A `selected` record is the chosen design for the pending build its Request quotes; it does not retire. "Handed to build" is not "built": the record carries no date that claims the build finished, and the flow that builds the page records completion in its own terms. Entering again never asks the person to choose again only because the record is old.
+
 ## Revisions
 
 A revision is what the person was shown, and it does not change after it is shown, except the fields under "Selection" and "Build hand-off" in CHOICE.md (and Status), filled once when the person answers. A new revision when the request changes, when the person asks to see changed drawings before choosing, or when an assumption the drawings rest on turns out wrong: `references/revise.md` is the procedure. The old revision's Status becomes `replaced` with the feedback quoted; the new one names it under Replaces; both folders stay. Small changes the person asks for together with a choice ("A, but due date first") need no new revision: they go into "Requested changes".
@@ -53,9 +72,10 @@ The proposal page is not changed after the answer: it records what was shown.
 
 ## Marks
 
-An offer and a decline leave no drawing, so each is recorded as a small mark in the page folder `.frontx/proposals/<page-id>/` (the page id chosen as for a proposal):
+An offer, a decline and a skip leave no drawing, so each is recorded as a small mark in the page folder `.frontx/proposals/<page-id>/` (the page id chosen as for a proposal):
 
 - `offered.md`, written when the offer is made: `# Offered`, `- Date: <YYYY-MM-DD>`, `- Offer: "<the offer line as shown>"`, `- Request: "<the pending build request, word for word, line breaks as ` / `>"`.
 - `declined.md`, written when the person refuses or asks to build at once: `# Declined`, `- Date: <YYYY-MM-DD>`, `- Person's words: "<the reply, word for word, line breaks as ` / `>"`.
+- `skipped.md`, written when the step ends under `references/offer.md`'s "No offer" bullets (the person already gave the design, or the change is small): `# Skipped`, `- Date: <YYYY-MM-DD>`, `- Request: "<the pending request, word for word, line breaks as ` / `>"`, `- Reason: "<which "No offer" case applied>"`. It suppresses a new offer for that same pending request only: a later distinct request is judged by `references/offer.md` again, and an explicit request to see the page drawn always starts a proposal ("Entering again" above).
 
-Marks are never removed. A revision folder, once made, decides over both marks.
+Marks are never removed, except that `skipped.md` holds the latest skipped decision: a new skip writes it again with the new request, date and reason, while `offered.md` and `declined.md` are never rewritten. A revision folder, once made, decides over the marks. A mark written after a finished build, a decline or a skip of some later small change, applies only to its own request: it does not reopen, retire or override the chosen revision the build came from.

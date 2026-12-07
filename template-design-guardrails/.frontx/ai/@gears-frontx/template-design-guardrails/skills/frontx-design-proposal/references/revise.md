@@ -4,6 +4,8 @@ The person asked to see changes before choosing ("the table, due date first, and
 
 A reply that chooses and asks only for small changes ("A, but due date first") needs no new revision: record it as `references/record.md` says, with the changes under "Requested changes".
 
+An interrupted round is resumed, not restarted (`references/record.md`, "Entering again"): when the newest revision holds part of the work of this procedure - no `proposal.html`, or `proposal.html` without `CHOICE.md`, or a missing or unreadable `survey.json` - continue in that same folder at the earliest step whose output it lacks (no `proposal.html`: step 2; no `CHOICE.md`: step 3), from the feedback the replaced revision's CHOICE.md records. Never re-copy the old revision over the work the new folder already holds, and never redraw the replaced page from scratch. A revision whose CHOICE.md says its page was shown while its `proposal.html` is gone is a damaged record: report it and ask the person, never redraw it silently.
+
 ## 1. Record the feedback on the old revision
 
 In the old revision's CHOICE.md: Status `replaced`; "Person's words" the reply quoted word for word; Chosen, Answers and Requested changes as far as the reply settles them; every "Build hand-off" field stays `none yet`. The old page is not changed: it records what was shown.
@@ -34,7 +36,7 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
-In `r2/CHOICE.md`: Revision `r2`, Replaces `r1`, Status `awaiting selection`; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `survey.json` unless the app changed; then run the survey again.
+In `r2/CHOICE.md`: Revision `r2`, Replaces `r1`, Status `awaiting selection`; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `survey.json`; run the survey again only when it is missing or invalid, or the app changed.
 
 ## 4. Check, open and ask
 
