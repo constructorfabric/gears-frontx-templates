@@ -26,9 +26,9 @@ The hand-off between the proposal and the project's own build (references/record
 - Recommended: none (one design)
 - Open questions: should the email address be changeable here, or only through sign-in (the Email field)
 - Ready answers: 1. only through sign-in (suggested), changeable here
-- Decisions: one page for name, language and emails, no options (the request): accepted; the language changes every page after saving (the request): accepted; one switch per kind of email, security alerts always on (the request and our assumption): accepted; one Save for the whole page (our proposal): proposed; changing the email address here (our proposal): open q-1
+- Decisions: one page for name, language and emails, no options (the request): accepted; the language changes every page after saving (our proposal): proposed; one switch per kind of email, security alerts always on (our assumption): proposed; one Save for the whole page (our proposal): proposed; changing the email address here (our proposal): open q-1
 - Reuses: the page head (as on Docs); two cards with fields (Card, Field, FieldLabel, Input, as on Home); the language select (Select, as on Home); the email switches (Switch, Label, as on Home); the save button (Button, as on Home). New: none
-- Optional parts: flow: not added, one page and no step order or decision; storyboard: not added, saving is one press whose states the States section draws; guarantees: not added, the one promise (a shared link opens the reader's own settings) is now said as its mechanism, an address with no account in it; position cue: added, 10 sections after the head
+- Optional parts: flow: not added, one page and no step order or decision; storyboard: not added, saving is one press whose states are described in States; guarantees: not added, the one promise (a shared link opens the reader's own settings) is now said as its mechanism, an address with no account in it; position cue: added, 10 sections after the head
 
 ## Versions and survey
 

@@ -192,6 +192,74 @@ describe('the look file loader of checkTarget', () => {
   });
 });
 
+describe('the brand definition and the page link checks', () => {
+  const example = readText(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'));
+  const made = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('counts the <use> elements of the whole brand definition svg, a nested group included', () => {
+    // The definition is checked over svg.brand-defs, not over the symbol's parent: with the
+    // symbol nested in a <g>, a sibling group full of <use> elements used to escape the cap.
+    const nested = '<svg class="brand-defs" aria-hidden="true"><g><symbol id="brand-mark" viewBox="0 0 32 32" fill="currentColor"><path d="M4 4h24v24H4z" opacity="0.3"/><path d="M10 10h12v12H10z"/></symbol></g>'
+      + `<g>${'<use href="#brand-mark"/>'.repeat(40)}</g></svg>`;
+    const page = example.replace(/<svg class="brand-defs"[\s\S]*?<\/symbol><\/svg>/, nested);
+    expect(page, 'the brand definition was replaced').not.toBe(example);
+    const findings = check.checkPage(page, { survey: null }).findings.filter((f) => f.includes('brand-defs'));
+    expect(findings.some((f) => f.includes('holds 40 <use> elements, more than the 16 allowed')), `no use-cap finding among: ${findings.join(' | ')}`).toBe(true);
+  });
+
+  it('refuses a proposal.html that is a symbolic link when the revision folder is checked', () => {
+    const dir = path.join(os.tmpdir(), `dcp-page-link-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
+    writeFileSync(path.join(dir, 'real-page.html'), example);
+    writeFileSync(path.join(dir, 'notes/r1/CHOICE.md'), '');
+    symlinkSync(path.join(dir, 'real-page.html'), path.join(dir, 'notes/r1/proposal.html'));
+    const findings = check.checkTarget(path.join(dir, 'notes/r1'));
+    expect(findings.join('\n')).toContain('proposal.html: [record] a symbolic link');
+  });
+});
+
+describe('the scripts and the Content-Security-Policy of the pages', () => {
+  // A browser honours the policy, so every page's CSP must carry the sha256 of each inline
+  // script's exact text: one changed byte in a script makes the browser refuse to run it.
+  const pages = [['the skeleton', readText(path.join(skill, 'templates/proposal.html'))],
+    ...examples().map((folder) => [path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/'), readText(path.join(folder, 'proposal.html'))])];
+  const scriptIds = ['frame-js', 'answer-js'];
+  const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('base64');
+  const scriptHashes = (pageText) => scriptIds.map((id) => {
+    const m = pageText.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`));
+    return m ? sha256(m[1]) : null;
+  });
+  const cspHashes = (pageText) => {
+    const csp = pageText.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1] ?? '';
+    return [...csp.match(/script-src ([^;]*)/)?.[1].matchAll(/'sha256-([A-Za-z0-9+/=]+)'/g) ?? []].map((m) => m[1]);
+  };
+
+  it('allows both inline scripts of every page by the hashes in its CSP', () => {
+    for (const [label, text] of pages) {
+      const hashes = scriptHashes(text);
+      for (const hash of hashes) expect(hash, `${label}: a script is missing`).toBeTruthy();
+      const allowed = cspHashes(text);
+      expect(allowed.length, `${label}: the CSP carries no script hashes`).toBeGreaterThan(0);
+      for (const hash of hashes) expect(allowed, `${label}: the CSP does not allow ${hash}`).toContain(hash);
+    }
+  });
+
+  it('stops allowing a script after one byte of it changes in a copy', () => {
+    // The bite: the same hash check over a temp copy with one byte of the frame script
+    // changed must no longer find that script allowed, so the test above cannot pass
+    // on both the real pages and a broken one.
+    const [label, text] = pages.find(([l]) => l === 'the skeleton');
+    const broken = text.replace('(() => {\n  const PIN = 20;', '(() => {\n  const PIN = 21;');
+    expect(broken, 'the byte change did not apply').not.toBe(text);
+    const [frameHash] = scriptHashes(broken);
+    expect(cspHashes(broken), `${label}: a changed script is still allowed by the CSP`).not.toContain(frameHash);
+  });
+});
+
 describe('the restored page styles', () => {
   const page = readText(path.join(skill, 'templates/proposal.html'));
   // The frame and draw style blocks and draw.css were copied from the frontx-design-proposal

@@ -556,24 +556,30 @@ dialog button:hover { background: var(--raise); }
 
 <section class="sec" id="flow">
   <h2>How it goes</h2>
-  <p class="takeaway">The invitation starts on Team members and splits twice: an address already in the team is refused, and a used or expired link ends on a page that says so.</p>
+  <p class="takeaway">The invitation starts on Team members and splits three times: an address in the team or already invited is refused, a dead link ends on a page that says so.</p>
   <figure class="flow-fig"><div class="flow" data-cols="3">
     <a class="flow-step" id="f-team" href="#draw-team" data-row="1" data-col="2" data-start="Start"><span class="flow-name">Team members</span><span class="flow-what">a team lead presses Invite</span></a>
     <a class="flow-step" id="f-invite" href="#draw-invite" data-row="2" data-col="2"><span class="flow-name">Invite a teammate</span><span class="flow-what">types the address, presses Send</span></a>
     <span class="flow-decision" id="f-member" data-row="3" data-col="2">Already in the team?</span>
     <span class="flow-end" id="f-refused" data-end="stop" data-row="4" data-col="3">Refused, says who it is</span>
-    <a class="flow-step" id="f-sent" href="#draw-team" data-row="4" data-col="2"><span class="flow-name">Team members</span><span class="flow-what">back on the list, the address shows as Invited</span></a>
-    <span class="flow-step flow-step--outside" id="f-mail" data-outside data-row="5" data-col="2"><span class="flow-name">Email</span><span class="flow-what">outside the app; the invitee opens the link</span></span>
-    <span class="flow-decision" id="f-valid" data-row="6" data-col="2">Link still good?</span>
-    <a class="flow-step" id="f-dead" href="#draw-join-used" data-row="7" data-col="1"><span class="flow-name">Join the team</span><span class="flow-what">says the link no longer works</span></a>
-    <a class="flow-step" id="f-join" href="#draw-join" data-row="7" data-col="2"><span class="flow-name">Join the team</span><span class="flow-what">the invitee presses Join</span></a>
-    <span class="flow-end" id="f-ask" data-end="stop" data-row="8" data-col="1">Asks for a new link</span>
-    <span class="flow-end" id="f-joined" data-end="done" data-row="8" data-col="2">In the team</span>
+    <span class="flow-decision" id="f-invited" data-row="4" data-col="2">Already invited?</span>
+    <span class="flow-end" id="f-waiting" data-end="stop" data-row="5" data-col="3">Refused, points to Send again</span>
+    <a class="flow-step" id="f-sent" href="#draw-send-3" data-row="5" data-col="2"><span class="flow-name">Invite a teammate</span><span class="flow-what">says the invitation went out, and the link's last day</span></a>
+    <a class="flow-step" id="f-list" href="#draw-team" data-row="6" data-col="2"><span class="flow-name">Team members</span><span class="flow-what">back on the list, the address shows as Invited</span></a>
+    <span class="flow-step flow-step--outside" id="f-mail" data-outside data-row="7" data-col="2"><span class="flow-name">Email</span><span class="flow-what">outside the app; the invitee opens the link</span></span>
+    <span class="flow-decision" id="f-valid" data-row="8" data-col="2">Link still good?</span>
+    <a class="flow-step" id="f-dead" href="#draw-join-used" data-row="9" data-col="1"><span class="flow-name">Join the team</span><span class="flow-what">says the link no longer works</span></a>
+    <a class="flow-step" id="f-join" href="#draw-join" data-row="9" data-col="2"><span class="flow-name">Join the team</span><span class="flow-what">the invitee presses Join</span></a>
+    <span class="flow-end" id="f-ask" data-end="stop" data-row="10" data-col="1">Asks for a new link</span>
+    <span class="flow-end" id="f-joined" data-end="done" data-row="10" data-col="2">In the team</span>
     <span class="flow-edge" data-from="f-team" data-to="f-invite"></span>
     <span class="flow-edge" data-from="f-invite" data-to="f-member"></span>
     <span class="flow-edge" data-from="f-member" data-to="f-refused">Yes</span>
-    <span class="flow-edge" data-from="f-member" data-to="f-sent">No</span>
-    <span class="flow-edge" data-from="f-sent" data-to="f-mail"></span>
+    <span class="flow-edge" data-from="f-member" data-to="f-invited">No</span>
+    <span class="flow-edge" data-from="f-invited" data-to="f-waiting">Yes</span>
+    <span class="flow-edge" data-from="f-invited" data-to="f-sent">No</span>
+    <span class="flow-edge" data-from="f-sent" data-to="f-list"></span>
+    <span class="flow-edge" data-from="f-list" data-to="f-mail"></span>
     <span class="flow-edge" data-from="f-mail" data-to="f-valid"></span>
     <span class="flow-edge" data-from="f-valid" data-to="f-dead">No: used or expired</span>
     <span class="flow-edge" data-from="f-valid" data-to="f-join">Yes</span>
@@ -616,7 +622,7 @@ dialog button:hover { background: var(--raise); }
 <div class="d-listrow"><span class="d-avatar">PR</span><div class="d-stack d-grow"><span class="d-strong">Priya Raman</span><span class="d-small d-muted">Role not set</span></div></div>
 </div></div>
 </div></div>
-</div></div><figcaption>Phone, 390 px wide. Invitations come first, then the members; the email under a name moves to its details.</figcaption></figure>
+</div></div><figcaption>Phone, 390 px wide. Invitations come first, then the members; the email under a name moves to its details. The list is cut short at four of the seven members; the desktop drawing shows everyone.</figcaption></figure>
 <ol class="notes" data-for="draw-team-phone">
 <li data-n="1"><b>Invite a teammate</b> Full width under the title, where a thumb reaches it.</li>
 <li data-n="2"><b>Invited</b> An invitation not yet used, with its last day.</li>

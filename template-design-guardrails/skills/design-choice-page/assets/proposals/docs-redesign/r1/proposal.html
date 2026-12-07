@@ -625,9 +625,9 @@ dialog button:hover { background: var(--raise); }
 <li data-n="2"><b>Section filter</b> Guides, API or Changelog; it takes the place of today's three tabs.</li>
 <li data-n="3"><b>One list</b> Every section in one table, with its section and reading time. <span class="chip" data-state="accepted">accepted</span></li>
 <li data-n="4"><b>Row click</b> Opens the document inside the app, on its own page.</li>
-<li data-n="5"><b>Needs review</b> A guide older than the release it describes. <a class="chip" data-state="open" href="#q-3">open</a></li>
+<li data-n="5"><b>Needs review</b> A guide flagged as needing review; who marks it and when is <a class="chip" data-state="open" href="#q-3">open</a></li>
 </ol>
-    <p class="reads">Reads: <span class="mark">exists today</span> titles, sections and dates, the Docs page's own list; <span class="mark mark--new">needs a new data request</span> the reading time and search across the text.</p>
+    <p class="reads">Reads: <span class="mark">exists today</span> titles, sections and dates, the Docs page's own list; <span class="mark mark--new">needs a new data request</span> the reading time, search across the text and the needs-review flag.</p>
   </section>
   <section class="screen" id="screen-doc">
     <h3>Document</h3>
@@ -699,7 +699,7 @@ dialog button:hover { background: var(--raise); }
   <div class="tbl-wrap"><table class="tbl paths-tbl" aria-label="Typical tasks, step by step, and how they go today">
     <thead><tr><th>Task</th><th>Step 1</th><th>Step 2</th><th>Step 3</th><th>Today</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Read the API rate limits<a class="longer" href="#q-2" aria-label="Longer than today, see open question 2">!</a></th><td class="step"><span class="step-no">1</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="2">2</a><span class="step-what">Section: API</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="4">4</a><span class="step-what">open Rate limits</span></td><td class="step"><span class="step-no">3</span><span class="step-screen">Document</span><a class="pinref" href="#draw-doc" data-n="2">2</a><span class="step-what">outline: Limits per plan</span></td><td class="today" data-steps="2">API tab, then Open and scroll the file</td></tr>
+      <tr><th scope="row">Read the API rate limits<a class="longer" href="#q-2" aria-label="Longer than today, see open question 2">!</a></th><td class="step"><span class="step-no">1</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="2">2</a><span class="step-what">Section: API</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="4">4</a><span class="step-what">open Rate limits</span></td><td class="step"><span class="step-no">3</span><span class="step-screen">Document</span><a class="pinref" href="#draw-doc" data-n="2">2</a><span class="step-what">outline: When you hit a limit</span></td><td class="today" data-steps="2">API tab, then Open and scroll the file</td></tr>
       <tr><th scope="row">Find a guide by name</th><td class="step"><span class="step-no">1</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="1">1</a><span class="step-what">search "deploy"</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="4">4</a><span class="step-what">open Deploy to production</span></td><td></td><td class="today" data-steps="3">each tab in turn, reading titles, then Open</td></tr>
       <tr><th scope="row">See what changed in a release</th><td class="step"><span class="step-no">1</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="2">2</a><span class="step-what">Section: Changelog</span></td><td class="step"><span class="step-no">2</span><span class="step-screen">Docs list</span><a class="pinref" href="#draw-list" data-n="4">4</a><span class="step-what">open Release 0.4.0</span></td><td></td><td class="today" data-steps="2">Changelog tab, then Open</td></tr>
     </tbody>
@@ -727,11 +727,12 @@ dialog button:hover { background: var(--raise); }
 
 <section class="sec" id="data">
   <h2>Data it needs</h2>
-  <p class="takeaway">Titles, sections, dates and texts exist today; reading time, search across text and headings need a new data request.</p>
+  <p class="takeaway">Titles, sections, dates and texts exist today; reading time, search across text, the needs-review flag and headings need a new data request.</p>
   <ul>
     <li><b>Title, section, date</b>: what the document is. <span class="mark">exists today</span> <span class="small">the Docs page's own list</span></li>
     <li><b>Text</b>: the document itself. <span class="mark">exists today</span> <span class="small">the file Open shows</span></li>
     <li><b>Reading time and search</b>: counted from the text. <span class="mark mark--new">needs a new data request</span> <span class="small">to be agreed</span></li>
+    <li><b>Needs review</b>: the flag on a guide that needs review. <span class="mark mark--new">needs a new data request</span> <span class="small">to be agreed; who sets it is <a class="chip" data-state="open" href="#q-3">open</a></span></li>
     <li><b>Headings</b>: for the outline. <span class="mark mark--new">needs a new data request</span> <span class="small">to be agreed; <a class="chip" data-state="open" href="#q-2">open</a></span></li>
   </ul>
   <p class="small">The drawings show sample data, eight documents of three sections.</p>

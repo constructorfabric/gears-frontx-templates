@@ -132,7 +132,8 @@
  * - mark: the app's logo in a .d-logo is the one exception to the img and
  *   svg rule: a use of the logo defined once (<svg><use href="#brand-mark">
  *   with one svg.brand-defs holding symbol#brand-mark of clean elements and
- *   attributes), an svg of the look file's clean elements and attributes only
+ *   attributes, checked over the whole definition svg, within the 16-<use>
+ *   cap), an svg of the look file's clean elements and attributes only
  *   (no script, no reference outside the page), or an img whose src is a
  *   data: image under the look file's size cap; with a look file beside the
  *   page, the same mark the look file gives (brandMark), and when it gives
@@ -249,8 +250,8 @@
  * shape, or whose look names a property the drawing kit does not define or
  * holds a value that does not fit the property's kind (a legacy "unresolved"
  * stands until the page fills it), is a record finding and is not used; the rest of the page and
- * CHOICE.md are still checked. A look file or CHOICE.md that is a symbolic
- * link is a record finding and is not read: the record is the files in the
+ * CHOICE.md are still checked. A look file, CHOICE.md or, in a revision folder, the page itself
+ * that is a symbolic link is a record finding and is not read: the record is the files in the
  * revision folder itself.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
@@ -1352,7 +1353,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (defs.length > 1) add('mark', `${defs.length} brand definitions (svg.brand-defs); the logo is defined once`);
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
-  if (brandSymbol) checkBrandSymbol(brandSymbol, survey, add);
+  if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
 
   // drawings and notes
   const drawings = find(main, (n) => n.tag === 'figure' && hasClass(n, 'drawing'));
@@ -1679,9 +1680,12 @@ function checkClean(mark, at, add) {
 const BRAND_USE_CAP = 16;
 
 /** The logo defined once: clean, within the cap of <use> elements, and with a look file beside the page the look file's own (brandDefs). */
-function checkBrandSymbol(symbol, survey, add) {
-  checkClean(symbol.parent, 'the logo definition (svg.brand-defs)', add);
-  const uses = find(symbol.parent, (n) => n.tag === 'use').length;
+function checkBrandSymbol(defsSvg, survey, add) {
+  // The whole definition svg is checked, not just the symbol's parent: a symbol nested in a
+  // <g> would otherwise leave its siblings and the svg's own attributes unchecked.
+  const symbol = find(defsSvg, (n) => n.tag === 'symbol' && n.attrs.id === 'brand-mark')[0];
+  checkClean(defsSvg, 'the logo definition (svg.brand-defs)', add);
+  const uses = find(defsSvg, (n) => n.tag === 'use').length;
   if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} allowed: a browser draws the target of each use, so uses of uses draw shapes without bound`);
   if (survey && 'brandDefs' in survey) {
     const theirs = survey.brandDefs ? find(parseHtml(survey.brandDefs), (n) => n.tag === 'symbol')[0] : null;
@@ -2545,6 +2549,11 @@ export function checkTarget(target) {
   // The record files are read as they lie in the folder: a symbolic link is named, never followed.
   const linkStat = (file) => { try { return lstatSync(file); } catch { return null; } };
   const LINK = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+  // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
+  if (isDir) {
+    const pageStat = linkStat(page);
+    if (pageStat?.isSymbolicLink()) { out.push(`${path.basename(page)}: ${LINK}`); return out; }
+  }
   // The look file beside the page is the record it was drawn from. Only when the folder holds no
   // look.json does the check read survey.json, the name records made before the look file existed.
   // A look.json that is there but cannot be read is an error, never a fallback to survey.json.
