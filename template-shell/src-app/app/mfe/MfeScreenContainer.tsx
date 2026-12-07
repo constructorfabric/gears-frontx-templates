@@ -64,9 +64,32 @@ import {
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
 import { MfeStyleGate } from './MfeStyleGate';
+import { MFE_STYLES_APPLIED, MFE_STYLES_ATTRIBUTE } from './mfeStyleWatch';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
 import { FRONTX_ACTION_MOUNT_EXT, FRONTX_ACTION_UNMOUNT_EXT } from '@gears-frontx/gts-plugin';
 import styles from './MfeScreenContainer.module.css';
+
+/**
+ * Whether an element is a style gate whose stylesheets are not applied yet
+ * (`MfeStyleGate.tsx`): the gate element carries the gate attribute from its
+ * first commit, and the watch writes the applied mark on it when the slot's
+ * stylesheets are in. While the mark is missing the gate hides what it holds,
+ * but the content is not `inert`: it stays focusable, so the layer's Tab
+ * handling and its tab-stop walk keep the closed gate out.
+ */
+function isClosedStyleGate(element: Element): boolean {
+  return (
+    element.hasAttribute('data-mfe-style-gate') &&
+    element.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_APPLIED
+  );
+}
+
+/** The closed style gates under `root`, if any. */
+function closedGateIn(root: ParentNode): Element | null {
+  return (
+    Array.from(root.querySelectorAll('[data-mfe-style-gate]')).find(isClosedStyleGate) ?? null
+  );
+}
 
 /**
  * The error state without a UI kit, for projects created without one. The
@@ -171,14 +194,18 @@ function isTabStop(element: HTMLElement): boolean {
 /**
  * The elements under `root` that Tab stops at, in document order, including
  * the ones inside open shadow roots: a host with a shadow root is walked
- * through that root. Subtrees under `hidden` or `inert` are skipped. Positive
- * `tabindex` values are taken in document order.
+ * through that root. Subtrees under `hidden` or `inert` are skipped, and so
+ * is every subtree inside a style gate that is not applied: while the gate is
+ * closed its content is hidden (`MfeStyleGate.tsx`), so none of it is a Tab
+ * stop of the layer, however focusable it stays for the fragment's own sake.
+ * Positive `tabindex` values are taken in document order.
  */
 function collectTabbable(root: Element): HTMLElement[] {
   const found: HTMLElement[] = [];
   const visit = (parent: Element | ShadowRoot) => {
     for (const child of Array.from(parent.children)) {
       if (child.hasAttribute('hidden') || child.hasAttribute('inert')) continue;
+      if (isClosedStyleGate(child)) continue;
       if (child instanceof HTMLElement && isTabStop(child)) found.push(child);
       visit(child.shadowRoot ?? child);
     }
@@ -214,7 +241,10 @@ function hostInDocument(node: Node): Node {
  * answers Escape, both by sending `unmount_ext` for the mounted extension; a
  * non-cancelable one renders neither. Focus that leaves the layer is brought
  * back into it, and Tab and Shift+Tab wrap between its first and last
- * controls, through the shadow root the modal renders into.
+ * controls, through the shadow root the modal renders into. While the slot's
+ * style gate is closed, the wrap runs over the panel and the close button
+ * only: the gate's content is hidden but focusable, so the browser's own Tab
+ * move would land in it.
  *
  * The layer renders through a portal into `document.body`, not where the
  * component tree puts it: the tree mounts the container inside the layout's
@@ -236,6 +266,7 @@ function ModalExtensionLayer({
 }) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const mountedId = useSyncExternalStore(modalState.subscribe, modalState.getSnapshot);
   const presentation = mountedId ? readModalPresentation(registry, mountedId) : undefined;
   const open = mountedId !== undefined;
@@ -296,6 +327,35 @@ function ModalExtensionLayer({
       const last = tabbable[tabbable.length - 1];
       const active = deepActiveElement();
       const inside = active instanceof Node && layer.contains(hostInDocument(active));
+
+      // While a style gate of the layer is closed, its content is hidden but
+      // not `inert` (`MfeStyleGate.tsx`), so the walk above no longer bounds
+      // the browser's own move: from the last control, from the panel, or from
+      // focus preserved inside the closed gate (a mounted fragment's own focus
+      // survives the close), a native Tab would land in that hidden content or
+      // leave the layer. Every move is then decided here, over the allowed
+      // visible controls of the modal - the panel and the close button, in
+      // document order, wrapping - and the native default is prevented, so no
+      // Tab reaches a hidden control. Focus events are not touched: focus that
+      // a fragment sets inside the closed gate stays where it was put.
+      if (closedGateIn(layer) !== null) {
+        const closeButton = closeButtonRef.current;
+        const controls: HTMLElement[] = closeButton ? [panel, closeButton] : [panel];
+        const current = active instanceof HTMLElement ? controls.indexOf(active) : -1;
+        const next =
+          current < 0
+            ? // Focus sits outside the allowed controls: in the hidden content
+              // of the closed gate, or outside the layer. The move goes to the
+              // end of the allowed run the hidden content follows: the gate is
+              // the panel's last content, so Tab wraps to the first control
+              // and Shift+Tab steps back to the last one.
+              controls[event.shiftKey ? controls.length - 1 : 0]
+            : controls[(current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
+        event.preventDefault();
+        next.focus();
+        return;
+      }
+
       if (!first || !last) {
         event.preventDefault();
         panel.focus();
@@ -342,7 +402,12 @@ function ModalExtensionLayer({
         className={size === 'full' ? styles.modalPanelFull : styles.modalPanelMedium}
       >
         {open && cancelable ? (
-          <button type="button" className={styles.modalClose} onClick={unmountMountedModal}>
+          <button
+            type="button"
+            ref={closeButtonRef}
+            className={styles.modalClose}
+            onClick={unmountMountedModal}
+          >
             {closeLabel}
           </button>
         ) : null}

@@ -1004,6 +1004,136 @@ describe('MfeScreenContainer', () => {
       expect(shadow.activeElement).toBe(submit);
     });
 
+    it('while the modal style gate is closed, Tab and Shift+Tab move between the panel and the close button, never into the hidden content', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      // What a mounted fragment whose stylesheets are still on their way
+      // leaves in the slot: focusable content the closed gate hides. No shadow
+      // root, so the gate has no host to read and stays closed.
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" /><button type="button">Hidden action</button>';
+      await act(async () => {});
+
+      const gate = document.querySelector('[data-mfe-style-gate]');
+      expect(gate).not.toBeNull();
+      // Closed: the watch has written no applied mark on it.
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The content is not hidden the way the walk above usually skips it:
+      // rendered, not disabled, no negative tabindex. Only the closed gate
+      // hides it.
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      const hiddenAction = slot.querySelector('button') as HTMLButtonElement;
+      expect(hiddenField.checkVisibility()).toBe(true);
+      expect(hiddenField.tabIndex).toBe(0);
+
+      const panel = screen.getByRole('dialog').querySelector(
+        'div[tabindex="-1"]',
+      ) as HTMLDivElement;
+      const close = screen.getByRole('button', { name: 'Close' });
+
+      // The panel holds focus when the modal opens.
+      panel.focus();
+      expect(document.activeElement).toBe(panel);
+
+      // Tab from the panel goes to the close button, not into the gate.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(close);
+
+      // Tab from the close button wraps back to the panel.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Shift+Tab from the panel goes to the close button.
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(close);
+
+      // Shift+Tab from the close button wraps back to the panel.
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Focus preserved inside the closed gate (a fragment's own focus that
+      // survived the close) leaves it on Tab: to the panel, never to the
+      // hidden action after it, and the native default is prevented.
+      hiddenField.focus();
+      expect(document.activeElement).toBe(hiddenField);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+      expect(document.activeElement).not.toBe(hiddenAction);
+
+      // And Shift+Tab from the hidden field steps back to the close button.
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(close);
+      expect(document.activeElement).not.toBe(hiddenAction);
+    });
+
+    it('a non-cancelable modal with a closed gate keeps Tab on the panel', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Session locked', size: 'medium', cancelable: false },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" />';
+      await act(async () => {});
+      expect(document.querySelector('[data-mfe-style-gate]')?.hasAttribute('data-mfe-styles')).toBe(
+        false,
+      );
+
+      const panel = screen.getByRole('dialog').querySelector(
+        'div[tabindex="-1"]',
+      ) as HTMLDivElement;
+      panel.focus();
+      // No close button: the panel is the only allowed control, and Tab from
+      // it is prevented instead of moving into the hidden content or out of
+      // the layer.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Tab from the hidden content comes back to the panel too.
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+    });
+
+    it('a focus event inside the closed gate moves no focus, so mount focus stays', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" />';
+      await act(async () => {});
+
+      // The focus a fragment set inside the closed gate at its mount: no
+      // focus event may move it, here or anywhere else in the layer.
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      hiddenField.focus();
+      expect(document.activeElement).toBe(hiddenField);
+
+      fireEvent.focusIn(hiddenField);
+      expect(document.activeElement).toBe(hiddenField);
+
+      // Focus that genuinely leaves the layer is still brought back to the
+      // panel: the closed gate changes no focus handling, only Tab.
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+      expect(document.activeElement).not.toBe(outside);
+      outside.remove();
+    });
+
     it('the fallback without checkVisibility still skips a trailing visibility:hidden control', async () => {
       stubRegistry({
         id: MODAL_EXTENSION_ID,

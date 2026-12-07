@@ -1,0 +1,142 @@
+{
+  "mfe": "styleGateFocusMfe",
+  "sharedOutDir": "shared",
+  "packages": [
+    {
+      "name": "react",
+      "version": "19.2.4",
+      "unitMode": "units",
+      "barrelMode": "not-needed",
+      "transitive": false,
+      "reachableBytes": 12552,
+      "reachableChunks": 2,
+      "totalBytes": 12552
+    },
+    {
+      "name": "scheduler",
+      "version": "0.27.0",
+      "unitMode": "single",
+      "barrelMode": "not-needed",
+      "transitive": true,
+      "reachableBytes": 5418,
+      "reachableChunks": 1,
+      "totalBytes": 5418,
+      "fallbackReason": "CommonJS package; delivered as one chunk per entry point"
+    },
+    {
+      "name": "react-dom",
+      "version": "19.2.4",
+      "unitMode": "units",
+      "barrelMode": "not-needed",
+      "transitive": false,
+      "reachableBytes": 198048,
+      "reachableChunks": 4,
+      "totalBytes": 181204
+    }
+  ],
+  "reachableBytes": 216018,
+  "totalBytes": 199174,
+  "fallbackReasons": [
+    "scheduler: CommonJS package; delivered as one chunk per entry point"
+  ],
+  "consumerBarrels": [
+    {
+      "name": "@module-federation/error-codes",
+      "mode": "kept",
+      "rewrites": 0,
+      "keptReasons": [
+        "\"@module-federation/error-codes\" kept: target package \"@module-federation/error-codes\" is not already established as shared by the consumer",
+        "\"@module-federation/error-codes/browser\" kept: target package \"@module-federation/error-codes\" is not already established as shared by the consumer"
+      ]
+    },
+    {
+      "name": "@module-federation/runtime-core",
+      "mode": "kept",
+      "rewrites": 0,
+      "keptReasons": [
+        "\"@module-federation/runtime-core\" kept: target package \"@module-federation/runtime-core\" is not already established as shared by the consumer"
+      ]
+    },
+    {
+      "name": "@module-federation/sdk",
+      "mode": "kept",
+      "rewrites": 0,
+      "keptReasons": [
+        "\"@module-federation/sdk\" kept: target package \"@module-federation/sdk\" is not already established as shared by the consumer"
+      ]
+    },
+    {
+      "name": "react",
+      "mode": "not-needed",
+      "rewrites": 0,
+      "keptReasons": []
+    },
+    {
+      "name": "react-dom",
+      "mode": "not-needed",
+      "rewrites": 0,
+      "keptReasons": []
+    }
+  ],
+  "keptBarrels": [
+    "@module-federation/error-codes: \"@module-federation/error-codes\" kept: target package \"@module-federation/error-codes\" is not already established as shared by the consumer",
+    "@module-federation/error-codes: \"@module-federation/error-codes/browser\" kept: target package \"@module-federation/error-codes\" is not already established as shared by the consumer",
+    "@module-federation/runtime-core: \"@module-federation/runtime-core\" kept: target package \"@module-federation/runtime-core\" is not already established as shared by the consumer",
+    "@module-federation/sdk: \"@module-federation/sdk\" kept: target package \"@module-federation/sdk\" is not already established as shared by the consumer"
+  ],
+  "opaqueImports": [
+    "assets/index-BEDcFE4N.js:6 · import(c) · stays native"
+  ],
+  "stageTimings": {
+    "shared-set-resolution": 0,
+    "entry-set-computation": 0,
+    "rollup": 0,
+    "terser": 0,
+    "cache-read": 19,
+    "cache-write": 0,
+    "vite-build": 2369
+  },
+  "cache": {
+    "hits": 3,
+    "misses": 0,
+    "packages": [
+      {
+        "name": "react-dom",
+        "version": "19.2.4",
+        "outcome": "hit"
+      },
+      {
+        "name": "react",
+        "version": "19.2.4",
+        "outcome": "hit"
+      },
+      {
+        "name": "scheduler",
+        "version": "0.27.0",
+        "outcome": "hit"
+      }
+    ]
+  },
+  "sharedSet": {
+    "mode": "default",
+    "packages": [
+      {
+        "name": "react",
+        "version": "19.2.4",
+        "reachedAs": "declared"
+      },
+      {
+        "name": "react-dom",
+        "version": "19.2.4",
+        "reachedAs": "declared"
+      },
+      {
+        "name": "scheduler",
+        "version": "0.27.0",
+        "reachedAs": "closure"
+      }
+    ],
+    "closureAdded": [],
+    "warnings": []
+  }
+}

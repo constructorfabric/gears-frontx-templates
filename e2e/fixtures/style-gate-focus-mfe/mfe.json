@@ -1,0 +1,86 @@
+{
+  "manifest": {
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+    "remoteEntry": "http://localhost:3097/assets/remoteEntry.js"
+  },
+  "entries": [
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": [],
+      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+      "exposedModule": "./focus-effect"
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": [],
+      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+      "exposedModule": "./focus-autofocus"
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": [],
+      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+      "exposedModule": "./toplayer"
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": [],
+      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+      "exposedModule": "./popup"
+    }
+  ],
+  "extensions": [
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.effect.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
+      "route": "/gate-effect",
+      "presentation": {
+        "label": "Style Gate Effect Focus",
+        "icon": "lucide:focus",
+        "order": 300
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.autofocus.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
+      "route": "/gate-autofocus",
+      "presentation": {
+        "label": "Style Gate Autofocus",
+        "icon": "lucide:crosshair",
+        "order": 301
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.toplayer.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
+      "route": "/gate-toplayer",
+      "presentation": {
+        "label": "Style Gate Top Layer",
+        "icon": "lucide:layers",
+        "order": 302
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.styledgate.modal.probe.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.popup.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
+      "route": "/gate-popup",
+      "presentation": {
+        "label": "Style Gate Probe Modal",
+        "size": "medium",
+        "cancelable": true
+      }
+    }
+  ]
+}
