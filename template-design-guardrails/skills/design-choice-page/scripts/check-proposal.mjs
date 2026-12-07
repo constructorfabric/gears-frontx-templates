@@ -56,7 +56,10 @@
  *   it, or fills a value the survey left unresolved, without a
  *   reason in a comment beside it (a "why:" comment that starts on the same line, three
  *   words or more; comments are read as CSS reads them, across lines, and the last
- *   declaration before "}" needs no ";");
+ *   declaration before "}" needs no ";"); every --d-* declaration of the block,
+ *   with no look file beside the page too, must name a property the drawing kit
+ *   defines and hold a value that fits the property's kind, and a why comment
+ *   waives only the agreement with the look file, never that check;
  * - variants (when a look file lies beside the page): an app window, its
  *   navigation, a phone header or the brand without the drawing kit classes
  *   the look file names (variants), unless the element says why in data-why;
@@ -243,7 +246,9 @@
  * The look file beside the page (look.json; survey.json only when the folder
  * holds no look.json, for records made before the look file) that is not an
  * object, or whose look, variants, brandDefs or brandMark has the wrong
- * shape, is a record finding and is not used; the rest of the page and
+ * shape, or whose look names a property the drawing kit does not define or
+ * holds a value that does not fit the property's kind (a legacy "unresolved"
+ * stands until the page fills it), is a record finding and is not used; the rest of the page and
  * CHOICE.md are still checked. A look file or CHOICE.md that is a symbolic
  * link is a record finding and is not read: the record is the files in the
  * revision folder itself.
@@ -973,10 +978,163 @@ function appLookDeclarations(look) {
 const sameValue = (a, b) => norm(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === norm(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
 const enoughWhy = (why) => why !== null && words(why) >= 3;
 
+// The drawing kit's properties and the values each kind takes. The kit defines one list of --d-*
+// properties (references/drawing-kit.md, "Custom properties"; the same keys templates/draw/draw.css
+// reads), held as a Map: a key the kit does not define draws nothing, so a made-up name is a finding
+// of its own wherever it stands, in the record or in the page's app-look block, and names such as
+// "constructor" or "__proto__" are read as plain names, never as inherited keys. A value is read by
+// its kind against a small allow-list, as strict as the values the kit writes itself; no general CSS
+// parser.
+export const LOOK_KINDS = new Map([
+  ...['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'].map((k) => [k, 'colour']),
+  ...['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'].map((k) => [k, 'length']),
+  ['font', 'font family list'], ['h1-weight', 'weight'], ['band-title-weight', 'weight'], ['th-case', 'text case'],
+]);
+/** The longest value each kind takes, read before its shape. */
+const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
+/** A length with its unit; a bare 0 needs none. Sizes and spacings never go below zero. */
+const LOOK_LENGTH = /^(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
+const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
+const LOOK_SHAPES = {
+  'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
+  weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
+  'text case': (v) => /^(?:uppercase|none)$/.test(v),
+};
+/**
+ * A length the drawing can take: a size or a spacing needs its unit and never goes below zero, a bare
+ * 0 needs no unit; the letter spacing (h1-track) may go below zero or read "normal"; the content
+ * column's width (max) may read "none", as the kit uses it.
+ */
+const fitsLength = (key, v) => {
+  if (v === '0') return true;
+  if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
+  if (key === 'max') return v === 'none' || LOOK_LENGTH.test(v);
+  return LOOK_LENGTH.test(v);
+};
+
+const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'color-mix']);
+/** The words color-mix() takes: "in", the colour spaces, the hue interpolation words. */
+const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
+const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?/iy;
+/** A hex colour has 3, 4, 6 or 8 digits. */
+const COLOUR_HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})/iy;
+const COLOUR_WORD = /[a-z][a-z0-9-]*/y;
+const COLOUR_HEX_ONLY = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+/** The CSS named colours, with transparent and currentcolor: the only single words a colour may be. */
+const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
+cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
+deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow
+grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
+lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen
+linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen
+paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
+whitesmoke yellow yellowgreen transparent currentcolor`.split(/\s+/));
+/** Where a number is expected, the word "none" stands for one (a missing component). */
+const isColourNumber = (t) => t.kind === 'num' || (t.kind === 'word' && t.value === 'none');
+/** The modern space form of one argument: three numbers, or those with an alpha after a "/". */
+const colourSpaceForm = (t) => t.length === 3 && t.every(isColourNumber)
+  || t.length === 5 && t.every((x, i) => (i === 3 ? x.kind === '/' : isColourNumber(x)));
+/** The legacy comma form: three or four arguments of one number each. */
+const colourCommaForm = (args) => (args.length === 3 || args.length === 4) && args.every((a) => a.length === 1 && isColourNumber(a[0]));
+/** One colour part of a color-mix(): a colour, with its optional percentage beside it. */
+const colourMixPart = (t) => {
+  const head = t[0];
+  const colour = head !== undefined && (head.kind === 'hex' || head.kind === 'fn' || (head.kind === 'word' && (head.value === 'none' || NAMED_COLOURS.has(head.value))));
+  return colour && (t.length === 1 || (t.length === 2 && isColourNumber(t[1])));
+};
+/** The argument shapes each colour function takes; anything else is no value the drawing can use. */
+const fitsColourCall = (fn, args) => {
+  if (fn === 'color-mix') {
+    return args.length === 3
+      && args[0].length === 2 && args[0][0].kind === 'word' && args[0][0].value === 'in' && args[0][1].kind === 'word' && COLOUR_SPACE_WORDS.has(args[0][1].value)
+      && colourMixPart(args[1]) && colourMixPart(args[2]);
+  }
+  if (fn === 'oklch' || fn === 'oklab') return args.length === 1 && colourSpaceForm(args[0]);
+  return args.length === 1 && colourSpaceForm(args[0]) || colourCommaForm(args);
+};
+/**
+ * One colour function call, read token by token from `at` (just past its "("): { end, args }, or null
+ * when the text is not colour syntax. args are the top-level comma-separated arguments, each a list of
+ * tokens ({ kind: 'num' | 'word' | 'hex' | 'fn' }), a nested call already read counting as one "fn"
+ * token. Every token is a number (sign, decimal part, exponent, then % or an angle unit), a word, a
+ * comma, or a slash standing alone between tokens (the alpha separator); a word that opens a "(" is a
+ * nested colour function, read by the same rule and checked by the same shapes, four deep at most.
+ * Nothing else: no dot outside a number, no free word, no empty position (at least one token, and a
+ * token before every "," and before ")").
+ */
+function readColourCall(v, fn, at, depth) {
+  const args = [[]];
+  let i = at;
+  for (;;) {
+    while (i < v.length && isSpace(v[i])) i += 1;
+    if (i >= v.length) return null;
+    const c = v[i];
+    if (c === ')') return args[args.length - 1].length ? { end: i + 1, args } : null;
+    if (c === ',') {
+      if (!args[args.length - 1].length) return null;
+      args.push([]);
+      i += 1;
+      continue;
+    }
+    if (c === '/') {
+      const last = args[args.length - 1];
+      if (!last.length || last[last.length - 1].kind === '/') return null;
+      last.push({ kind: '/' });
+      i += 1;
+      continue;
+    }
+    let m;
+    if ((COLOUR_NUMBER.lastIndex = i, m = COLOUR_NUMBER.exec(v))) {
+      args[args.length - 1].push({ kind: 'num', value: m[0] });
+      i += m[0].length;
+    } else if (fn === 'color-mix' && (COLOUR_HEX.lastIndex = i, m = COLOUR_HEX.exec(v))) {
+      args[args.length - 1].push({ kind: 'hex', value: m[0] });
+      i += m[0].length;
+    } else if ((COLOUR_WORD.lastIndex = i, m = COLOUR_WORD.exec(v))) {
+      const word = m[0];
+      i += word.length;
+      if (fn === 'color-mix' && v[i] === '(' && COLOUR_FUNCTIONS.has(word) && depth < 4) {
+        const nested = readColourCall(v, word, i + 1, depth + 1);
+        if (nested === null || !fitsColourCall(word, nested.args)) return null;
+        args[args.length - 1].push({ kind: 'fn', fn: word, args: nested.args });
+        i = nested.end;
+      } else {
+        if (!(word === 'none' || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || NAMED_COLOURS.has(word))))) return null;
+        args[args.length - 1].push({ kind: 'word', value: word });
+      }
+    } else return null;
+    // A token ends at a space, a comma, a slash or ")": "1px2" or "#fffg" is not one token.
+    if (i < v.length && !isSpace(v[i]) && !',/)'.includes(v[i])) return null;
+  }
+}
+const colourFunction = (v) => {
+  const m = /^([a-z-]+)\(/.exec(v);
+  if (m === null || !COLOUR_FUNCTIONS.has(m[1])) return false;
+  const call = readColourCall(v, m[1], m[0].length, 0);
+  return call !== null && call.end === v.length && fitsColourCall(m[1], call.args);
+};
+/** A colour the drawing can take: hex, a named colour, or a colour function of the shapes above. */
+const fitsColour = (v) => {
+  const l = lowerAscii(v);
+  return COLOUR_HEX_ONLY.test(l) || NAMED_COLOURS.has(l) || colourFunction(l);
+};
+/** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
+export const lookValueFits = (key, value) => {
+  const kind = LOOK_KINDS.get(key);
+  if (kind === undefined) return false;
+  const v = String(value).trim();
+  if (v.length > LOOK_VALUE_CAPS[kind]) return false;
+  if (kind === 'colour') return fitsColour(v);
+  if (kind === 'length') return fitsLength(key, v);
+  return LOOK_SHAPES[kind](v);
+};
+
 /** Findings of the app-look block and the drawing kit variants against the look file the page was drawn from. */
-function checkAgainstSurvey({ look, drawings, survey, add }) {
+function checkAgainstSurvey({ look, declared, drawings, survey, add }) {
   if (look !== null && survey.look) {
-    const declared = appLookDeclarations(look);
     for (const [key, value] of Object.entries(survey.look)) {
       const name = `--d-${key}`;
       const mine = declared.get(name);
@@ -1086,6 +1244,16 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
         if (depth) add('frame', `app-look declares "${decl}" with a "(" it does not close; a browser would lose the rest of the rule`);
       }
     }
+  }
+  // Every declaration of the app-look block, with no look file beside the page too: the drawing kit
+  // defines the properties, and a value that does not fit its kind is no CSS the kit can draw. A
+  // "why:" comment waives the agreement with the look file (checkAgainstSurvey), never this check.
+  const declared = look === null ? new Map() : appLookDeclarations(look);
+  for (const [name, mine] of declared) {
+    const key = name.slice(4);
+    const kind = LOOK_KINDS.get(key);
+    if (kind === undefined) add('app-look', `${name} is not a property the drawing kit defines`);
+    else if (!lookValueFits(key, mine.value)) add('app-look', `${name} is not a ${kind}`);
   }
   // The zoom dialog the frame script enlarges a drawing into; the agent edits it to translate Close.
   const zoom = find(root, (n) => n.tag === 'dialog' && n.attrs.id === 'zoom')[0];
@@ -1319,7 +1487,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const text = norm(body.map((c) => (typeof c === 'string' ? c : textOf(c))).join(' '));
     if (words(text) > 40 || find(built, (n) => n.tag === 'li').length) add('built', 'the "Built from what the app already has" part is one short line; the full list of components goes to CHOICE.md (Reuses)');
   }
-  if (survey) checkAgainstSurvey({ look, drawings, survey, add });
+  if (survey) checkAgainstSurvey({ look, declared, drawings, survey, add });
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
@@ -2328,6 +2496,14 @@ function surveyShape(survey) {
   const wrong = [];
   const textMap = (v) => v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
   if (survey.look !== undefined && !textMap(survey.look)) wrong.push('look is not an object of text values');
+  else if (survey.look) {
+    for (const [key, value] of Object.entries(survey.look)) {
+      // A legacy "unresolved" stands until the page fills it with a reason (checkAgainstSurvey);
+      // every other value must fit the kind of the property the drawing kit defines.
+      if (!LOOK_KINDS.has(key)) wrong.push(`look.${key} is not a property the drawing kit defines`);
+      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${key} is not a ${LOOK_KINDS.get(key)}`);
+    }
+  }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;

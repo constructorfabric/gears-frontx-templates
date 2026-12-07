@@ -11,7 +11,7 @@ Every colour, size and spacing of a block comes from a `--d-*` property on `.d-a
 | `--d-bg` | what the page shows, with the kind of its source (screen, app shell, theme or kit): the shown screen root's background, else the app's page background behind the screen (the screen rule of the app's screen style file, then the app's root element, then `body`, then `html` of the app's global stylesheet), else the active theme's `--background`, or the kit's when the theme sets none | the page area |
 | `--d-surface`, `--d-text`, `--d-muted`, `--d-subtle`, `--d-line` | `--card`, `--foreground`, `--muted-foreground`, `--muted`, `--border` | cards, text, secondary text, quiet fills, lines |
 | `--d-accent`, `--d-accent-text` | `--primary`, `--primary-foreground` | primary button, active tab, underline, bars |
-| `--d-ok`, `--d-warn`, `--d-danger`, `--d-info` and their `-soft` | the kit's status tokens | status badges and alerts |
+| `--d-ok`, `--d-ok-soft`, `--d-warn`, `--d-warn-soft`, `--d-danger`, `--d-danger-soft`, `--d-info`, `--d-info-soft` | the kit's status tokens | status badges and alerts |
 | `--d-nav-bg`, `--d-nav-text`, `--d-nav-active`, `--d-nav-active-text` | the app's navigation colour tokens (else the sidebar tokens) | side menu |
 | `--d-toplink`, `--d-toplink-active` | the header link's colour, plain and active | top header links |
 | `--d-nav-h`, `--d-nav-pad`, `--d-nav-gap`, `--d-nav-size` | the header bar's height and side padding, the gap between links, the link size | top header |
@@ -33,7 +33,7 @@ Every colour, size and spacing of a block comes from a `--d-*` property on `.d-a
 
 ### The scale rule
 
-The drawing window is 1120 px wide and stands for a 1440 px desktop screen, so a desktop size in pixels is drawn at `round(px * 1120 / 1440)`, never below `min(px, 16)` px so text stays readable (52 px becomes 40, 68 px becomes 53, 72 px becomes 56, 12 px stays 12). The phone window is 390 px like a phone, so phone sizes are drawn as they are. Letter spacing in `em`, weights and colours are not scaled. The look file keeps the real value beside each scaled one (`--d-h1: 40px (52px in the app)`), so the agent computes it only for a value it reads by hand (below).
+The drawing window is 1120 px wide and stands for a 1440 px desktop screen, so a desktop size in pixels is drawn at `round(px * 1120 / 1440)`, never below `min(px, 16)` px so text stays readable (52 px becomes 40, 68 px becomes 53, 72 px becomes 56, 12 px stays 12). The phone window is 390 px like a phone, so phone sizes are drawn as they are. Letter spacing in `em`, weights and colours are not scaled. The look file keeps where each value was read in its `lookFrom` note, and a value the agent fills by hand keeps the app's own size in its `/* why: ... */` comment (below); the value itself is only ever the drawn one, as in `--d-h1: 40px`, never the app's size in parentheses after it, which no browser reads as CSS and the check refuses.
 
 ### Overriding a value
 

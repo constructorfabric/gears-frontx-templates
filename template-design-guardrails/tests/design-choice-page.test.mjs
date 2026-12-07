@@ -333,6 +333,193 @@ describe('the restored page styles', () => {
   });
 });
 
+describe('the look keys and values of the drawing kit', () => {
+  const tpl = readText(path.join(skill, 'templates/proposal.html'));
+  const fill = (appLook) => tpl
+    .replace('{{PAGE_TITLE}}', 'Notes')
+    .replace('{{PAGE_ID}}', 'notes')
+    .replace('{{REVISION}}', 'r1')
+    .replace('{{DATE}}', '2026-01-01')
+    .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
+    .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
+    .replace('{{ONE_SENTENCE: what the request asks for and the one assumption the drawings rest on most.}}', 'The person asked for a page that lists the notes.')
+    .replace('{{REQUEST_IN_THE_PERSONS_WORDS}}', 'Give the team a page that lists the notes.')
+    .replace('{{ASSUMPTION}}', 'The notes already exist in the app.')
+    .replace('{{NON_GOAL}}', 'Editing notes is not part of this page.')
+    .replace(/\{\{APP_LOOK[^}]*\}\}/, appLook);
+  const made = [];
+  const make = (appLook, record = null, recordName = 'look.json') => {
+    const dir = path.join(os.tmpdir(), `dcp-lookkeys-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
+    writeFileSync(path.join(dir, 'notes/r1/proposal.html'), fill(appLook));
+    writeFileSync(path.join(dir, 'notes/r1/CHOICE.md'), '');
+    if (record !== null) writeFileSync(path.join(dir, 'notes/r1', recordName), record);
+    return path.join(dir, 'notes/r1');
+  };
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('names a look.json key the drawing kit does not define', () => {
+    const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ look: { line: '#123456', 'heading-size': '30px' } }));
+    expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] look.heading-size is not a property the drawing kit defines');
+  });
+
+  it('names an app-look key the drawing kit does not define, with no look file', () => {
+    const dir = make('.d-app { --d-heading-size: 30px; }');
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('--d-heading-size is not a property the drawing kit defines');
+    expect(text).not.toContain('unexpected error');
+  });
+
+  it('reads constructor and __proto__ as plain names, not as inherited keys', () => {
+    // "__proto__" is written into the JSON text itself: both an object literal and JSON.stringify
+    // turn an unquoted or nested one into the object's prototype instead of a key.
+    const dir = make('.d-app { --d-line: #123456; }', '{"look": {"line": "#123456", "constructor": "#010101", "__proto__": "#020202"}}');
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('look.constructor is not a property the drawing kit defines');
+    expect(text).toContain('look.__proto__ is not a property the drawing kit defines');
+    expect(text).not.toContain('unexpected error');
+  });
+
+  it('names a colour the drawing cannot take in the record', () => {
+    const dir = make(
+      '.d-app { --d-bg: rgb(1); --d-accent: color-mix(red); --d-line: notacolour; }',
+      JSON.stringify({ look: { bg: 'rgb(1)', accent: 'color-mix(red)', line: 'notacolour' } }),
+    );
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('look.json: [record] look.bg is not a colour');
+    expect(text).toContain('look.json: [record] look.accent is not a colour');
+    expect(text).toContain('look.json: [record] look.line is not a colour');
+  });
+
+  it('names a size the drawing cannot take in the record', () => {
+    const dir = make(
+      '.d-app { --d-h1: 40; --d-body: -4px; --d-lead: 40px (52px in the app); }',
+      JSON.stringify({ look: { h1: '40', body: '-4px', lead: '40px (52px in the app)' } }),
+    );
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('look.json: [record] look.h1 is not a length');
+    expect(text).toContain('look.json: [record] look.body is not a length');
+    expect(text).toContain('look.json: [record] look.lead is not a length');
+  });
+
+  it('names a bad size on the page even when a why comment stands beside it', () => {
+    const dir = make('.d-app {\n  --d-h1: 40; /* why: the app sets the page heading at 52 pixels */\n  --d-body: -4px; /* why: the app draws the body text one size smaller */\n  --d-lead: 40px (52px in the app); /* why: the app sets the lead at 52 pixels, drawn by the scale rule */\n}');
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('--d-h1 is not a length');
+    expect(text).toContain('--d-body is not a length');
+    expect(text).toContain('--d-lead is not a length');
+  });
+
+  it('takes the valid values of every kind and refuses the loose ones', () => {
+    const fits = check.lookValueFits;
+    expect(typeof fits, 'the checker exports the value check').toBe('function');
+    // sizes and spacings: a unit, or a bare zero
+    expect(fits('h1', '40px')).toBe(true);
+    expect(fits('h1', '0')).toBe(true);
+    expect(fits('h1', '0px')).toBe(true);
+    expect(fits('h1', '40')).toBe(false);
+    expect(fits('h1', '-4px')).toBe(false);
+    expect(fits('h1', '40px (52px in the app)')).toBe(false);
+    expect(fits('gutter', '50px')).toBe(true);
+    expect(fits('gutter', '0')).toBe(true);
+    expect(fits('radius', '12.5px')).toBe(true);
+    // the letter spacing may go below zero, or read normal
+    expect(fits('h1-track', '-0.02em')).toBe(true);
+    expect(fits('h1-track', '0.02em')).toBe(true);
+    expect(fits('h1-track', 'normal')).toBe(true);
+    expect(fits('h1-track', '40')).toBe(false);
+    // the content column's width may be none
+    expect(fits('max', 'none')).toBe(true);
+    expect(fits('max', '865px')).toBe(true);
+    expect(fits('max', '-4px')).toBe(false);
+    // colours: hex, the named colours, and the colour functions with their argument counts
+    expect(fits('bg', '#f1f5f9')).toBe(true);
+    expect(fits('bg', '#fff')).toBe(true);
+    expect(fits('bg', 'white')).toBe(true);
+    expect(fits('bg', 'rgb(240, 245, 249)')).toBe(true);
+    expect(fits('bg', 'rgba(240, 245, 249, 0.5)')).toBe(true);
+    expect(fits('bg', 'rgb(240 245 249 / 50%)')).toBe(true);
+    expect(fits('bg', 'hsl(210deg, 50%, 50%)')).toBe(true);
+    expect(fits('bg', 'oklch(0.5 0.1 250)')).toBe(true);
+    expect(fits('bg', 'color-mix(in oklab, #f1f5f9 70%, #0f172a)')).toBe(true);
+    expect(fits('bg', 'rgb(1)')).toBe(false);
+    expect(fits('bg', 'rgb(1, 2)')).toBe(false);
+    expect(fits('bg', 'color-mix(red)')).toBe(false);
+    expect(fits('bg', 'notacolour')).toBe(false);
+    expect(fits('bg', '#12345')).toBe(false);
+    // the other kinds
+    expect(fits('font', "'Inter', ui-sans-serif, system-ui, sans-serif")).toBe(true);
+    expect(fits('h1-weight', '600')).toBe(true);
+    expect(fits('h1-weight', 'normal')).toBe(true);
+    expect(fits('h1-weight', '450')).toBe(false);
+    expect(fits('th-case', 'uppercase')).toBe(true);
+    expect(fits('th-case', 'none')).toBe(true);
+    expect(fits('th-case', 'lowercase')).toBe(false);
+    // a key with no kind fits nothing
+    expect(fits('heading-size', '30px')).toBe(false);
+    expect(fits('constructor', '30px')).toBe(false);
+    expect(fits('__proto__', '30px')).toBe(false);
+  });
+
+  it('holds one kind per property, the set the drawing kit defines', () => {
+    expect(check.LOOK_KINDS.size, 'the properties the drawing kit defines').toBe(60);
+    const kinds = ['colour', 'length', 'weight', 'text case', 'font family list'];
+    const kit = [...check.LOOK_KINDS.keys()].sort();
+    // The property table of references/drawing-kit.md ("Custom properties") names the same set.
+    const table = readText(path.join(skill, 'references/drawing-kit.md'))
+      .split('### The scale rule')[0]
+      .split('\n')
+      .filter((line) => line.startsWith('| `--d-'))
+      .flatMap((line) => [...line.matchAll(/`(--d-[\w-]+)`/g)].map((m) => m[1].slice(4)))
+      .sort();
+    expect(table, 'the properties the drawing-kit table defines').toEqual(kit);
+    // draw.css reads two derived properties it sets itself (--d-bleed, --d-main-w); every other
+    // --d-* name it reads is a look property, and every look property is read somewhere.
+    const derived = ['bleed', 'main-w'];
+    for (const [label, css] of [
+      ['templates/draw/draw.css', readText(path.join(skill, 'templates/draw/draw.css'))],
+      ['the skeleton', tpl],
+    ]) {
+      const used = new Set([...css.matchAll(/var\((--d-[\w-]+)/g)].map((m) => m[1].slice(4)));
+      expect([...used].filter((k) => !check.LOOK_KINDS.has(k)).sort(), `${label} reads beyond the look properties`).toEqual(derived);
+      expect(kit.filter((k) => !used.has(k)), `${label} never reads`).toEqual([]);
+    }
+    for (const kind of check.LOOK_KINDS.values()) expect(kinds, `the kind ${kind}`).toContain(kind);
+  });
+
+  it('draws a page whose values all fit their kinds clean, with the record and without', () => {
+    expect(check.LOOK_KINDS.size, 'the value check is in place').toBe(60);
+    const appLook = '.d-app { --d-bg: #f1f5f9; --d-h1: 40px; --d-h1-track: -0.02em; --d-max: none; --d-font: Inter, sans-serif; --d-h1-weight: 600; --d-th-case: uppercase; }';
+    const record = JSON.stringify({ look: { bg: '#f1f5f9', h1: '40px', 'h1-track': '-0.02em', max: 'none', font: 'Inter, sans-serif', 'h1-weight': '600', 'th-case': 'uppercase' } });
+    for (const withRecord of [true, false]) {
+      const dir = make(appLook, withRecord ? record : null);
+      const rest = check.checkTarget(dir).filter((f) => f.includes('[app-look]') || f.includes('[record] look.'));
+      expect(rest.join('\n'), withRecord ? 'with the record' : 'without a record').toBe('');
+    }
+  });
+
+  it('lets the letter spacing go below zero in the record and on the page', () => {
+    expect(check.lookValueFits('h1-track', '-0.02em')).toBe(true);
+    const dir = make('.d-app { --d-h1-track: -0.02em; }', JSON.stringify({ look: { 'h1-track': '-0.02em' } }));
+    const rest = check.checkTarget(dir).filter((f) => f.includes('[app-look]') || f.includes('[record] look.'));
+    expect(rest.join('\n')).toBe('');
+  });
+
+  it('lets a legacy unresolved value stand until the page fills it validly', () => {
+    const dir = make(
+      '.d-app {\n  --d-line: #123456;\n  --d-h1: 24px; /* why: the theme file sets the page heading, drawn at 24 pixels */\n}',
+      JSON.stringify({ look: { line: '#123456', h1: 'unresolved' } }),
+    );
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).not.toContain('unresolved');
+    // the sentinel itself is no value a page or a record may hold as one
+    expect(check.lookValueFits('h1', 'unresolved')).toBe(false);
+  });
+});
+
 describe('the shape of the skill folder', () => {
   it('holds only the declared folders and files', () => {
     expect(readdirSync(skill).sort()).toEqual(['README.md', 'SKILL.md', 'assets', 'references', 'scripts', 'templates']);
