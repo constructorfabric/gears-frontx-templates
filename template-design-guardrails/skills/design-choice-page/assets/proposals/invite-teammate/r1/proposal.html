@@ -233,7 +233,7 @@ main:has(> .cue) [id] { scroll-margin-top: 132px; }
 /* Top bar: the page title, two lines of page facts at the far end */
 .topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar-in { max-width: 1240px; margin: 0 auto; padding: 0 24px; min-height: 56px; display: flex; align-items: center; gap: 16px; }
-.topbar-title { font-size: 1rem; line-height: 1.5rem; font-weight: 600; letter-spacing: 0; margin: 0; padding-left: 16px; border-left: 1px solid var(--line); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-title { font-size: 1rem; line-height: 1.5rem; font-weight: 600; letter-spacing: 0; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-meta { margin: 0 0 0 auto; max-width: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; color: var(--muted); font-size: 0.75rem; line-height: 1rem; text-align: right; flex: none; }
 @media (max-width: 760px) { .topbar-in { flex-wrap: wrap; padding: 8px 14px; gap: 6px 12px; } .topbar-meta { margin-left: 0; align-items: flex-start; text-align: left; flex: 1 1 100%; } }
 [id] { scroll-margin-top: 72px; }

@@ -2508,9 +2508,16 @@ function surveyShape(survey) {
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {
+    // The mark shapes are the ones references/look.md documents under "The brandMark shapes";
+    // an unknown kind is refused here, before any page comparison reads it.
     if (typeof mark !== 'object' || Array.isArray(mark) || typeof mark.kind !== 'string') wrong.push('brandMark is not an object with a kind');
+    else if (!['svg', 'raster', 'initials'].includes(mark.kind)) wrong.push(`brandMark kind "${mark.kind}" is not a mark shape of "The brandMark shapes"`);
     else if (mark.kind === 'svg' && typeof mark.svg !== 'string') wrong.push('brandMark of kind svg holds no svg text');
-    else if (mark.kind === 'raster' && typeof mark.src !== 'string') wrong.push('brandMark of kind raster holds no src text');
+    else if (mark.kind === 'raster') {
+      const src = typeof mark.src === 'string' ? mark.src : '';
+      if (!DATA_IMAGE.test(src)) wrong.push('brandMark of kind raster holds no data: png, jpeg, gif or webp image in src');
+      else if (Buffer.from(src.slice(src.indexOf(',') + 1), 'base64').length > RASTER_CAP) wrong.push(`brandMark of kind raster holds an image over the ${RASTER_CAP} byte cap`);
+    }
   }
   return wrong;
 }

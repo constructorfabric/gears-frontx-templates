@@ -36,13 +36,13 @@ When a folder for the same page exists, read its highest revision's CHOICE.md fi
 
 ## 1. Get the look
 
-Read the app and save the look file, `look.json`, in the revision folder; `references/look.md` tells the six keys it holds and how to fill them, by hand or with the project's own survey tool. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line (checked); step 2 refers back to it:
+Read the app and save the look file, `look.json`, in the revision folder; `references/look.md` tells the keys it holds and how to fill them, by hand or with the project's own survey tool. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line (checked); step 2 refers back to it:
 
 ```bash
 mkdir -p "$R/<page-id>/r1"
 ```
 
-Read the app and write the six keys (`references/look.md`), with a source note per value (`lookFrom`), so the check can tell a value read from the app from one invented:
+Read the app and write the keys (`references/look.md`), with a source note per value (`lookFrom`, which the check does not verify):
 
 - the screens the app shows, in menu order, with route, label, source folder and the kit components each imports. Template examples and blank scaffolds are never drawn;
 - the chrome: side menu or top header, where the header links sit, how the active link is marked (underline, pill or filled), the brand mark (the app's own logo, cleaned and ready to inline, which `brandHtml` carries with the app name, or the square or initials with the reason), and the phone header (a second row of links or a menu button), each with the file it was read from;

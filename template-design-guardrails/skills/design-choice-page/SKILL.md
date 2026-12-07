@@ -1,6 +1,7 @@
 ---
 name: design-choice-page
-version: 0.1.0
+metadata:
+  version: 0.1.0
 description: "Use when the person asks to see a new or changed page as options before it is built, in any web project: draw it as one local HTML choice page in the app's look and the person's language, record their choice and check the page. Defer to a project skill that already does this."
 ---
 
@@ -39,7 +40,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 ## Map
 
 - `references/propose.md` - the fast path with commands and the budget: an existing proposal, the look, frame, draw, annotate, assemble, check (text, rendered, a fresh reader), open, ask.
-- `references/look.md` - the look file (`look.json`) the check reads: its six keys, and how to fill it by hand or with the project's own survey tool.
+- `references/look.md` - the look file (`look.json`): the four keys the check reads, the two optional helpers the page is assembled from, and how to fill it by hand or with the project's own survey tool.
 - `references/page-parts.md` - the rules of each part: top bar, section takeaways, the problem, phone and desktop, map, thumbnails, zooms, data lines, tips, chips, disclosures, mapping, paths, addresses, glossary, answer block, the optional parts (flow, storyboard, guarantees, position cue) with when each applies, the page's language, words on the page, wide parts and the rendered check, "Changed since", and why the page is shaped this way.
 - `references/revise.md` - the next revision after feedback, edited by sections.
 - `references/drawing-kit.md` - every block, the host UI kit component it stands for, the custom properties.
@@ -50,8 +51,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 - `scripts/check-proposal.mjs` - checks a page or a revision folder; exit 0 clean, 1 findings, 2 input error.
 - `scripts/svg-safe.mjs` - the svg elements, attributes and attribute values an inlined mark may carry, and the block stripper the check uses.
 - `assets/proposals/team-tasks/` - worked example 1, a side menu app: a Tasks feature of two screens, the list in three options and the task details; `r1/` (replaced after feedback), `r2/` (the table chosen, due date first, awaiting selection) and `CHOICE.selected.md`, the r2 record once selected.
-- `assets/proposals/account-settings/` - worked example 2, a top header app: one page in one design, the short page.
-- `assets/proposals/docs-redesign/` - worked example 3, the same app: a change to the existing Docs page in one design, two screens, with the problem, the mapping, today's paths and today's links.
+- `assets/proposals/account-settings/` and `assets/proposals/docs-redesign/` - worked examples 2 and 3, a top header app: one page in one design, the short page, and a change to the existing Docs page in one design, two screens, with the problem, the mapping, today's paths and today's links.
 - `assets/proposals/invite-teammate/` - worked example 4, the side menu app again: inviting a teammate by email over three screens in one design, with every optional part: the flow with its two refusal branches, the storyboard of sending, two guarantees drawn as their pins, and the position cue. The examples show markup, not the answer to a request.
 
 ## Every task ends with

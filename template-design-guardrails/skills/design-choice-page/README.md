@@ -20,7 +20,7 @@ npx skills add <path to this folder>
 
 ## What it needs
 
-Node 18 or later, for the check script only. No packages, no install step of its own.
+Node 20 or later, for the check script only. No packages, no install step of its own.
 
 ## The check
 

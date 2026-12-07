@@ -196,7 +196,8 @@ describe('the restored page styles', () => {
   const page = readText(path.join(skill, 'templates/proposal.html'));
   // The frame and draw style blocks and draw.css were copied from the frontx-design-proposal
   // bundle's templates/proposal.html and templates/draw/draw.css at commit a7f02664, with the
-  // product mark's two .topbar-logo rules removed from the skeleton and from every example.
+  // product mark's two .topbar-logo rules removed from the skeleton and from every example,
+  // and the title divider (the .topbar-title left padding and border) gone with the mark.
   // Nothing reads the bundle any more: the bytes this skill ships are pinned here by sha256
   // instead. Comments are stripped before hashing, as the comparison they replaced did; the
   // frame pin covers every colour value of the page frame.
@@ -211,7 +212,7 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '8394d83c36e362c621d5a7f9682c0275e647c5a06b30b177405699898b0a7d92';
+  const FRAME_PIN = 'b109e2679bcdf7666fa2f26b7bc2ce9aab5b8f910d7b5796f2c1b14293bb7e06';
   const DRAW_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
   const DRAW_CSS_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
 
@@ -383,6 +384,44 @@ describe('the look keys and values of the drawing kit', () => {
     expect(text).not.toContain('unexpected error');
   });
 
+  it('takes every brandMark shape references/look.md documents', () => {
+    // Shape level: the record findings are the shape check's, so a documented kind passes and
+    // only the record is judged here, not the drawn brands (the svg and initials kinds are the
+    // worked examples' own marks, checked clean by the example runs).
+    const svg = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg>';
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const shapes = [
+      null,
+      { kind: 'svg', file: 'the app logo component', why: 'the logo component of the app header, inlined without class', svg },
+      { kind: 'raster', file: 'the app logo image', why: 'an image file of the app chrome, embedded', src: png },
+      { kind: 'initials', file: null, why: 'no logo in the app layout and chrome: drawn as initials' },
+    ];
+    for (const brandMark of shapes) {
+      const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ brandMark }));
+      const findings = check.checkTarget(dir).filter((f) => /^look\.json: \[record\]/.test(f));
+      expect(findings, `brandMark ${JSON.stringify(brandMark).slice(0, 60)}`).toEqual([]);
+    }
+  });
+
+  it('refuses a brandMark kind references/look.md does not document', () => {
+    const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ brandMark: { kind: 'logo', svg: '<svg/>' } }));
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('look.json: [record] brandMark kind "logo" is not a mark shape of "The brandMark shapes"');
+    expect(text).toContain('write it again as references/look.md shows');
+  });
+
+  it('refuses a brandMark raster whose src is a relative or external address', () => {
+    for (const src of ['app/logo.png', 'https://example.com/logo.png']) {
+      const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ brandMark: { kind: 'raster', src } }));
+      expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] brandMark of kind raster holds no data: png, jpeg, gif or webp image in src');
+    }
+  });
+
+  it('refuses a brandMark raster over the 16384 decoded byte cap', () => {
+    const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ brandMark: { kind: 'raster', src: 'data:image/png;base64,' + 'A'.repeat(30000) } }));
+    expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] brandMark of kind raster holds an image over the 16384 byte cap');
+  });
+
   it('names a colour the drawing cannot take in the record', () => {
     const dir = make(
       '.d-app { --d-bg: rgb(1); --d-accent: color-mix(red); --d-line: notacolour; }',
@@ -550,8 +589,11 @@ describe('the shape of the skill folder', () => {
         const t = target[1];
         if (/^[\w.]+@|^https?:|^\{\{|^r\d|^[A-Z][\w-]*\.md$|^DESIGN-PATTERNS\.md$/.test(t)) continue;
         if (!/\.(md|mjs|css|html|json)$/.test(t)) continue;
-        const resolved = path.resolve(path.dirname(file), t);
+        // Paths in the skill's md files are relative to the skill folder (SKILL.md: paths are
+        // relative to this skill's directory), so the target is resolved there and must be shipped.
+        const resolved = path.resolve(skill, t);
         expect(resolved.startsWith(skill + path.sep), `${rel} points at ${t}, outside the skill`).toBe(true);
+        expect(existsSync(resolved), `${rel} points at ${t}, which the skill does not ship`).toBe(true);
       }
     }
   });
@@ -559,8 +601,12 @@ describe('the shape of the skill folder', () => {
   it('keeps its front matter values parseable by a strict YAML reader', () => {
     const front = readText(path.join(skill, 'SKILL.md')).match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     expect(front, 'SKILL.md has no front matter').not.toBe('');
+    // The version sits under metadata: as the agent-skills spec reads it, and a key with no
+    // value opens that nested mapping; its indented keys are checked like top-level ones.
+    expect(front, 'the version does not sit under metadata:').toMatch(/(^|\n)metadata:\n  version: \S/);
     for (const line of front.split('\n')) {
-      const [, key, value] = line.match(/^([\w-]+): (.*)$/) ?? [];
+      if (/^[\w-]+:$/.test(line)) continue;
+      const [, key, value] = line.trim().match(/^([\w-]+): (.*)$/) ?? [];
       expect(key, `front matter line is not of the form key: value: ${line}`).toBeTruthy();
       if (/^(['"]).*\1$/.test(value)) continue;
       expect(value.includes(': '), `${key}: a plain value may not contain ": " (wrap it in quotes): ${value}`).toBe(false);
