@@ -87,11 +87,21 @@ export const MFE_GATE_SHEET_ATTRIBUTE = 'data-mfe-style-gate-sheet';
  * live and take their pointer away. The sheet is import-free by construction,
  * and the closed-gate CSS in the light DOM takes the pointer off the hosts;
  * this sheet covers what sits inside the shadow roots.
+ *
+ * Five separate rules, not one comma-separated list: a browser that does not
+ * know one selector of a comma list (no popover support) drops the whole rule
+ * with the others in it, so every selector here carries its declarations
+ * alone. `dialog:modal`, not a bare `:modal`, because a bare `:modal` also
+ * matches a fullscreen element. Every rule takes the pointer away as well,
+ * the backdrops included: a backdrop is hit-tested for the element it draws
+ * for, so a hidden modal or popover behind it must not take a click.
  */
 const CLOSED_GATE_SHEET_CSS = [
-  ':host { pointer-events: none !important; }',
-  ':modal, :popover-open { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
-  '::backdrop { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  ':host { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  'dialog:modal { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  ':popover-open { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  'dialog::backdrop { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
+  ':popover-open::backdrop { opacity: 0 !important; pointer-events: none !important; transition: none !important; }',
 ].join('\n');
 
 /** How long a fragment's stylesheets may stay on their way before the slot shows the error card. */

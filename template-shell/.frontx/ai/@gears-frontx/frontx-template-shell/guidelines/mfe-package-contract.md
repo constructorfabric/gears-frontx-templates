@@ -312,6 +312,18 @@ stylesheets are still travelling:
   inert while that modal is open, even though the modal itself is invisible.
   A fragment should not open a native modal before its stylesheets are
   applied.
+- The gate's rules can be beaten. A fragment that sets its own `!important`
+  `opacity`, `pointer-events` or `transition` on the host element, or on a
+  dialog or popover it opens, overrides the gate's rules where its
+  declaration comes after the gate's: the gate's sheet is an ordinary
+  stylesheet that lands in the shadow root first, and a later `!important`
+  declaration on the same element and property wins.
+- What the gate's sheet does not reach: the sheet sits in the fragment
+  host's shadow root, so it cannot match anything inside a shadow root
+  nested in the fragment, and a native modal or popover opened from inside
+  such a nested root stays visible. A fullscreen element is not hidden
+  either: the sheet hides `dialog:modal`, a popover and their backdrops, and
+  a fullscreen element is none of those.
 
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands

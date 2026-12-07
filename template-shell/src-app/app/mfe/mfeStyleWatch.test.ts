@@ -761,7 +761,7 @@ describe('what the watch adds while the gate is closed', () => {
     expect(sheetIn(root)).toBeNull();
   });
 
-  it('gives its sheet the closed-gate rules: the pointer off the host, native modals, popovers and backdrops hidden', async () => {
+  it('gives its sheet the five closed-gate rules as separate rules, each with the three declarations', async () => {
     const { slot, stop } = setup();
     stopWatch = stop;
     const { host } = fragmentHost(['/assets/screen.css']);
@@ -769,11 +769,25 @@ describe('what the watch adds while the gate is closed', () => {
     await flushObservers();
 
     const sheet = sheetIn(host.shadowRoot as ShadowRoot) as HTMLStyleElement;
-    expect(sheet.textContent).toContain(':host');
-    expect(sheet.textContent).toContain(':modal');
-    expect(sheet.textContent).toContain(':popover-open');
-    expect(sheet.textContent).toContain('::backdrop');
-    expect(sheet.textContent).not.toContain('@import');
+    const text = sheet.textContent ?? '';
+    expect(text).not.toContain('@import');
+
+    // Parsed out of the sheet's text, rule by rule, so a comma-separated
+    // selector list or a missing declaration cannot slip through.
+    const rules = text
+      .split('}')
+      .map((rule) => rule.trim())
+      .filter((rule) => rule.length > 0);
+    const selectors = rules.map((rule) => rule.slice(0, rule.indexOf('{')).trim());
+    expect(selectors).toEqual([':host', 'dialog:modal', ':popover-open', 'dialog::backdrop', ':popover-open::backdrop']);
+
+    const declarations = ['opacity: 0 !important', 'pointer-events: none !important', 'transition: none !important'];
+    for (const rule of rules) {
+      expect(rule).not.toContain(',');
+      for (const declaration of declarations) {
+        expect(rule).toContain(declaration);
+      }
+    }
   });
 
   it('puts its own sheet back on a re-close, with the nonce the host styles carry', async () => {
