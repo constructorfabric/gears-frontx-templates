@@ -823,7 +823,8 @@ describe('the checks of the target, the record against its page, and the transfo
   });
 
   it('names a q-N that Decisions cite but neither this page nor the replaced one asks', () => {
-    expect(withChoice('team-tasks/r1', 'open q-2', 'open q-9')).toEqual(['CHOICE.md: [choice] Decisions cite q-9, which is no open question of this page']);
+    expect(withChoice('team-tasks/r1', 'open q-2', 'open q-9')).toEqual(['CHOICE.md: [choice] Decisions leave q-9 open, which is no open question of this page; an open decision waits on a question the page asks']);
+    expect(withChoice('team-tasks/r1', '(the look file found none)', '(your answer to q-9)')).toEqual(['CHOICE.md: [choice] Decisions cite q-9, which is no open question of this page']);
     // r2 replaces r1: a question of r1 may be cited while r1 lies beside it, and not once it is gone.
     const root = copyOf('team-tasks');
     const file = path.join(root, 'r2/CHOICE.md');
@@ -833,6 +834,16 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkTarget(path.join(root, 'r2'))).toEqual([]);
     rmSync(path.join(root, 'r1'), { recursive: true });
     expect(check.checkTarget(path.join(root, 'r2'))).toEqual(['CHOICE.md: [choice] Decisions cite q-3, which is no open question of this page']);
+  });
+
+  it('names a decision left open on a question only the replaced revision asks', () => {
+    const root = copyOf('team-tasks');
+    const file = path.join(root, 'r2/CHOICE.md');
+    const before = readText(file);
+    // q-3 is a question of r1 only; r1 lies beside r2, so an answered citation of it passes and an open one does not.
+    writeFileSync(file, before.replace('your answer to q-2 on r1', 'your answer to q-3 on r1').replace('open q-2', 'open q-3'));
+    expect(readText(file)).not.toBe(before);
+    expect(check.checkTarget(path.join(root, 'r2'))).toEqual(['CHOICE.md: [choice] Decisions leave q-3 open, which is no open question of this page; an open decision waits on a question the page asks']);
   });
 
   it('refuses a revision folder reached through a symbolic link in a folder above it', () => {

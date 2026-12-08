@@ -2567,9 +2567,14 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
     }
   }
   // Decisions cite open questions by id: each one a question of this page, or of the revision it replaces when that page is beside it.
-  const known = new Set([...(record ? record.questions : lists.get('Open questions').map(([id]) => id)), ...(previous?.questions ?? [])]);
-  for (const id of new Set([...(fields.get('Decisions') ?? '').matchAll(/\bq-(\d+)\b/g)].map((m) => m[1]))) {
-    if (!known.has(id)) add(`Decisions cite q-${id}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`);
+  // A decision still "open q-N" waits on a question of this page; only an answered or replaced one cites the revision before.
+  const current = new Set(record ? record.questions : lists.get('Open questions').map(([id]) => id));
+  const known = new Set([...current, ...(previous?.questions ?? [])]);
+  const decisions = fields.get('Decisions') ?? '';
+  const openIds = new Set([...decisions.matchAll(/\bopen q-(\d+)\b/g)].map((m) => m[1]));
+  for (const id of openIds) if (!current.has(id)) add(`Decisions leave q-${id} open, which is no open question of this page; an open decision waits on a question the page asks`);
+  for (const id of new Set([...decisions.matchAll(/\bq-(\d+)\b/g)].map((m) => m[1]))) {
+    if (!openIds.has(id) && !known.has(id)) add(`Decisions cite q-${id}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`);
   }
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
