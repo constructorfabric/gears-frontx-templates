@@ -381,13 +381,13 @@ describe('the record lookup in references/build.md', () => {
 
   // The lookup is the check of the page folder (references/record.md, "Entering again"): it reads the highest revision
   // by its number, so of r1, r2, r9 and r10, copies of r1's page without its CHOICE.md as revise.md copies them, r10 is
-  // the unfinished one.
+  // the highest, unfinished above an unwritten r9 (text order would name r9).
   it.skipIf(process.platform === 'win32')('checks the highest revision by its number, r10 after r9, with the shell of macOS and Linux', () => {
     const root = tempDir();
     for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true, filter: (src) => r === 'r1' || path.basename(src) !== 'CHOICE.md' });
     const run = spawnSync('sh', ['-c', `S='${skill}'; ${lookup.replaceAll('<page-id>', 'team-tasks')}`], { cwd: root, encoding: 'utf8' });
     expect(run.stderr).toBe('');
-    expect(run.stdout).toBe('r10: [record] no CHOICE.md naming r10: an unfinished revision, removed before the record is read again\nstate: uncommitted\n1 finding(s)\n');
+    expect(run.stdout).toBe('r10: [record] no CHOICE.md, an unfinished revision above r9, which is not written either (no CHOICE.md): neither folder is removed, as the page of r9 may have been shown\nstate: damaged\n1 finding(s)\n');
   });
 
   it('names no GNU-only listing option in SKILL.md or any reference', () => {

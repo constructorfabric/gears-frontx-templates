@@ -102,7 +102,8 @@ describe('the entry state of a page folder, over every state of its marks and it
   // revision, and a sample of them with revisions. D6 is crossed with D8 only for an awaiting r2, the one record state
   // whose row (replace-pending) depends on the revision before it and on both checks.
   const SHAPES = ['absent', 'whole', 'empty', 'no-heading', 'bad-date', 'unquoted'];
-  const D4 = ['absent', 'names-it', 'names-another', 'placeholder', 'not-a-file', 'over-cap'];
+  // template: a bare copy of templates/CHOICE.md; placeholder: a written record whose Revision keeps the template's.
+  const D4 = ['absent', 'names-it', 'names-another', 'template', 'placeholder', 'not-a-file', 'over-cap'];
   const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unwritten', 'missing', 'not-a-file', 'over-cap', 'malformed', 'names-another'];
   const REPLACES = ['r1', 'r3', 'none', 'R1'];
   const D7 = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined', 'mixed', 'unknown'];
@@ -121,6 +122,8 @@ describe('the entry state of a page folder, over every state of its marks and it
     for (const d7 of D7) cases.push(revision({ top: 2, page, prev, rep, d7 }));
     for (const d8 of D8.slice(1)) cases.push(revision({ top: 2, page, prev, rep, d7: 'awaiting', d8 }));
   }
+  // An unfinished r2 over every kind of r1: removed only above a written or absent r1, so a removal never cascades.
+  for (const d4 of ['absent', 'template']) for (const prev of D6) if (prev !== 'replaced') cases.push(revision({ top: 2, d4, prev, rep: 'r1', d7: 'awaiting' }));
   // The marks once a revision exists: a sample, each with its twin without marks among the cases above.
   const SAMPLED = [
     [allMarks('whole'), { top: 1, d7: 'awaiting' }],
@@ -146,9 +149,10 @@ describe('the entry state of a page folder, over every state of its marks and it
       if (present.includes('declined.md')) return 'declined';
       return present.includes('skipped.md') ? 'skipped' : 'offered';
     }
-    // Row 5: no CHOICE.md, or the template's placeholder Revision.
-    if (['absent', 'placeholder'].includes(c.d4)) return 'uncommitted';
-    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision.
+    // Row 5: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 6.
+    const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
+    if (['absent', 'template'].includes(c.d4)) return c.top === 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
+    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
     if (c.d4 !== 'names-it') return 'damaged';
     // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
     const pair = c.top === 2 && c.rep === 'r1' && ANSWERED.includes(c.prev) && c.d7 === 'awaiting';
@@ -211,7 +215,8 @@ describe('the entry state of a page folder, over every state of its marks and it
     const record = {
       'names-it': text,
       'names-another': once(`another ${text}`, () => set(text, 'Revision', c.top === 2 ? 'r1' : 'r2')),
-      placeholder: once('placeholder', () => readText(path.join(skill, 'templates/CHOICE.md'))),
+      template: once('template', () => readText(path.join(skill, 'templates/CHOICE.md'))),
+      placeholder: once(`placeholder ${text}`, () => set(text, 'Revision', PLACEHOLDER)),
       'not-a-file': DIR,
       'over-cap': once(`over ${text}`, () => `${text}${OVER}`),
     }[c.d4];
@@ -233,31 +238,51 @@ describe('the entry state of a page folder, over every state of its marks and it
       onDisk.set(rel, value);
     }
   };
-  // Read from the files on disk, not from the dimensions: the highest revision folder holds a CHOICE.md that is a
-  // regular file under its cap, reads, and whose Revision is not the template's placeholder.
-  const PLACEHOLDER = /^- Revision:(.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1].trim();
+  const TEMPLATE_BYTES = readFileSync(path.join(skill, 'templates/CHOICE.md'));
+  const PLACEHOLDER = /^- Revision: (.*)$/m.exec(TEMPLATE_BYTES.toString('utf8'))[1];
+  // Read from the files on disk, not from the dimensions.
+  const highest = () => readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => b.slice(1) - a.slice(1))[0];
+  /** Whether the highest revision folder holds a CHOICE.md that is a regular file under its cap, reads, and is not byte for byte the template. */
   const readableRecord = () => {
-    const top = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => b.slice(1) - a.slice(1))[0];
+    const top = highest();
     if (!top) return false;
     const file = path.join(page, top, 'CHOICE.md');
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.size > check.CAPS['CHOICE.md']) return false;
-    let text;
+    let bytes;
     try {
-      text = readText(file);
+      bytes = readFileSync(file);
     } catch {
       return false;
     }
-    return /^- Revision:(.*)$/m.exec(text)?.[1].trim() !== PLACEHOLDER;
+    return !bytes.equals(TEMPLATE_BYTES);
   };
   let results;
   beforeAll(() => {
     mkdirSync(path.join(root, 'store'), { recursive: true });
+    const removing = removingRows();
     results = cases.map((c) => {
       if (!c.folder) return { c, state: stateOf(path.join(root, 'no-such-page')), readable: false };
       if (!existsSync(page)) mkdirSync(page);
       apply(layout(c));
-      return { c, state: stateOf(page), readable: readableRecord() };
+      const { lines } = run(page);
+      const line = lines.at(-2) ?? '';
+      const state = line.startsWith('state: ') ? line.slice('state: '.length) : `no state line: ${lines.join(' | ')}`;
+      const result = { c, state, readable: readableRecord() };
+      if (removing.includes(state)) {
+        // The folder the row removes is the one its findings name; the row is followed (the folder moved aside) and
+        // the folder checked again, then put back.
+        const top = highest();
+        const named = lines.slice(0, -2).map((l) => l.slice(0, l.indexOf(': ')));
+        const aside = path.join(root, 'aside');
+        renameSync(path.join(page, top), aside);
+        try {
+          Object.assign(result, { top, named, after: stateOf(page) });
+        } finally {
+          renameSync(aside, path.join(page, top));
+        }
+      }
+      return result;
     });
   }, 120_000);
 
@@ -288,12 +313,20 @@ describe('the entry state of a page folder, over every state of its marks and it
     }
   });
 
-  it('never prints the one row that removes a folder for a highest revision whose CHOICE.md is readable and no placeholder', () => {
+  it('never leads a readable CHOICE.md, other than a bare copy of the template, to a row that removes a folder', () => {
     // That `uncommitted` is the only row whose action removes anything is proven on the table below.
     const kept = results.filter((r) => r.readable);
-    expect(kept.some((r) => r.c.d4 === 'names-another')).toBe(true);
+    for (const d4 of ['names-another', 'placeholder']) expect(kept.some((r) => r.c.d4 === d4), d4).toBe(true);
     const removing = removingRows();
-    expect(kept.filter((r) => r.state === 'uncommitted' || removing.includes(r.state)).map((r) => `${JSON.stringify(r.c)}: ${r.state}`)).toEqual([]);
+    expect(kept.filter((r) => removing.includes(r.state)).map((r) => `${JSON.stringify(r.c)}: ${r.state}`)).toEqual([]);
+  });
+
+  it('names only the highest revision folder for removal, and the check after that removal removes nothing more', () => {
+    const removed = results.filter((r) => r.after !== undefined);
+    expect(removed.some((r) => r.top === 'r2')).toBe(true);
+    const removing = removingRows();
+    const wrong = removed.filter((r) => r.named.length !== 1 || r.named[0] !== r.top || removing.includes(r.after));
+    expect(wrong.map((r) => `${JSON.stringify(r.c)}: ${r.named.join(', ')} named, ${r.top} highest, then ${r.after}`)).toEqual([]);
   });
 });
 
@@ -308,8 +341,8 @@ const tableRows = () => {
   }
   return rows;
 };
-/** What an action does: what it rules out ("never draw it again", "no redraw") is no action. */
-const doesOf = (action) => action.replace(/\bnever [^;.]*|\bno redraw\b/gi, '');
+/** What an action does: what it rules out ("never draw it again", "no redraw") and what it tells the person are no action. */
+const doesOf = (action) => action.replace(/\bnever [^;.]*|\bno redraw\b|\btell the person [^;.]*/gi, '');
 /** The names of the rows whose action removes anything. */
 const removingRows = () => tableRows().filter((r) => r.pairs.some(([, a]) => /\bremove/i.test(doesOf(a)))).map((r) => r.name);
 
@@ -568,12 +601,12 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(existsSync(path.join(page, 'r2'))).toBe(true);
   });
 
-  it('removes only the template: a Revision missing, empty, naming another revision or no revision name is damaged and kept', () => {
+  it('removes only a bare copy of the template: a Revision missing, empty, the placeholder in a written record, naming another revision or no revision name is damaged and kept', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     const written = readText(file);
     const placeholder = /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1];
-    for (const [revision, want] of [['r1', 'damaged'], ['r3', 'damaged'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
+    for (const [revision, want] of [['r1', 'damaged'], ['r3', 'damaged'], [placeholder, 'damaged'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
       writeFileSync(file, revision === null ? written.replace(/^- Revision:.*\n/m, '') : set(written, 'Revision', revision));
       expect(stateOf(page), String(revision)).toBe(want);
     }
@@ -582,6 +615,14 @@ describe('the publication of a record and a mark, and a record folder the check 
     writeFileSync(file, set(written, 'Revision', 'r1'));
     expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] names Revision "r1", another revision; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     expect(readText(file)).toBe(set(written, 'Revision', 'r1'));
+    // A written record that keeps the placeholder Revision: kept, never called missing.
+    writeFileSync(file, set(written, 'Revision', placeholder));
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] keeps the template\'s placeholder Revision but is no bare copy of templates/CHOICE.md, a written record; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    expect(readText(file)).toBe(set(written, 'Revision', placeholder));
+    // The copy an earlier revise step left (cp -R r1 r2, stopped before rm r2/CHOICE.md): r1's record, byte for byte.
+    cpSync(choice(page, 'r1'), file);
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] names Revision "r1", another revision; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    expect(readFileSync(file).equals(readFileSync(choice(page, 'r1')))).toBe(true);
     // The revision before the highest, damaged the same way, is damaged too: never read as an unwritten revision.
     writeFileSync(file, written);
     writeFileSync(choice(page, 'r1'), set(readText(choice(page, 'r1')), 'Revision', 'R1'));
@@ -600,6 +641,22 @@ describe('the publication of a record and a mark, and a record folder the check 
     rmSync(path.join(page, 'r3'));
     symlinkSync(path.join(page, 'r2'), path.join(page, 'r3'));
     expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: damaged', '1 finding(s)']);
+  });
+
+  it('removes no unfinished revision above another unwritten one: r1 written, r2 and r3 without CHOICE.md are damaged and kept', () => {
+    const page = copyOf();
+    rmSync(choice(page, 'r2'));
+    cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision above r2, which is not written either (no CHOICE.md): neither folder is removed, as the page of r2 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
+    for (const rev of ['r1', 'r2', 'r3']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
+    // A bare copy of the template in r3 above it: the same.
+    writeFileSync(choice(page, 'r3'), readText(path.join(skill, 'templates/CHOICE.md')));
+    expect(stateOf(page)).toBe('damaged');
+    // With r2 written, r3 alone is removed, and the check after it names r2's row.
+    writeFileSync(choice(page, 'r2'), readText(path.join(example, 'r2/CHOICE.md')));
+    expect(recover(page)).toEqual({ state: 'awaiting', steps: 1 });
+    expect(existsSync(path.join(page, 'r3'))).toBe(false);
   });
 
   it('finishes a stopped revise only over two records that check, and calls every other lineage broken', () => {
@@ -914,10 +971,22 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(path.join(root, 'offered-page')).lines).not.toContain('state: offered');
   });
 
+  it('echoes a long argument of an input error cut to the bound of every other echo', () => {
+    const long = 'x'.repeat(3000);
+    for (const [args, head] of [[[`--${long}`], 'unknown argument: '], [[path.join(tmp, long)], 'no such file or folder: ']]) {
+      const lines = [];
+      expect(check.main(args, { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(2);
+      const first = lines.join('\n').split('\n')[0];
+      expect(first.startsWith(head), first.slice(0, 60)).toBe(true);
+      expect(first.length).toBe(head.length + 43);
+    }
+  });
+
   it('prints state no-record for a page id with no folder yet in .frontx/proposals, and an input error for any other missing path', () => {
     const root = recordFolder();
     expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
-    const missing = (rel) => ({ code: 2, lines: [`no such file or folder: ${rel}`] });
+    // The echo is cut as every other echo is: its first 40 characters.
+    const missing = (rel) => ({ code: 2, lines: [`no such file or folder: ${rel.length > 40 ? `${rel.slice(0, 40)}...` : rel}`] });
     for (const rel of ['no-such-folder/next-page', 'team-tasks/r9', 'team-tasks/r2/proposal', 'team-tasks/proposal', 'team-tasks/next-page']) expect(run(path.join(root, rel)), rel).toEqual(missing(path.join(root, rel)));
     // A mistyped path outside .frontx/proposals (docs/team-tasks, or a folder named proposals elsewhere) is no page folder.
     const project = path.dirname(path.dirname(root));
