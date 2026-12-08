@@ -3017,12 +3017,13 @@ function entryOf(at) {
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
   if (rec.kind === 'uncommitted') {
-    // Only the highest revision is ever removed: an unfinished one above a revision that exists unwritten is damage,
-    // since removing it would leave that one the highest, unfinished in its turn.
-    const n = revisionNumber(top);
-    const below = n > 1 ? recordAt(at, `r${n - 1}`) : null;
+    // Only the highest revision is ever removed: an unfinished one above the next lower revision folder that exists, when
+    // that one is not written, is damage, since removing it would leave that one the highest, unfinished in its turn.
+    // The next lower folder is the second highest by number, not r<n-1>: a gap in the numbers hides nothing.
+    const prevName = revisions.at(-2);
+    const below = prevName ? recordAt(at, prevName) : null;
     if (below?.kind === 'damaged') return damaged([below.why]);
-    if (below && below.kind !== 'missing' && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above r${n - 1}, which is not written either; both are kept and reported, never removed`]);
+    if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.what}: an unfinished revision, removed before the record is read again`] };
   }
   if (rec.kind === 'damaged') return damaged([rec.why]);

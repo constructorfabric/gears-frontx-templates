@@ -1644,6 +1644,80 @@ describe('the entry state of a page folder, over every state of the record folde
     expect(lines[0]).toBe('r3: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed');
     expect(readdirSync(at).sort()).toEqual(['r1', 'r2', 'r3']);
   });
+
+  /** A page folder with the given revision folders, each 'written' (a record naming it), 'absent' (no CHOICE.md),
+   * 'template' (templates/CHOICE.md unchanged) or 'damaged' (a record naming another revision). */
+  const gapped = (name, revs) => {
+    const at = path.join(root, name);
+    for (const [rev, kind] of Object.entries(revs)) {
+      mkdirSync(path.join(at, rev), { recursive: true });
+      const text = {
+        written: () => set(recordIn(2, 'awaiting'), 'Revision', rev),
+        template: () => readText(path.join(skill, 'templates/CHOICE.md')),
+        damaged: () => set(recordIn(2, 'awaiting'), 'Revision', 'r99'),
+      }[kind]?.();
+      if (text !== undefined) writeFileSync(path.join(at, rev, 'CHOICE.md'), text);
+    }
+    return at;
+  };
+
+  it('names an unfinished r3 above an unwritten r1, with no r2, damaged, and removes nothing', () => {
+    const at = gapped('gap-13', { r1: 'absent', r3: 'absent' });
+    const { state, lines } = printed(at);
+    expect(state).toBe('damaged');
+    expect(lines[0]).toBe('r3: [record] no CHOICE.md, an unfinished revision, above r1, which is not written either; both are kept and reported, never removed');
+    expect(readdirSync(at).sort()).toEqual(['r1', 'r3']);
+  });
+
+  it('names an unfinished r4 above an unwritten r2 with a page, with no r3, damaged, and removes nothing', () => {
+    const at = gapped('gap-124', { r1: 'written', r2: 'absent', r4: 'absent' });
+    writeFileSync(path.join(at, 'r2/proposal.html'), pageOf(2, false));
+    const { state, lines } = printed(at);
+    expect(state).toBe('damaged');
+    expect(lines[0]).toBe('r4: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed');
+    expect(readdirSync(at).sort()).toEqual(['r1', 'r2', 'r4']);
+  });
+
+  it('removes an unfinished r3 above a written r1 with no r2, naming only r3', () => {
+    const at = gapped('gap-13w', { r1: 'written', r3: 'absent' });
+    expect(printed(at).lines).toEqual(['r3: [record] no CHOICE.md: an unfinished revision, removed before the record is read again', 'state: uncommitted', '1 finding(s)']);
+  });
+
+  it('over gapped revision numbers, names only the highest folder for removal, and the check after that removal removes nothing more', () => {
+    const KINDS = ['written', 'absent', 'template', 'damaged'];
+    const layouts = [];
+    for (const n of [3, 4]) for (let mask = 0; mask < 2 ** (n - 1); mask++) {
+      const lowerRevs = Array.from({ length: n - 1 }, (_, i) => `r${i + 1}`).filter((_, i) => mask & (2 ** i));
+      for (let k = 0; k < KINDS.length ** lowerRevs.length; k++) for (const topKind of ['absent', 'template']) {
+        const revs = Object.fromEntries(lowerRevs.map((rev, i) => [rev, KINDS[Math.floor(k / KINDS.length ** i) % KINDS.length]]));
+        layouts.push({ ...revs, [`r${n}`]: topKind });
+      }
+    }
+    // The set holds gaps under an unwritten folder, the layouts a lookup of r<n-1> by name would pass.
+    expect(layouts.filter((l) => Object.keys(l).length < Number(Object.keys(l).at(-1).slice(1)) && Object.values(l).slice(0, -1).some((v) => v !== 'written')).length).toBeGreaterThan(0);
+    const removing = removingRows();
+    const wrong = [];
+    layouts.forEach((revs, i) => {
+      const at = gapped(`gaps-${i}`, revs);
+      const names = Object.keys(revs);
+      const top = names.at(-1);
+      const next = names.at(-2);
+      const { state, lines } = printed(at);
+      const what = `${JSON.stringify(revs)}: ${lines.join(' | ')}`;
+      // Removal only when the next lower folder that exists is written, or there is none.
+      if ((state === 'uncommitted') !== (!next || revs[next] === 'written')) wrong.push(`row ${what}`);
+      if (!removing.includes(state)) {
+        if (readdirSync(at).sort().join() !== [...names].sort().join()) wrong.push(`changed ${what}`);
+        return;
+      }
+      if (lines.slice(0, -2).some((f) => !f.startsWith(`${top}: `))) wrong.push(`named ${what}`);
+      rmSync(path.join(at, top), { recursive: true });
+      const after = printed(at);
+      if (removing.includes(after.state)) wrong.push(`after ${what} -> ${after.lines.join(' | ')}`);
+    });
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(wrong.length).toBe(0);
+  });
 });
 
 describe('the publication of a record, a refusal, and a record folder the check cannot read', () => {
