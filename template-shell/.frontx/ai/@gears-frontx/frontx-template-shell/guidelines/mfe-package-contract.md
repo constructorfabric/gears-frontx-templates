@@ -337,8 +337,17 @@ A host that loads fragments from other origins must allow their stylesheet
 origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A
 stylesheet the policy blocks never arrives: the gate reads it as failed as
 soon as the browser reports it, keeps the fragment hidden and shows the error
-card in its place. The card does not name the cause; the browser console
-does, with the blocked address and the directive.
+card in its place ("This screen could not be shown", "Its styles could not be
+loaded."). The shell writes one console warning naming the addresses that did
+not load; the browser console names the cause, with the blocked address and
+the directive.
+
+The gate counts a stylesheet link as applied only on that link's own `load`
+event, observed by the shell; a sheet attached to the link proves nothing,
+since a browser can attach one to a link it then blocks. A link appended to
+the shadow root gets its `load` even from the cache. A link that had already
+loaded before the shell saw it, or whose events never come, keeps the
+fragment hidden and turns into the error card after 10 seconds.
 
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands

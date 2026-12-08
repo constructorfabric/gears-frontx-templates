@@ -475,3 +475,341 @@ test('(e) a dialog, a popover and the backdrop opened while the gate is closed p
   const revealed = await saveShot(page, 'e-band-revealed.png', band);
   expect(await differingBytes(page, reference, revealed)).toBeGreaterThan(0);
 });
+
+/**
+ * The reveal on evidence (cases f to h): the gate opens for a stylesheet link
+ * only on that link's own observed `load`. A recorder installed before the
+ * page's own scripts notes, on one clock (`performance.now()`), every link
+ * that enters a fragment's shadow root with its `load` or `error`, every
+ * change of a gate's `data-mfe-styles`, and, on every animation frame, whether
+ * the screen gate is open and whether fragment content is in its shadow root.
+ * With `syncContent`, the moment a stylesheet link is inserted into a shadow
+ * root the recorder inserts a content element into that root in the same
+ * call: a fragment that renders before its stylesheet's fate is known. A
+ * link's address is read when the record is taken: the handler sets it after
+ * the insertion.
+ */
+interface EvidenceRecord {
+  links: Array<{ id: number; href: string; mark: number; insertedAt: number; loadAt?: number; errorAt?: number }>;
+  transitions: Array<{ at: number; screen: boolean; from: string | null; to: string | null }>;
+  frames: Array<{ at: number; open: boolean; content: boolean }>;
+  contentAt?: number;
+  marks: number[];
+}
+
+declare global {
+  interface Window {
+    __evidence?: EvidenceRecord;
+    __evidenceNodes?: HTMLLinkElement[];
+  }
+}
+
+function installEvidenceRecorder(options: { syncContent: boolean }): void {
+  const record: EvidenceRecord = { links: [], transitions: [], frames: [], marks: [0] };
+  window.__evidence = record;
+  const nodes: HTMLLinkElement[] = [];
+  window.__evidenceNodes = nodes;
+  const seen = new WeakSet<Node>();
+  let nextId = 0;
+
+  const noteLink = (link: HTMLLinkElement): void => {
+    if (seen.has(link)) {
+      // The same node entering again would be reuse, not a fresh clone: it
+      // gets a second entry the spec can see.
+      record.links.push({ id: -1, href: link.href, mark: record.marks.length - 1, insertedAt: performance.now() });
+      nodes.push(link);
+      return;
+    }
+    seen.add(link);
+    const entry = { id: (nextId += 1), href: link.href, mark: record.marks.length - 1, insertedAt: performance.now() } as EvidenceRecord['links'][number];
+    record.links.push(entry);
+    nodes.push(link);
+    link.addEventListener('load', () => (entry.loadAt ??= performance.now()));
+    link.addEventListener('error', () => (entry.errorAt ??= performance.now()));
+  };
+  const linksIn = (node: Node): HTMLLinkElement[] => {
+    if (node instanceof HTMLLinkElement) return /(^|\s)stylesheet(\s|$)/i.test(node.rel) ? [node] : [];
+    if (node instanceof Element || node instanceof DocumentFragment) {
+      return Array.from(node.querySelectorAll<HTMLLinkElement>('link')).filter((link) => /(^|\s)stylesheet(\s|$)/i.test(link.rel));
+    }
+    return [];
+  };
+  const addContent = (root: ShadowRoot): void => {
+    if (root.querySelector('[data-sync-content]') !== null) return;
+    const content = document.createElement('p');
+    content.setAttribute('data-sync-content', '');
+    content.textContent = 'content rendered before the stylesheet settles';
+    originalAppend.call(root, content);
+    record.contentAt ??= performance.now();
+  };
+  const afterInsert = (parent: Node, nodes: Node[]): void => {
+    const root = parent instanceof ShadowRoot ? parent : parent.getRootNode();
+    if (!(root instanceof ShadowRoot)) return;
+    for (const node of nodes) {
+      for (const link of linksIn(node)) {
+        noteLink(link);
+        if (options.syncContent) addContent(root);
+      }
+    }
+  };
+
+  // The originals: the recorder's own content element goes in through them.
+  const originalAppend = Node.prototype.appendChild;
+  const originalInsertBefore = Node.prototype.insertBefore;
+  Node.prototype.appendChild = function <T extends Node>(this: Node, node: T): T {
+    const nodes = node instanceof DocumentFragment ? Array.from(node.childNodes) : [node];
+    const result = originalAppend.call(this, node) as T;
+    afterInsert(this, nodes);
+    return result;
+  };
+  Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, child: Node | null): T {
+    const nodes = node instanceof DocumentFragment ? Array.from(node.childNodes) : [node];
+    const result = originalInsertBefore.call(this, node, child) as T;
+    afterInsert(this, nodes);
+    return result;
+  };
+  for (const proto of [Element.prototype, DocumentFragment.prototype] as Array<{ append(...nodes: Array<Node | string>): void; prepend(...nodes: Array<Node | string>): void }>) {
+    for (const name of ['append', 'prepend'] as const) {
+      const original = proto[name];
+      proto[name] = function (this: Node, ...nodes: Array<Node | string>): void {
+        const inserted = nodes.flatMap((node) =>
+          typeof node === 'string' ? [] : node instanceof DocumentFragment ? Array.from(node.childNodes) : [node],
+        );
+        original.apply(this, nodes);
+        afterInsert(this, inserted);
+      };
+    }
+  }
+
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      const gate = mutation.target as Element;
+      record.transitions.push({
+        at: performance.now(),
+        screen: gate.closest('[data-mfe-screen-container]') !== null,
+        from: mutation.oldValue,
+        to: gate.getAttribute('data-mfe-styles'),
+      });
+    }
+  }).observe(document, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-mfe-styles'] });
+
+  const frame = (): void => {
+    const gate = document.querySelector('[data-mfe-screen-container] [data-mfe-style-gate]');
+    let content = false;
+    for (const host of document.querySelectorAll('[data-mfe-screen-container] [data-extension-id]')) {
+      const root = host.shadowRoot;
+      if (root !== null && root.querySelector('[data-sync-content], [data-probe-root]') !== null) content = true;
+    }
+    record.frames.push({ at: performance.now(), open: gate?.getAttribute('data-mfe-styles') === 'applied', content });
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+/**
+ * Gives the shell page `policy` as its Content-Security-Policy, through a
+ * `<meta>` element put into the head as soon as the parser creates it, so
+ * it governs every stylesheet the fragments request later. Not a response
+ * header: a document a route answers loses its loopback address space, and
+ * the browser then refuses its fetches to the fixture origin. The page's
+ * violation reports are recorded in `window.__violations`.
+ */
+async function serveShellWithPolicy(page: Page, policy: string): Promise<void> {
+  await page.addInitScript((policy) => {
+    const violations: string[] = [];
+    (window as unknown as { __violations: string[] }).__violations = violations;
+    document.addEventListener('securitypolicyviolation', (event) => {
+      violations.push(`${event.effectiveDirective} ${event.blockedURI}`);
+    });
+    const observer = new MutationObserver(() => {
+      if (document.head === null) return;
+      observer.disconnect();
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content = policy;
+      document.head.insertBefore(meta, document.head.firstChild);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  }, policy);
+}
+
+const violations = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as unknown as { __violations: string[] }).__violations);
+
+/** The extension id of the screen an exposed module backs. */
+function extensionIdOf(exposedModule: string): string {
+  const entry = emitted.entries.find((candidate) => candidate.exposedModule === exposedModule);
+  const extension = emitted.extensions.find((candidate) => (candidate as { entry?: string }).entry === entry?.id) as
+    | { id?: string }
+    | undefined;
+  if (typeof extension?.id !== 'string') throw new Error(`the fixture declares no extension for ${exposedModule}`);
+  return extension.id;
+}
+
+/** Waits `count` animation frames in the page. */
+async function frames(page: Page, count: number): Promise<void> {
+  await page.evaluate(
+    (count) =>
+      new Promise<void>((resolve) => {
+        let left = count;
+        const step = (): void => {
+          left -= 1;
+          if (left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    count,
+  );
+}
+
+const evidence = (page: Page): Promise<EvidenceRecord> =>
+  page.evaluate(() => {
+    const record = window.__evidence as EvidenceRecord;
+    const nodes = window.__evidenceNodes ?? [];
+    record.links.forEach((link, index) => {
+      link.href = nodes[index].href;
+    });
+    return JSON.parse(JSON.stringify(record)) as EvidenceRecord;
+  });
+
+test('(f) a stylesheet the page policy blocks never opens the gate over content rendered before its error', async ({ page }) => {
+  const warnings: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning') warnings.push(message.text());
+  });
+  await serveAggregate(page);
+  // The fixture's origin is left out of style-src: the browser blocks its
+  // stylesheet. Scripts are not restricted.
+  await serveShellWithPolicy(page, "style-src 'self' 'unsafe-inline'");
+  await page.addInitScript(installEvidenceRecorder, { syncContent: true });
+
+  await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
+  await expect(page.getByRole('heading', { name: 'This screen could not be shown' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Its styles could not be loaded.')).toBeVisible();
+  await frames(page, 30);
+
+  const record = await evidence(page);
+  writeFileSync(join(SCREENSHOT_DIR, 'f-csp-evidence.json'), JSON.stringify(record, null, 2));
+  const blocked = record.links.filter((link) => link.href === `${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`);
+  expect(blocked.length).toBeGreaterThan(0);
+  const errorAt = Math.min(...blocked.map((link) => link.errorAt ?? Number.POSITIVE_INFINITY));
+  expect(Number.isFinite(errorAt)).toBe(true);
+  expect(blocked.every((link) => link.loadAt === undefined)).toBe(true);
+
+  // The content was in the shadow root before the error decided anything.
+  expect(record.contentAt).toBeDefined();
+  expect(record.contentAt as number).toBeLessThan(errorAt);
+
+  // Frames were sampled from before the insertion through the error and
+  // after it, with the content in place. The error can come before the next
+  // frame; the transition record below covers that window, since an open
+  // mark between two frames would still be recorded there.
+  expect(record.frames.some((frame) => frame.at < (record.contentAt as number))).toBe(true);
+  expect(record.frames.filter((frame) => frame.at > errorAt && frame.content).length).toBeGreaterThanOrEqual(30);
+  // Not one sampled frame had the screen gate open, and the gate never
+  // carried the open mark at all, even between two frames.
+  expect(record.frames.filter((frame) => frame.open)).toEqual([]);
+  expect(record.transitions.filter((transition) => transition.screen && transition.to === 'applied')).toEqual([]);
+
+  // The page policy is what blocked it.
+  expect(await violations(page)).toContain(`style-src-elem ${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`);
+
+  // The shell names the address that did not load, and claims no cause.
+  const lines = warnings.filter((line) => line.includes('[mfeStyleWatch]'));
+  expect(lines.length).toBe(1);
+  expect(lines[0]).toContain(`${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`);
+  expect(lines[0]).not.toMatch(/CSP|Content-Security-Policy/i);
+});
+
+test('(g) a screen mounted, left and mounted again reveals each time only after its own stylesheet links load', async ({ page }) => {
+  await serveAggregate(page);
+  await page.addInitScript(installEvidenceRecorder, { syncContent: false });
+  const effectId = extensionIdOf('./focus-effect');
+  const autofocusId = extensionIdOf('./focus-autofocus');
+
+  await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
+  await waitGate(page, 'screen', true);
+  for (const next of [autofocusId, effectId]) {
+    await page.evaluate(() => window.__evidence?.marks.push(performance.now()));
+    await page.getByTestId(`menu-item-${next}`).click();
+    await page.waitForFunction(
+      (id) => {
+        const host = document.querySelector(`[data-mfe-screen-container] [data-extension-id="${id}"]`);
+        const gate = host?.closest('[data-mfe-style-gate]');
+        return host?.shadowRoot?.querySelector('[data-probe-root]') != null && gate?.getAttribute('data-mfe-styles') === 'applied';
+      },
+      next,
+      { timeout: 30_000 },
+    );
+  }
+
+  const record = await evidence(page);
+  writeFileSync(join(SCREENSHOT_DIR, 'g-reuse-evidence.json'), JSON.stringify(record, null, 2));
+  // No link node entered a shadow root twice: every mount got fresh nodes.
+  expect(record.links.filter((link) => link.id === -1)).toEqual([]);
+  expect(record.marks.length).toBe(3);
+  for (let mark = 0; mark < record.marks.length; mark += 1) {
+    const links = record.links.filter((link) => link.mark === mark);
+    // The fixture's own stylesheet is among them on every mount, the second
+    // effect mount included.
+    expect(links.some((link) => link.href === `${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`)).toBe(true);
+    const firstInsert = Math.min(...links.map((link) => link.insertedAt));
+    const reveal = record.transitions.find(
+      (transition) => transition.screen && transition.to === 'applied' && transition.at > firstInsert,
+    );
+    expect(reveal).toBeDefined();
+    // Every link of this mount had its own load, and the reveal followed the
+    // last of them.
+    for (const link of links) {
+      expect(link.loadAt, `${link.href} (mount ${mark})`).toBeDefined();
+      expect(link.loadAt as number).toBeLessThanOrEqual((reveal as { at: number }).at);
+    }
+  }
+});
+
+test('(h) a stylesheet from another origin without CORS reveals on its load, with its rules unreadable', async ({ page }) => {
+  await serveAggregate(page);
+  await serveShellWithPolicy(page, `style-src 'self' 'unsafe-inline' ${FIXTURE_ORIGIN}`);
+  // The stylesheet is answered without any CORS header.
+  await page.route(`${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`, async (route) => {
+    const response = await route.fetch();
+    const headers = Object.fromEntries(
+      Object.entries(response.headers()).filter(([name]) => !name.toLowerCase().startsWith('access-control-')),
+    );
+    await route.fulfill({ response, headers });
+  });
+  await page.addInitScript(installEvidenceRecorder, { syncContent: false });
+
+  await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
+  await waitGate(page, 'screen', true);
+
+  const reading = await page.evaluate((href) => {
+    const host = document.querySelector('[data-mfe-screen-container] [data-extension-id]');
+    const root = host?.shadowRoot;
+    const link = Array.from(root?.querySelectorAll('link') ?? []).find((candidate) => candidate.href === href);
+    let rulesError = 'none';
+    try {
+      void link?.sheet?.cssRules;
+    } catch (error) {
+      rulesError = (error as DOMException).name;
+    }
+    const probe = root?.querySelector('.probe');
+    const style = probe ? getComputedStyle(probe) : null;
+    return { hasSheet: link?.sheet != null, rulesError, display: style?.display, padding: style?.paddingTop };
+  }, `${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`);
+  const record = await evidence(page);
+  writeFileSync(join(SCREENSHOT_DIR, 'h-cross-origin-evidence.json'), JSON.stringify({ reading, record }, null, 2));
+
+  expect(await violations(page)).toEqual([]);
+  expect(reading.hasSheet).toBe(true);
+  expect(reading.rulesError).toBe('SecurityError');
+  // The rules apply all the same: `.probe` is a flex row with 8px padding.
+  expect(reading.display).toBe('flex');
+  expect(reading.padding).toBe('8px');
+  const link = record.links.find((candidate) => candidate.href === `${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`);
+  expect(link?.loadAt).toBeDefined();
+  const reveal = record.transitions.find((transition) => transition.screen && transition.to === 'applied');
+  expect(reveal).toBeDefined();
+  expect(link?.loadAt as number).toBeLessThanOrEqual((reveal as { at: number }).at);
+});

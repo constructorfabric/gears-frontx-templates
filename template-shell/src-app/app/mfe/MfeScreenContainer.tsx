@@ -95,8 +95,8 @@ function closedGateIn(root: ParentNode): Element | null {
  * The error state without a UI kit, for projects created without one. The
  * page's one level-one heading is the header's, so the title is level two.
  */
-function PlainLoadFailed({ onRetry }: LoadFailedProps) {
-  const text = useLoadFailedText();
+function PlainLoadFailed({ onRetry, reason }: LoadFailedProps) {
+  const text = useLoadFailedText(reason);
   return (
     <div role="alert">
       <h2>{text.title}</h2>

@@ -4,6 +4,10 @@
     "description": "Verbindung prüfen und erneut versuchen.",
     "retry": "Erneut versuchen"
   },
+  "stylesFailed": {
+    "title": "Dieser Bildschirm konnte nicht angezeigt werden",
+    "description": "Seine Stile konnten nicht geladen werden."
+  },
   "releaseRecovery": {
     "title": "Eine neue Version ist verfügbar",
     "reload": "Neu laden"

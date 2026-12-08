@@ -114,26 +114,37 @@ export interface MfeStylesWatchOptions {
   readonly boundMs?: number;
 }
 
-/** What the watch knows of one link, for the address it last saw on it. */
+/**
+ * What the watch observed of one link, for its current request. A link is
+ * applied only on that evidence: its own `load`, seen by this watch, while it
+ * still holds the sheet it held at that `load`. A sheet alone proves nothing:
+ * a browser can attach one to a link whose request it blocked, before the
+ * `error` arrives, and an empty sheet reads the same as a blocked one.
+ */
 interface LinkRecord {
   href: string;
-  /** The `load` or `error` the link fired for that address, if any. */
+  /** The `load` or `error` the link fired for its current request, if any. */
   outcome: 'load' | 'error' | undefined;
+  /** The sheet the link held at its observed `load`: the evidence lasts while the link holds it. */
+  loadedSheet: CSSStyleSheet | null;
   /**
-   * The address changed after the link was first seen. The link may still
-   * hold the earlier address's sheet, so only its own `load` counts.
+   * The request changed (`href` or `rel`) after the link was first seen. A
+   * `load` queued for the earlier request can still arrive, so a `load` counts
+   * only with a sheet that is neither `staleSheet` nor another address's.
    */
-  hrefChanged: boolean;
+  invalidated: boolean;
+  /** The sheet the link held when its request changed. */
+  staleSheet: CSSStyleSheet | null;
 }
 
 type LinkReading = 'applied' | 'pending' | 'failed';
 
 /**
- * Whether a sheet and every sheet it imports, at any depth, are there. The
- * browser attaches a link's sheet before the files it `@import`s arrive, so
- * an attached sheet alone is not enough. A sheet whose rules cannot be read
- * (another origin) is taken as loaded: it is attached, and its imports cannot
- * be seen from here. The walk stops at the first rule that is neither an
+ * Whether a sheet and every sheet it imports, at any depth, are there: the
+ * reading of a style element and of an adopted sheet, never of a link (a
+ * link counts only on its observed `load`, see `LinkRecord`). A sheet whose
+ * rules cannot be read (another origin) is taken as complete: its imports
+ * cannot be seen from here. The walk stops at the first rule that is neither an
  * import nor a `@layer` statement rule, since CSS allows `@import` only
  * before every other rule but a `@layer` statement one (`@charset` is not
  * exposed in the CSSOM).
@@ -284,56 +295,70 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     boundPassed = false;
   };
 
+  /** Forgets what was observed of a link's earlier request: only its own next `load` counts. */
+  const invalidate = (link: HTMLLinkElement, record: LinkRecord): void => {
+    record.href = link.href;
+    record.outcome = undefined;
+    record.loadedSheet = null;
+    record.invalidated = true;
+    record.staleSheet = link.sheet;
+  };
+
   const onLinkEvent = (event: Event) => {
     const link = event.currentTarget as HTMLLinkElement;
     const record = records.get(link);
     if (record === undefined) return;
-    // A `load` counts only while the link holds a sheet that is not another
-    // address's. A `load` queued for an earlier address can arrive after the
-    // address changed, when the browser has already dropped the old sheet
-    // (no sheet) or still holds it (another address's): either way it says
-    // nothing about the address the link has now, so it is ignored and the
-    // link's own later `load`, or the bound, decides. An `error` is taken as
-    // it comes: it never opens the gate.
-    // The slot is still read again: the sheet itself may show the link
-    // applied (a first load whose sheet is reported under another address,
-    // after a redirect), and nothing else would read it before the bound.
-    if (event.type === 'load') {
-      const sheet = link.sheet;
-      if (sheet === null || (sheet.href !== null && sheet.href !== link.href)) {
-        check();
-        return;
-      }
+    // An `error` is taken as it comes: it never opens the gate, and no later
+    // `load` overrides it until the request changes.
+    if (event.type === 'error') {
+      record.outcome = 'error';
+      record.loadedSheet = null;
+      check();
+      return;
     }
-    if (record.href !== link.href) {
-      record.href = link.href;
-      record.hrefChanged = true;
+    // A `load` counts only with a sheet attached. Before any request change
+    // it is the link's own, whatever address its sheet reports (a redirect).
+    // After one, a `load` queued for the earlier request can still arrive,
+    // while the link holds no sheet, the earlier request's sheet, or another
+    // address's: none of those says anything about the request the link has
+    // now, so the link's own later `load`, or the bound, decides.
+    const sheet = link.sheet;
+    const ownLoad =
+      sheet !== null &&
+      record.outcome !== 'error' &&
+      (!record.invalidated || (sheet !== record.staleSheet && (sheet.href === null || sheet.href === link.href)));
+    if (ownLoad) {
+      record.outcome = 'load';
+      record.loadedSheet = sheet;
     }
-    record.outcome = event.type === 'error' ? 'error' : 'load';
     check();
   };
 
+  /**
+   * A required link (an address, enabled, a stylesheet) is applied only on
+   * its observed `load` with the sheet it held then still attached, failed on
+   * its observed `error`, and pending otherwise, whatever sheet it holds: a
+   * link whose `load` this watch never saw stays pending until the bound
+   * turns it into a failure.
+   */
   const readLink = (link: HTMLLinkElement): LinkReading => {
     // The resolved address identifies what the link asks for; the attribute
     // says whether it asks at all.
     const href = link.href;
     let record = records.get(link);
     if (record === undefined) {
-      record = { href, outcome: undefined, hrefChanged: false };
+      record = { href, outcome: undefined, loadedSheet: null, invalidated: false, staleSheet: null };
       records.set(link, record);
       link.addEventListener('load', onLinkEvent, { signal: listeners.signal });
       link.addEventListener('error', onLinkEvent, { signal: listeners.signal });
     } else if (record.href !== href) {
-      record.href = href;
-      record.outcome = undefined;
-      record.hrefChanged = true;
+      invalidate(link, record);
     }
-    // A link with no address, or a disabled one, requests nothing, so
-    // nothing of it can arrive late.
+    // A link with no address, or a disabled one, requests nothing, so it
+    // does not block: `applied` here means nothing to wait for.
     if (!link.getAttribute('href') || link.hasAttribute('disabled')) return 'applied';
     if (record.outcome === 'error') return 'failed';
-    if (record.outcome === 'load') return 'applied';
-    if (!record.hrefChanged && link.sheet && sheetComplete(link.sheet)) return 'applied';
+    if (record.outcome === 'load' && link.sheet !== null && link.sheet === record.loadedSheet) return 'applied';
     return 'pending';
   };
 
@@ -368,9 +393,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
    * when the address ends where it was (A to B to A, or `rel` removed and
    * set back between two readings), so the link's remembered outcome is
    * forgotten and only its own next `load` counts. A `disabled` change
-   * starts nothing: the link requests nothing while it is disabled, so
-   * `readLink` answers applied for it anyway, and an earlier `load` for the
-   * same address still stands. A style element whose text changed starts
+   * resets nothing: the link requests nothing while it is disabled, so
+   * `readLink` does not wait for it, and an earlier `load` still stands once
+   * it is enabled again, as long as the link holds the sheet of that `load`
+   * (a browser that drops the sheet on disabling makes the link wait for its
+   * next `load`). A style element whose text changed starts
    * its imports again, so an earlier failure of it no longer stands.
    */
   const observer = new MutationObserver((mutations) => {
@@ -379,10 +406,7 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       if (mutation.type === 'attributes' && target instanceof HTMLLinkElement) {
         if (mutation.attributeName !== 'href' && mutation.attributeName !== 'rel') continue;
         const record = records.get(target);
-        if (record !== undefined) {
-          record.outcome = undefined;
-          record.hrefChanged = true;
-        }
+        if (record !== undefined) invalidate(target, record);
       } else if (mutation.type === 'characterData' || mutation.type === 'childList') {
         const style = target instanceof HTMLStyleElement ? target : target.parentElement;
         if (style instanceof HTMLStyleElement) failedStyles.delete(style);
@@ -407,6 +431,9 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
 
     let pending = false;
     let failed = false;
+    // What did not arrive, for the console line a failure writes.
+    const failedSources: string[] = [];
+    const pendingSources: string[] = [];
     for (const host of hosts) {
       const root = host.shadowRoot;
       if (root === null) continue;
@@ -422,8 +449,13 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       }
       for (const link of Array.from(root.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet" i]'))) {
         const reading = readLink(link);
-        if (reading === 'failed') failed = true;
-        else if (reading === 'pending') pending = true;
+        if (reading === 'failed') {
+          failed = true;
+          failedSources.push(link.href);
+        } else if (reading === 'pending') {
+          pending = true;
+          pendingSources.push(link.href);
+        }
       }
       // Style elements: the ones the framework clones from the host
       // document, and any the fragment inserts itself. The watch's own sheet
@@ -432,13 +464,21 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       for (const style of Array.from(root.querySelectorAll('style'))) {
         if (style.hasAttribute(MFE_GATE_SHEET_ATTRIBUTE)) continue;
         const reading = readStyle(style);
-        if (reading === 'failed') failed = true;
-        else if (reading === 'pending') pending = true;
+        if (reading === 'failed') {
+          failed = true;
+          failedSources.push('an @import of a style element');
+        } else if (reading === 'pending') {
+          pending = true;
+          pendingSources.push('an @import of a style element');
+        }
       }
       // Sheets adopted by the shadow root, where the browser has them.
       if ('adoptedStyleSheets' in root) {
         for (const sheet of root.adoptedStyleSheets) {
-          if (!sheetComplete(sheet)) pending = true;
+          if (!sheetComplete(sheet)) {
+            pending = true;
+            pendingSources.push('an @import of an adopted sheet');
+          }
         }
       }
     }
@@ -487,6 +527,16 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
 
     if (state !== reported) {
       reported = state;
+      if (state === 'failed') {
+        // One line per failure, naming what did not arrive: the card says
+        // only that the styles could not be loaded. The cause (a network
+        // error, a 404, a blocking policy) is the browser's to report.
+        const missing = [
+          ...failedSources.map((source) => `${source} (failed)`),
+          ...(boundPassed ? pendingSources.map((source) => `${source} (not loaded after ${boundMs} ms)`) : []),
+        ];
+        console.warn(`[mfeStyleWatch] a fragment stays hidden: its stylesheets did not load: ${missing.join(', ')}`);
+      }
       options.onState?.(state);
     }
   }

@@ -27,6 +27,15 @@ describe('ScreenLoadFailed', () => {
     expect(within(alert).queryByRole('heading', { level: 1 })).toBeNull();
   });
 
+  it('says the styles could not be loaded when the style gate shows it', () => {
+    render(<ScreenLoadFailed onRetry={() => {}} reason="styles" />);
+
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be shown');
+    expect(within(alert).getByText('Its styles could not be loaded.')).toBeTruthy();
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
   it('calls onRetry from its Retry button', () => {
     const onRetry = vi.fn();
     render(<ScreenLoadFailed onRetry={onRetry} />);

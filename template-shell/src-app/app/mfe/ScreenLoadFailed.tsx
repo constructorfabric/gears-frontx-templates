@@ -8,8 +8,8 @@
 import { Button, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@gears-frontx/ui-kit';
 import { useLoadFailedText, type LoadFailedProps } from './loadFailedText';
 
-export function ScreenLoadFailed({ onRetry }: LoadFailedProps) {
-  const text = useLoadFailedText();
+export function ScreenLoadFailed({ onRetry, reason }: LoadFailedProps) {
+  const text = useLoadFailedText(reason);
   return (
     <Empty role="alert">
       <EmptyHeader>

@@ -1,7 +1,15 @@
 import { useShellWord } from '@/app/i18n/useShellWord';
 
+/**
+ * What failed: `load` (the default) when the screen itself could not be
+ * loaded, `styles` when it was loaded but its stylesheets were not, so the
+ * style gate keeps it hidden.
+ */
+export type LoadFailedReason = 'load' | 'styles';
+
 export interface LoadFailedProps {
   onRetry: () => void;
+  reason?: LoadFailedReason;
 }
 
 /** The words of the error state in the shell namespace (`shell:loadFailed.*`). */
@@ -9,6 +17,12 @@ const LOAD_FAILED_KEYS = {
   title: 'shell:loadFailed.title',
   description: 'shell:loadFailed.description',
   retry: 'shell:loadFailed.retry',
+} as const;
+
+/** The words of the style gate's error state (`shell:stylesFailed.*`); Retry is shared. */
+const STYLES_FAILED_KEYS = {
+  title: 'shell:stylesFailed.title',
+  description: 'shell:stylesFailed.description',
 } as const;
 
 export interface LoadFailedText {
@@ -33,15 +47,27 @@ export const LOAD_FAILED_TEXT = {
 } as const;
 
 /**
- * The error state's words in the current language, with the English
- * constants above as the fallback for the window before the shell
+ * The style gate's error words in plain English, kept for the same reason:
+ * they name what is known (the styles did not load), not a cause the shell
+ * cannot see.
+ */
+export const STYLES_FAILED_TEXT = {
+  title: 'This screen could not be shown',
+  description: 'Its styles could not be loaded.',
+} as const;
+
+/**
+ * The error state's words in the current language for `reason`, with the
+ * English constants above as the fallback for the window before the shell
  * namespace has loaded (the registry echoes the key back when a dictionary
  * misses), served through the shared shell word hook.
  */
-export function useLoadFailedText(): LoadFailedText {
+export function useLoadFailedText(reason: LoadFailedReason = 'load'): LoadFailedText {
+  const [keys, text] =
+    reason === 'styles' ? [STYLES_FAILED_KEYS, STYLES_FAILED_TEXT] : [LOAD_FAILED_KEYS, LOAD_FAILED_TEXT];
   return {
-    title: useShellWord(LOAD_FAILED_KEYS.title, LOAD_FAILED_TEXT.title),
-    description: useShellWord(LOAD_FAILED_KEYS.description, LOAD_FAILED_TEXT.description),
+    title: useShellWord(keys.title, text.title),
+    description: useShellWord(keys.description, text.description),
     retry: useShellWord(LOAD_FAILED_KEYS.retry, LOAD_FAILED_TEXT.retry),
   };
 }

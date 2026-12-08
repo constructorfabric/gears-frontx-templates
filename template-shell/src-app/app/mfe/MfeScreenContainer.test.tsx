@@ -347,7 +347,11 @@ describe('MfeScreenContainer', () => {
       // hidden fragment keeps no room.
       expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);
       const alert = screen.getByRole('alert');
-      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
+      // The card says what is known, that the styles did not load, and
+      // points at no cause the shell cannot see.
+      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be shown');
+      expect(within(alert).getByText('Its styles could not be loaded.')).toBeTruthy();
+      expect(within(alert).queryByText(/connection/i)).toBeNull();
 
       fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
       expect(mockReloadPage).toHaveBeenCalledTimes(1);

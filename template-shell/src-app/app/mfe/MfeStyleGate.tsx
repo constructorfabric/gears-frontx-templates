@@ -60,7 +60,7 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
     <div className={frameClassName}>
       {state === 'failed' ? (
         <div className={styles.failed}>
-          <LoadFailed onRetry={reloadPage} />
+          <LoadFailed onRetry={reloadPage} reason="styles" />
         </div>
       ) : null}
       <div ref={gateRef} className={styles.gate} data-mfe-style-gate="">

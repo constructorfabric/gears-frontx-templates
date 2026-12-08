@@ -295,9 +295,11 @@ path cached as hashed.
 allow their stylesheet origins in `style-src` (or `style-src-elem`), not only
 in `connect-src`. A blocked stylesheet keeps the screen
 hidden: the shell's style gate reads it as failed as soon as the browser
-reports it and shows the error card ("This screen could not be loaded") in the
-screen's place. The card does not name the cause; the browser console does,
-with the blocked address and the directive. The one-folder build above loads
+reports it and shows the error card ("This screen could not be shown") in the
+screen's place. The card does not name the cause. The shell writes one console
+warning naming the stylesheet addresses that did not load, and the browser
+console names the cause, with the blocked address and the directive.
+The one-folder build above loads
 every screen's stylesheets from the shell's own origin, which `'self'` covers.
 
 ### Publishing a release
