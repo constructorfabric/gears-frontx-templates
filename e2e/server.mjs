@@ -188,17 +188,25 @@ const CONNECT_SRC =
   `connect-src 'self' http://localhost:* http://127.0.0.1:*` +
   (PROTOCOL === 'h2' ? ' https://localhost:* https://127.0.0.1:*' : '');
 
+// The MFEs are served from their own origins (other localhost ports) and link
+// their stylesheets from there. A host that loads them must admit those
+// origins in style-src: with 'self' alone the sheets are blocked and the
+// shell's style gate reports the screen failed instead of revealing it.
+const STYLE_SRC =
+  `style-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*` +
+  (PROTOCOL === 'h2' ? ' https://localhost:* https://127.0.0.1:*' : '');
+
 const CSP_BLOB =
   "default-src 'self'; script-src 'self' blob:" +
   (IMPORT_MAP_SOURCE !== null ? ` ${IMPORT_MAP_SOURCE}` : '') +
   (BOOT_FALLBACK_SOURCE !== null ? ` ${BOOT_FALLBACK_SOURCE}` : '') +
-  "; style-src 'self' 'unsafe-inline'; " +
+  `; ${STYLE_SRC}; ` +
   `img-src 'self' data: blob:; font-src 'self' data:; ${CONNECT_SRC}; worker-src 'self' blob:`;
 
 // nonce-e2e marks the document's own scripts trusted; 'strict-dynamic' drops the
 // host allowlist for loads those scripts initiate. blob: kept in script-src.
 const CSP_STRICT_DYNAMIC =
-  "default-src 'self'; script-src 'nonce-e2e' 'strict-dynamic' blob:; style-src 'self' 'unsafe-inline'; " +
+  `default-src 'self'; script-src 'nonce-e2e' 'strict-dynamic' blob:; ${STYLE_SRC}; ` +
   `img-src 'self' data: blob:; font-src 'self' data:; ${CONNECT_SRC}; worker-src 'self' blob:`;
 
 function fixtureDirs() {
