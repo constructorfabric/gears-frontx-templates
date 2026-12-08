@@ -427,6 +427,81 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('does not count a kept link whose sheet never arrived (blocked) as ready when its host is mounted again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { slot, stop, isOpen, lastState } = setup(1000);
+    stopWatch = stop;
+    // The first mount: the browser attaches a sheet to a blocked link and
+    // fires nothing the watch sees before the host leaves the slot.
+    const { host, links } = fragmentHost(['/assets/blocked.css']);
+    giveSheet(links[0]);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    host.remove();
+    await flushObservers();
+
+    // The remount reuses the shadow root and the link the earlier mount left
+    // in it, the way the MFE handler finds its link by id and sets the same
+    // address again.
+    links[0].setAttribute('href', '/assets/blocked.css');
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('pending');
+
+    vi.advanceTimersByTime(1000);
+    expect(lastState()).toBe('failed');
+    expect(isOpen()).toBe(false);
+  });
+
+  it('does not count a kept link whose earlier request failed (a missing file) as ready when its host is mounted again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { slot, stop, isOpen, lastState } = setup(1000);
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    links[0].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+    host.remove();
+    await flushObservers();
+
+    // The remount sets the same address on the kept link; a sheet object is
+    // left on it (a browser may keep one), and no new load comes.
+    giveSheet(links[0]);
+    links[0].setAttribute('href', '/assets/missing.css');
+    slot.appendChild(host);
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('pending');
+
+    vi.advanceTimersByTime(1000);
+    expect(lastState()).toBe('failed');
+    expect(isOpen()).toBe(false);
+  });
+
+  it('does not count a kept link whose sheet never arrived as ready for a watch that starts over its host', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const first = setup(1000);
+    const { host, links } = fragmentHost(['/assets/blocked.css']);
+    giveSheet(links[0]);
+    first.slot.appendChild(host);
+    await flushObservers();
+    first.stop();
+
+    // A second watch over the same slot, its host and the kept link.
+    const states: MfeStylesState[] = [];
+    stopWatch = watchMfeStyles(first.gate, { onState: (state) => states.push(state), boundMs: 1000 });
+    await flushObservers();
+    expect(first.gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBeNull();
+    expect(states[states.length - 1]).toBe('pending');
+
+    vi.advanceTimersByTime(1000);
+    expect(states[states.length - 1]).toBe('failed');
+    expect(first.gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBeNull();
+  });
+
   it('does not let a later load override an observed error', async () => {
     const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
