@@ -264,7 +264,7 @@
  * Exit 0 clean, 1 findings, 2 input error (bad flag, no such file).
  * The CLI runs only when this file is the entry point.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './svg-safe.mjs';
@@ -1385,10 +1385,14 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
   const idsIn = new Map();
   const holdsUse = new Map();
+  // The logo definition a node lies in, by one walk up its ancestors against the set of definitions: per use a walk per
+  // definition would grow with uses times definitions.
+  const defSet = new Set(defs);
+  const defOf = (node) => { for (let n = node.parent; n; n = n.parent) if (defSet.has(n)) return n; return undefined; };
   for (const u of uses) {
     const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => decodeHtml(u.attrs[k]));
     const shown = refs.length ? refs.map((r) => snippet(r)).join(' and ') : 'nothing';
-    const home = defs.find((d) => inside(u, (a) => a === d));
+    const home = defOf(u);
     if (home) {
       const ids = once(idsIn, home, () => new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${decodeHtml(n.attrs.id)}`)));
       if (refs.length !== 1 || !ids.has(refs[0])) add('mark', `a <use> in the logo definition (svg.brand-defs) refers to ${shown}; a use there refers only to an id defined in that same definition`);
@@ -1396,7 +1400,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     else if (!isLogoPart(u)) add('mark', 'a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo');
     // What it draws may hold a use only inside the logo definition, where the cap holds every link of a chain.
     const target = refs.length === 1 ? firstById.get(refs[0]) : undefined;
-    if (target && !defs.some((d) => target === d || inside(target, (a) => a === d)) && once(holdsUse, target, () => find(target, (n) => n.tag === 'use').length > 0)) add('mark', `a <use> refers to ${shown}, an element outside the logo definition (svg.brand-defs) that holds another <use>; uses of uses draw shapes without bound`);
+    if (target && !defSet.has(target) && !defOf(target) && once(holdsUse, target, () => find(target, (n) => n.tag === 'use').length > 0)) add('mark', `a <use> refers to ${shown}, an element outside the logo definition (svg.brand-defs) that holds another <use>; uses of uses draw shapes without bound`);
   }
 
   // drawings and notes
@@ -1873,11 +1877,19 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   if (map) {
     const nodes = find(map, (n) => n.tag === 'a' && hasClass(n, 'map-node'));
     if (nodes.length < 2) add('map', 'a map shows two screens or more');
-    const screenIds = new Set(screens.map((s) => s.attrs.id));
+    const screenById = new Map(screens.map((s) => [s.attrs.id, s]));
     for (const node of nodes) {
       const target = fragment(node);
-      if (!screenIds.has(target)) add('map', `map node #${clip(target)} is not a screen (.screen in #how)`);
-      if (!find(node, (n) => hasClass(n, 'mini')).length) add('map', `map node #${clip(target)} holds no thumbnail (.mini)`);
+      const screen = screenById.get(target);
+      if (!screen) add('map', `map node #${clip(target)} is not a screen (.screen in #how)`);
+      const minis = find(node, (n) => hasClass(n, 'mini'));
+      if (!minis.length) add('map', `map node #${clip(target)} holds no thumbnail (.mini)`);
+      // Each node's thumbnail shows the screen it links: a full drawing inside that screen's section, so two nodes
+      // cannot swap their thumbnails unnoticed.
+      for (const mini of minis) {
+        const drawing = full.get(mini.attrs['data-mini-of']);
+        if (screen && drawing && !inside(drawing, (a) => a === screen)) add('map', `map node #${clip(target)} shows ${snippet(mini.attrs['data-mini-of'])}, a drawing outside that screen; its thumbnail shows the screen it links`);
+      }
       if (!find(node, (n) => hasClass(n, 'map-name')).length) add('map', `map node #${clip(target)} holds no name (.map-name)`);
     }
     const nodesTo = countBy(nodes, hrefOf);
@@ -2523,9 +2535,21 @@ const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on
 // A refusal fills the person's words and the answer date, and leaves every other selection and hand-off field "none yet".
 const REFUSAL_FILLED = ["Person's words", 'Selected on'];
 const REFUSAL_EMPTY = SELECTION_FIELDS.filter((l) => !REFUSAL_FILLED.includes(l));
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** A quote of the person's words: double quotes around at least one character that is not a space. */
-const QUOTED = /^".*\S.*"$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** A real calendar day written YYYY-MM-DD: 2028-02-29 is one, 2026-02-29 and 2026-13-45 are not. */
+const isDate = (value) => {
+  const m = DATE.exec(value ?? '');
+  if (!m) return false;
+  const [year, month, day] = m.slice(1).map(Number);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day >= 1 && day <= (days ?? 0);
+};
+/**
+ * A quote of the person's words: double quotes around at least one character that is not a space, on one line. Tested
+ * without a backtracking pattern, so a long unclosed quote costs time linear in its length.
+ */
+const isQuoted = (v) => typeof v === 'string' && v.length >= 3 && v[0] === '"' && v.at(-1) === '"' && !/[\n\r\u2028\u2029]/.test(v) && /\S/.test(v.slice(1, -1));
 
 /** The record states CHOICE.md can be in by its fields (references/record.md, "Entering again"). */
 export const RECORD_STATES = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined'];
@@ -2540,13 +2564,13 @@ const STATE_WORDS = {
 /** What a field may hold, and the finding when it does not. */
 const REQUIREMENTS = {
   'none yet': { fits: (v) => v === NONE_YET, say: (l, v, when) => `${snippet(l)} must be ${snippet(NONE_YET)} ${when}` },
-  quoted: { fits: (v) => QUOTED.test(v), say: (l, v, when) => `${snippet(l)} must be the person's reply quoted word for word, in double quotes, ${when}` },
+  quoted: { fits: isQuoted, say: (l, v, when) => `${snippet(l)} must be the person's reply quoted word for word, in double quotes, ${when}` },
   filled: { fits: (v) => v !== NONE_YET, say: (l, v, when) => `${snippet(l)} must be filled ${when}` },
   built: {
     fits: (v) => v !== NONE_YET && !/^none\b/i.test(v),
     say: (l, v, when) => (v === NONE_YET ? `${snippet(l)} must be filled ${when}` : `${snippet(l)} cannot be "none" ${when}: the build of the chosen page needs it`),
   },
-  date: { fits: (v) => DATE.test(v), say: (l, v, when) => `${snippet(l)} must be a date, YYYY-MM-DD, ${when}` },
+  date: { fits: isDate, say: (l, v, when) => `${snippet(l)} must be a date, YYYY-MM-DD, ${when}` },
   any: { fits: () => true },
 };
 /**
@@ -2819,11 +2843,43 @@ const isMissing = (file) => { try { lstatSync(file); return false; } catch (err)
 const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
 const revisionNumber = (name) => Number(name.slice(1));
 
+// Opened read-only, never through a symbolic link (O_NOFOLLOW, where the system has it), and never left waiting on a
+// FIFO (O_NONBLOCK).
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/**
+ * A record file read through one descriptor, so what is checked is what is read: { text } for a regular file under
+ * `cap`, else { why } with the reason it is not read ('link', 'not a file', 'over', with its size, or 'error', with its
+ * code). At most cap + 1 bytes are read, so a file that grows past the cap after its size was taken is still refused.
+ */
+function readCapped(file, cap) {
+  let fd;
+  try {
+    fd = openSync(file, READ_FLAGS);
+  } catch (err) {
+    if (err?.code === 'ELOOP' || err?.code === 'EMLINK') return { why: 'link' };
+    return { why: 'error', code: err?.code ?? 'error' };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { why: 'not a file' };
+    if (stat.size > cap) return { why: 'over', size: stat.size };
+    const buf = Buffer.alloc(cap + 1);
+    let got = 0;
+    for (let n = 1; n > 0 && got <= cap; got += n) n = readSync(fd, buf, got, cap + 1 - got, null);
+    if (got > cap) return { why: 'over', size: got };
+    return { text: buf.toString('utf8', 0, got) };
+  } catch (err) {
+    return { why: 'error', code: err?.code ?? 'error' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
  * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with a readable one
- * whose Revision names another revision, rN, or keeps the template's placeholder: an unfinished copy), `damaged` (a
- * CHOICE.md that is not a regular file, is over the cap or cannot be read, one whose Revision is missing, empty or no
+ * that keeps the template's placeholder Revision: unfinished), `damaged` (a CHOICE.md that is not a regular file, is
+ * over the cap or cannot be read or looked up, one whose Revision is missing, empty, names another revision or no
  * revision name, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
  */
 function recordAt(pageFolder, revision) {
@@ -2841,15 +2897,19 @@ function recordAt(pageFolder, revision) {
   if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
   if (!stat) return { kind: 'uncommitted' };
   if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
-  if (stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
-  let text;
-  try { text = readFileSync(file, 'utf8'); } catch (err) { return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${err.code ?? 'error'})` }; }
-  const fields = readFields(text);
+  // Read through one descriptor: the file read is the file whose kind and size are checked.
+  const read = readCapped(file, CAPS['CHOICE.md']);
+  if (read.why === 'link') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
+  if (read.why === 'not a file') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
+  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  if (read.why) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
+  const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only a copy names another revision or the template's placeholder; any other Revision is a record gone wrong.
-  if (named !== undefined && (REVISION.test(named) || named === TEMPLATE_REVISION)) return { kind: 'uncommitted' };
-  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : `names Revision ${snippet(named)}, no revision folder name`;
+  // Only the template's placeholder is an unfinished record: revise.md never copies CHOICE.md, so a Revision naming
+  // another revision is a hand edit or damage, and any other Revision a record gone wrong. Both are kept and reported.
+  if (named === TEMPLATE_REVISION) return { kind: 'uncommitted' };
+  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
   return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
 }
 
@@ -2892,8 +2952,11 @@ function lineageFindings(pageFolder, revision, fields) {
 /** The rows of references/record.md, "Entering again", in order: the first that matches the record folder applies. */
 export const ENTRY_STATES = ['no-record', 'declined', 'uncommitted', 'damaged', 'page-missing', 'replace-pending', 'lineage-broken', 'record-findings', 'revision-declined', 'page-findings', 'selected', 'awaiting', 'replaced'];
 
-// A finding of a file the check could not read (not a regular file, over its cap, a link): the folder is damaged.
-const UNREAD = /: \[record\] (?:not a regular file|\d+ bytes, over the \d+ byte cap|a symbolic link|the path to it passes through a symbolic link)/;
+// The file a finding of checkTarget names: its label before the first ": ".
+const fileOf = (finding) => finding.slice(0, finding.indexOf(': '));
+// The findings of the files checkTarget could not read (fileStatus "unreadable"): such a folder is damaged. Readability
+// comes from fileStatus alone, never from the words of a finding, so a record that quotes a diagnostic is not damaged.
+const unreadFindings = (found) => found.filter((f) => found.fileStatus[fileOf(f)] === 'unreadable');
 
 /** What is wrong with a refusal before any revision (declined.md): its heading, its date and the person's words. */
 function declinedFindings(text) {
@@ -2901,20 +2964,28 @@ function declinedFindings(text) {
   const first = text.split('\n').find((l) => l.trim() !== '');
   if (first?.trim() !== '# Declined') out.push('[record] does not start with the heading "# Declined"');
   const field = (label) => new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
-  if (!DATE.test(field('Date') ?? '')) out.push('[record] "- Date: <YYYY-MM-DD>" is missing or not a date');
-  if (!QUOTED.test(field("Person's words") ?? '')) out.push('[record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes');
+  if (!isDate(field('Date'))) out.push('[record] "- Date: <YYYY-MM-DD>" is missing or not a date');
+  if (!isQuoted(field("Person's words"))) out.push('[record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes');
   return out;
 }
 
-/** The findings of a refusal mark file (declined.md, or its temporary file before it is published), as `name: message`. */
+/**
+ * The findings of a refusal mark file (declined.md, or its temporary file before it is published), as `name: message`,
+ * with the same non-enumerable `fileStatus` as checkTarget: the mark's name mapped to read, unreadable or missing.
+ */
 function markFindings(file) {
   const name = path.basename(file);
+  const result = (status, findings) => Object.defineProperty(findings, 'fileStatus', { value: { [name]: status } });
   const stat = lstatOrNull(file);
-  if (!stat) return [`${name}: [record] missing`];
-  if (stat.isSymbolicLink()) return [`${name}: ${LINK_REFUSAL}`];
-  if (!stat.isFile()) return [`${name}: [record] not a regular file`];
-  if (stat.size > CAPS['declined.md']) return [`${name}: [record] ${stat.size} bytes, over the ${CAPS['declined.md']} byte cap; it is not read`];
-  return declinedFindings(readFileSync(file, 'utf8')).map((f) => `${name}: ${f}`);
+  if (!stat) return result('missing', [`${name}: [record] missing`]);
+  if (stat.isSymbolicLink()) return result('unreadable', [`${name}: ${LINK_REFUSAL}`]);
+  if (!stat.isFile()) return result('unreadable', [`${name}: [record] not a regular file`]);
+  const read = readCapped(file, CAPS['declined.md']);
+  if (read.why === 'link') return result('unreadable', [`${name}: ${LINK_REFUSAL}`]);
+  if (read.why === 'not a file') return result('unreadable', [`${name}: [record] not a regular file`]);
+  if (read.why === 'over' || stat.size > CAPS['declined.md']) return result('unreadable', [`${name}: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['declined.md']} byte cap; it is not read`]);
+  if (read.why) return result('unreadable', [`${name}: [record] cannot be read (${clip(read.code)})`]);
+  return result('read', declinedFindings(read.text).map((f) => `${name}: ${f}`));
 }
 
 const damaged = (findings) => ({ state: 'damaged', findings });
@@ -2937,6 +3008,10 @@ function entryOf(at) {
   const rec = recordAt(at, top);
   if (rec.kind === 'uncommitted') return { state: 'uncommitted', findings: [`${clip(top)}: [record] no CHOICE.md naming ${clip(top)}: an unfinished revision, removed before the record is read again`] };
   if (rec.kind === 'damaged') return damaged([rec.why]);
+  // Once a revision exists declined.md decides nothing, but one that is a symbolic link or no regular file is still
+  // damage: the next publication of a refusal (mv -f onto it) would write where the link leads.
+  const mark = lstatOrNull(path.join(at, 'declined.md'));
+  if (mark && !mark.isFile()) return damaged([`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`]);
   const { fields } = rec;
   const state = recordState(fields);
   const n = revisionNumber(top);
@@ -2946,16 +3021,19 @@ function entryOf(at) {
   // still selected or declined. Only a pair whose two records check clean is finished automatically.
   const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
-    const old = checkTarget(path.join(at, before)).map((f) => `${before}/${f}`);
+    const old = checkTarget(path.join(at, before));
     // A missing page of the revision before is lost history, as row 5 is for the highest one: the pair is damaged, with
     // the findings of its record, which is checked without the page.
-    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `) || f === `${before}/proposal.html: [record] missing`);
+    const lost = (f) => old.fileStatus[fileOf(f)] === 'unreadable' || fileOf(f) === 'CHOICE.md' || (fileOf(f) === 'proposal.html' && old.fileStatus['proposal.html'] === 'missing');
+    const bad = old.filter(lost).map((f) => `${before}/${f}`);
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
   if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
-  const now = checkTarget(path.join(at, top)).map((f) => `${top}/${f}`);
-  if (now.some((f) => UNREAD.test(f))) return damaged(now.filter((f) => UNREAD.test(f)));
+  const found = checkTarget(path.join(at, top));
+  const unread = unreadFindings(found);
+  if (unread.length) return damaged(unread.map((f) => `${top}/${f}`));
+  const now = found.map((f) => `${top}/${f}`);
   const isRecord = (f) => f.startsWith(`${top}/CHOICE.md: `);
   if (pair) {
     // The new record is repaired before the change it would finish.
@@ -2993,41 +3071,84 @@ function entry(pageFolder) {
 export const entryState = (pageFolder) => entry(pageFolder).state;
 
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
-/** The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. */
-function linkRefusal(target) {
-  const name = path.basename(path.resolve(target));
-  if (lstatSync(path.resolve(target)).isSymbolicLink()) return `${name}: ${LINK_REFUSAL}`;
-  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
-  if (realpathSync(target) !== path.resolve(target)) return `${name}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`;
+// The refusal mark and its temporary file: each lies in a page folder.
+const MARK_FILES = new Set(['declined.md', TEMP_OF['declined.md']]);
+/**
+ * The record folder ($R) a target lies in, read from the shape of its path: the folder that holds the page folder. A page
+ * folder target names it as its parent; a revision folder (rN in a folder named as a page id), or a file in one, as the
+ * parent of that page folder; a refusal mark in a folder named as a page id as the parent of that folder. null for any
+ * other target (a page given on its own, outside a revision folder).
+ */
+function recordRootOf(abs, pageFolder) {
+  const up = path.dirname;
+  const namedAsPage = (p) => PAGE_ID.test(path.basename(p));
+  if (pageFolder) return up(abs);
+  for (const rev of [abs, up(abs)]) if (REVISION.test(path.basename(rev)) && namedAsPage(up(rev))) return up(up(rev));
+  if (MARK_FILES.has(path.basename(abs)) && namedAsPage(up(abs))) return up(up(abs));
+  return null;
+}
+/**
+ * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
+ * is resolved and its part that exists is looked at: inside a record folder, every entry from there up to the record
+ * folder ($R) itself (a link there leads the record, and a publication onto it, out of the project); outside one, the
+ * target alone. A link above the record folder (/tmp to /private/tmp on macOS) is never refused.
+ */
+function linkRefusal(target, { pageFolder = false } = {}) {
+  const abs = path.resolve(target);
+  const name = path.basename(abs);
+  const root = recordRootOf(abs, pageFolder);
+  let at = abs;
+  while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
+  const parts = [];
+  if (!root) parts.push(at);
+  else if (at === root || at.startsWith(`${root}${path.sep}`)) for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === root) break; }
+  for (const p of parts) {
+    if (lstatSync(p).isSymbolicLink()) return p === abs ? `${name}: ${LINK_REFUSAL}` : `${name}: [record] the path to it passes through a symbolic link (${clip(path.basename(p))}), which the check does not follow; give its real path`;
+  }
   return null;
 }
 
 /**
  * Checks a page file or a revision folder; returns findings as `file: message`. `choice` names the record file read as
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
+ *
+ * The returned array also carries `fileStatus`, a non-enumerable property (so callers and tests that compare the list of
+ * findings see only the findings): an object mapping each file the check reads (the page, `look.json` or `survey.json`,
+ * `CHOICE.md`, the page of the revision a record replaces) to `read`, `unreadable` (not a regular file, a symbolic link,
+ * over its cap, a read error) or `missing`; the CHOICE.md key holds the temporary file when that is the one read.
+ * Whether a file could be read is taken from it, never from the text of a finding. The record is checked even when the
+ * page or the look file cannot be read.
  */
 export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   const out = [];
+  const fileStatus = {};
+  const done = () => Object.defineProperty(out, 'fileStatus', { value: fileStatus });
+  const unreadable = (name, why) => { out.push(`${clip(name)}: ${why}`); fileStatus[name] = 'unreadable'; return null; };
   // The record files are read as they lie in the folder: a symbolic link is named, never followed.
   const LINK = LINK_REFUSAL;
   // The target itself, a revision folder or a page given directly, is read as it lies too: a link to a folder or a page
   // elsewhere would have the check read files outside the project. path.resolve drops a trailing slash, which lstat follows.
   const refused = linkRefusal(target);
-  if (refused) return [refused];
+  if (refused) { out.push(refused); fileStatus[fileOf(refused)] = 'unreadable'; return done(); }
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
-  // A record file, read only when it is a regular file under its cap.
+  const pageName = path.basename(page);
+  // A record file, read only when it is a regular file under its cap, through one descriptor that never follows a link:
+  // the file read is the file whose kind and size are checked.
   const load = (file, cap, name) => {
-    const stat = statSync(file);
-    if (!stat.isFile()) { out.push(`${name}: [record] not a regular file`); return null; }
-    if (stat.size > cap) { out.push(`${name}: [record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`); return null; }
-    return readFileSync(file, 'utf8');
+    const read = readCapped(file, cap);
+    if (read.why === 'link') return unreadable(name, LINK);
+    if (read.why === 'not a file') return unreadable(name, '[record] not a regular file');
+    if (read.why === 'over') return unreadable(name, `[record] ${read.size} bytes, over the ${cap} byte cap; it is not read`);
+    if (read.why) return unreadable(name, `[record] cannot be read (${clip(read.code)})`);
+    fileStatus[name] = 'read';
+    return read.text;
   };
   // A link that leads nowhere is still a link: it gets the refusal below, never "missing". In a revision folder the
   // record is still read without its page, so a record beside a missing page is never taken as clean.
   const pageMissing = !existsSync(page) && !lstatOrNull(page);
-  if (pageMissing) out.push(`${clip(path.basename(page))}: [record] missing`);
-  if (pageMissing && !isDir) return out;
+  if (pageMissing) { out.push(`${clip(pageName)}: [record] missing`); fileStatus[pageName] = 'missing'; }
+  if (pageMissing && !isDir) return done();
   const abs = path.resolve(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
@@ -3035,21 +3156,19 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     if (!PAGE_ID.test(pageId)) out.push(`${clip(pageId)}: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)`);
     if (!REVISION.test(revision)) out.push(`${clip(revision)}: [record] a revision folder is r1, r2, and so on`);
   }
-  const linkStat = lstatOrNull;
-  // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
-  if (isDir) {
-    const pageStat = linkStat(page);
-    if (pageStat?.isSymbolicLink()) { out.push(`${clip(path.basename(page))}: ${LINK}`); return out; }
-  }
+  // The page gets the same refusal when the folder is checked: read as it lies, never through a link. The record beside
+  // it is still checked.
+  const pageLinked = isDir && Boolean(lstatOrNull(page)?.isSymbolicLink());
+  if (pageLinked) unreadable(pageName, LINK);
   // The look file beside the page is the record it was drawn from. Only when the folder holds no
   // look.json does the check read survey.json, the name records made before the look file existed.
   // A look.json that is there but cannot be read is an error, never a fallback to survey.json.
   const dir = path.dirname(page);
   const recordOf = (name) => {
     const file = path.join(dir, name);
-    const stat = linkStat(file);
+    const stat = lstatOrNull(file);
     if (!stat) return null;
-    if (stat.isSymbolicLink()) { out.push(`${name}: ${LINK}`); return null; }
+    if (stat.isSymbolicLink()) return unreadable(name, LINK);
     const text = load(file, CAPS[name], name);
     // A file that parses is shape-checked whatever it holds, null included: only a missing file means no record.
     let parsed;
@@ -3060,14 +3179,18 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     return read ? parsed : null;
   };
   let survey = null;
-  const lookStat = linkStat(path.join(dir, 'look.json'));
-  if (lookStat?.isSymbolicLink()) out.push(`look.json: ${LINK}`);
+  const lookStat = lstatOrNull(path.join(dir, 'look.json'));
+  if (lookStat?.isSymbolicLink()) unreadable('look.json', LINK);
   else if (lookStat) survey = recordOf('look.json');
-  else if (linkStat(path.join(dir, 'survey.json'))) survey = recordOf('survey.json');
-  // A revision folder keeps the look its page was drawn from; with neither file the folder is not complete.
-  else if (isDir) out.push('look.json: [record] missing');
-  const html = pageMissing ? null : load(page, CAPS['proposal.html'], path.basename(page));
-  if (html === null && !pageMissing) return out;
+  else if (lstatOrNull(path.join(dir, 'survey.json'))) survey = recordOf('survey.json');
+  else {
+    fileStatus['look.json'] = 'missing';
+    // A revision folder keeps the look its page was drawn from; with neither file the folder is not complete.
+    if (isDir) out.push('look.json: [record] missing');
+  }
+  const html = pageMissing || pageLinked ? null : load(page, CAPS['proposal.html'], pageName);
+  // A page file the check cannot read has no record beside it to check.
+  if (html === null && !isDir) return done();
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
   // Without its page the record is checked on its own: options null leaves out every comparison with the page.
   let options = null;
@@ -3076,13 +3199,13 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   if (html !== null) {
     let findings;
     ({ findings, options, parts, record } = checkPage(html, { survey, folder }));
-    out.push(...findings.map((f) => `${clip(path.basename(page))}: ${f}`));
+    out.push(...findings.map((f) => `${clip(pageName)}: ${f}`));
   }
   if (isDir) {
     const choice = path.join(target, choiceName);
-    const choiceStat = linkStat(choice);
-    if (!choiceStat) out.push('CHOICE.md: [record] missing');
-    else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
+    const choiceStat = lstatOrNull(choice);
+    if (!choiceStat) { out.push('CHOICE.md: [record] missing'); fileStatus['CHOICE.md'] = 'missing'; }
+    else if (choiceStat.isSymbolicLink()) unreadable('CHOICE.md', LINK);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
       // The page of the revision this one replaces, when it lies beside it, gives the question ids Decisions may cite from it.
@@ -3091,10 +3214,10 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
       if (replaces && REVISION.test(replaces) && replaces !== path.basename(abs)) {
         const before = path.join(path.dirname(abs), replaces);
         const name = `${clip(replaces)}/proposal.html`;
-        const dirStat = linkStat(before);
-        const pageStat = dirStat?.isDirectory() ? linkStat(path.join(before, 'proposal.html')) : null;
-        if (dirStat?.isSymbolicLink()) out.push(`${clip(replaces)}: ${LINK}`);
-        else if (pageStat?.isSymbolicLink()) out.push(`${name}: ${LINK}`);
+        const dirStat = lstatOrNull(before);
+        const pageStat = dirStat?.isDirectory() ? lstatOrNull(path.join(before, 'proposal.html')) : null;
+        if (dirStat?.isSymbolicLink()) unreadable(replaces, LINK);
+        else if (pageStat?.isSymbolicLink()) unreadable(name, LINK);
         else if (pageStat) {
           const old = load(path.join(before, 'proposal.html'), CAPS['proposal.html'], name);
           if (old !== null) previous = { revision: replaces, questions: checkPage(old, {}).record.questions };
@@ -3104,13 +3227,16 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
       if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }
-  return out;
+  return done();
 }
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
 // a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
-/** The most findings the command prints one by one. */
+/** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
+const BYTES_SHOWN = 16 * 1024;
+// The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
+const SVG_ONLY_AGAIN = 'an svg on a proposal page holds only drawing elements (the full rule is in the first svg finding above)';
 const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
@@ -3164,8 +3290,14 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // refusal before any revision on its own.
     const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
     const pending = name === TEMP_OF['CHOICE.md'];
-    // A page folder that does not exist yet is reached through its parent, which is read as it lies too.
-    const refused = pageFolder || mark || pending ? linkRefusal(canLook(target) ? argv[0] : path.dirname(target)) : null;
+    // Every target is read as it lies: a link on its way (up to the record folder) refuses it before a read, and a page
+    // folder that does not exist yet is reached through the part of its path that does.
+    let refused = linkRefusal(target, { pageFolder });
+    // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
+    // name beside it must be missing or a regular file.
+    const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
+    const over = published && !refused ? lstatOrNull(published) : null;
+    if (over && !over.isFile()) refused = `${path.basename(published)}: ${over.isSymbolicLink() ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no declined.md, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder ($R/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings } = entry(target));
@@ -3177,9 +3309,21 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
     state = pageFolder ? 'damaged' : null;
   }
-  // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, with one line for the rest.
-  for (const f of findings.slice(0, FINDINGS_SHOWN)) log(forTerminal(f));
-  if (findings.length > FINDINGS_SHOWN) log(`... and ${findings.length - FINDINGS_SHOWN} more finding(s), not shown; fix these and check again`);
+  // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, or before the line that
+  // would pass BYTES_SHOWN, with one line for the rest.
+  let shown = 0;
+  let bytes = 0;
+  let svgRule = false;
+  for (const f of findings) {
+    let line = forTerminal(f);
+    if (line.includes(SVG_ONLY)) { if (svgRule) line = line.replaceAll(SVG_ONLY, SVG_ONLY_AGAIN); svgRule = true; }
+    const size = Buffer.byteLength(line) + 1;
+    if (shown === FINDINGS_SHOWN || bytes + size > BYTES_SHOWN) break;
+    log(line);
+    shown += 1;
+    bytes += size;
+  }
+  if (findings.length > shown) log(`... and ${findings.length - shown} more finding(s), not shown; fix these and check again`);
   if (state) log(`state: ${state}`);
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;

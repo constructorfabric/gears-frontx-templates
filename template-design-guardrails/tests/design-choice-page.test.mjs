@@ -1058,8 +1058,9 @@ describe('the checks of the target, the record against its page, and the transfo
     const real = copyOf('team-tasks/r1');
     const linkedPage = path.join(path.dirname(path.dirname(real)), 'alias');
     symlinkSync(path.dirname(real), linkedPage);
-    expect(check.checkTarget(path.join(linkedPage, 'r1'))).toEqual(['r1: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path']);
-    expect(check.checkTarget(path.join(linkedPage, 'r1/proposal.html'))).toEqual(['proposal.html: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path']);
+    // The refusal names the link on the way: the page folder alias, inside the record folder.
+    expect(check.checkTarget(path.join(linkedPage, 'r1'))).toEqual(['r1: [record] the path to it passes through a symbolic link (alias), which the check does not follow; give its real path']);
+    expect(check.checkTarget(path.join(linkedPage, 'r1/proposal.html'))).toEqual(['proposal.html: [record] the path to it passes through a symbolic link (alias), which the check does not follow; give its real path']);
   });
 
   it('refuses none for Route, Regions, Blocks and States to build once selected, and keeps it for Kit gaps', () => {
@@ -1230,7 +1231,9 @@ describe('the checks of the target, the record against its page, and the transfo
       return { code, lines };
     };
     expect(run()).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    // A copy as references/revise.md makes it: every file of r2 but its CHOICE.md.
     cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+    rmSync(path.join(page, 'r3/CHOICE.md'));
     expect(run()).toEqual({ code: 1, lines: ['r3: [record] no CHOICE.md naming r3: an unfinished revision, removed before the record is read again', 'state: uncommitted', '1 finding(s)'] });
   });
 
@@ -1386,7 +1389,8 @@ describe('the entry state of a page folder, over every state of the record folde
   const expected = (c) => {
     if (!c.folder || (!c.top && c.declined === 'absent')) return 'no-record';
     if (!c.top) return c.declined === 'whole' ? 'declined' : 'damaged';
-    if (['absent', 'names-another', 'placeholder'].includes(c.d4)) return 'uncommitted';
+    // Only no CHOICE.md or the template's placeholder is unfinished; a record naming another revision is damaged and kept.
+    if (['absent', 'placeholder'].includes(c.d4)) return 'uncommitted';
     if (c.d4 !== 'names-it') return 'damaged';
     const pair = c.top === 2 && c.named && ['selected', 'declined', 'selected-invalid', 'declined-invalid'].includes(c.prev) && c.d7 === 'awaiting';
     if (pair && c.prev.endsWith('-invalid')) return 'damaged';
@@ -1478,18 +1482,37 @@ describe('the entry state of a page folder, over every state of the record folde
     const stat = lstatSync(file);
     return stat.isFile() && stat.size <= 256 * 1024 && new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
   };
-  /** A revision folder with no CHOICE.md, or a regular one under the cap that names another revision: the only kind removed. */
+  // The Revision line of templates/CHOICE.md, as the template writes it.
+  const PLACEHOLDER = /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1];
+  /**
+   * A revision folder whose CHOICE.md is a regular file under the cap that reads, with a Revision that is not the
+   * template's placeholder (a missing Revision line counts as not the placeholder), read from the disk.
+   */
+  const readableRecord = (rev) => {
+    const file = path.join(page, rev, 'CHOICE.md');
+    let stat;
+    try { stat = lstatSync(file); } catch { return false; }
+    if (!stat.isFile() || stat.size > 256 * 1024) return false;
+    return /^- Revision: (.*)$/m.exec(readText(file))?.[1] !== PLACEHOLDER;
+  };
+  /** A revision folder with no CHOICE.md, or a regular one under the cap that keeps the placeholder: the only kind removed. */
   const unfinished = (rev) => {
     const file = path.join(page, rev, 'CHOICE.md');
     if (!existsSync(file)) return true;
     const stat = lstatSync(file);
-    return stat.isFile() && stat.size <= 256 * 1024 && !new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
+    return stat.isFile() && stat.size <= 256 * 1024 && /^- Revision: (.*)$/m.exec(readText(file))?.[1] === PLACEHOLDER;
+  };
+  /** The state a page folder check prints on its state line, as the person and the agent read it. */
+  const printedState = (target) => {
+    const lines = [];
+    check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    return /^state: (.*)$/.exec(lines.at(-2) ?? '')?.[1] ?? null;
   };
   let results;
   beforeAll(() => {
     mkdirSync(path.join(root, 'store'), { recursive: true });
     results = cases.map((c) => {
-      if (!c.folder) return { c, state: check.entryState(path.join(root, 'no-such-page')) };
+      if (!c.folder) return { c, state: printedState(path.join(root, 'no-such-page')) };
       if (!existsSync(page)) mkdirSync(page);
       apply(layout(c));
       const top = c.top ? `r${c.top}` : null;
@@ -1497,10 +1520,11 @@ describe('the entry state of a page folder, over every state of the record folde
       const facts = top ? {
         written: written(top),
         unfinished: unfinished(top),
+        readable: readableRecord(top),
         page: existsSync(path.join(page, top, 'proposal.html')),
         beforeAnswered: existsSync(path.join(page, 'r1/CHOICE.md')) && lstatSync(path.join(page, 'r1/CHOICE.md')).isFile() && /^- Status: (?:selected|declined)$/m.test(readText(path.join(page, 'r1/CHOICE.md'))),
       } : null;
-      return { c, facts, state: check.entryState(page) };
+      return { c, facts, state: printedState(page) };
     });
   }, 120_000);
 
@@ -1550,16 +1574,27 @@ describe('the entry state of a page folder, over every state of the record folde
     expect(rows.map((r) => r.name)).toEqual(check.ENTRY_STATES);
   });
 
+  // What an action does: its text without what it rules out ("never draw it again" is no action).
+  const doesOf = (action) => action.replace(/\bnever [^;.]*/gi, '');
+  /** The rows of the table whose action removes anything. */
+  const removingRows = () => proseRows().filter((r) => r.actions.some((a) => /\bremove/i.test(doesOf(a)))).map((r) => r.name);
+
   it('removes a folder only in the uncommitted row, and never changes a page in any row', () => {
+    expect(removingRows()).toEqual(['uncommitted']);
     for (const { name, actions } of proseRows()) {
-      for (const action of actions) {
-        // What an action rules out ("never draw it again") is no action.
-        const does = action.replace(/\bnever [^;.]*/gi, '');
-        if (name !== 'uncommitted') expect(does, name).not.toMatch(/\bremove/i);
-        expect(does, name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
-      }
+      for (const action of actions) expect(doesOf(action), name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
     }
-    expect(proseRows().find((r) => r.name === 'uncommitted').actions.join(' ')).toMatch(/\bRemove/);
+  });
+
+  it('never prints the one row that removes a folder for a highest revision whose CHOICE.md is readable and no placeholder', () => {
+    const removing = removingRows();
+    expect(removing).toEqual(['uncommitted']);
+    const readable = results.filter((r) => r.facts?.readable);
+    // The set holds the records that name another revision, the case a copy rule would remove.
+    expect(readable.filter((r) => r.c.d4 === 'names-another').length).toBeGreaterThan(0);
+    const wrong = readable.filter((r) => removing.includes(r.state)).map((r) => `${JSON.stringify(r.c)}: ${r.state}`);
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(wrong.length).toBe(0);
   });
 });
 
@@ -2085,6 +2120,10 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
     }
   });
 
+  // 300 external links, 5 section findings, 1 options finding and 1 answer finding; the lines that fit in 16 KB, then
+  // the line for the rest and the summary.
+  const BOUNDS_TOTAL = '307 finding(s)';
+  const BOUNDS_LINES = 200;
   it('prints at most 200 findings, then one line for the rest, and counts them all', () => {
     const dir = path.join(tmp, `dcp-bounds-${Math.random().toString(36).slice(2)}`);
     mkdirSync(dir);
@@ -2096,9 +2135,10 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
       const code = check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
       const total = Number(/^(\d+) finding\(s\)$/.exec(lines.at(-1))[1]);
       expect(code).toBe(1);
-      expect(total).toBeGreaterThan(300);
-      expect(lines).toHaveLength(202);
-      expect(lines.at(-2)).toBe(`... and ${total - 200} more finding(s), not shown; fix these and check again`);
+      // 300 external links, and the page's own findings beside them, every one counted.
+      expect(lines.at(-1)).toBe(BOUNDS_TOTAL);
+      expect(lines).toHaveLength(BOUNDS_LINES);
+      expect(lines.at(-2)).toBe(`... and ${total - (BOUNDS_LINES - 2)} more finding(s), not shown; fix these and check again`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2217,19 +2257,23 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     }
   });
 
-  it('removes only a copy or the template: a Revision missing, empty or no revision name is damaged and kept', () => {
+  it('removes only the template: a Revision missing, empty, naming another revision or no revision name is damaged and kept', () => {
     const root = recordFolder();
     const page = path.join(root, 'team-tasks');
     const file = path.join(page, 'r2/CHOICE.md');
     const written = readText(file);
     const placeholder = /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1];
-    for (const [revision, want] of [['r1', 'uncommitted'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
+    for (const [revision, want] of [['r1', 'damaged'], ['r3', 'damaged'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
       writeFileSync(file, revision === null ? written.replace(/^- Revision:.*\n/m, '') : set(written, 'Revision', revision));
       expect(check.entryState(page), String(revision)).toBe(want);
     }
     expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] has no "- Revision:" line; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     writeFileSync(file, set(written, 'Revision', 'R2'));
     expect(run(page).lines[0]).toBe('r2/CHOICE.md: [record] names Revision "R2", no revision folder name; the record is kept and reported, never removed');
+    // A Revision naming another revision is no copy (references/revise.md never copies CHOICE.md): kept and reported.
+    writeFileSync(file, set(written, 'Revision', 'r1'));
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] names Revision "r1", another revision; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    expect(readText(file)).toBe(set(written, 'Revision', 'r1'));
   });
 
   it('names every selection and hand-off field in the mixed finding of a replaced record', () => {
@@ -2304,5 +2348,216 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     const ending = readText(path.join(skill, 'SKILL.md')).split('## Every task ends with')[1];
     expect(ending).toContain('`references/record.md`, "Every task ends with"');
     expect(ending).not.toContain('state:');
+  });
+});
+
+describe('the read status of each file, calendar dates, publication over a link, bounded reads and output', () => {
+  const example = path.join(skill, 'assets/proposals/team-tasks');
+  const made = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+  /** A fresh folder holding a record folder, proposals, with a copy of the team-tasks page folder; returns the page folder. */
+  const pageFolder = () => {
+    const root = path.join(tmp, `dcp-s27-${Math.random().toString(36).slice(2)}`);
+    made.push(root);
+    cpSync(example, path.join(root, 'proposals/team-tasks'), { recursive: true });
+    return path.join(root, 'proposals/team-tasks');
+  };
+  const run = (target) => {
+    const lines = [];
+    const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    return { code, lines };
+  };
+  const stateOf = (page) => /^state: (.*)$/.exec(run(page).lines.at(-2) ?? '')?.[1];
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
+  const selected = readText(path.join(example, 'CHOICE.selected.md'));
+  const whole = (date) => `# Declined\n\n- Date: ${date}\n- Person's words: "Forget it."\n`;
+  const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
+  const canLink = process.platform !== 'win32';
+  // The CHOICE.md lines of a three-line record, checked without its page.
+  const CHOICE_TMP_LINES = 32;
+
+  it('takes readability from the read status of each file, never from the words of a finding', () => {
+    const page = pageFolder();
+    const file = path.join(page, 'r2/CHOICE.md');
+    // Each Status is short enough to be echoed whole (40 characters).
+    for (const quote of ['not a regular file', '9 bytes, over the 1 byte cap', 'a symbolic link']) {
+      writeFileSync(file, set(selected, 'Status', `x: [record] ${quote}`));
+      const { lines } = run(page);
+      expect(lines.slice(-2, -1), quote).toEqual(['state: record-findings']);
+      expect(lines[0], quote).toBe(`r2/CHOICE.md: [choice] unknown Status "x: [record] ${quote}"; one of awaiting selection, selected, declined, replaced`);
+    }
+    // The status itself: every file the check reads, by name; not an enumerable part of the list of findings.
+    const found = check.checkTarget(path.join(example, 'r2'));
+    expect(found).toEqual([]);
+    expect(found.fileStatus).toEqual({ 'proposal.html': 'read', 'look.json': 'read', 'CHOICE.md': 'read', 'r1/proposal.html': 'read' });
+    expect(Object.keys(found)).toEqual([]);
+  });
+
+  it.skipIf(!canLink)('checks the record beside a page it cannot read, so a record not yet published is never let through unchecked', () => {
+    const page = pageFolder();
+    const rev = path.join(page, 'r2');
+    writeFileSync(path.join(rev, '.CHOICE.md.tmp'), '# Proposal record\n\n- Page id: team-tasks\n- Revision: r2\n');
+    for (const make of [() => mkdirSync(path.join(rev, 'proposal.html')), () => symlinkSync(path.join(example, 'r2/proposal.html'), path.join(rev, 'proposal.html'))]) {
+      rmSync(path.join(rev, 'proposal.html'), { recursive: true, force: true });
+      make();
+      const { lines } = run(path.join(rev, '.CHOICE.md.tmp'));
+      expect(lines[0]).toMatch(/^proposal\.html: \[record\] (?:not a regular file|a symbolic link)/);
+      expect(lines).toContain('CHOICE.md: [choice] field "Status" is missing');
+      expect(lines.filter((l) => l.startsWith('CHOICE.md: '))).toHaveLength(CHOICE_TMP_LINES);
+      const found = check.checkTarget(rev, { choice: '.CHOICE.md.tmp' });
+      expect(found.fileStatus['proposal.html']).toBe('unreadable');
+      expect(found.fileStatus['CHOICE.md']).toBe('read');
+      expect(stateOf(page)).toBe('damaged');
+    }
+  });
+
+  it.skipIf(!canDenyRead)('names a page or a refusal it has no permission to read, and still checks the record beside the page', () => {
+    const page = pageFolder();
+    const html = path.join(page, 'r2/proposal.html');
+    chmodSync(html, 0o000);
+    try {
+      const found = check.checkTarget(path.join(page, 'r2'));
+      expect(found[0]).toBe('proposal.html: [record] cannot be read (EACCES)');
+      expect(found.fileStatus).toMatchObject({ 'proposal.html': 'unreadable', 'CHOICE.md': 'read' });
+      expect(run(page).lines).toEqual(['r2/proposal.html: [record] cannot be read (EACCES)', 'state: damaged', '1 finding(s)']);
+    } finally {
+      chmodSync(html, 0o644);
+    }
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    const mark = path.join(page, 'declined.md');
+    writeFileSync(mark, whole('2026-12-08'));
+    chmodSync(mark, 0o000);
+    try {
+      expect(run(mark)).toEqual({ code: 1, lines: ['declined.md: [record] cannot be read (EACCES)', '1 finding(s)'] });
+      expect(run(page).lines.slice(-2)).toEqual(['state: damaged', '1 finding(s)']);
+    } finally {
+      chmodSync(mark, 0o644);
+    }
+  });
+
+  it('reads every date it checks as a real calendar day: Selected on and the date of a refusal', () => {
+    const page = pageFolder();
+    const file = path.join(page, 'r2/CHOICE.md');
+    for (const [date, ok] of [['2026-02-29', false], ['2026-13-45', false], ['2026-04-31', false], ['2026-00-10', false], ['1900-02-29', false], ['2028-02-29', true], ['2000-02-29', true], ['2026-12-31', true]]) {
+      writeFileSync(file, set(selected, 'Selected on', date));
+      const dated = check.checkTarget(path.join(page, 'r2')).filter((f) => f.includes('Selected on'));
+      expect(dated, date).toEqual(ok ? [] : ['CHOICE.md: [choice] "Selected on" must be a date, YYYY-MM-DD, once selected']);
+    }
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    const mark = path.join(page, 'declined.md');
+    for (const [date, state] of [['2026-02-29', 'damaged'], ['2026-13-45', 'damaged'], ['2028-02-29', 'declined']]) {
+      writeFileSync(mark, whole(date));
+      expect(stateOf(page), date).toBe(state);
+      expect(run(mark).code, date).toBe(state === 'declined' ? 0 : 1);
+    }
+  });
+
+  it('reads an unclosed 250 KB quote in linear time, in CHOICE.md and in a refusal', () => {
+    const page = pageFolder();
+    const quote = `"${'a '.repeat(125_000)}`;
+    writeFileSync(path.join(page, 'r2/CHOICE.md'), set(selected, "Person's words", quote));
+    let started = performance.now();
+    const found = check.checkTarget(path.join(page, 'r2'));
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(found).toContain('CHOICE.md: [choice] "Person\'s words" must be the person\'s reply quoted word for word, in double quotes, once selected');
+    const mark = path.join(page, '.declined.md.tmp');
+    writeFileSync(mark, `# Declined\n\n- Date: 2026-12-08\n- Person's words: ${quote}\n`);
+    started = performance.now();
+    expect(run(mark).lines).toEqual(['.declined.md.tmp: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes', '1 finding(s)']);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it.skipIf(!canLink)('refuses to publish a record or a refusal over a link or a folder, and names a linked declined.md damaged beside a revision', () => {
+    const page = pageFolder();
+    const elsewhere = path.join(path.dirname(path.dirname(page)), 'elsewhere.md');
+    writeFileSync(elsewhere, 'x');
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(path.join(page, 'r2/CHOICE.md')));
+    rmSync(path.join(page, 'r2/CHOICE.md'));
+    symlinkSync(elsewhere, path.join(page, 'r2/CHOICE.md'));
+    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    writeFileSync(path.join(page, '.declined.md.tmp'), whole('2026-12-08'));
+    symlinkSync(elsewhere, path.join(page, 'declined.md'));
+    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 1, lines: ['declined.md: [record] a symbolic link; renaming .declined.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    rmSync(path.join(page, 'declined.md'));
+    mkdirSync(path.join(page, 'declined.md'));
+    expect(run(path.join(page, '.declined.md.tmp')).lines[0]).toBe('declined.md: [record] not a regular file; renaming .declined.md.tmp over it would write through it, so the file is not published');
+    // Beside a written revision a declined.md decides nothing, but a link or a folder there is still damage.
+    rmSync(path.join(page, 'r2/CHOICE.md'));
+    renameSync(path.join(page, 'r2/.CHOICE.md.tmp'), path.join(page, 'r2/CHOICE.md'));
+    expect(run(page).lines).toEqual(['declined.md: [record] not a regular file', 'state: damaged', '1 finding(s)']);
+    rmSync(path.join(page, 'declined.md'), { recursive: true });
+    symlinkSync(elsewhere, path.join(page, 'declined.md'));
+    expect(stateOf(page)).toBe('damaged');
+    rmSync(path.join(page, 'declined.md'));
+    writeFileSync(path.join(page, 'declined.md'), whole('2026-12-08'));
+    expect(stateOf(page)).toBe('awaiting');
+  });
+
+  it.skipIf(!canLink)('looks for links only from the target up to the record folder: never above it, always at it', () => {
+    const page = pageFolder();
+    const project = path.dirname(path.dirname(page));
+    // A link above the record folder (a project reached through a link, /tmp on macOS) is never refused.
+    const above = `${project}-above`;
+    made.push(above);
+    symlinkSync(project, above);
+    const through = path.join(above, 'proposals/team-tasks');
+    expect(run(through)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    expect(run(path.join(through, 'r2')).lines).toEqual(['clean: 0 findings']);
+    expect(run(path.join(through, 'r2/proposal.html')).code).toBe(0);
+    expect(run(path.join(above, 'proposals/next-page')).lines).toEqual(['state: no-record', 'clean: 0 findings']);
+    // A link at the record folder or below it is refused, for every target, the page file included.
+    const linkedRoot = path.join(project, 'linked-proposals');
+    symlinkSync(path.join(project, 'proposals'), linkedRoot);
+    for (const rel of ['team-tasks', 'team-tasks/r2', 'team-tasks/r2/proposal.html', 'team-tasks/r2/.CHOICE.md.tmp', 'next-page']) {
+      if (rel.endsWith('.tmp')) writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(path.join(page, 'r2/CHOICE.md')));
+      const { code, lines } = run(path.join(linkedRoot, rel));
+      expect(code, rel).toBe(1);
+      expect(lines[0], rel).toBe(`${path.basename(rel)}: [record] the path to it passes through a symbolic link (linked-proposals), which the check does not follow; give its real path`);
+    }
+  });
+
+  it('resolves each <use> against the logo definitions in one walk up its ancestors, not one walk per definition', () => {
+    const base = readText(path.join(example, 'r2/proposal.html'));
+    // n definitions and n uses: a walk per use and per definition grows with their product.
+    const pageWith = (n) => base.replace('<main', `${'<svg class="brand-defs" aria-hidden="true" width="0" height="0"></svg>'.repeat(n)}<svg aria-hidden="true" width="0" height="0">${'<use href="#brand-mark"/>'.repeat(n)}</svg><main`);
+    // The CPU time of n and of 8n, the fastest of three runs each: linear work takes about eight times as long, the
+    // product of uses and definitions sixty-four times; the bound is 24 times, plus 40 ms for timer noise.
+    const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+    const fastest = (html) => Math.min(...[0, 1, 2].map(() => { const t = cpu(); check.checkPage(html, { survey: null }); return cpu() - t; }));
+    const small = fastest(pageWith(2000));
+    const big = fastest(pageWith(16000));
+    expect(big, `${small.toFixed(1)} ms at 2000, ${big.toFixed(1)} ms at 16000`).toBeLessThan(24 * small + 40);
+  });
+
+  it('ties each map node\'s thumbnail to the screen it links', () => {
+    const html = readText(path.join(example, 'r2/proposal.html'));
+    const swapped = html.replace('data-mini-of="draw-list"', 'data-mini-of="SWAP"').replace('data-mini-of="draw-details"', 'data-mini-of="draw-list"').replace('data-mini-of="SWAP"', 'data-mini-of="draw-details"');
+    expect(swapped).not.toBe(html);
+    expect(check.checkPage(html, { survey: null }).findings.filter((f) => f.startsWith('[map]'))).toEqual([]);
+    expect(check.checkPage(swapped, { survey: null }).findings.filter((f) => f.startsWith('[map]'))).toEqual([
+      '[map] map node #screen-list shows "draw-details", a drawing outside that screen; its thumbnail shows the screen it links',
+      '[map] map node #screen-details shows "draw-list", a drawing outside that screen; its thumbnail shows the screen it links',
+    ]);
+  });
+
+  it('keeps the printed findings under 16 KB and prints the long svg rule once', () => {
+    const dir = path.join(tmp, `dcp-s27-out-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    mkdirSync(dir);
+    const file = path.join(dir, 'proposal.html');
+    const base = readText(path.join(example, 'r2/proposal.html'));
+    writeFileSync(file, base.replace('<main', `<svg aria-hidden="true">${'<g><blink></blink></g>'.repeat(2000)}</svg><main`));
+    const { code, lines } = run(file);
+    expect(code).toBe(1);
+    const shown = lines.slice(0, -2);
+    expect(Buffer.byteLength(shown.map((l) => `${l}\n`).join(''))).toBeLessThanOrEqual(16 * 1024);
+    expect(lines.at(-2)).toMatch(/^\.\.\. and \d+ more finding\(s\), not shown; fix these and check again$/);
+    expect(shown.filter((l) => l.includes('each closed by its own end tag'))).toHaveLength(1);
+    expect(shown.filter((l) => l.includes('(the full rule is in the first svg finding above)')).length).toBeGreaterThan(0);
+    expect([shown.length, lines.at(-1)]).toEqual([82, '2000 finding(s)']);
   });
 });
