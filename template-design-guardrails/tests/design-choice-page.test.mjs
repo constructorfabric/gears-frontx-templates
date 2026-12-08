@@ -27,7 +27,6 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { parseAst } from 'vite';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
@@ -763,27 +762,118 @@ describe('the independence of the skill', () => {
     }
   });
 
-  /** Every module a script loads, read from its syntax tree: static, side-effect, re-export, dynamic and require. */
+  /**
+   * Every module a script loads: static, side-effect, re-export, dynamic and require, in source order. A light tokenizer
+   * steps over comments, strings, regular expressions and template text, so text that only names an import is not read
+   * as one; a load named by anything but a plain string is null.
+   */
   const loadsOf = (source) => {
-    const out = [];
-    const visit = (node) => {
-      if (!node || typeof node.type !== 'string') return;
-      const literal = (n) => (n?.type === 'Literal' && typeof n.value === 'string' ? n.value : null);
-      if (['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration'].includes(node.type) && node.source) out.push(literal(node.source));
-      if (node.type === 'ImportExpression') out.push(literal(node.source));
-      if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'require') out.push(literal(node.arguments[0]));
-      for (const value of Object.values(node)) {
-        if (Array.isArray(value)) value.forEach(visit);
-        else if (value && typeof value === 'object') visit(value);
+    const tokens = [];
+    const KEYWORDS = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+    const WORD = /[\p{L}\p{N}_$]+/uy;
+    const regexMayStart = () => {
+      const t = tokens.at(-1);
+      return !t || (t.type === 'punct' && !')]'.includes(t.value)) || (t.type === 'word' && KEYWORDS.has(t.value));
+    };
+    let i = 0;
+    const lex = (inTemplate) => {
+      let depth = 0;
+      while (i < source.length) {
+        const c = source[i];
+        if (/\s/.test(c)) i++;
+        else if (source.startsWith('//', i)) i = source.includes('\n', i) ? source.indexOf('\n', i) : source.length;
+        else if (source.startsWith('/*', i)) i = source.includes('*/', i + 2) ? source.indexOf('*/', i + 2) + 2 : source.length;
+        else if (c === '"' || c === "'") {
+          let j = i + 1;
+          while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1;
+          tokens.push({ type: 'str', value: source.slice(i + 1, j) });
+          i = j + 1;
+        } else if (c === '`') {
+          i++;
+          while (i < source.length && source[i] !== '`') {
+            if (source[i] === '\\') i += 2;
+            else if (source.startsWith('${', i)) { i += 2; lex(true); i++; }
+            else i++;
+          }
+          i++;
+          tokens.push({ type: 'template' });
+        } else if (c === '/' && regexMayStart()) {
+          let j = i + 1;
+          let inClass = false;
+          while (j < source.length && source[j] !== '\n' && (source[j] !== '/' || inClass)) {
+            if (source[j] === '\\') j++;
+            else if (source[j] === '[') inClass = true;
+            else if (source[j] === ']') inClass = false;
+            j++;
+          }
+          for (j++; /[a-z]/i.test(source[j] ?? ''); j++);
+          tokens.push({ type: 'regex' });
+          i = j;
+        } else {
+          WORD.lastIndex = i;
+          const word = WORD.exec(source)?.[0];
+          if (word) { tokens.push({ type: 'word', value: word }); i += word.length; continue; }
+          if (c === '{') depth++;
+          if (c === '}' && depth-- === 0 && inTemplate) return;
+          tokens.push({ type: 'punct', value: c });
+          i++;
+        }
       }
     };
-    visit(parseAst(source));
+    lex(false);
+    const out = [];
+    const at = (k) => tokens[k] ?? {};
+    // A call takes one plain string and nothing else: import('./a.mjs'), require("./b.mjs").
+    const call = (k) => out.push(at(k + 2).type === 'str' && at(k + 3).value === ')' ? at(k + 2).value : null);
+    // The clause of a static import or a re-export: names, braces, commas and stars up to `from` and its string.
+    const fromClause = (k) => {
+      for (let j = k + 1; j < tokens.length; j++) {
+        const t = tokens[j];
+        if (t.type === 'word' && t.value === 'from' && at(j + 1).type === 'str') return out.push(at(j + 1).value);
+        if (!(t.type === 'word' && t.value !== 'import' && t.value !== 'export') && !(t.type === 'punct' && '{},*'.includes(t.value))) return;
+      }
+    };
+    tokens.forEach((t, k) => {
+      if (t.type !== 'word' || at(k - 1).value === '.') return;
+      const next = at(k + 1);
+      if ((t.value === 'require' || t.value === 'import') && next.value === '(') call(k);
+      else if (t.value === 'import' && next.type === 'str') out.push(next.value);
+      else if (t.value === 'import' && next.value !== '.') fromClause(k);
+      else if (t.value === 'export') fromClause(k);
+    });
     return out;
   };
 
-  it('reads every import form of a script, quoted either way', () => {
-    expect(loadsOf(`import a from "./a.mjs"; import './b.mjs'; export * from "./c.mjs"; export { d } from './d.mjs'; await import("./e.mjs"); import(name); require('./f.mjs');`))
-      .toEqual(['./a.mjs', './b.mjs', './c.mjs', './d.mjs', './e.mjs', null, './f.mjs']);
+  it('reads every import form of a script, quoted either way, and skips what only names one', () => {
+    const fixture = [
+      'import a from "./a.mjs"; import b2 from \'./a2.mjs\';',
+      'import \'./b.mjs\'; import "./b2.mjs";',
+      'import x, {',
+      '  y as z,',
+      '} from "./m.mjs";',
+      'import * as ns from \'./n.mjs\';',
+      'export * from "./c.mjs"; export { d } from \'./d.mjs\';',
+      'export const e = 1; export function f(g) { return g / 2; }',
+      'await import("./e.mjs"); await import(\'./e2.mjs\'); import(name); import(`./t.mjs`);',
+      'require(\'./f.mjs\'); require("./f2.mjs"); require(name);',
+      '// import("./comment.mjs") require(\'./comment.mjs\')',
+      '/* import "./block.mjs"; */',
+      'const s = "import(\'./string.mjs\')"; const r = /import\\(\'.\\/regex.mjs\'\\)[/"]/g;',
+      'const t = `require("./template.mjs") ${await import(\'./inside.mjs\')} ${`${n}`}`;',
+      'const u = import.meta.url; obj.require(\'./member.mjs\'); const important = 2;',
+    ].join('\n');
+    expect(loadsOf(fixture)).toEqual([
+      './a.mjs', './a2.mjs', './b.mjs', './b2.mjs', './m.mjs', './n.mjs', './c.mjs', './d.mjs',
+      './e.mjs', './e2.mjs', null, null, './f.mjs', './f2.mjs', null, './inside.mjs',
+    ]);
+  });
+
+  it('loads, in this test file, only node: builtins and the declared test runner', () => {
+    const root = JSON.parse(readText(path.join(here, '../../package.json')));
+    const declared = Object.keys({ ...root.dependencies, ...root.devDependencies });
+    const bare = loadsOf(readText(fileURLToPath(import.meta.url))).filter((spec) => spec !== null && !spec.startsWith('node:'));
+    for (const spec of bare) expect(declared, `this file imports ${spec}, which package.json does not declare`).toContain(spec);
+    expect(bare).toEqual(['vitest']);
   });
 
   it('imports no script outside the skill', () => {
@@ -1012,9 +1102,9 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkPage(page, { survey: null }).findings).toContain('[pins] #draw-list-phone: note 2 listed twice in its notes list');
   });
 
-  it('resumes a half-made copy of the next revision in its own folder, and writes the revision steps for any round', () => {
+  it('redoes a half-made copy of the next revision from a fresh copy, and writes the revision steps for any round', () => {
     const record = readText(path.join(skill, 'references/record.md'));
-    expect(record).toContain("- The highest revision is a half-made copy, its CHOICE.md's Revision or Replaces not matching its folder (`r2/CHOICE.md` still saying Revision r1, Status replaced: a run that stopped right after the copy): resume at `references/revise.md`, steps 2 and 3, in the same folder, before reading its Status.");
+    expect(record).toContain("- The highest revision is a half-made copy, its CHOICE.md's Revision or Replaces not matching its folder (`r2/CHOICE.md` still saying Revision r1, Status replaced: a run that stopped right after the copy): remove that unfinished folder and redo `references/revise.md` from step 2, before reading its Status.");
     // The half-made check comes before the Status of the highest revision is read.
     expect(record.indexOf('half-made copy')).toBeLessThan(record.indexOf("- A revision exists: read the highest revision's CHOICE.md."));
     const revise = readText(path.join(skill, 'references/revise.md'));
@@ -1038,6 +1128,21 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkTarget(dir)).toEqual(['Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'].map((label) => `CHOICE.md: [choice] "${label}" stays "none yet" in a replaced revision`));
   });
 
+  it('reads Selected on of a replaced revision: never selected keeps it and every later field "none yet", selected keeps every selection field filled', () => {
+    const replaced = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md')).replace('- Status: selected', '- Status: replaced');
+    const dir = copyOf('team-tasks/r2');
+    const file = path.join(dir, 'CHOICE.md');
+    const late = ['Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+    writeFileSync(file, replaced.replace('- Selected on: 2026-11-21', '- Selected on: soon'));
+    expect(check.checkTarget(dir)).toEqual(late.map((label) => `CHOICE.md: [choice] "${label}" stays "none yet" in a replaced revision`));
+    for (const label of ['Chosen', 'Route', 'Kit gaps']) {
+      const emptied = replaced.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: none yet`);
+      expect(emptied, label).not.toBe(replaced);
+      writeFileSync(file, emptied);
+      expect(check.checkTarget(dir), label).toEqual([`CHOICE.md: [choice] "${label}" must be filled in a replaced revision that was selected`]);
+    }
+  });
+
   it('names an overview thumbnail that shows another option\'s drawing', () => {
     const page = readText(path.join(proposals, 'team-tasks/r1/proposal.html'));
     const swapped = page
@@ -1054,11 +1159,37 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkTarget(copyOf('account-settings/r1'))).toEqual([]);
   });
 
+  it('names a one-design thumbnail that shows a drawing outside #design', () => {
+    const page = readText(path.join(proposals, 'account-settings/r1/proposal.html'));
+    const moved = page.replace('href="#design"><span class="mini" data-mini-of="draw-design">', 'href="#design"><span class="mini" data-mini-of="draw-place">');
+    expect(moved).not.toBe(page);
+    expect(check.checkPage(moved, { survey: null }).findings.filter((f) => f.startsWith('[overview]'))).toEqual([
+      '[overview] the thumbnail of #design shows "draw-place", which is not a drawing of #design',
+    ]);
+  });
+
   it('keeps the person\'s quoted words with angle brackets, and still names a template placeholder', () => {
     const request = '"I need a page where the team sees all our tasks: who has what, what is late, and what is done."';
     expect(withChoice('team-tasks/r1', request, '"Show <Admin> settings."')).toEqual([]);
     expect(withChoice('team-tasks/r1', request, '"<the request in the person\'s own words>"')).toEqual(["CHOICE.md: [choice] placeholder <the request in the person's own words> left"]);
     expect(withChoice('team-tasks/r1', '- Purpose: ', '- Purpose: <what the page is for> ')).toEqual(['CHOICE.md: [choice] placeholder <what the page is for> left']);
+  });
+
+  it('shows the address the invite path sends as the pinned Invited row of both team drawings', () => {
+    const page = readText(path.join(proposals, 'invite-teammate/r1/proposal.html'));
+    const row = /<tr><th scope="row">A team lead: invite a teammate<\/th>(.*?)<\/tr>/.exec(page)?.[1] ?? '';
+    const steps = [...row.matchAll(/<a class="pinref" href="#([\w-]+)" data-n="(\d+)">\d+<\/a><span class="step-what">([^<]*)<\/span>/g)];
+    expect(steps).toHaveLength(4);
+    const sent = steps[1][3];
+    expect(page).toContain(`<div class="d-alert d-alert--ok">Invitation sent to ${sent}</div>`);
+    expect(steps[3].slice(1, 3)).toEqual(['draw-team', '2']);
+    for (const id of ['draw-team', 'draw-team-phone']) {
+      const figure = new RegExp(`<figure class="drawing" id="${id}">([\\s\\S]*?)</figure>`).exec(page)?.[1] ?? '';
+      const pinned = new RegExp(`<div class="d-listrow" data-note="${steps[3][2]}">(.*?)</div>\\n`).exec(figure)?.[1] ?? '';
+      expect(pinned, id).toContain(`>${sent}<`);
+      expect(pinned, id).toContain('<span class="d-avatar">KM</span>');
+      expect(pinned, id).toContain('<span class="d-badge d-badge--info">Invited</span>');
+    }
   });
 
   it('takes a flow\'s grid numbers only as plain positive integers', () => {
@@ -1100,6 +1231,18 @@ describe('the checks of the target, the record against its page, and the transfo
         expect(after, `${name} kept the name`).not.toBe(before);
         writeFileSync(file, after);
       }
+      expect(check.checkTarget(dir), page).toEqual([]);
+    }
+  });
+
+  it('reads a no-break space in an option name as the space a browser shows, in the answer block and the record', () => {
+    for (const page of ['Board&nbsp;by status', 'Board &nbsp;by status']) {
+      const dir = copyOf('team-tasks/r1');
+      const file = path.join(dir, 'proposal.html');
+      const before = readText(file);
+      const after = before.replaceAll('Board by status', page);
+      expect(after, page).not.toBe(before);
+      writeFileSync(file, after);
       expect(check.checkTarget(dir), page).toEqual([]);
     }
   });

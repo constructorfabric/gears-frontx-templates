@@ -1543,7 +1543,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const recMark = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
   const record = {
     // Names as a browser shows them, entities decoded once as in data-say: "Board &amp; status" is the name Board & status.
-    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], decodeHtml(norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))).replace(/^[A-Z]\.\s+/, '')]) : []),
+    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], norm(decodeHtml(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))).replace(/^[A-Z]\.\s+/, '')]) : []),
     recommended: withOptions && recMark ? hrefOf(recMark).slice(-1) : null,
     questions: qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => n.attrs.id.slice(2)) : [],
     answered: answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((n) => n.attrs['data-q']) : [],
@@ -1629,7 +1629,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     return {
       input,
       text: label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : '',
-      name: label ? decodeHtml(norm(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] }))) : '',
+      name: label ? norm(decodeHtml(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] }))) : '',
       suggested: !!label && find(label, (n) => hasClass(n, 'tag') && (english ? norm(textOf(n)) === 'suggested' : norm(textOf(n)) !== '')).length > 0,
       checked: input.attrs.checked !== undefined,
     };
@@ -1642,7 +1642,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   else {
     const picks = picksOf(optGroup, 'option');
     // The visible names decoded with the rules data-say is read by, so a name holding "&amp;" compares with its data-say.
-    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: decodeHtml(norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))) })) : DESIGN_PICKS;
+    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: norm(decodeHtml(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))) })) : DESIGN_PICKS;
     const have = picks.map((p) => ({ value: p.input.attrs.value ?? '', name: p.name, say: norm(p.input.attrs['data-say'] ?? '') }));
     // On a page in another language the two cards of one design are named in that language: their values bind, a
     // name and a data-say. Copy answer writes the checked card's data-say, so every card carries one.
@@ -2638,7 +2638,12 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   if (status === 'replaced') {
     // A revision that was selected before a request changed it keeps its choice and its build hand-off (references/revise.md, step 1).
     const wasSelected = /^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on') ?? '');
-    if (!wasSelected) for (const label of SELECTION_FIELDS.slice(5)) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
+    // Never selected: Selected on and every field after it stay empty; selected: every selection field stays filled.
+    if (!wasSelected) {
+      for (const label of SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'))) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
+    } else {
+      for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled in a replaced revision that was selected`);
+    }
     if (!/^".+"$/.test(fields.get("Person's words") ?? '')) add("Person's words of a replaced revision quote the feedback word for word");
   }
   if (status === 'selected') {
