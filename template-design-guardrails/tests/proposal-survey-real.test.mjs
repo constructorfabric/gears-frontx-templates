@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import './replace-or-fail.mjs';
 import { FILES, writeTopApp } from './proposal-fixture.mjs';
 import { expectLinear } from './linear-time.mjs';
@@ -37,8 +37,12 @@ const SHELL_FILES = [
 const SCAFFOLD = path.join(repo, 'template-mfe/src-app/mfe_packages/_blank-mfe');
 const SCREEN_CSS = 'src-app/mfe_packages/blank-mfe/src/screens/home/HomeScreen.module.css';
 
+/** The scaffold's build output and installs (its .gitignore): a fresh copy of the scaffold has none, and copying them made every temp app several times bigger. */
+const UNTRACKED = new Set(['node_modules', 'dist', 'dist-ssr', '.vite']);
+
+// Each test removes its own copies, so no single hook removes the copies of the whole file at once.
 const temps = [];
-afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /**
  * The stock shell plus a copy of _blank-mfe as blank-mfe, with templateExample deleted from its mfe.json as the shell's
@@ -49,7 +53,7 @@ const realApp = () => {
   temps.push(root);
   for (const rel of SHELL_FILES) cpSync(path.join(repo, 'template-shell', rel), path.join(root, rel), { recursive: true });
   const blank = path.join(root, 'src-app/mfe_packages/blank-mfe');
-  cpSync(SCAFFOLD, blank, { recursive: true, filter: (src) => !src.split(path.sep).includes('node_modules') });
+  cpSync(SCAFFOLD, blank, { recursive: true, filter: (src) => !path.relative(SCAFFOLD, src).split(path.sep).some((part) => UNTRACKED.has(part)) });
   const manifest = JSON.parse(readFileSync(path.join(blank, 'mfe.json'), 'utf8'));
   delete manifest.templateExample;
   writeFileSync(path.join(blank, 'mfe.json'), JSON.stringify(manifest, null, 2));
@@ -584,8 +588,17 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
   });
 
   it('reads a template string of BASE_URL alone and a file name the same way', () => {
-    const result = survey.survey(headerApp('src={`${BASE_URL}/frontx-mark.svg`}'));
+    const result = survey.survey(headerApp('src={`${BASE_URL}frontx-mark.svg`}'));
     expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+  });
+
+  it.each([
+    ['the build base URL', 'src={`${import.meta.env.BASE_URL}/frontx-mark.svg`}', '${import.meta.env.BASE_URL}/frontx-mark.svg'],
+    ['BASE_URL alone', 'src={`${BASE_URL}/frontx-mark.svg`}', '${BASE_URL}/frontx-mark.svg'],
+  ])('takes a template string of %s, a slash and a name, a protocol-relative address at runtime, as outside the app', (what, srcAttr, shown) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx from ${shown}, outside the app: drawn as the accent square`);
   });
 
   it('reads an absolute src as the file in public/', () => {

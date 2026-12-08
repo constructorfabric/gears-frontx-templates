@@ -1839,23 +1839,23 @@ function readBrandMark(root, files) {
         const base = String.raw`(?:import\.meta\.env\.)?BASE_URL`;
         const quoted = String.raw`(['"\x60])([^'"\x60$]*)\1`;
         const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]);
-        // The base ends in / (Vite's default is /), so a name that starts with / makes //name at
-        // runtime: an address of another host, not the public file.
-        if (joined?.[2].startsWith('/')) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${shown}, outside the app: drawn as the accent square` };
         literal = joined ? `\${BASE_URL}${joined[2]}` : img[4];
       }
+      // The base ends in / (Vite's default is /), so a / right after it makes //name at runtime, in the
+      // template form and the + form alike: an address of another host, not the public file.
+      if (literal !== undefined && /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\//.test(literal)) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${shown}, outside the app: drawn as the accent square` };
       // A template string of the build's base URL and a file name, as a built app's Header writes it
       // (`${import.meta.env.BASE_URL}frontx-mark.svg`, `BASE_URL` alone taken too): the file in the
       // app's public/ folder, where Vite serves it from. An absolute src (`/frontx-mark.svg`) is the
       // same public file, which resolveImport below resolves.
-      const template = literal !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\/?(\/?[\w][\w./-]*)(?:\?[^\s]*)?$/.exec(literal) : null;
+      const template = literal !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}([\w][\w./-]*)(?:\?[^\s]*)?$/.exec(literal) : null;
       if (literal !== undefined && !template) {
         // A template literal the survey cannot resolve (dynamic parts, other variables, a name the
         // capture cannot match): the accent square, as before the BASE_URL branch existed.
         return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
       }
       if (template) {
-        const name = template[1].replace(/^\//, '');
+        const name = template[1];
         const publicFile = path.join(root, 'public', name);
         if (!within(publicFile, path.join(root, 'public'))) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
         if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${shown}): the app's public/ folder holds no ${name}: drawn as the accent square` };
