@@ -810,6 +810,20 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request, under All, with the rest (suggested)')).toEqual(['CHOICE.md: [choice] Ready answers q-2 does not mark the page\'s suggested answer "Only on request" as "(suggested)"']);
   });
 
+  it('names a ready answer list that differs from the answer block beside the suggested one', () => {
+    const want = ['CHOICE.md: [choice] Ready answers q-2 is not the page\'s answers "Only on request (suggested), Under All, with the rest"'];
+    // A changed answer, a part of an answer that holds ", " dropped, and an answer the page does not offer.
+    expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request (suggested), always')).toEqual(want);
+    expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request (suggested), under All')).toEqual(want);
+    expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request (suggested), under All, with the rest, never')).toEqual(want);
+  });
+
+  it('names an open question whose note on the part it touches differs from the page\'s, or is gone', () => {
+    const want = ['CHOICE.md: [choice] Open questions q-3 does not end with the page\'s note on the part it touches, "(Data it needs)", word for word'];
+    expect(withChoice('team-tasks/r1', 'agreed now? (Data it needs)', 'agreed now? (data)')).toEqual(want);
+    expect(withChoice('team-tasks/r1', 'agreed now? (Data it needs)', 'agreed now?')).toEqual(want);
+  });
+
   it('reads a question with a ";" in it as one question', () => {
     const dir = copyOf('team-tasks/r1');
     for (const name of ['proposal.html', 'CHOICE.md']) {

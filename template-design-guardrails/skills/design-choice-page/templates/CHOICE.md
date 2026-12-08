@@ -27,9 +27,9 @@ The hand-off between the proposal and the project's own build (references/record
 - Option b: <name>. Best for: <...>. Trade-off: <...>.
 - Recommended: <option letter and the concrete reason | none (one design)>
 - Open questions:
-  - q-<n>: <the question as the page asks it, then the part it touches in brackets; one line per open question, in the page's order>
+  - q-<n>: <the question as the page asks it, then in brackets the page's Touches note word for word, without "Touches:"; one line per open question, in the page's order>
 - Ready answers:
-  - q-<n>: <its ready answers as the answer block shows them, the suggested one marked "(suggested)"; separate them with ", "; one line per question>
+  - q-<n>: <its ready answers word for word and in order as the answer block shows them, the suggested one marked "(suggested)"; separate them with ", "; one line per question>
 - Decisions: <each choice the page draws, with its source and state: "<choice> (<the request | the look file | your feedback | our proposal>): <accepted | proposed | open q-n>"; separate with "; ">
 - Reuses: <each reused solution with its entry in DESIGN-PATTERNS.md, or its kit components or composition and the screen that uses it when no entry exists, checked against the installed component docs. Then "New:" and each proposed solution with its kit components or composition, or a recorded kit gap. Include or link the choice record for choices with plausible alternatives, and any conflicts.>
 - Optional parts: <for each of flow, storyboard, guarantees and position cue: "added" or "not added", then why, from its rule in references/page-parts.md; separated by semicolons>

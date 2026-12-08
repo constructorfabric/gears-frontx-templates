@@ -25,8 +25,8 @@ The hand-off between the proposal and the project's own build (references/record
 - Design: one
 - Recommended: none (one design)
 - Open questions:
-  - q-1: Is Download all still needed, and by whom? (Download all, removed)
-  - q-2: Should an API link open straight at its heading, so the path takes two steps as today, and are headings in the data? (the outline, paths)
+  - q-1: Is Download all still needed, and by whom? (Download all, removed in the mapping)
+  - q-2: Should an API link open straight at its heading, so the path takes two steps as today, and are headings in the data? (the outline, Paths)
   - q-3: Who marks a guide as needing review, and when? (the Needs review badge)
 - Ready answers:
   - q-1: not needed, remove it (suggested), still needed, keep it

@@ -25,8 +25,8 @@ The hand-off between the proposal and the project's own build (references/record
 - Design: one
 - Recommended: none (one design: the table chosen on r1, due date first, Done behind a Show done switch, and the task details screen)
 - Open questions:
-  - q-1: Who may change a task's status: anyone, or only the assignee? (the Status select on task details)
-  - q-2: Is a tasks data service planned, or should one be agreed now? (data)
+  - q-1: Who may change a task's status: anyone, or only the assignee? (the Status select on Task details)
+  - q-2: Is a tasks data service planned, or should one be agreed now? (Data it needs)
 - Ready answers:
   - q-1: anyone on the team (suggested), only the assignee
   - q-2: mock data for now, agree the service later (suggested), agree the service now

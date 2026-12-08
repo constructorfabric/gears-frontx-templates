@@ -28,9 +28,9 @@ The hand-off between the proposal and the project's own build (references/record
 - Option c: Board by status. Best for: a team that moves work through stages and talks about what is stuck. Trade-off: the Done column grows without end, and dragging needs a rule on who may change a status.
 - Recommended: a, for the task list, because the request is about who has what and what is late, and the table shows owner, status and due date for every task in one view, sorted by due date
 - Open questions:
-  - q-1: Who may change a task's status: anyone, or only the assignee? (dragging in c, the Status select on task details)
-  - q-2: Should Done tasks show under All, or only on request? (the status filter in a and b, the Done column in c)
-  - q-3: Is a tasks data service planned, or should one be agreed now? (data)
+  - q-1: Who may change a task's status: anyone, or only the assignee? (dragging in C, the Status select on Task details)
+  - q-2: Should Done tasks show under All, or only on request? (the status filter in A and B, the Done column in C)
+  - q-3: Is a tasks data service planned, or should one be agreed now? (Data it needs)
 - Ready answers:
   - q-1: anyone on the team (suggested), only the assignee
   - q-2: only on request (suggested), under All, with the rest

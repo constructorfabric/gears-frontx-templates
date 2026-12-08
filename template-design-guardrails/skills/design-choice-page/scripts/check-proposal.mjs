@@ -1545,6 +1545,16 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       const label = find(g, (n) => n.tag === 'label' && find(n, (t) => hasClass(t, 'tag') && norm(textOf(t))).length > 0)[0];
       return [g.attrs['data-q'], label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : ''];
     }) : []),
+    // Each question's note on the part it touches (the .small "Touches: ..." of li#q-N), without "Touches:".
+    touches: new Map(qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).flatMap((n) => {
+      const note = find(n, (x) => hasClass(x, 'small') && !hasClass(x, 'why') && /^Touches:/.test(norm(textOf(x))))[0];
+      return note ? [[n.attrs.id.slice(2), norm(norm(textOf(note)).slice('Touches:'.length))]] : [];
+    }) : []),
+    // Each ready answer group's answers as the record lists them: every label in order, the suggested one followed by
+    // " (suggested)", joined by ", ".
+    answers: new Map(answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((g) => [g.attrs['data-q'],
+      find(g, (n) => n.tag === 'label' && find(n, (x) => x.tag === 'input' && x.attrs.name === `q${g.attrs['data-q']}`).length > 0)
+        .map((l) => `${norm(proseOf(l, (n) => hasClass(n, 'tag') || hasClass(n, 'small')))}${find(l, (t) => hasClass(t, 'tag') && norm(textOf(t))).length ? ' (suggested)' : ''}`).join(', ')]) : []),
   };
   return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts, record };
 }
@@ -2554,6 +2564,9 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       const want = plain(asked);
       const have = norm(said).toLowerCase();
       if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${id} is not the page's question "${asked}" (with the part it touches in brackets after it)`);
+      // The bracket carries the page's Touches note word for word.
+      const touch = record.touches.get(id);
+      if (touch !== undefined && norm(/\(([^()]*)\)$/.exec(norm(said))?.[1] ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
     }
     const ready = lists.get('Ready answers');
     if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
@@ -2563,7 +2576,10 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       const sug = record.suggested.get(id);
       if (!sug) continue;
       const mark = `${plain(sug)} (suggested)`;
-      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) add(`Ready answers q-${id} does not mark the page's suggested answer "${sug}" as "(suggested)"`);
+      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) { add(`Ready answers q-${id} does not mark the page's suggested answer "${sug}" as "(suggested)"`); continue; }
+      // The whole list as one string: an answer may hold ", " itself, so the list is never split.
+      const all = record.answers.get(id);
+      if (all !== undefined && plain(have) !== plain(all)) add(`Ready answers q-${id} is not the page's answers "${all}"`);
     }
   }
   // Decisions cite open questions by id: each one a question of this page, or of the revision it replaces when that page is beside it.

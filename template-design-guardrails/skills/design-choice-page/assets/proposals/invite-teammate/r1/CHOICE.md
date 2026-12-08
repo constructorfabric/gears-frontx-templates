@@ -26,7 +26,7 @@ The hand-off between the proposal and the project's own build (references/record
 - Recommended: none (one design)
 - Open questions:
   - q-1: Who may invite a teammate: only a team lead, or anyone in the team? (Invite a teammate on Team members)
-  - q-2: How long should an invitation link work? (the last day, Expired on the list)
+  - q-2: How long should an invitation link work? (the last day on Invite a teammate, Expired on the list)
   - q-3: The drawing kit has no inactive button, so Sending is drawn as an outline button with grey text: build it with the kit's disabled button? (Send invitation while sending)
 - Ready answers:
   - q-1: only a team lead (suggested), anyone in the team
