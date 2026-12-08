@@ -24,7 +24,7 @@ Targets to be measured, not promises: about 7 to 10 minutes for one page, with o
 | 5. Assemble | 1 to 2 min | 2 to 3 min |
 | 6 and 7. Check and record | 1 min | 1 min |
 
-What keeps it fast: blocks are composed, not invented (`templates/draw/blocks.html`); thumbnails and the map are copies the page script makes, never drawn twice; a part with nothing true to say is left out, never padded; the script does the check. Over budget at a step: cut options or secondary drawings, never a phone drawing and never the check.
+What keeps it fast: blocks are composed, not invented (`templates/draw/blocks.html`); thumbnails and the map are copies the page script makes, never drawn twice; a part with nothing true to say is left out, never padded; the script does the check. Over budget at a step: cut a third option or secondary drawings, never a phone drawing and never the check; options the person asked for stay at two or more.
 
 ## 0. Look for an existing proposal
 

@@ -58,7 +58,10 @@ const SVG_FUNCTIONS = {
   gradienttransform: TRANSFORM_FUNCTIONS,
 };
 
-const VAR_NAME_ONLY = /\s*--[\w-]{1,100}\s*\)/y;
+/** How many numbers each transform function takes (SVG 1.1, the transform attribute). */
+const TRANSFORM_ARGS = { matrix: [6], translate: [1, 2], scale: [1, 2], rotate: [1, 3], skewx: [1], skewy: [1] };
+const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
+const VAR_NAME_ONLY =/\s*--[\w-]{1,100}\s*\)/y;
 const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
 /**
  * Whether every "(" of a value opens a function this attribute may call.
@@ -86,6 +89,14 @@ function callsAllowed(name, value) {
       VAR_NAME_ONLY.lastIndex = p + 1;
       if (!VAR_NAME_ONLY.test(value)) return false;
     }
+    if (TRANSFORM_ARGS[fn]) {
+      // A transform takes numbers only, as many as the function reads; the next "(" lies after this ")", so still linear.
+      const close = value.indexOf(')', p);
+      if (close === -1) return false;
+      const args = value.slice(p + 1, close);
+      if (args.replace(NUMBER, '').replace(/[\s,]/g, '') !== '') return false;
+      if (!TRANSFORM_ARGS[fn].includes((args.match(NUMBER) ?? []).length)) return false;
+    }
   }
   return true;
 }
@@ -98,7 +109,7 @@ function callsAllowed(name, value) {
  * written twice) is refused. A backslash is refused anywhere (a CSS escape
  * could spell any function name), and so is "<", ">", "{" or "}". A "(" may
  * only open a function the attribute takes (SVG_FUNCTIONS): url(#fragment),
- * a color function, a transform, var(--name). An href is a fragment of the
+ * a color function, a transform with its count of numbers, var(--name). An href is a fragment of the
  * page with no space or control character, which a browser would trim. The
  * fragment of an href or a url(#...) holds no "%", which a browser would
  * percent-decode into another name.

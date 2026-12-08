@@ -1400,7 +1400,10 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     if (dup.size) add('pins', `#${d.attrs.id}: pin ${[...dup].join(', ')} used twice`);
     const list = notesFor.get(d.attrs.id);
     const notes = list ? find(list, (n) => n.tag === 'li').map((n) => n.attrs['data-n']) : [];
-    const noteSet = new Set(notes);
+    const noteSet = new Set();
+    const twice = new Set();
+    for (const n of notes) (noteSet.has(n) && n !== undefined ? twice : noteSet).add(n);
+    if (twice.size) add('pins', `#${d.attrs.id}: note ${[...twice].join(', ')} listed twice in its notes list`);
     for (const p of pinSet) if (!noteSet.has(p)) add('pins', `#${d.attrs.id}: pin ${p} has no note`);
     for (const n of notes) if (!pinSet.has(n)) add('pins', `#${d.attrs.id}: note ${n} has no pin`);
     const canvas = find(d, (n) => hasClass(n, 'canvas'))[0];
@@ -1525,7 +1528,19 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   checkViews({ how, screens, optionNodes, add });
   const { guarantees } = checkParts({ root, main, sectionById, drawings, screens, how, add });
   const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0 };
-  return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts };
+  // What CHOICE.md is compared against, read from the parts checked above: each option's name (its h3 "A. Table"
+  // without the letter), the recommended letter (.opt-link.recommended), the open questions (li#q-N in #questions) and
+  // the questions the answer block offers ready answers for (fieldset.ans-q data-q="N").
+  const qSec = sectionById.get('questions');
+  const answerSec = sectionById.get('answer');
+  const recMark = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
+  const record = {
+    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] })).replace(/^[A-Z]\.\s+/, '')]) : []),
+    recommended: withOptions && recMark ? hrefOf(recMark).slice(-1) : null,
+    questions: qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => n.attrs.id.slice(2)) : [],
+    answered: answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((n) => n.attrs['data-q']) : [],
+  };
+  return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts, record };
 }
 
 // A ready answer that defers the decision instead of making it.
@@ -2443,7 +2458,7 @@ function readFields(text) {
 // The optional parts CHOICE.md accounts for, by the name the field uses, and the key checkPage reports.
 const OPTIONAL_PARTS = [['flow', 'flow'], ['storyboard', 'storyboard'], ['guarantees', 'guarantees'], ['position cue', 'cue']];
 
-function checkChoice(text, { options = [], pageId, revision, parts = null } = {}) {
+function checkChoice(text, { options = [], pageId, revision, parts = null, record = null } = {}) {
   const findings = [];
   const add = (message) => findings.push(`[choice] ${message}`);
   const fields = readFields(text);
@@ -2484,6 +2499,26 @@ function checkChoice(text, { options = [], pageId, revision, parts = null } = {}
   if (design === 'one' && listed.length) add('Design is "one" but option lines are listed');
   if (options.length && listed.join() !== options.join()) add(`options ${listed.join(', ') || 'none'} differ from the page's ${options.join(', ')}`);
   if (!options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
+  if (record) {
+    // Each option line starts with the option's name as the page's h3 gives it ("- Option a: Table. Best for: ...").
+    for (const [, letter, rest] of text.matchAll(/^- Option ([a-z]): (.*)$/gm)) {
+      const name = record.names.get(letter);
+      const after = rest.slice(name?.length ?? 0, (name?.length ?? 0) + 1);
+      if (name && (rest.slice(0, name.length).toLowerCase() !== name.toLowerCase() || /[\p{L}\p{N}]/u.test(after))) add(`Option ${letter} does not start with the page's name for it, "${name}"`);
+    }
+    const rec = fields.get('Recommended');
+    if (rec !== undefined && options.length && record.recommended && /^([a-z])\b/i.exec(rec)?.[1].toLowerCase() !== record.recommended) add(`Recommended "${rec.slice(0, 40)}" does not start with the page's recommended option, ${record.recommended}`);
+    if (rec !== undefined && !options.length && !/^none\b/.test(rec)) add('Recommended is "none" with one design: the page recommends no option');
+    // Open questions: one per question of the page, in its order, separated by semicolons; Ready answers: "N. ..." per question.
+    const open = fields.get('Open questions');
+    const count = open === undefined || open === '' ? null : open === 'none' ? 0 : open.split(';').filter((s) => s.trim()).length;
+    if (count !== null && count !== record.questions.length) add(`Open questions lists ${count} question(s); the page asks ${record.questions.length}${record.questions.length ? ` (${record.questions.map((q) => `q-${q}`).join(', ')})` : ''}`);
+    const ready = fields.get('Ready answers');
+    if (ready !== undefined && ready !== '') {
+      const ids = ready === 'none' ? [] : [...ready.matchAll(/(?:^|;)\s*(\d+)\.\s/g)].map((m) => m[1]);
+      if (ids.join() !== record.answered.join()) add(`Ready answers are numbered ${ids.join(', ') || 'none'}; the answer block of the page asks ${record.answered.join(', ') || 'none'}`);
+    }
+  }
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
   if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen "${fields.get('Chosen')}" is not one of ${valid.join(', ')}`);
@@ -2496,6 +2531,9 @@ function checkChoice(text, { options = [], pageId, revision, parts = null } = {}
   }
   if (status === 'selected') {
     for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled once selected`);
+    // "none" is an answer where nothing is a real outcome (Kit gaps, Requested changes, Data fields of a page with no
+    // data, Menu place of a screen with no menu entry); a built page always has a route, regions, blocks and states.
+    for (const label of ['Route', 'Regions', 'Blocks', 'States to build']) if (fields.get(label) !== NONE_YET && /^none\b/i.test(fields.get(label) ?? '')) add(`"${label}" cannot be "none" once selected: the build of the chosen page needs it`);
     if (fields.has('Selected on') && !/^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on'))) add('Selected on must be a date, YYYY-MM-DD');
     const words = fields.get("Person's words") ?? '';
     if (words !== NONE_YET && !/^".+"$/.test(words)) add("Person's words must be the reply quoted word for word");
@@ -2543,6 +2581,11 @@ function surveyShape(survey) {
 /** Checks a page file or a revision folder; returns findings as `file: message`. */
 export function checkTarget(target) {
   const out = [];
+  // The record files are read as they lie in the folder: a symbolic link is named, never followed.
+  const LINK = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+  // The target itself, a revision folder or a page given directly, is read as it lies too: a link to a folder or a page
+  // elsewhere would have the check read files outside the project. path.resolve drops a trailing slash, which lstat follows.
+  if (lstatSync(path.resolve(target)).isSymbolicLink()) return [`${path.basename(path.resolve(target))}: ${LINK}`];
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
   // A record file, read only when it is a regular file under its cap.
@@ -2560,9 +2603,7 @@ export function checkTarget(target) {
     if (!PAGE_ID.test(pageId)) out.push(`${pageId}: [record] the page id is lower-case letters, digits and single hyphens`);
     if (!REVISION.test(revision)) out.push(`${revision}: [record] a revision folder is r1, r2, and so on`);
   }
-  // The record files are read as they lie in the folder: a symbolic link is named, never followed.
   const linkStat = (file) => { try { return lstatSync(file); } catch { return null; } };
-  const LINK = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
   // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
   if (isDir) {
     const pageStat = linkStat(page);
@@ -2594,7 +2635,7 @@ export function checkTarget(target) {
   const html = load(page, CAPS['proposal.html'], path.basename(page));
   if (html === null) return out;
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
-  const { findings, options, parts } = checkPage(html, { survey, folder });
+  const { findings, options, parts, record } = checkPage(html, { survey, folder });
   out.push(...findings.map((f) => `${path.basename(page)}: ${f}`));
   if (isDir) {
     const choice = path.join(target, 'CHOICE.md');
@@ -2603,7 +2644,7 @@ export function checkTarget(target) {
     else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
-      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts }).map((f) => `CHOICE.md: ${f}`));
+      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record }).map((f) => `CHOICE.md: ${f}`));
     }
   }
   return out;

@@ -21,7 +21,7 @@
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
  */
-import { readdirSync, readFileSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -31,6 +31,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
+const svgSafe = await import(pathToFileURL(path.join(skill, 'scripts/svg-safe.mjs')).href);
 
 const readText = (p) => readFileSync(p, 'utf8');
 const examples = () => readdirSync(path.join(skill, 'assets/proposals')).flatMap((page) => {
@@ -742,5 +743,94 @@ describe('the independence of the skill', () => {
         expect(resolved.startsWith(skill + path.sep), `${rel} imports ${spec}, outside the skill`).toBe(true);
       }
     }
+  });
+});
+
+describe('the checks of the target, the record against its page, and the transform values', () => {
+  const proposals = path.join(skill, 'assets/proposals');
+  const made = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+  /** A copy of an example revision folder under a fresh temporary root, as <root>/<page-id>/<revision>. */
+  const copyOf = (rel) => {
+    const root = path.join(os.tmpdir(), `dcp-s8-${Math.random().toString(36).slice(2)}`);
+    made.push(root);
+    const dir = path.join(root, rel);
+    cpSync(path.join(proposals, rel), dir, { recursive: true });
+    return dir;
+  };
+  /** The findings of the copy after one replacement in its CHOICE.md, which must change the file. */
+  const withChoice = (rel, from, to) => {
+    const dir = copyOf(rel);
+    const file = path.join(dir, 'CHOICE.md');
+    const before = readText(file);
+    const after = before.replace(from, to);
+    expect(after, `the replacement of ${from} changed nothing`).not.toBe(before);
+    writeFileSync(file, after);
+    return check.checkTarget(dir);
+  };
+
+  it('refuses a revision folder that is a symbolic link, reading nothing through it', () => {
+    const real = copyOf('team-tasks/r1');
+    const linked = path.join(path.dirname(path.dirname(real)), 'other/r1');
+    mkdirSync(path.dirname(linked), { recursive: true });
+    symlinkSync(real, linked);
+    expect(check.checkTarget(linked)).toEqual(['r1: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder']);
+    expect(check.checkTarget(`${linked}/`)).toEqual(['r1: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder']);
+  });
+
+  it('refuses a page given directly that is a symbolic link', () => {
+    const real = copyOf('team-tasks/r1');
+    const linked = path.join(path.dirname(real), 'linked.html');
+    symlinkSync(path.join(real, 'proposal.html'), linked);
+    expect(check.checkTarget(linked)).toEqual(['linked.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder']);
+  });
+
+  it('names an option line whose name differs from the page', () => {
+    expect(withChoice('team-tasks/r1', '- Option b: Cards.', '- Option b: Tiles.')).toContain('CHOICE.md: [choice] Option b does not start with the page\'s name for it, "Cards"');
+  });
+
+  it('names a Recommended that is not the page\'s recommended option', () => {
+    expect(withChoice('team-tasks/r1', '- Recommended: a,', '- Recommended: b,').join('\n')).toContain('does not start with the page\'s recommended option, a');
+  });
+
+  it('names an Open questions list that differs from the page\'s questions', () => {
+    expect(withChoice('team-tasks/r1', /; should Done tasks show by default \([^)]*\)/, '')).toContain('CHOICE.md: [choice] Open questions lists 2 question(s); the page asks 3 (q-1, q-2, q-3)');
+  });
+
+  it('names Ready answers numbered differently from the answer block', () => {
+    expect(withChoice('team-tasks/r1', '; 3. mock data', '; 4. mock data')).toContain('CHOICE.md: [choice] Ready answers are numbered 1, 2, 4; the answer block of the page asks 1, 2, 3');
+  });
+
+  it('refuses none for Route, Regions, Blocks and States to build once selected, and keeps it for Kit gaps', () => {
+    // r2 with its selected record (CHOICE.selected.md) checks clean; then the four fields say none.
+    const dir = copyOf('team-tasks/r2');
+    const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
+    writeFileSync(path.join(dir, 'CHOICE.md'), selected);
+    expect(check.checkTarget(dir)).toEqual([]);
+    let text = selected;
+    for (const label of ['Route', 'Regions', 'Blocks', 'States to build']) text = text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: none`);
+    expect(text).toContain('- Kit gaps: none');
+    writeFileSync(path.join(dir, 'CHOICE.md'), text);
+    expect(check.checkTarget(dir)).toEqual(['Route', 'Regions', 'Blocks', 'States to build'].map((label) => `CHOICE.md: [choice] "${label}" cannot be "none" once selected: the build of the chosen page needs it`));
+  });
+
+  it('refuses a transform whose arguments are not its count of numbers, and takes valid ones', () => {
+    for (const bad of ['translate(garbage)', 'translate(1 2 3)', 'matrix(1,0,0,1,0)', 'rotate(1 2)', 'scale()', 'skewX(1px)', 'rotate(90']) {
+      expect(svgSafe.safeSvgValue('transform', bad), bad).toBe(false);
+    }
+    for (const good of ['rotate(90)', 'rotate(45 5 5)', 'translate(1 2) scale(0.5) skewX(3)', 'matrix(1,0,0,1,-2.5,1e1)', 'translate(-.5,.5)']) {
+      expect(svgSafe.safeSvgValue('transform', good), good).toBe(true);
+    }
+    expect(svgSafe.safeSvgValue('gradienttransform', 'rotate(evil)')).toBe(false);
+  });
+
+  it('names a note number listed twice in one drawing\'s notes list', () => {
+    const example = readText(path.join(proposals, 'docs-redesign/r1/proposal.html'));
+    const twice = '<li data-n="2"><b>Section select</b> The same filter as on a desktop, as one select.</li>\n';
+    const page = example.replace(twice, twice + twice);
+    expect(page, 'the note was not repeated').not.toBe(example);
+    expect(check.checkPage(page, { survey: null }).findings).toContain('[pins] #draw-list-phone: note 2 listed twice in its notes list');
   });
 });
