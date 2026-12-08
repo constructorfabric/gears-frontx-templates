@@ -3083,13 +3083,13 @@ const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u2
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
  * folder nor a revision folder), or null (a page, a revision folder, a record file, which checkTarget reads). A page
  * folder is named as a page id and holds a revision entry (rN) or declined.md, or nothing but hidden entries (the
- * temporary files, a folder made before r1); a page id that does not exist yet, in a folder that does, has no record.
+ * temporary files, a folder made before r1); a page id that does not exist yet, in a record folder, has no record.
  */
 function folderKind(target) {
   const name = path.basename(target);
   const stat = lstatOrNull(target);
   // A link on the way to the parent is refused before the entry state is read (main, linkRefusal).
-  if (!stat) return PAGE_ID.test(name) && !REVISION.test(name) && (!isMissing(target) || (existsSync(path.dirname(target)) && statSync(path.dirname(target)).isDirectory())) ? 'page' : null;
+  if (!stat) return PAGE_ID.test(name) && !REVISION.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
   // A link named as a page id that leads to a folder is a page folder the check refuses, without reading through it.
   if (stat.isSymbolicLink()) { let to = null; try { to = statSync(target); } catch { /* a broken link */ } return PAGE_ID.test(name) && to?.isDirectory() ? 'page' : null; }
   if (!stat.isDirectory() || REVISION.test(name) || existsSync(path.join(target, 'proposal.html'))) return null;
@@ -3097,6 +3097,18 @@ function folderKind(target) {
   let names;
   try { names = readdirSync(target); } catch { return 'page'; } // entry() names a folder it cannot read damaged
   return names.every((n) => n.startsWith('.')) || names.some((n) => REVISION.test(n) || n === 'declined.md') ? 'page' : 'other';
+}
+
+/**
+ * Whether the parent of a missing page folder is a record folder: a folder not named as a revision that holds no
+ * revision entry, no declined.md and no proposal.html (a page folder or a revision folder is no record folder). A link
+ * counts, so that main refuses it; a folder that cannot be read does not.
+ */
+function isRecordFolder(dir) {
+  const stat = lstatOrNull(dir);
+  if (stat?.isSymbolicLink()) return true;
+  if (!stat?.isDirectory() || REVISION.test(path.basename(dir))) return false;
+  try { return !readdirSync(dir).some((n) => REVISION.test(n) || n === 'declined.md' || n === 'proposal.html'); } catch { return false; }
 }
 
 export function main(argv, { log = console.log, error = console.error } = {}) {

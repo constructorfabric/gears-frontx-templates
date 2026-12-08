@@ -2010,6 +2010,15 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     expect(run(path.join(root, 'team-tasks/r9')).code).toBe(2);
   });
 
+  it('reads a missing target as a page folder only inside a record folder, else as an input error', () => {
+    const root = recordFolder();
+    const missing = (target) => ({ code: 2, lines: [`no such file or folder: ${target}`] });
+    // A page named without .html inside a revision folder, and a page id inside a page folder.
+    for (const rel of ['team-tasks/r2/proposal', 'team-tasks/proposal']) expect(run(path.join(root, rel))).toEqual(missing(path.join(root, rel)));
+    // A mistyped page id in the record folder cannot be told from a new page.
+    expect(run(path.join(root, 'team-taks'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+  });
+
   it('prints state damaged when a page folder check is refused or cannot read the folder', () => {
     const root = recordFolder();
     symlinkSync(path.join(root, 'team-tasks'), path.join(root, 'linked-page'));
