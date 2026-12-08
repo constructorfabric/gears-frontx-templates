@@ -149,12 +149,12 @@ describe('the look file loader of checkTarget', () => {
 
   it('uses a look.json when only it lies beside the page', () => {
     const findings = check.checkTarget(make({ 'look.json': LOOK }));
-    expect(findings.join('\n')).toContain('--d-line is #0a0a0a but the look file gives #123456');
+    expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
   });
 
   it('uses survey.json when only it lies beside the page (older records)', () => {
     const findings = check.checkTarget(make({ 'survey.json': LOOK }));
-    expect(findings.join('\n')).toContain('--d-line is #0a0a0a but the look file gives #123456');
+    expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
   });
 
   it('reads no look file from outside the revision folder', () => {
@@ -169,7 +169,7 @@ describe('the look file loader of checkTarget', () => {
       'look.json': LOOK,
       'survey.json': LOOK.replace('#123456', '#654321'),
     }));
-    expect(findings.join('\n')).toContain('--d-line is #0a0a0a but the look file gives #123456');
+    expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
     expect(findings.join('\n')).not.toContain('#654321');
   });
 
@@ -950,12 +950,12 @@ describe('the checks of the target, the record against its page, and the transfo
   });
 
   it('names an open question whose text differs from the page\'s, and a ready answer that moves the suggested mark', () => {
-    expect(withChoice('team-tasks/r1', 'Should Done tasks show under All, or only on request?', 'Should Done tasks show at all?')).toEqual(['CHOICE.md: [choice] Open questions q-2 is not the page\'s question "Should Done tasks show under All, or only on request?" (with the part it touches in brackets after it)']);
+    expect(withChoice('team-tasks/r1', 'Should Done tasks show under All, or only on request?', 'Should Done tasks show at all?')).toEqual(['CHOICE.md: [choice] Open questions q-2 is not the page\'s question "Should Done tasks show under All, or onl" (with the part it touches in brackets after it)']);
     expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request, under All, with the rest (suggested)')).toEqual(['CHOICE.md: [choice] Ready answers q-2 does not mark the page\'s suggested answer "Only on request" as "(suggested)"']);
   });
 
   it('names a ready answer list that differs from the answer block beside the suggested one', () => {
-    const want = ['CHOICE.md: [choice] Ready answers q-2 is not the page\'s answers "Only on request (suggested), Under All, with the rest"'];
+    const want = ['CHOICE.md: [choice] Ready answers q-2 is not the page\'s answers "Only on request (suggested), Under All, "'];
     // A changed answer, a part of an answer that holds ", " dropped, and an answer the page does not offer.
     expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request (suggested), always')).toEqual(want);
     expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request (suggested), under All')).toEqual(want);
@@ -1888,5 +1888,71 @@ describe('the publication of a record, a refusal, and a record folder the check 
     // Each reply of D9 has its row: refusal before a page and after one, choice, keep, both kinds of new revision.
     const all = [...rows.values()].flat().map((c) => c.replace(/^Status [a-z ]+: /, ''));
     for (const reply of D9) expect(all, reply).toContain(reply);
+  });
+});
+
+describe('the bounds of a hostile page: uses of uses, echoed values, the number of findings', () => {
+  const base = readText(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'));
+  const before = (html, at, body) => html.slice(0, html.indexOf(at)) + body + html.slice(html.indexOf(at));
+  const marks = (html) => check.checkPage(html, { survey: null }).findings.filter((f) => f.startsWith('[mark]'));
+  const OUTSIDE = '[mark] a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo';
+
+  it('counts the uses of the whole page and refuses a chain of uses outside the logo definition', () => {
+    expect(marks(base)).toEqual([]);
+    // A use chain outside svg.brand-defs: level i holds two uses of level i+1, 30 levels deep (2^30 shapes drawn).
+    const levels = 30;
+    for (const [tag, id] of [['g', 'u'], ['symbol', 's']]) {
+      let defs = '';
+      for (let i = 0; i < levels; i += 1) defs += `<${tag} id="${id}${i}"><use href="#${id}${i + 1}"/><use href="#${id}${i + 1}"/></${tag}>`;
+      defs += `<${tag} id="${id}${levels}"><path d="M0 0h1v1z"/></${tag}>`;
+      const page = before(base, '<main', `<svg aria-hidden="true" width="0" height="0"><defs>${defs}</defs><use href="#${id}0"/></svg>`);
+      const found = marks(page);
+      expect(found.filter((f) => /^\[mark\] the page holds \d+ <use> elements, more than the \d+ its logos/.test(f)), tag).toHaveLength(1);
+      expect(found.filter((f) => f.includes('that holds another <use>')).length, tag).toBe(2 * (levels - 1) + 1);
+    }
+  });
+
+  it('refuses a use of the logo outside a .d-logo, and a logo id that leads to another use first', () => {
+    const loose = before(base, '<main', '<svg aria-hidden="true"><use href="#brand-mark"/></svg>');
+    expect(marks(loose)).toEqual([OUTSIDE]);
+    // An element with the logo's id ahead of the definition is what every logo draws: it holds a use, so it is refused.
+    const body = base.indexOf('<body>') + '<body>'.length;
+    const first = `${base.slice(0, body)}<svg aria-hidden="true" width="0" height="0"><g id="brand-mark"><use href="#brand-mark"/></g></svg>${base.slice(body)}`;
+    const found = marks(first);
+    expect(found).toContain(OUTSIDE);
+    expect(found.filter((f) => f.startsWith('[mark] a <use> refers to "#brand-mark", an element outside the logo definition (svg.brand-defs) that holds another <use>')).length).toBeGreaterThan(1);
+  });
+
+  it('echoes a page value in a finding through snippet, never whole', () => {
+    const long = 'x'.repeat(5000);
+    const page = before(base, '</head>', `<meta http-equiv="refresh" content="0"><meta http-equiv="${long}">`)
+      .replace('<main', `<main data-x="1"><a href="javascript:${long}">a</a><a href="https://${long}">b</a><i style="background:url(https://${long})"></i`);
+    const findings = check.checkPage(page, { survey: null }).findings;
+    const echoes = findings.filter((f) => f.includes('xxxx'));
+    expect(echoes.length).toBeGreaterThanOrEqual(4);
+    for (const f of echoes) {
+      expect(f.length, f.slice(0, 80)).toBeLessThan(400);
+      expect(f).not.toContain('x'.repeat(41));
+    }
+    expect(echoes).toContain(`[external] <meta http-equiv=${JSON.stringify(long.slice(0, 40))}> is not allowed; the page keeps only the skeleton's meta`);
+  });
+
+  it('prints at most 200 findings, then one line for the rest, and counts them all', () => {
+    const dir = path.join(tmp, `dcp-bounds-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(dir);
+    try {
+      const file = path.join(dir, 'proposal.html');
+      // Three hundred links that point outside the page, a finding each.
+      writeFileSync(file, base.replace('<main', `<main data-x="1">${Array.from({ length: 300 }, (_, i) => `<a href="https://x.invalid/${i}">a</a>`).join('')}</main><main`));
+      const lines = [];
+      const code = check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+      const total = Number(/^(\d+) finding\(s\)$/.exec(lines.at(-1))[1]);
+      expect(code).toBe(1);
+      expect(total).toBeGreaterThan(300);
+      expect(lines).toHaveLength(202);
+      expect(lines.at(-2)).toBe(`... and ${total - 200} more finding(s), not shown; fix these and check again`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
