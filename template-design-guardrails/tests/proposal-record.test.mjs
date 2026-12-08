@@ -98,7 +98,7 @@ describe('the entry state of a page folder, over every state of its marks and it
   const root = path.join(fresh('entry'), '.frontx/proposals');
   // The dimensions: D1 page folder, D2 the marks (each of offered.md, skipped.md, declined.md absent, whole or broken),
   // D3 highest revision, D4 its CHOICE.md, D5 its page, D6 the revision before it and the Replaces of r2, D7 its record
-  // state, D8 its check. The marks decide only with no revision, so every combination of them is crossed with no
+  // state, D8 its check, D9 a gap below the highest revision. The marks decide only with no revision, so every combination of them is crossed with no
   // revision, and a sample of them with revisions. D6 is crossed with D8 only for an awaiting r2, the one record state
   // whose row (replace-pending) depends on the revision before it and on both checks.
   const SHAPES = ['absent', 'whole', 'empty', 'no-heading', 'bad-date', 'unquoted'];
@@ -124,6 +124,9 @@ describe('the entry state of a page folder, over every state of its marks and it
   }
   // An unfinished r2 over every kind of r1: removed only above a written or absent r1, so a removal never cascades.
   for (const d4 of ['absent', 'template']) for (const prev of D6) if (prev !== 'replaced') cases.push(revision({ top: 2, d4, prev, rep: 'r1', d7: 'awaiting' }));
+  // D9 a gap in the numbers: the same unfinished highest revision over every kind of the next lower folder that exists,
+  // r1 below r3 (no r2), and r2 below r4 (no r3) with a replaced r1 under it.
+  for (const [top, low] of [[3, 1], [4, 2]]) for (const d4 of ['absent', 'template']) for (const prev of D6) cases.push(revision({ top, low, d4, prev, rep: 'r1', d7: 'awaiting' }));
   // The marks once a revision exists: a sample, each with its twin without marks among the cases above.
   const SAMPLED = [
     [allMarks('whole'), { top: 1, d7: 'awaiting' }],
@@ -151,7 +154,7 @@ describe('the entry state of a page folder, over every state of its marks and it
     }
     // Row 5: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 6.
     const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
-    if (['absent', 'template'].includes(c.d4)) return c.top === 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
+    if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
     // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
     if (c.d4 !== 'names-it') return 'damaged';
     // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
@@ -191,26 +194,32 @@ describe('the entry state of a page folder, over every state of its marks and it
     const want = new Map();
     for (const m of MARK_FILES) if (c.marks[m] !== 'absent') want.set(m, markText(m, c.marks[m]));
     if (!c.top) return want;
-    if (c.top === 2 && c.prev !== 'missing') {
-      want.set('r1', DIR).set('r1/proposal.html', pageOf(1, false)).set('r1/survey.json', surveyOf(1));
-      const replaced = readText(path.join(example, 'r1/CHOICE.md'));
+    // The next lower folder that exists: r<top-1>, or the one below a gap (D9).
+    const low = c.low ?? c.top - 1;
+    if (low === 2) want.set('r1', DIR).set('r1/proposal.html', pageOf(1, false)).set('r1/survey.json', surveyOf(1)).set('r1/CHOICE.md', once('r1 replaced', () => readText(path.join(example, 'r1/CHOICE.md'))));
+    if (c.top >= 2 && c.prev !== 'missing') {
+      const r = `r${low}`;
+      want.set(r, DIR).set(`${r}/proposal.html`, pageOf(low, false)).set(`${r}/survey.json`, surveyOf(low));
+      const replaced = low === 1 ? readText(path.join(example, 'r1/CHOICE.md')) : recordIn(low, 'replaced-from-feedback');
       // An invalid predecessor: its record has a field left empty, a finding of its own CHOICE.md.
       const r1 = () => ({
         replaced,
         'not-a-file': DIR,
         'over-cap': `${replaced}${OVER}`,
-        malformed: set(replaced, 'Revision', 'R1'),
-        'names-another': set(replaced, 'Revision', 'r2'),
-      }[c.prev] ?? (c.prev.endsWith('-invalid') ? set(recordIn(1, c.prev.replace('-invalid', '')), 'Purpose', '') : recordIn(1, c.prev)));
-      if (c.prev !== 'unwritten') want.set('r1/CHOICE.md', once(`r1 ${c.prev}`, r1));
+        malformed: set(replaced, 'Revision', `R${low}`),
+        'names-another': set(replaced, 'Revision', low === 1 ? 'r2' : 'r1'),
+      }[c.prev] ?? (c.prev.endsWith('-invalid') ? set(recordIn(low, c.prev.replace('-invalid', '')), 'Purpose', '') : recordIn(low, c.prev)));
+      if (c.prev !== 'unwritten') want.set(`${r}/CHOICE.md`, once(`${r} ${c.prev}`, r1));
     }
     const top = `r${c.top}`;
-    want.set(top, DIR).set(`${top}/survey.json`, surveyOf(c.top));
-    if (c.page) want.set(`${top}/proposal.html`, pageOf(c.top, ['page', 'both'].includes(c.d8)));
-    const text = once(`text ${c.top} ${c.d7} ${c.d8} ${c.rep}`, () => {
-      let t = recordIn(c.top, c.d7);
+    // The worked example has r1 and r2: a higher revision (D9) takes r2's files, which only an unfinished one holds.
+    const src = Math.min(c.top, 2);
+    want.set(top, DIR).set(`${top}/survey.json`, surveyOf(src));
+    if (c.page) want.set(`${top}/proposal.html`, pageOf(src, ['page', 'both'].includes(c.d8)));
+    const text = once(`text ${src} ${c.d7} ${c.d8} ${c.rep}`, () => {
+      let t = recordIn(src, c.d7);
       if (['record', 'both'].includes(c.d8)) t = set(t, 'Purpose', '');
-      return c.top === 2 ? set(t, 'Replaces', c.rep) : t;
+      return src === 2 ? set(t, 'Replaces', c.rep) : t;
     });
     const record = {
       'names-it': text,
@@ -324,6 +333,9 @@ describe('the entry state of a page folder, over every state of its marks and it
   it('names only the highest revision folder for removal, and the check after that removal removes nothing more', () => {
     const removed = results.filter((r) => r.after !== undefined);
     expect(removed.some((r) => r.top === 'r2')).toBe(true);
+    // Across a gap too (D9): the highest goes over a written folder below the gap, never over an unwritten one.
+    expect(removed.some((r) => r.c.low === 1 && r.top === 'r3')).toBe(true);
+    expect(removed.some((r) => r.c.low === 2 && r.top === 'r4')).toBe(true);
     const removing = removingRows();
     const wrong = removed.filter((r) => r.named.length !== 1 || r.named[0] !== r.top || removing.includes(r.after));
     expect(wrong.map((r) => `${JSON.stringify(r.c)}: ${r.named.join(', ')} named, ${r.top} highest, then ${r.after}`)).toEqual([]);
@@ -657,6 +669,30 @@ describe('the publication of a record and a mark, and a record folder the check 
     writeFileSync(choice(page, 'r2'), readText(path.join(example, 'r2/CHOICE.md')));
     expect(recover(page)).toEqual({ state: 'awaiting', steps: 1 });
     expect(existsSync(path.join(page, 'r3'))).toBe(false);
+  });
+
+  it('compares an unfinished highest revision with the next lower folder that exists, across a gap in the numbers', () => {
+    // r1 unwritten, no r2, r3 unwritten: damaged, every folder kept.
+    let page = copyOf();
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    rmSync(choice(page, 'r1'));
+    cpSync(path.join(page, 'r1'), path.join(page, 'r3'), { recursive: true });
+    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision above r1, which is not written either (no CHOICE.md): neither folder is removed, as the page of r1 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
+    for (const rev of ['r1', 'r3']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
+    // r1 written, r2 unwritten with its page, no r3, r4 unwritten: damaged, every folder kept.
+    page = copyOf();
+    rmSync(choice(page, 'r2'));
+    cpSync(path.join(page, 'r2'), path.join(page, 'r4'), { recursive: true });
+    expect(run(page).lines).toEqual(['r4: [record] no CHOICE.md, an unfinished revision above r2, which is not written either (no CHOICE.md): neither folder is removed, as the page of r2 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
+    for (const rev of ['r1', 'r2', 'r4']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
+    // r1 written, no r2, r3 unwritten: r3 alone is named for removal.
+    page = copyOf();
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    cpSync(path.join(page, 'r1'), path.join(page, 'r3'), { recursive: true });
+    rmSync(choice(page, 'r3'));
+    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md: an unfinished revision, removed before the record is read again', 'state: uncommitted', '1 finding(s)']);
   });
 
   it('finishes a stopped revise only over two records that check, and calls every other lineage broken', () => {
