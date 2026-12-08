@@ -1442,7 +1442,8 @@ describe('the entry state of a page folder, over every state of the record folde
     const text = once(`text ${c.top} ${c.d7} ${c.d8} ${c.named}`, () => {
       let t = recordIn(c.top, c.d7);
       if (['record', 'both'].includes(c.d8)) t = set(t, 'Purpose', '');
-      return c.named ? t : set(t, 'Replaces', 'none');
+      // Not named: Replaces names another revision than the one before (row 7); "none" is a record finding (row 8).
+      return c.named ? t : set(t, 'Replaces', 'r3');
     });
     const choice = {
       'names-it': text,
@@ -2003,6 +2004,30 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
   });
 
+  it('refuses a page that is a link leading nowhere, and reads Replaces none or missing on r2 as a record finding', () => {
+    const root = recordFolder();
+    const page = path.join(root, 'team-tasks');
+    const html = path.join(page, 'r2/proposal.html');
+    rmSync(html);
+    symlinkSync(path.join(root, 'nowhere.html'), html);
+    const refusal = 'r2/proposal.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+    expect(run(page).lines).toEqual([refusal, 'state: damaged', '1 finding(s)']);
+    expect(run(path.join(page, 'r2')).lines[0]).toBe(refusal.replace('r2/', ''));
+    rmSync(html);
+    cpSync(path.join(example, 'r2/proposal.html'), html);
+    const r2 = path.join(page, 'r2/CHOICE.md');
+    const text = readText(path.join(example, 'r2/CHOICE.md'));
+    writeFileSync(r2, set(text, 'Replaces', 'none'));
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [choice] Replaces is "none"; revision r2 replaces r1', 'state: record-findings', '1 finding(s)']);
+    writeFileSync(r2, text.replace(/^- Replaces:.*\n/m, ''));
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [choice] field "Replaces" is missing', 'state: record-findings', '1 finding(s)']);
+    // With r1 not replaced, the lineage is broken whatever Replaces holds.
+    const r1 = path.join(page, 'r1/CHOICE.md');
+    writeFileSync(r1, set(readText(r1), 'Status', 'awaiting selection'));
+    writeFileSync(r2, set(text, 'Replaces', 'none'));
+    expect(run(page).lines.slice(-2)).toEqual(['state: lineage-broken', '1 finding(s)']);
+  });
+
   it('prints state no-record for a page id with no folder yet, and an input error when its record folder is missing', () => {
     const root = recordFolder();
     expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
@@ -2098,9 +2123,14 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     const root = recordFolder();
     const r2 = path.join(root, 'team-tasks/r2/CHOICE.md');
     writeFileSync(r2, set(readText(r2), 'Replaces', long));
+    const wrong = run(path.join(root, 'team-tasks')).lines;
+    expect(wrong.slice(-2)).toEqual(['state: record-findings', '1 finding(s)']);
+    expect(wrong[0]).toBe(`r2/CHOICE.md: [choice] Replaces is ${JSON.stringify('y'.repeat(40))}; revision r2 replaces r1`);
+    const far = `r${'9'.repeat(5000)}`;
+    writeFileSync(r2, set(readText(r2), 'Replaces', far));
     const broken = run(path.join(root, 'team-tasks')).lines;
     expect(broken.slice(-2)).toEqual(['state: lineage-broken', '1 finding(s)']);
-    expect(broken[0]).toBe(`r2/CHOICE.md: [record] Replaces ${JSON.stringify('y'.repeat(40))}, and r1 beside it is "replaced" (replaced-from-feedback): r2 does not follow from r1`);
+    expect(broken[0]).toBe(`r2/CHOICE.md: [record] Replaces ${JSON.stringify(far.slice(0, 40))}, and r1 beside it is "replaced" (replaced-from-feedback): r2 does not follow from r1`);
     writeFileSync(r2, readText(path.join(example, 'r2/CHOICE.md')));
     const r1 = path.join(root, 'team-tasks/r1/CHOICE.md');
     writeFileSync(r1, set(readText(r1), 'Status', long));

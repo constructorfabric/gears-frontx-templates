@@ -2942,7 +2942,10 @@ function entryOf(at) {
     if (now.some(isRecord)) return { state: 'record-findings', findings: now };
     return { state: 'replace-pending', findings: [`${clip(before)}/CHOICE.md: [record] still ${prev.fields.get('Status')} while ${clip(top)} replaces it; its Status becomes replaced`] };
   }
-  if (n > 1 && (fields.get('Replaces') !== before || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+  // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
+  // of CHOICE.md itself (row 8), the same as on r1.
+  const names = REVISION.test(fields.get('Replaces') ?? '');
+  if (n > 1 && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
     const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
@@ -3000,7 +3003,8 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     if (stat.size > cap) { out.push(`${name}: [record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`); return null; }
     return readFileSync(file, 'utf8');
   };
-  if (!existsSync(page)) return [`${clip(path.basename(page))}: [record] missing`];
+  // A link that leads nowhere is still a link: it gets the refusal below, never "missing".
+  if (!existsSync(page) && !lstatOrNull(page)) return [`${clip(path.basename(page))}: [record] missing`];
   const abs = path.resolve(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
