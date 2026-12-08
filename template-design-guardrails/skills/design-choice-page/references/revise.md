@@ -21,7 +21,13 @@ The old page is not changed: it records what was shown.
 cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"
 ```
 
-`r<n+1>` must not exist before the copy: `cp -R` into an existing folder nests the copy inside it.
+`r<n+1>` must not exist before the copy: `cp -R` into an existing folder nests the copy inside it. Remove the copied record right after the copy:
+
+```bash
+rm "$R/<page-id>/r<n+1>/CHOICE.md"
+```
+
+It names `r<n>`, and `r<n+1>` gets its own in step 3; until then the folder is unfinished (`references/record.md`, "Entering again", invariant 3).
 
 Edit `r<n+1>/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 
@@ -45,7 +51,7 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
-Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a chosen page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
+Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a selected or declined page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
 
 When `r<n>` was selected or declined, `r<n>/CHOICE.md` now gets Status `replaced`, its Status alone, published the same way; its Selection and "Build hand-off" fields stay as they are.
 

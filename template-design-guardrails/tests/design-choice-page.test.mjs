@@ -1141,7 +1141,7 @@ describe('the checks of the target, the record against its page, and the transfo
     }
     // A date gone from a record that keeps its hand-off is one mixed record, not "never selected" with seven findings.
     writeFileSync(file, setField(replaced, 'Selected on', 'none yet'));
-    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [choice] Status "replaced" does not fit its Selection and Build hand-off fields: "none yet" in Selected on; filled in Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)']);
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [choice] Status "replaced" does not fit its Selection and Build hand-off fields: "none yet" in Selected on; filled in Person\'s words, Chosen, Answers, Requested changes, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)']);
   });
 
   it('derives the record state from Status and the field groups, a mix of the groups being "mixed"', () => {
@@ -1654,7 +1654,9 @@ describe('the publication of a record, a refusal, and a record folder the check 
     expect(check.entryState(page)).toBe('page-findings');
   });
 
-  it('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
+  // A file with no read permission still reads for root, and Windows has no such mode: the case runs only where it holds.
+  const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
+  it.skipIf(!canDenyRead)('names the folder damaged when a file of its highest revision has no read permission', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     chmodSync(file, 0o000);
@@ -1671,6 +1673,11 @@ describe('the publication of a record, a refusal, and a record folder the check 
     } finally {
       chmodSync(html, 0o644);
     }
+  });
+
+  it('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
+    const page = copyOf();
+    const file = choice(page, 'r2');
     renameSync(path.join(page, 'r2/look.json'), path.join(page, 'look.json.away'));
     mkdirSync(path.join(page, 'r2/look.json'));
     expect(check.entryState(page)).toBe('damaged');
@@ -1954,5 +1961,158 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the target of a page folder check, the Revision marker, the mixed finding, and long page values', () => {
+  const example = path.join(skill, 'assets/proposals/team-tasks');
+  const made = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+  /** A fresh record folder holding a copy of the team-tasks page folder (r1 replaced after feedback, r2 awaiting selection). */
+  const recordFolder = () => {
+    const root = path.join(tmp, `dcp-s22-${Math.random().toString(36).slice(2)}`);
+    made.push(root);
+    cpSync(example, path.join(root, 'team-tasks'), { recursive: true });
+    return root;
+  };
+  const run = (target) => {
+    const lines = [];
+    const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    return { code, lines };
+  };
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
+  const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+  it('reads a folder as a page folder only by its page id and a revision or declined.md in it, else names it', () => {
+    const root = recordFolder();
+    const notPage = (name, why) => [`${name}: [record] not a page folder: ${why}; give the check a page folder ($R/<page-id>), a revision folder or a page`, '1 finding(s)'];
+    const other = 'it holds no revision folder (r1, r2, ...) and no declined.md, but other entries';
+    // The record folder itself, a typo for its page folder.
+    expect(run(root)).toEqual({ code: 1, lines: notPage(path.basename(root), other) });
+    mkdirSync(path.join(root, 'notes'));
+    writeFileSync(path.join(root, 'notes/todo.txt'), 'x');
+    expect(run(path.join(root, 'notes'))).toEqual({ code: 1, lines: notPage('notes', other) });
+    mkdirSync(path.join(root, 'Team_Tasks/r1'), { recursive: true });
+    expect(run(path.join(root, 'Team_Tasks'))).toEqual({ code: 1, lines: notPage('Team_Tasks', 'its name is no page id (lower-case letters, digits and single hyphens)') });
+    // A page folder made before r1, with nothing in it but hidden files, has no record yet.
+    mkdirSync(path.join(root, 'new-page'));
+    writeFileSync(path.join(root, 'new-page/.DS_Store'), '');
+    expect(run(path.join(root, 'new-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+  });
+
+  it('prints state no-record for a page id with no folder yet, and an input error when its record folder is missing', () => {
+    const root = recordFolder();
+    expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    expect(run(path.join(root, 'no-such-folder/next-page')).code).toBe(2);
+    expect(run(path.join(root, 'team-tasks/r9')).code).toBe(2);
+  });
+
+  it('prints state damaged when a page folder check is refused or cannot read the folder', () => {
+    const root = recordFolder();
+    symlinkSync(path.join(root, 'team-tasks'), path.join(root, 'linked-page'));
+    expect(run(path.join(root, 'linked-page'))).toEqual({ code: 1, lines: ['linked-page: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '1 finding(s)'] });
+    symlinkSync(root, path.join(tmp, path.basename(root) + '-link'));
+    made.push(path.join(tmp, path.basename(root) + '-link'));
+    const through = run(path.join(tmp, path.basename(root) + '-link', 'next-page'));
+    expect(through.code).toBe(1);
+    expect(through.lines.slice(-2)).toEqual(['state: damaged', '1 finding(s)']);
+    if (!canDenyRead) return;
+    chmodSync(root, 0o000);
+    try {
+      expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: ['team-tasks: [record] the page folder cannot be read', 'state: damaged', '1 finding(s)'] });
+    } finally {
+      chmodSync(root, 0o755);
+    }
+  });
+
+  it('removes only a copy or the template: a Revision missing, empty or no revision name is damaged and kept', () => {
+    const root = recordFolder();
+    const page = path.join(root, 'team-tasks');
+    const file = path.join(page, 'r2/CHOICE.md');
+    const written = readText(file);
+    const placeholder = /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1];
+    for (const [revision, want] of [['r1', 'uncommitted'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
+      writeFileSync(file, revision === null ? written.replace(/^- Revision:.*\n/m, '') : set(written, 'Revision', revision));
+      expect(check.entryState(page), String(revision)).toBe(want);
+    }
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] has no "- Revision:" line; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    writeFileSync(file, set(written, 'Revision', 'R2'));
+    expect(run(page).lines[0]).toBe('r2/CHOICE.md: [record] names Revision "R2", no revision folder name; the record is kept and reported, never removed');
+  });
+
+  it('names every selection and hand-off field in the mixed finding of a replaced record', () => {
+    const NONE = 'none yet';
+    const SELECTION = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+    // A refusal a later request replaced, but with Chosen filled: Chosen is what breaks the shape.
+    let text = SELECTION.reduce((t, l) => set(t, l, NONE), readText(path.join(example, 'r1/CHOICE.md')));
+    text = set(set(set(set(text, 'Status', 'replaced'), "Person's words", '"Forget it."'), 'Selected on', '2026-12-08'), 'Chosen', 'a');
+    expect(check.recordState(text)).toBe('mixed');
+    const root = recordFolder();
+    writeFileSync(path.join(root, 'team-tasks/r1/CHOICE.md'), text);
+    const mixed = check.checkTarget(path.join(root, 'team-tasks/r1')).find((f) => f.includes('does not fit'));
+    expect(mixed).toContain('"none yet" in Answers, Requested changes, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; filled in Person\'s words, Chosen, Selected on;');
+  });
+
+  it('walks the subtree a <use> refers to once, however many uses refer to it', () => {
+    const base = readText(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'));
+    // One element outside the logo definition holding a use and 30000 shapes, referred to by 30000 uses: walked once
+    // per use, it is 900 million steps; walked once, it is a fraction of a second.
+    const n = 30000;
+    const big = `<svg aria-hidden="true" width="0" height="0"><g id="t"><use href="#t"/>${'<path d="M0 0"/>'.repeat(n)}</g>${'<use href="#t"/>'.repeat(n)}</svg>`;
+    const page = base.replace('<main', `${big}<main`);
+    const started = performance.now();
+    const { findings } = check.checkPage(page, { survey: null });
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(findings.filter((f) => f.includes('that holds another <use>'))).toHaveLength(n + 1);
+  });
+
+  it('cuts every unquoted page or record value it echoes to 40 characters, a long id included', () => {
+    const long = 'y'.repeat(5000);
+    const flowPage = readText(path.join(skill, 'assets/proposals/invite-teammate/r1/proposal.html'));
+    // Two flow boxes on one cell, the second with a long label; a section and a drawing with a long id.
+    const page = flowPage
+      .replace('data-row="3" data-col="2">Already in the team?', `data-row="3" data-col="2">${long}`)
+      .replace('data-end="stop" data-row="4" data-col="1">', 'data-end="stop" data-row="3" data-col="2">')
+      .replace(/<main[^>]*>/, (m) => `${m}<section class="sec" id="${long}"></section>`);
+    const echoes = check.checkPage(page, { survey: null }).findings.filter((f) => f.includes('yyyy'));
+    expect(echoes.length).toBeGreaterThanOrEqual(2);
+    for (const f of echoes) {
+      expect(f.length, f.slice(0, 80)).toBeLessThan(400);
+      expect(f).not.toContain('y'.repeat(41));
+    }
+    expect(echoes).toContain(`[sections] unknown section #${'y'.repeat(40)}...`);
+    expect(echoes.some((f) => f.includes(`and ${JSON.stringify('y'.repeat(40))} sit on one cell`))).toBe(true);
+    // The record: a long Replaces and a long Status of the revision before are echoed cut as well.
+    const root = recordFolder();
+    const r2 = path.join(root, 'team-tasks/r2/CHOICE.md');
+    writeFileSync(r2, set(readText(r2), 'Replaces', long));
+    const broken = run(path.join(root, 'team-tasks')).lines;
+    expect(broken.slice(-2)).toEqual(['state: lineage-broken', '1 finding(s)']);
+    expect(broken[0]).toBe(`r2/CHOICE.md: [record] Replaces ${JSON.stringify('y'.repeat(40))}, and r1 beside it is "replaced" (replaced-from-feedback): r2 does not follow from r1`);
+    writeFileSync(r2, readText(path.join(example, 'r2/CHOICE.md')));
+    const r1 = path.join(root, 'team-tasks/r1/CHOICE.md');
+    writeFileSync(r1, set(readText(r1), 'Status', long));
+    for (const line of run(path.join(root, 'team-tasks')).lines) expect(line).not.toContain('y'.repeat(41));
+  });
+
+  it('keeps the record prose on the rules the check follows', () => {
+    const record = readText(path.join(skill, 'references/record.md'));
+    const revise = readText(path.join(skill, 'references/revise.md'));
+    // The copied record is removed right after the copy, so the folder check before publishing names only CHOICE.md.
+    const copy = revise.indexOf('cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"');
+    const remove = revise.indexOf('rm "$R/<page-id>/r<n+1>/CHOICE.md"');
+    expect(copy).toBeGreaterThan(-1);
+    expect(remove).toBeGreaterThan(copy);
+    expect(revise.slice(copy, remove)).not.toContain('## ');
+    for (const text of [record, revise]) expect(text).toContain('the new request when a selected or declined page is replaced');
+    expect(record).toContain('only the highest is removed this way');
+    expect(readText(path.join(skill, 'templates/CHOICE.md'))).toContain('`node scripts/check-proposal.mjs <revision-dir>/.CHOICE.md.tmp`');
+    // SKILL.md points at the list of hand-backs instead of restating it.
+    const ending = readText(path.join(skill, 'SKILL.md')).split('## Every task ends with')[1];
+    expect(ending).toContain('`references/record.md`, "Every task ends with"');
+    expect(ending).not.toContain('state:');
   });
 });

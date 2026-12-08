@@ -56,4 +56,4 @@ One self-contained local HTML page explains a new or changed page before anythin
 
 ## Every task ends with
 
-What the row of the page folder hands back (`references/record.md`, "Every task ends with"): the revision folder path (`$R/<page-id>/<revision>`) of a chosen design, a question waiting for the person, no chosen design after a refusal, or damage to report, with the check's `state: <name>` line and its last line, `clean: 0 findings` or the number of findings.
+What the row of the page folder hands back, item by item as `references/record.md`, "Every task ends with", lists it: a chosen design, a question waiting for the person, a refusal, or damage to report.
