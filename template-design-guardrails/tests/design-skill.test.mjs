@@ -430,7 +430,7 @@ describe('the proposal step\'s record states (finding 10)', () => {
     }
   });
 
-  it('revise.md step 2 copies r1 into r2 without r1\'s CHOICE.md, so an interrupted round has no record of its own', () => {
+  it.skipIf(process.platform === 'win32')('revise.md step 2 copies r1 into r2 without r1\'s CHOICE.md, so an interrupted round has no record of its own', () => {
     const start = reviseMd.indexOf('## 2. Copy and edit by sections');
     const open = reviseMd.indexOf('```bash\n', start) + '```bash\n'.length;
     const script = reviseMd.slice(open, reviseMd.indexOf('```', open)).replaceAll('<page-id>', 'some-page');
@@ -446,6 +446,9 @@ describe('the proposal step\'s record states (finding 10)', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('record.md and revise.md both say to delete a CHOICE.md found in the new revision folder', () => {
     for (const [name, text] of [['record.md', rowBy('unfinished feedback round over a replaced one')], ['revise.md', reviseMd]]) {
       expect(text, name).toMatch(/CHOICE\.md in (the new folder|`r2`) whose Revision (names the replaced folder|is `r1`)[^.]*: delete it/);
     }
@@ -519,7 +522,7 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(readText(path.join(proposal, 'templates/CHOICE.md'))).not.toMatch(/- Built on:/);
   });
 
-  it('finds the highest revision with the build.md one-liner on temp folders', () => {
+  it.skipIf(process.platform === 'win32')('finds the highest revision with the build.md one-liner on temp folders', () => {
     const block = buildMd.slice(buildMd.indexOf('```bash'), buildMd.indexOf('```', buildMd.indexOf('```bash') + 7));
     const line = block.split('\n').find((l) => l.trim().startsWith("node -e '"));
     expect(line, 'build.md must carry the node -e highest-revision one-liner').toBeTruthy();
