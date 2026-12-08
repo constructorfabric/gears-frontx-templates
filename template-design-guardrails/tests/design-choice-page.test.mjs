@@ -1923,6 +1923,19 @@ describe('the publication of a record, a refusal, and a record folder the check 
       expect(check.entryState(page), `stopped after ${i} file(s)`).toBe('uncommitted');
       expect(recover(page), `stopped after ${i} file(s)`).toEqual({ state: 'selected', steps: 1 });
     }
+    // A file that fails to copy stops the copy there and fails the block, though a later file would copy: the first file
+    // (look.json) cannot be read, the next (proposal.html) can. Root reads it anyway, so the case runs only where it holds.
+    if (!canDenyRead) return;
+    rmSync(path.join(page, 'r2'), { recursive: true, force: true });
+    const [first, ...rest] = files;
+    expect(rest.length).toBeGreaterThan(0);
+    chmodSync(path.join(page, 'r1', first), 0o000);
+    try {
+      expect(copy).toThrow();
+    } finally {
+      chmodSync(path.join(page, 'r1', first), 0o644);
+    }
+    for (const f of rest) expect(existsSync(path.join(page, 'r2', f)), f).toBe(false);
   });
 
   /** The rows of the table in references/record.md, "Entering again", with each row's [request, action] pairs. */

@@ -19,10 +19,10 @@ The old page is not changed: it records what was shown.
 
 ```bash
 mkdir "$R/<page-id>/r<n+1>" &&
-for f in "$R/<page-id>/r<n>"/*; do [ "${f##*/}" = CHOICE.md ] || cp -R "$f" "$R/<page-id>/r<n+1>/"; done
+(for f in "$R/<page-id>/r<n>"/*; do [ "${f##*/}" = CHOICE.md ] || cp -R "$f" "$R/<page-id>/r<n+1>/" || exit 1; done)
 ```
 
-Every file of `r<n>` but its CHOICE.md is copied: the page, the look file and anything else beside them; a hidden temporary file is not. `mkdir` stops when `r<n+1>` exists already. CHOICE.md is never copied, so a copy stopped at any point leaves no record in `r<n+1>`, never half of one: the folder is unfinished (`references/record.md`, "Entering again", invariant 3) until step 3 publishes its own.
+Every file of `r<n>` but its CHOICE.md is copied: the page, the look file and anything else beside them; a hidden temporary file is not. `mkdir` stops when `r<n+1>` exists already, and the loop stops at the first file that fails to copy and returns nonzero (the subshell keeps `exit` from closing the shell it runs in). CHOICE.md is never copied, so a copy stopped at any point leaves no record in `r<n+1>`, never half of one: the folder is unfinished (`references/record.md`, "Entering again", invariant 3) until step 3 publishes its own.
 
 Edit `r<n+1>/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 
