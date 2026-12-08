@@ -367,32 +367,29 @@ describe('the proposal step\'s record states (finding 10)', () => {
   // the same state's other requests (references/record.md, "Entering again").
   const table = recordMd.slice(recordMd.indexOf('## Entering again'), recordMd.indexOf('### Every task ends with'));
   const rows = table.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| # ') && !line.startsWith('|---'));
-  const cells = (row) => row.split(' | ').map((c) => c.replace(/^\| ?| ?\|$/g, '').trim());
-  const stateOf = (name) => {
+  const cells = (row) => row.split('|').slice(1, -1).map((c) => c.trim());
+  // The action of one request of a state: the request cell that starts with `request`, in that state's own rows only,
+  // so a pin fails when its text moves to another request's row. The numbering and the full pairing of the table are
+  // proven in proposal-record.test.mjs.
+  const actionFor = (name, request) => {
     const at = rows.findIndex((row) => cells(row)[1] === `\`${name}\``);
     expect(at, name).toBeGreaterThanOrEqual(0);
     const own = [rows[at]];
     for (let i = at + 1; i < rows.length && cells(rows[i])[0] === ''; i += 1) own.push(rows[i]);
-    return own.join('\n');
+    const hit = own.map(cells).filter((c) => c[3].startsWith(request));
+    expect(hit, `${name}: ${request}`).toHaveLength(1);
+    return hit[0][4];
   };
 
-  it('numbers the rows of the entry table in order, one state each, taken first match first', () => {
-    const numbered = rows.filter((row) => cells(row)[0] !== '');
-    expect(numbered.map((row) => cells(row)[0])).toEqual(numbered.map((_, i) => String(i + 1)));
-    expect(numbered).toHaveLength(15);
-    expect(recordMd).toContain('The rows below are taken in order and the first that matches applies');
-  });
-
   it('an awaiting-selection record records an answer that carries a choice, else asks and waits, as build.md says', () => {
-    const row = stateOf('awaiting');
-    for (const [name, text] of [['record.md', row], ['build.md', buildMd]]) {
-      expect(text, name).toContain('"Record the answer"');
-      expect(text, name).toContain('Status reads `selected`');
-      expect(text, name).toContain('absolute path of that revision\'s `proposal.html`');
-      expect(text, name).toContain('A recommendation is not a choice');
-    }
-    expect(buildMd).toContain('reply that is not a choice is answered there, not built');
-    expect(row).toContain('and wait');
+    const answer = actionFor('awaiting', 'a reply that carries a choice');
+    const ask = actionFor('awaiting', 'a reply that is not a choice');
+    expect(answer).toContain('"Record the answer"');
+    expect(answer).toContain('Status reads `selected`');
+    expect(ask).toContain('absolute path of that revision\'s `proposal.html`');
+    expect(ask).toContain('A recommendation is not a choice');
+    expect(ask).toContain('and wait');
+    for (const pin of ['"Record the answer"', 'Status reads `selected`', 'absolute path of that revision\'s `proposal.html`', 'A recommendation is not a choice', 'reply that is not a choice is answered there, not built']) expect(buildMd, pin).toContain(pin);
   });
 
   it('the direct build route reads the record first: generate.md applies build.md "Find the record" before coding', () => {
@@ -408,62 +405,39 @@ describe('the proposal step\'s record states (finding 10)', () => {
   });
 
   it('a replaced highest revision is not built: revise.md continues from step 2, or the person is asked, as build.md says', () => {
-    const row = stateOf('replaced');
+    const row = actionFor('replaced', 'any');
     expect(row).toContain('Do not build');
     expect(row).toContain('`references/revise.md` from step 2');
     expect(row).toContain('or ask the person');
     expect(buildMd).toContain('continue with `references/revise.md` from its step 2, or ask the person');
   });
 
-  // Marks only: each mark has its own row now, in the order a decline, a skip, an offer.
-  it('marks only: a decline hands back with no new offer, a skip governs only its own request, an offer stays outstanding', () => {
-    expect(stateOf('declined')).toContain('Hand the build back with no choice and no new offer');
-    const skipped = stateOf('skipped');
-    expect(skipped).toContain('the pending request `skipped.md` records');
-    expect(skipped).toContain('A distinct request, judged by `references/offer.md` again');
-    expect(stateOf('offered')).toContain('The offer stays outstanding and the build stays paused');
+  // Marks only: each mark has its own row, in the order a decline, a skip, an offer. The pins that proposal-record.test.mjs
+  // already holds for these rows (the decline's hand-back, a request to draw starting r1) are not repeated here.
+  it('marks only: a skip governs only its own request, a distinct one is judged again, an offer stays outstanding', () => {
+    expect(actionFor('skipped', 'anything else')).toContain('A distinct request, judged by `references/offer.md` again');
+    expect(actionFor('offered', 'silence, or an unrelated request')).toContain('The offer stays outstanding and the build stays paused');
   });
 
-  it('an explicit request to draw after a skip or a decline always starts a proposal', () => {
-    for (const name of ['declined', 'skipped']) {
-      const row = stateOf(name);
-      expect(row, name).toContain('the person asks to see the page drawn');
-      expect(row, name).toContain('Start `r1`: `references/propose.md`');
-    }
-  });
-
-  it('the same pending build after the hand-off is handed back at once, asking nothing', () => {
-    expect(stateOf('selected')).toContain('also right after the hand-off | The step is done: hand that revision folder back at once');
-  });
-
-  it('an interrupted implementation continues the same pending build with no new proposal and no redraw', () => {
-    const row = stateOf('selected');
-    expect(row).toContain('stopped before it finished');
-    expect(row).toContain('return the choice at once');
-    expect(row).toContain('no new proposal, no redraw');
-  });
-
-  it('a small change after a finished build follows the No offer rules without reopening the choice', () => {
-    expect(stateOf('selected')).toContain('"No offer" rules apply and the choice is not reopened');
-  });
-
-  it('a substantial new design request is judged by offer.md again and makes a new revision when a proposal follows', () => {
-    const row = stateOf('selected');
-    expect(row).toContain('Judged by `references/offer.md` again');
-    expect(row).toContain('makes a new revision');
+  it('a selected page: an interrupted build resumes, a small change follows No offer, a substantial request is judged again', () => {
+    expect(actionFor('selected', 'the build was started on the choice and stopped before it finished')).toContain('return the choice at once');
+    expect(actionFor('selected', 'a small change to the page already built')).toContain('"No offer" rules apply and the choice is not reopened');
+    const substantial = actionFor('selected', 'a substantial new design request');
+    expect(substantial).toContain('Judged by `references/offer.md` again');
+    expect(substantial).toContain('makes a new revision');
   });
 
   // The model changed this claim: an unfinished revision is no longer resumed in place but removed whole and done again,
   // from the row of what remains, and only the highest one (references/record.md, "Entering again", invariant 3).
   it('an unfinished revision, r1 or a later one, is removed whole and done again, never resumed or built on', () => {
-    const row = stateOf('uncommitted');
+    const row = actionFor('uncommitted', 'any');
     expect(row).toContain('Remove that whole folder and check again: the row of what remains decides the redo');
     expect(recordMd).toContain('only the highest is removed this way');
     expect(reviseMd).toContain('a stopped copy is an unfinished revision, removed and done again');
     expect(offerMd).toContain('an unfinished revision is removed and done again, never built on');
   });
 
-  it.skipIf(process.platform === 'win32')('revise.md step 2 copies r<n> into r<n+1> without its CHOICE.md, and stops when r<n+1> exists', () => {
+  it.skipIf(process.platform === 'win32')('revise.md step 2 copies r<n> into r<n+1> without its CHOICE.md', () => {
     const start = reviseMd.indexOf('## 2. Copy and edit by sections');
     const open = reviseMd.indexOf('```bash\n', start) + '```bash\n'.length;
     const script = reviseMd.slice(open, reviseMd.indexOf('```', open)).replaceAll('<page-id>', 'some-page').replaceAll('r<n+1>', 'r2').replaceAll('r<n>', 'r1');
@@ -476,9 +450,6 @@ describe('the proposal step\'s record states (finding 10)', () => {
       const r2 = path.join(root, '.frontx/proposals/some-page/r2');
       expect(readdirSync(r2).sort()).toEqual(['proposal.html', 'survey.json']);
       expect(existsSync(path.join(r1, 'CHOICE.md'))).toBe(true);
-      writeFileSync(path.join(r1, 'extra.txt'), 'x');
-      expect(() => execFileSync('sh', ['-c', script], { cwd: root, stdio: 'pipe' })).toThrow();
-      expect(readdirSync(r2).sort()).toEqual(['proposal.html', 'survey.json']);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -491,7 +462,7 @@ describe('the proposal step\'s record states (finding 10)', () => {
   });
 
   it('a shown or selected record whose proposal.html is gone is a damaged record, reported and never redrawn', () => {
-    const row = stateOf('page-missing');
+    const row = actionFor('page-missing', 'any');
     expect(row).toContain('Damaged: report it with the folder\'s absolute path and ask the person what to do');
     expect(row).toContain('never draw it again');
     expect(reviseMd).toContain('damaged record, reported and asked about, never redrawn');

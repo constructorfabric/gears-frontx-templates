@@ -380,10 +380,11 @@ describe('the record lookup in references/build.md', () => {
   const lookup = block.split('\n').find((line) => line.includes('<page-id>')) ?? '';
 
   // The lookup is the check of the page folder (references/record.md, "Entering again"): it reads the highest revision
-  // by its number, so the copies r1, r2, r9 and r10 of a record naming r1 leave r10 the unfinished one.
+  // by its number, so of r1, r2, r9 and r10, copies of r1's page without its CHOICE.md as revise.md copies them, r10 is
+  // the unfinished one.
   it.skipIf(process.platform === 'win32')('checks the highest revision by its number, r10 after r9, with the shell of macOS and Linux', () => {
     const root = tempDir();
-    for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true });
+    for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true, filter: (src) => r === 'r1' || path.basename(src) !== 'CHOICE.md' });
     const run = spawnSync('sh', ['-c', `S='${skill}'; ${lookup.replaceAll('<page-id>', 'team-tasks')}`], { cwd: root, encoding: 'utf8' });
     expect(run.stderr).toBe('');
     expect(run.stdout).toBe('r10: [record] no CHOICE.md naming r10: an unfinished revision, removed before the record is read again\nstate: uncommitted\n1 finding(s)\n');

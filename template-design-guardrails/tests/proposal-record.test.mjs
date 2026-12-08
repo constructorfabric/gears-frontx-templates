@@ -81,29 +81,61 @@ const run = (target) => {
   const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
   return { code, lines };
 };
+/** The entry state of a page folder as the command prints it: its `state:` line, the line before the summary. */
+const stateOf = (page) => {
+  const { lines } = run(page);
+  const line = lines.at(-2) ?? '';
+  return line.startsWith('state: ') ? line.slice('state: '.length) : `no state line: ${lines.join(' | ')}`;
+};
+// Symbolic links need a privilege on Windows: those cases run elsewhere.
+const canLink = process.platform !== 'win32';
 const choice = (page, rev) => path.join(page, rev, 'CHOICE.md');
 // A file with no read permission still reads for root, and Windows has no such mode: those cases run only where it holds.
 const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
 
 describe('the entry state of a page folder, over every state of its marks and its revisions', () => {
-  const root = fresh('entry');
+  // Laid out as a project, so a page id with no folder yet is read in .frontx/proposals.
+  const root = path.join(fresh('entry'), '.frontx/proposals');
   // The dimensions: D1 page folder, D2 the marks (each of offered.md, skipped.md, declined.md absent, whole or broken),
-  // D3 highest revision, D4 its CHOICE.md, D5 its page, D6 the revision before it and Replaces, D7 its record state, D8
-  // its check. The marks decide only with no revision, so every combination of them is crossed with no revision, and
-  // three of them (none, all whole, all broken) with every state of a single revision r1.
+  // D3 highest revision, D4 its CHOICE.md, D5 its page, D6 the revision before it and the Replaces of r2, D7 its record
+  // state, D8 its check. The marks decide only with no revision, so every combination of them is crossed with no
+  // revision, and a sample of them with revisions. D6 is crossed with D8 only for an awaiting r2, the one record state
+  // whose row (replace-pending) depends on the revision before it and on both checks.
   const SHAPES = ['absent', 'whole', 'empty', 'no-heading', 'bad-date', 'unquoted'];
   const D4 = ['absent', 'names-it', 'names-another', 'placeholder', 'not-a-file', 'over-cap'];
-  const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unwritten', 'missing'];
+  const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unwritten', 'missing', 'not-a-file', 'over-cap', 'malformed', 'names-another'];
+  const REPLACES = ['r1', 'r3', 'none', 'R1'];
   const D7 = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined', 'mixed', 'unknown'];
   const D8 = ['clean', 'record', 'page', 'both'];
   const allMarks = (shape) => Object.fromEntries(MARK_FILES.map((m) => [m, shape]));
+  const NO_MARKS = allMarks('absent');
   const cases = [{ folder: false }];
   for (const offered of SHAPES) for (const skipped of SHAPES) for (const declined of SHAPES) cases.push({ folder: true, top: 0, marks: { 'offered.md': offered, 'skipped.md': skipped, 'declined.md': declined } });
-  for (const [marks, top] of [['absent', 1], ['whole', 1], ['empty', 1], ['absent', 2]]) for (const d4 of D4) for (const page of [true, false]) {
-    for (const prev of top === 2 ? D6 : [null]) for (const named of top === 2 ? [true, false] : [true]) for (const d7 of D7) for (const d8 of D8) {
-      cases.push({ folder: true, marks: allMarks(marks), top, d4, page, prev, named, d7, d8 });
-    }
+  const revision = (c) => ({ folder: true, marks: NO_MARKS, d4: 'names-it', page: true, prev: null, rep: null, d8: 'clean', ...c });
+  for (const d4 of D4) for (const page of [true, false]) for (const d7 of D7) for (const d8 of D8) {
+    cases.push(revision({ top: 1, d4, page, d7, d8 }));
+    cases.push(revision({ top: 2, d4, page, prev: 'replaced', rep: 'r1', d7, d8 }));
   }
+  for (const prev of D6) for (const rep of REPLACES) for (const page of [true, false]) {
+    if (prev === 'replaced' && rep === 'r1') continue;
+    for (const d7 of D7) cases.push(revision({ top: 2, page, prev, rep, d7 }));
+    for (const d8 of D8.slice(1)) cases.push(revision({ top: 2, page, prev, rep, d7: 'awaiting', d8 }));
+  }
+  // The marks once a revision exists: a sample, each with its twin without marks among the cases above.
+  const SAMPLED = [
+    [allMarks('whole'), { top: 1, d7: 'awaiting' }],
+    [allMarks('whole'), { top: 1, d7: 'selected' }],
+    [allMarks('empty'), { top: 1, d7: 'declined' }],
+    [allMarks('no-heading'), { top: 1, d4: 'absent', d7: 'awaiting' }],
+    [allMarks('unquoted'), { top: 1, d4: 'names-another', d7: 'awaiting' }],
+    [allMarks('whole'), { top: 1, page: false, d7: 'selected' }],
+    [{ 'offered.md': 'whole', 'skipped.md': 'unquoted', 'declined.md': 'empty' }, { top: 1, d7: 'selected', d8: 'record' }],
+    [allMarks('whole'), { top: 2, prev: 'replaced', rep: 'r1', d7: 'awaiting' }],
+    [allMarks('empty'), { top: 2, prev: 'selected', rep: 'r1', d7: 'awaiting' }],
+    [allMarks('bad-date'), { top: 2, prev: 'replaced', rep: 'r1', d7: 'replaced-from-feedback', d8: 'page' }],
+  ];
+  for (const [marks, c] of SAMPLED) cases.push(revision({ ...c, marks }));
+  const ANSWERED = ['selected', 'declined', 'selected-invalid', 'declined-invalid'];
   /** The test's own reference table: the rows of "Entering again" as ordered predicates over the dimensions. */
   const expected = (c) => {
     if (!c.folder) return 'no-record';
@@ -114,14 +146,20 @@ describe('the entry state of a page folder, over every state of its marks and it
       if (present.includes('declined.md')) return 'declined';
       return present.includes('skipped.md') ? 'skipped' : 'offered';
     }
-    if (['absent', 'names-another', 'placeholder'].includes(c.d4)) return 'uncommitted';
+    // Row 5: no CHOICE.md, or the template's placeholder Revision.
+    if (['absent', 'placeholder'].includes(c.d4)) return 'uncommitted';
+    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision.
     if (c.d4 !== 'names-it') return 'damaged';
-    const pair = c.top === 2 && c.named && ['selected', 'declined', 'selected-invalid', 'declined-invalid'].includes(c.prev) && c.d7 === 'awaiting';
+    // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
+    const pair = c.top === 2 && c.rep === 'r1' && ANSWERED.includes(c.prev) && c.d7 === 'awaiting';
     if (pair && c.prev.endsWith('-invalid')) return 'damaged';
+    // Row 6: the revision before the highest is damaged.
+    if (c.top === 2 && ['not-a-file', 'over-cap', 'malformed', 'names-another'].includes(c.prev)) return 'damaged';
     if (!c.page) return 'page-missing';
-    const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7);
+    // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 10), not a broken lineage.
+    const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7) || (c.top === 2 && ['none', 'R1'].includes(c.rep));
     if (pair) return recordFinding ? 'record-findings' : 'replace-pending';
-    if ((c.top === 2 && (!c.named || c.prev !== 'replaced')) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
+    if ((c.top === 2 && (c.rep === 'r3' || c.prev !== 'replaced')) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
     if (recordFinding) return 'record-findings';
     if (c.d7 === 'declined') return 'revision-declined';
     if (c.d8 !== 'clean') return 'page-findings';
@@ -144,30 +182,38 @@ describe('the entry state of a page folder, over every state of its marks and it
   // A page finding: the answer block names another revision than its folder.
   const pageOf = (n, bad) => once(`page ${n} ${bad}`, () => (bad ? readText(path.join(example, `r${n}/proposal.html`)).replace(`revision r${n})"`, 'revision r9)"') : readText(path.join(example, `r${n}/proposal.html`))));
   const surveyOf = (n) => once(`survey ${n}`, () => readText(path.join(example, `r${n}/survey.json`)));
+  const OVER = `\n${'x'.repeat(256 * 1024)}\n`;
   const layout = (c) => {
     const want = new Map();
     for (const m of MARK_FILES) if (c.marks[m] !== 'absent') want.set(m, markText(m, c.marks[m]));
     if (!c.top) return want;
     if (c.top === 2 && c.prev !== 'missing') {
       want.set('r1', DIR).set('r1/proposal.html', pageOf(1, false)).set('r1/survey.json', surveyOf(1));
+      const replaced = readText(path.join(example, 'r1/CHOICE.md'));
       // An invalid predecessor: its record has a field left empty, a finding of its own CHOICE.md.
-      const r1 = () => (c.prev === 'replaced' ? readText(path.join(example, 'r1/CHOICE.md')) : c.prev.endsWith('-invalid') ? set(recordIn(1, c.prev.replace('-invalid', '')), 'Purpose', '') : recordIn(1, c.prev));
+      const r1 = () => ({
+        replaced,
+        'not-a-file': DIR,
+        'over-cap': `${replaced}${OVER}`,
+        malformed: set(replaced, 'Revision', 'R1'),
+        'names-another': set(replaced, 'Revision', 'r2'),
+      }[c.prev] ?? (c.prev.endsWith('-invalid') ? set(recordIn(1, c.prev.replace('-invalid', '')), 'Purpose', '') : recordIn(1, c.prev)));
       if (c.prev !== 'unwritten') want.set('r1/CHOICE.md', once(`r1 ${c.prev}`, r1));
     }
     const top = `r${c.top}`;
     want.set(top, DIR).set(`${top}/survey.json`, surveyOf(c.top));
     if (c.page) want.set(`${top}/proposal.html`, pageOf(c.top, ['page', 'both'].includes(c.d8)));
-    const text = once(`text ${c.top} ${c.d7} ${c.d8} ${c.named}`, () => {
+    const text = once(`text ${c.top} ${c.d7} ${c.d8} ${c.rep}`, () => {
       let t = recordIn(c.top, c.d7);
       if (['record', 'both'].includes(c.d8)) t = set(t, 'Purpose', '');
-      return c.named ? t : set(t, 'Replaces', 'r3');
+      return c.top === 2 ? set(t, 'Replaces', c.rep) : t;
     });
     const record = {
       'names-it': text,
       'names-another': once(`another ${text}`, () => set(text, 'Revision', c.top === 2 ? 'r1' : 'r2')),
       placeholder: once('placeholder', () => readText(path.join(skill, 'templates/CHOICE.md'))),
       'not-a-file': DIR,
-      'over-cap': once(`over ${text}`, () => `${text}\n${'x'.repeat(256 * 1024)}\n`),
+      'over-cap': once(`over ${text}`, () => `${text}${OVER}`),
     }[c.d4];
     if (record !== undefined) want.set(`${top}/CHOICE.md`, record);
     return want;
@@ -187,35 +233,16 @@ describe('the entry state of a page folder, over every state of its marks and it
       onDisk.set(rel, value);
     }
   };
-  const written = (rev) => {
-    const file = path.join(page, rev, 'CHOICE.md');
-    if (!existsSync(file)) return false;
-    const stat = lstatSync(file);
-    return stat.isFile() && stat.size <= 256 * 1024 && new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
-  };
-  const unfinished = (rev) => {
-    const file = path.join(page, rev, 'CHOICE.md');
-    if (!existsSync(file)) return true;
-    const stat = lstatSync(file);
-    return stat.isFile() && stat.size <= 256 * 1024 && !new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
-  };
   let results;
   beforeAll(() => {
     mkdirSync(path.join(root, 'store'), { recursive: true });
     results = cases.map((c) => {
-      if (!c.folder) return { c, state: check.entryState(path.join(root, 'no-such-page')) };
+      if (!c.folder) return { c, state: stateOf(path.join(root, 'no-such-page')) };
       if (!existsSync(page)) mkdirSync(page);
       apply(layout(c));
-      const top = c.top ? `r${c.top}` : null;
-      const facts = top ? {
-        written: written(top),
-        unfinished: unfinished(top),
-        page: existsSync(path.join(page, top, 'proposal.html')),
-        beforeAnswered: existsSync(path.join(page, 'r1/CHOICE.md')) && lstatSync(path.join(page, 'r1/CHOICE.md')).isFile() && /^- Status: (?:selected|declined)$/m.test(readText(path.join(page, 'r1/CHOICE.md'))),
-      } : null;
-      return { c, facts, state: check.entryState(page) };
+      return { c, state: stateOf(page) };
     });
-  }, 180_000);
+  }, 120_000);
 
   it('builds every record state it means to, and every mark shape it means to', () => {
     for (const n of [1, 2]) for (const state of D7) expect(check.recordState(recordIn(n, state)), `r${n} ${state}`).toBe(state);
@@ -226,34 +253,22 @@ describe('the entry state of a page folder, over every state of its marks and it
     }
   });
 
-  it('names exactly the row its reference table gives, for every combination, and reaches every row', () => {
+  it('names exactly the row its reference table gives, for every combination, and reaches every row of the table', () => {
     expect(results.length).toBe(cases.length);
     const wrong = results.filter((r) => r.state !== expected(r.c)).map((r) => `${JSON.stringify(r.c)}: ${r.state}, expected ${expected(r.c)}`);
     expect(wrong.slice(0, 10)).toEqual([]);
     expect(wrong.length).toBe(0);
-    expect([...new Set(results.map((r) => r.state))].sort()).toEqual([...check.ENTRY_STATES].sort());
+    expect([...new Set(results.map((r) => r.state))].sort()).toEqual(tableRows().map((r) => r.name).sort());
   });
 
-  it('keeps its safety properties over every combination', () => {
-    const byRevision = new Map();
-    for (const { c, facts, state } of results) {
-      const at = JSON.stringify(c);
-      if (state === 'selected' || state === 'revision-declined' || (state === 'page-findings' && c.d7 === 'selected')) expect(facts.written && facts.page, at).toBe(true);
-      // Only an unfinished highest revision is removed: never a written one, never one whose record cannot be read.
-      if (facts) expect(facts.unfinished, at).toBe(state === 'uncommitted');
-      if (state === 'replace-pending') expect(facts.beforeAnswered && !c.prev.endsWith('-invalid'), at).toBe(true);
-      // A broken mark is never read as a refusal, a skip, an offer or no record.
-      if (c.folder && !c.top && MARK_FILES.some((m) => !['absent', 'whole'].includes(c.marks[m]))) expect(state, at).toBe('damaged');
-      // Once a revision exists the marks decide nothing: every shape of them gives the same row.
-      if (c.top) {
-        const key = JSON.stringify({ ...c, marks: null });
-        if (byRevision.has(key)) expect(state, at).toBe(byRevision.get(key));
-        else byRevision.set(key, state);
-      }
+  it('gives a page folder with a revision the same row whatever its marks hold, unless a mark is no regular file', () => {
+    const sampled = results.filter((r) => r.c.top && SAMPLED.some(([marks]) => r.c.marks === marks));
+    expect(sampled).toHaveLength(SAMPLED.length);
+    for (const { c, state } of sampled) {
+      const twin = results.find((r) => r.c.top && r.c.marks === NO_MARKS && JSON.stringify({ ...r.c, marks: null }) === JSON.stringify({ ...c, marks: null }));
+      expect(twin, JSON.stringify(c)).toBeDefined();
+      expect(state, JSON.stringify(c)).toBe(twin.state);
     }
-    // A refusal before r1 and after it: the mark, then the revision's own record.
-    expect(results.find((r) => !r.c.top && r.c.folder && r.c.marks['declined.md'] === 'whole' && r.c.marks['offered.md'] === 'whole' && r.c.marks['skipped.md'] === 'absent').state).toBe('declined');
-    expect(results.find((r) => r.c.top === 1 && r.c.marks['declined.md'] === 'whole' && r.c.d4 === 'names-it' && r.c.page && r.c.d7 === 'declined' && r.c.d8 === 'clean').state).toBe('revision-declined');
   });
 });
 
@@ -270,10 +285,12 @@ const tableRows = () => {
 };
 
 describe('the table of references/record.md, "Entering again"', () => {
-  it('has the check\'s entry states as its rows, in order, numbered from 1', () => {
+  // That the names are the check's states, every one reached, is proven over the matrix of page folders above.
+  it('numbers its rows from 1, in order, each named by one state of its own', () => {
     const rows = tableRows();
-    expect(rows.map((r) => r.number)).toEqual(check.ENTRY_STATES.map((_, i) => String(i + 1)));
-    expect(rows.map((r) => r.name)).toEqual(check.ENTRY_STATES);
+    expect(rows.map((r) => r.number)).toEqual(rows.map((_, i) => String(i + 1)));
+    expect(rows.map((r) => r.name).every((n) => /^[a-z]+(?:-[a-z]+)*$/.test(n ?? ''))).toBe(true);
+    expect(new Set(rows.map((r) => r.name)).size).toBe(rows.length);
   });
 
   it('names the bundle\'s own rows, and the build hand-off rows, by number and name', () => {
@@ -412,7 +429,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     const half = (text) => text.slice(0, Math.floor(text.length / 2));
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), half(recordIn(2, 'selected')));
     for (const m of MARK_FILES) writeFileSync(path.join(page, `.${m}.tmp`), half(MARK[m]));
-    expect(check.entryState(page)).toBe('awaiting');
+    expect(stateOf(page)).toBe('awaiting');
     expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
     expect(run(page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
     const partial = run(path.join(page, 'r2/.CHOICE.md.tmp'));
@@ -429,7 +446,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     // With no revision, the temporary marks are still no marks: the folder has no record.
     rmSync(path.join(page, 'r1'), { recursive: true });
     rmSync(path.join(page, 'r2'), { recursive: true });
-    expect(check.entryState(page)).toBe('no-record');
+    expect(stateOf(page)).toBe('no-record');
   });
 
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
@@ -446,14 +463,14 @@ describe('the publication of a record and a mark, and a record folder the check 
     ]) {
       writeFileSync(mark, text);
       expect(run(mark).lines.slice(0, -1), JSON.stringify(text)).toEqual(want);
-      expect(check.entryState(page), JSON.stringify(text)).toBe(want.length ? 'damaged' : 'declined');
+      expect(stateOf(page), JSON.stringify(text)).toBe(want.length ? 'damaged' : 'declined');
     }
     writeFileSync(mark, '# Declined\n');
     expect(run(page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Date: <YYYY-MM-DD>" is missing or not a date', QUOTE, 'state: damaged', '2 finding(s)'] });
     // A whole declined.md beside a broken offered.md: still damaged, never read as the refusal.
     writeFileSync(mark, MARK['declined.md']);
     writeFileSync(path.join(page, 'offered.md'), '# Offered\n');
-    expect(check.entryState(page)).toBe('damaged');
+    expect(stateOf(page)).toBe('damaged');
     rmSync(path.join(page, 'offered.md'));
     rmSync(mark);
     mkdirSync(mark);
@@ -463,11 +480,11 @@ describe('the publication of a record and a mark, and a record folder the check 
   it('repairs any CHOICE.md finding first, before a survey.json finding beside it', () => {
     const page = copyOf();
     writeFileSync(path.join(page, 'r2/survey.json'), '{');
-    expect(check.entryState(page)).toBe('page-findings');
+    expect(stateOf(page)).toBe('page-findings');
     writeFileSync(choice(page, 'r2'), set(readText(choice(page, 'r2')), 'Purpose', ''));
-    expect(check.entryState(page)).toBe('record-findings');
+    expect(stateOf(page)).toBe('record-findings');
     writeFileSync(choice(page, 'r2'), recordIn(2, 'selected'));
-    expect(check.entryState(page)).toBe('page-findings');
+    expect(stateOf(page)).toBe('page-findings');
   });
 
   it.skipIf(!canDenyRead)('names the folder damaged when a file of its highest revision has no read permission', () => {
@@ -476,13 +493,13 @@ describe('the publication of a record and a mark, and a record folder the check 
       const file = path.join(page, rel);
       chmodSync(file, 0o000);
       try {
-        expect(check.entryState(page), rel).toBe('damaged');
+        expect(stateOf(page), rel).toBe('damaged');
         expect(run(page).lines.slice(-2), rel).toEqual(['state: damaged', '1 finding(s)']);
       } finally {
         chmodSync(file, 0o644);
       }
     }
-    expect(check.entryState(page)).toBe('awaiting');
+    expect(stateOf(page)).toBe('awaiting');
   });
 
   it.skipIf(!canDenyRead)('names the folder damaged when a revision folder cannot be searched, and never reads it unfinished', () => {
@@ -490,7 +507,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     const r2 = path.join(page, 'r2');
     chmodSync(r2, 0o000);
     try {
-      expect(check.entryState(page)).toBe('damaged');
+      expect(stateOf(page)).toBe('damaged');
       expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
     } finally {
       chmodSync(r2, 0o755);
@@ -499,62 +516,60 @@ describe('the publication of a record and a mark, and a record folder the check 
     const r1 = path.join(page, 'r1');
     chmodSync(r1, 0o000);
     try {
-      expect(check.entryState(page)).toBe('damaged');
+      expect(stateOf(page)).toBe('damaged');
     } finally {
       chmodSync(r1, 0o755);
     }
     // A page folder that cannot be read.
     chmodSync(page, 0o000);
     try {
-      expect(check.entryState(page)).toBe('damaged');
+      expect(stateOf(page)).toBe('damaged');
     } finally {
       chmodSync(page, 0o755);
     }
   });
 
-  it('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
+  it.skipIf(!canLink)('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     renameSync(path.join(page, 'r2/survey.json'), path.join(page, 'survey.away'));
     mkdirSync(path.join(page, 'r2/survey.json'));
-    expect(check.entryState(page)).toBe('damaged');
+    expect(stateOf(page)).toBe('damaged');
     rmSync(path.join(page, 'r2/survey.json'), { recursive: true });
     renameSync(path.join(page, 'survey.away'), path.join(page, 'r2/survey.json'));
     symlinkSync(path.join(example, 'r2/CHOICE.md'), path.join(page, 'r2/CHOICE.link'));
     rmSync(file);
     renameSync(path.join(page, 'r2/CHOICE.link'), file);
-    expect(check.entryState(page)).toBe('damaged');
+    expect(stateOf(page)).toBe('damaged');
     expect(existsSync(path.join(page, 'r2'))).toBe(true);
-    const plain = path.join(path.dirname(page), 'plain-file');
-    writeFileSync(plain, 'x');
-    expect(check.entryState(plain)).toBe('damaged');
   });
 
-  it('removes only a copy or the template: a Revision missing, empty or no revision name is damaged and kept', () => {
+  it('removes only the template: a Revision missing, empty, naming another revision or no revision name is damaged and kept', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     const written = readText(file);
     const placeholder = /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1];
-    for (const [revision, want] of [['r1', 'uncommitted'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
+    for (const [revision, want] of [['r1', 'damaged'], ['r3', 'damaged'], [placeholder, 'uncommitted'], ['', 'damaged'], ['R2', 'damaged'], ['r2 (draft)', 'damaged'], [null, 'damaged']]) {
       writeFileSync(file, revision === null ? written.replace(/^- Revision:.*\n/m, '') : set(written, 'Revision', revision));
-      expect(check.entryState(page), String(revision)).toBe(want);
+      expect(stateOf(page), String(revision)).toBe(want);
     }
     expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] has no "- Revision:" line; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    // A Revision naming another revision is no copy (revise.md never copies CHOICE.md): kept and reported, never removed.
+    writeFileSync(file, set(written, 'Revision', 'r1'));
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] names Revision "r1", another revision; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    expect(readText(file)).toBe(set(written, 'Revision', 'r1'));
     // The revision before the highest, damaged the same way, is damaged too: never read as an unwritten revision.
     writeFileSync(file, written);
     writeFileSync(choice(page, 'r1'), set(readText(choice(page, 'r1')), 'Revision', 'R1'));
     expect(run(page).lines).toEqual(['r1/CHOICE.md: [record] names Revision "R1", no revision folder name; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
   });
 
-  it('reads the highest revision by number, and only an rN folder as a revision (the build.md one-liner layouts)', () => {
+  it.skipIf(!canLink)('reads only an rN folder as a revision (the build.md one-liner layouts)', () => {
     const page = copyOf();
-    // r10 after r9, never the text order: an unfinished r10 is the highest.
-    for (const n of [3, 9, 10]) mkdirSync(path.join(page, `r${n}`));
-    expect(run(page).lines).toEqual(['r10: [record] no CHOICE.md naming r10: an unfinished revision, removed before the record is read again', 'state: uncommitted', '1 finding(s)']);
-    for (const n of [3, 9, 10]) rmSync(path.join(page, `r${n}`), { recursive: true });
+    // r10 after r9, never the text order, is proven in proposal-scripts.test.mjs through the lookup of build.md.
     // r01 is no revision name: ignored.
     mkdirSync(path.join(page, 'r01'));
-    expect(check.entryState(page)).toBe('awaiting');
+    expect(stateOf(page)).toBe('awaiting');
     // A file r3 is damaged, never removed; so is a link r3 to a revision folder.
     writeFileSync(path.join(page, 'r3'), 'x');
     expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: damaged', '1 finding(s)']);
@@ -578,16 +593,19 @@ describe('the publication of a record and a mark, and a record folder the check 
       [recordIn(1, 'selected'), recordIn(2, 'declined'), 'lineage-broken'],
       [readText(path.join(example, 'r1/CHOICE.md')), recordIn(2, 'declined'), 'revision-declined'],
       [readText(path.join(example, 'r1/CHOICE.md')), recordIn(2, 'replaced-from-declined'), 'lineage-broken'],
+      // Row 6 takes the pair only when r2 names r1 under Replaces: r1 with a finding beside an r2 that names another
+      // revision is no pair, so row 9 applies, the lineage broken.
+      [set(recordIn(1, 'selected'), 'Purpose', ''), set(awaiting, 'Replaces', 'r3'), 'lineage-broken'],
     ]) {
       writeFileSync(r1, first);
       writeFileSync(r2, second);
-      expect(check.entryState(page), `${/Status: (.*)/.exec(first)[1]} then ${/Status: (.*)/.exec(second)[1]}`).toBe(want);
+      expect(stateOf(page), `${/Status: (.*)/.exec(first)[1]} then ${/Status: (.*)/.exec(second)[1]}`).toBe(want);
       expect(readText(r1)).toBe(first);
     }
     // The new record is repaired before the change it would finish.
     writeFileSync(r1, recordIn(1, 'selected'));
     writeFileSync(r2, awaiting.replace(/^- Request: .*\n/m, ''));
-    expect(check.entryState(page)).toBe('record-findings');
+    expect(stateOf(page)).toBe('record-findings');
     // The page of the revision before is gone: the pair is damaged, never finished, and its record is still checked.
     writeFileSync(r2, awaiting);
     rmSync(path.join(page, 'r1/proposal.html'));
@@ -612,7 +630,7 @@ describe('the publication of a record and a mark, and a record folder the check 
       for (const dir of [page, ...readdirSync(page).filter((n) => /^r\d+$/.test(n)).map((n) => path.join(page, n))]) {
         if (lstatSync(dir).isDirectory()) for (const n of readdirSync(dir)) if (/^\..+\.tmp$/.test(n)) rmSync(path.join(dir, n));
       }
-      const state = check.entryState(page);
+      const state = stateOf(page);
       const revisions = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
       const top = revisions.at(-1);
       if (state === 'uncommitted') rmSync(path.join(page, top), { recursive: true });
@@ -662,10 +680,11 @@ describe('the publication of a record and a mark, and a record folder the check 
       BOUNDARIES.forEach((at, i) => {
         const page = stage(staged);
         publish(target.endsWith('.md') ? path.join(page, target) : choice(page, target), text(), at);
-        expect(check.entryState(page), `${name}, ${at}`).toBe(rows[i]);
+        expect(stateOf(page), `${name}, ${at}`).toBe(rows[i]);
         const first = recover(page);
         expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
-        expect(first.steps, `${name}, ${at}, steps`).toBeLessThanOrEqual(2);
+        // One recovery step for a row that does one (remove the unfinished revision, finish the pair), else none.
+        expect(first.steps, `${name}, ${at}, steps`).toBe(['uncommitted', 'replace-pending'].includes(rows[i]) ? 1 : 0);
         expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
       });
     }
@@ -675,7 +694,7 @@ describe('the publication of a record and a mark, and a record folder the check 
         const page = stage({ r1: answer, r2: 'edited' });
         writeFileSync(choice(page, 'r2'), r2Record);
         publish(choice(page, 'r1'), set(recordIn(1, answer), 'Status', 'replaced'), at);
-        expect(check.entryState(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
+        expect(stateOf(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
         expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
         expect(readText(choice(page, 'r1'))).toBe(set(recordIn(1, answer), 'Status', 'replaced'));
       });
@@ -688,7 +707,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     for (const [from, to, r1] of [['r1', 'r2', 'selected'], ['r2', 'r3', null]]) {
       const page = r1 ? stage({ r1 }) : copyOf();
       if (!r1) writeFileSync(choice(page, 'r2'), set(readText(choice(page, 'r2')), 'Status', 'replaced').replace(/^- Person's words: .*$/m, '- Person\'s words: "Cards, please."'));
-      const before = check.entryState(page);
+      const before = stateOf(page);
       const script = block.replaceAll('r<n+1>', to).replaceAll('r<n>', from).replaceAll('<page-id>', 'team-tasks');
       const run2 = () => execFileSync('sh', ['-c', script], { cwd: path.resolve(page, '../../..'), stdio: 'pipe' });
       writeFileSync(path.join(page, from, '.CHOICE.md.tmp'), 'half a record');
@@ -696,7 +715,7 @@ describe('the publication of a record and a mark, and a record folder the check 
       const files = readdirSync(path.join(page, from)).filter((n) => n !== 'CHOICE.md' && !n.startsWith('.')).sort();
       expect(readdirSync(path.join(page, to)).sort(), `${from} to ${to}`).toEqual(files);
       for (const f of files) expect(readText(path.join(page, to, f)), f).toBe(readText(path.join(page, from, f)));
-      expect(check.entryState(page)).toBe('uncommitted');
+      expect(stateOf(page)).toBe('uncommitted');
       // A folder there already stops the copy before it writes anything into it.
       writeFileSync(path.join(page, to, 'marker'), '');
       expect(run2).toThrow();
@@ -706,7 +725,7 @@ describe('the publication of a record and a mark, and a record folder the check 
         mkdirSync(path.join(page, to));
         files.slice(0, i).forEach((f) => cpSync(path.join(page, from, f), path.join(page, to, f)));
         if (i < files.length) writeFileSync(path.join(page, to, files[i]), readText(path.join(page, from, files[i])).slice(0, 100));
-        expect(check.entryState(page), `stopped after ${i} file(s)`).toBe('uncommitted');
+        expect(stateOf(page), `stopped after ${i} file(s)`).toBe('uncommitted');
         expect(recover(page), `stopped after ${i} file(s)`).toEqual({ state: before, steps: 1 });
       }
       if (!canDenyRead) continue;
@@ -730,10 +749,10 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(run(page).lines.slice(-2)).toEqual(['state: record-findings', '1 finding(s)']);
     // Published selected with a page that disagrees: the record is checked against the page, not taken as it is.
     writeFileSync(choice(page, 'r1'), set(recordIn(1, 'selected'), 'Chosen', 'z'));
-    expect(check.entryState(page)).toBe('record-findings');
-    // Left as a copy of the template, or of another revision: unfinished, removed and done again.
+    expect(stateOf(page)).toBe('record-findings');
+    // Left as a copy of the template: unfinished, removed and done again.
     writeFileSync(choice(page, 'r1'), readText(path.join(skill, 'templates/CHOICE.md')));
-    expect(check.entryState(page)).toBe('uncommitted');
+    expect(stateOf(page)).toBe('uncommitted');
     writeFileSync(choice(page, 'r1'), recordIn(1, 'selected'));
     expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
   });
@@ -742,22 +761,26 @@ describe('the publication of a record and a mark, and a record folder the check 
     const page = stage({ r1: 'awaiting' });
     const selected = recordIn(1, 'selected');
     // Written field by field and stopped: Status selected with hand-off fields still "none yet", or one empty.
-    for (const [label, value] of [['Route', NONE], ['Blocks', NONE], ['Menu place', ''], ['States to build', 'none']]) {
+    const half = (label) => `Status "selected" does not fit its Selection and Build hand-off fields: "none yet" in ${label}; filled in ${SELECTION.filter((l) => l !== label).join(', ')}; a choice fills every one at once`;
+    for (const [label, value, finding] of [
+      ['Route', NONE, half('Route')],
+      ['Blocks', NONE, half('Blocks')],
+      ['Menu place', '', 'field "Menu place" is empty; write "none" when there is nothing'],
+      ['States to build', 'none', '"States to build" cannot be "none" once selected: the build of the chosen page needs it'],
+    ]) {
       writeFileSync(choice(page, 'r1'), set(selected, label, value));
-      const out = run(page);
-      expect(out.lines.at(-2), `${label}: ${value}`).toBe('state: record-findings');
-      expect(out.lines.slice(0, -2).some((l) => l.startsWith('r1/CHOICE.md: ')), label).toBe(true);
+      expect(run(page).lines, `${label}: ${value}`).toEqual([`r1/CHOICE.md: [choice] ${finding}`, 'state: record-findings', '1 finding(s)']);
     }
     // Published through its temporary file and stopped before the rename: the awaiting record stands.
     writeFileSync(choice(page, 'r1'), recordIn(1, 'awaiting'));
     publish(choice(page, 'r1'), selected, 'temp');
-    expect(check.entryState(page)).toBe('awaiting');
+    expect(stateOf(page)).toBe('awaiting');
   });
 
   it('bundle case 4: a revision replaced after it was selected keeps its choice, and needs the revision that replaces it', () => {
     const page = stage({ r1: 'selected', r2: 'edited' });
     writeFileSync(choice(page, 'r2'), set(readText(path.join(example, 'r2/CHOICE.md')), 'Request', '"Show the list as cards."'));
-    expect(check.entryState(page)).toBe('replace-pending');
+    expect(stateOf(page)).toBe('replace-pending');
     expect(recover(page)).toEqual({ state: 'awaiting', steps: 1 });
     const retired = readText(choice(page, 'r1'));
     expect(check.recordState(retired)).toBe('replaced-from-selected');
@@ -789,50 +812,47 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(run(page)).toEqual({ code: 0, lines: ['state: revision-declined', 'clean: 0 findings'] });
     // A declined.md written beside it is no refusal of its own: the revision decides.
     writeFileSync(path.join(page, 'declined.md'), MARK['declined.md']);
-    expect(check.entryState(page)).toBe('revision-declined');
+    expect(stateOf(page)).toBe('revision-declined');
     // A refusal stands with a finding of its frozen page beside it, which is named with it.
     const html = path.join(page, 'r1/proposal.html');
     writeFileSync(html, readText(html).replace('revision r1)"', 'revision r9)"'));
     const out = run(page);
-    expect(out.lines.slice(-2)).toEqual(['state: revision-declined', `${out.lines.length - 2} finding(s)`]);
-    expect(out.lines.length).toBeGreaterThan(2);
-    expect(out.lines.slice(0, -2).every((l) => l.startsWith('r1/proposal.html: '))).toBe(true);
+    expect(out.lines).toEqual(['r1/proposal.html: [answer] data-subject "the Team tasks proposal (page team-tasks" does not name page team-tasks and revision r1 as its folder does', 'state: revision-declined', '1 finding(s)']);
   });
 });
 
 describe('the bounds of the output and the target of a page folder check', () => {
+  // The record folder of a project, .frontx/proposals, holding the team-tasks page folder.
   const recordFolder = () => {
-    const root = fresh('target');
+    const root = path.join(fresh('target'), '.frontx/proposals');
     cpSync(example, path.join(root, 'team-tasks'), { recursive: true });
     rmSync(path.join(root, 'team-tasks/CHOICE.selected.md'));
     return root;
   };
 
-  it('prints at most 200 findings, then one line for the rest, and counts them all', () => {
+  it('prints at most 200 findings in 16 KB, then one line for the rest, and counts them all', () => {
     const dir = fresh('bounds');
     const file = path.join(dir, 'proposal.html');
     const base = readText(path.join(example, 'r2/proposal.html'));
     writeFileSync(file, base.replace('<main', `<main data-x="1">${Array.from({ length: 300 }, (_, i) => `<a href="https://x.invalid/${i}">a</a>`).join('')}</main><main`));
     const { code, lines } = run(file);
-    const total = Number(/^(\d+) finding\(s\)$/.exec(lines.at(-1))[1]);
     expect(code).toBe(1);
-    expect(total).toBeGreaterThan(300);
-    expect(lines).toHaveLength(202);
-    expect(lines.at(-2)).toBe(`... and ${total - 200} more finding(s), not shown; fix these and check again`);
+    // Every finding is counted, past the ones shown: here 198, the most that fit in 16 KB, before 200 are reached.
+    expect(lines.at(-1)).toBe('307 finding(s)');
+    expect(lines).toHaveLength(200);
+    expect(lines.at(-2)).toBe('... and 109 more finding(s), not shown; fix these and check again');
+    expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThanOrEqual(16 * 1024);
   });
 
+  // A quoted echo (snippet) keeps its first 40 characters inside the quotes; ESC and the bidi override are escaped.
   it('echoes a long record value cut, and escapes control characters before they reach the terminal', () => {
     const root = recordFolder();
     const r2 = path.join(root, 'team-tasks/r2/CHOICE.md');
     const long = 'y'.repeat(5000);
     writeFileSync(r2, set(readText(r2), 'Replaces', long));
-    const wrong = run(path.join(root, 'team-tasks')).lines;
-    expect(wrong.slice(-2)).toEqual(['state: record-findings', '1 finding(s)']);
-    for (const line of wrong) expect(line).not.toContain('y'.repeat(41));
-    writeFileSync(r2, set(readText(path.join(example, 'r2/CHOICE.md')), 'Replaces', 'r\u001b[31m1‮'));
-    const escaped = run(path.join(root, 'team-tasks')).lines;
-    expect(escaped.join('\n')).not.toMatch(/[\u001b‮]/);
-    expect(escaped.join('\n')).toContain('\\u001b');
+    expect(run(path.join(root, 'team-tasks')).lines).toEqual(['r2/CHOICE.md: [choice] Replaces is "' + 'y'.repeat(40) + '"; revision r2 replaces r1', 'state: record-findings', '1 finding(s)']);
+    writeFileSync(r2, set(readText(path.join(example, 'r2/CHOICE.md')), 'Replaces', 'r\u001b[31m1\u202e'));
+    expect(run(path.join(root, 'team-tasks')).lines).toEqual(['r2/CHOICE.md: [choice] Replaces is "r\\u001b[31m1\\u202e"; revision r2 replaces r1', 'state: record-findings', '1 finding(s)']);
   });
 
   it('reads a folder as a page folder only by its page id and a revision or a mark in it, else names it', () => {
@@ -856,12 +876,26 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
   });
 
-  it('prints state no-record for a page id with no folder yet, and an input error when its record folder is missing', () => {
+  it('prints state no-record for a page id with no folder yet in .frontx/proposals, and an input error for any other missing path', () => {
     const root = recordFolder();
     expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
-    expect(run(path.join(root, 'no-such-folder/next-page')).code).toBe(2);
-    expect(run(path.join(root, 'team-tasks/r9')).code).toBe(2);
-    for (const rel of ['team-tasks/r2/proposal', 'team-tasks/proposal']) expect(run(path.join(root, rel))).toEqual({ code: 2, lines: [`no such file or folder: ${path.join(root, rel)}`] });
+    const missing = (rel) => ({ code: 2, lines: [`no such file or folder: ${rel}`] });
+    for (const rel of ['no-such-folder/next-page', 'team-tasks/r9', 'team-tasks/r2/proposal', 'team-tasks/proposal', 'team-tasks/next-page']) expect(run(path.join(root, rel)), rel).toEqual(missing(path.join(root, rel)));
+    // A mistyped path outside .frontx/proposals (docs/team-tasks, or a folder named proposals elsewhere) is no page folder.
+    const project = path.dirname(path.dirname(root));
+    mkdirSync(path.join(project, 'docs'));
+    mkdirSync(path.join(project, 'proposals'));
+    for (const rel of ['docs/team-tasks', 'proposals/team-tasks', 'team-tasks']) expect(run(path.join(project, rel)), rel).toEqual(missing(path.join(project, rel)));
+  });
+
+  it('prints state no-record for a page of a project with no .frontx/proposals folder yet', () => {
+    const project = fresh('no-proposals');
+    expect(run(path.join(project, '.frontx/proposals/team-tasks'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    mkdirSync(path.join(project, '.frontx'));
+    expect(run(path.join(project, '.frontx/proposals/team-tasks'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    // A file where the record folder should be is no record folder.
+    writeFileSync(path.join(project, '.frontx/proposals'), 'x');
+    expect(run(path.join(project, '.frontx/proposals/team-tasks')).code).toBe(2);
   });
 
   it('reserves page ids shaped like a revision: a page folder r1 is named in a finding, and a missing one is no page', () => {
@@ -876,16 +910,21 @@ describe('the bounds of the output and the target of a page folder check', () =>
     for (const id of ['r', 'r0', 'r01', 'rr1', 'r1-list']) expect(run(path.join(other, id)), id).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
   });
 
-  it('prints state damaged when a page folder check is refused or cannot read the folder', () => {
+  it.skipIf(!canLink)('prints state damaged when a page folder check is refused or cannot read the folder', () => {
     const root = recordFolder();
     symlinkSync(path.join(root, 'team-tasks'), path.join(root, 'linked-page'));
     expect(run(path.join(root, 'linked-page'))).toEqual({ code: 1, lines: ['linked-page: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '1 finding(s)'] });
-    const link = `${root}-link`;
-    symlinkSync(root, link);
-    made.push(link);
-    const through = run(path.join(link, 'next-page'));
-    expect(through.code).toBe(1);
-    expect(through.lines.slice(-2)).toEqual(['state: damaged', '1 finding(s)']);
+    // The record folder itself a link: a page id with no folder yet is reached through it, and refused.
+    const project = path.dirname(path.dirname(root));
+    const elsewhere = fresh('elsewhere');
+    renameSync(root, path.join(elsewhere, 'proposals'));
+    symlinkSync(path.join(elsewhere, 'proposals'), root);
+    const through = '[record] the path to it passes through a symbolic link (proposals), which the check does not follow; give its real path';
+    expect(run(path.join(root, 'next-page'))).toEqual({ code: 1, lines: [`next-page: ${through}`, 'state: damaged', '1 finding(s)'] });
+    expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [`team-tasks: ${through}`, 'state: damaged', '1 finding(s)'] });
+    rmSync(root);
+    renameSync(path.join(elsewhere, 'proposals'), root);
+    expect(project).toBe(path.dirname(path.dirname(root)));
     if (!canDenyRead) return;
     chmodSync(root, 0o000);
     try {
@@ -906,21 +945,15 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
 
   it('takes readability from fileStatus: a readable CHOICE.md whose Status quotes a diagnostic is a record finding, not damage', () => {
     const page = copyOf();
-    const r2 = path.join(page, 'r2');
-    expect(check.checkTarget(r2).fileStatus).toEqual({ 'proposal.html': 'read', 'survey.json': 'read', 'CHOICE.md': 'read' });
     for (const status of ['note: [record] not a regular file', 'x: [record] 9 bytes, over the 1 byte cap', 'y: [record] a symbolic link']) {
       writeFileSync(choice(page, 'r2'), set(readText(path.join(example, 'r2/CHOICE.md')), 'Status', status));
-      const found = check.checkTarget(r2);
-      expect(found.fileStatus['CHOICE.md'], status).toBe('read');
-      expect(found.some((f) => f.startsWith('CHOICE.md: [choice] unknown Status')), status).toBe(true);
-      expect(check.entryState(page), status).toBe('record-findings');
+      const out = run(page);
+      expect(out.lines.slice(-2), status).toEqual(['state: record-findings', `${out.lines.length - 2} finding(s)`]);
+      expect(out.lines, status).toContain(`r2/CHOICE.md: [choice] unknown Status ${JSON.stringify(status.slice(0, 40))}; one of awaiting selection, selected, declined, replaced`);
     }
-    // fileStatus is not enumerable: a caller comparing the findings sees only the findings.
-    writeFileSync(choice(page, 'r2'), readText(path.join(example, 'r2/CHOICE.md')));
-    expect(Object.keys(check.checkTarget(r2))).toEqual([]);
   });
 
-  it('checks the record even when the page cannot be read: a three-line .CHOICE.md.tmp beside a page that is a folder or a link', () => {
+  it.skipIf(!canLink)('checks the record even when the page cannot be read: a three-line .CHOICE.md.tmp beside a page that is a folder or a link', () => {
     const page = copyOf();
     const r2 = path.join(page, 'r2');
     const pageFile = path.join(r2, 'proposal.html');
@@ -928,15 +961,14 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
     for (const make of [() => mkdirSync(pageFile), () => symlinkSync(path.join(example, 'r2/proposal.html'), pageFile)]) {
       rmSync(pageFile, { recursive: true, force: true });
       make();
-      const found = check.checkTarget(r2, { choice: '.CHOICE.md.tmp' });
-      expect(found.fileStatus['proposal.html']).toBe('unreadable');
-      expect(found.fileStatus['CHOICE.md']).toBe('read');
-      expect(found).toContain('CHOICE.md: [choice] field "Status" is missing');
       const out = run(path.join(r2, '.CHOICE.md.tmp'));
       expect(out.code).toBe(1);
-      expect(out.lines.filter((l) => l.startsWith('CHOICE.md: ')).length).toBeGreaterThan(10);
+      // The page is named unreadable, and the record is still read: every field it lacks is a finding.
+      expect(out.lines[0]).toBe(lstatSync(pageFile).isSymbolicLink() ? 'proposal.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder' : 'proposal.html: [record] not a regular file');
+      expect(out.lines).toContain('CHOICE.md: [choice] field "Status" is missing');
+      expect(out.lines.filter((l) => l.startsWith('CHOICE.md: ')).length).toBe(32);
       // The page folder itself is damaged by the unreadable page, whatever its record holds.
-      expect(check.entryState(page)).toBe('damaged');
+      expect(stateOf(page)).toBe('damaged');
     }
   });
 
@@ -955,7 +987,7 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
       for (const [date, ok] of [['2026-02-29', false], ['2026-13-45', false], ['2028-02-29', true]]) {
         writeFileSync(path.join(page, m), MARK[m].replace('2026-12-08', date));
         expect(run(path.join(page, m)).code, `${m} ${date}`).toBe(ok ? 0 : 1);
-        expect(check.entryState(page), `${m} ${date}`).toBe(ok ? m.replace('.md', '') : 'damaged');
+        expect(stateOf(page), `${m} ${date}`).toBe(ok ? m.replace('.md', '') : 'damaged');
         rmSync(path.join(page, m));
       }
     }
@@ -978,15 +1010,21 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
       `<a class="pinref" href="#${long('d')}" data-n="${long('n')}">x</a>`,
     ].join('\n');
     const html = readText(file).replace('</main>', `${extra}\n</main>`);
-    // Many short pins used twice in one drawing: the list of them is cut.
-    const pins = many.map((p) => `<span data-pin="${p}"></span><span data-pin="${p}"></span>`).join('');
+    // Many short pins used twice in one drawing: the list of them is cut (each also has no note).
+    const pins = many.map((_, i) => `<span data-note="${i + 100}"></span><span data-note="${i + 100}"></span>`).join('');
     writeFileSync(file, html.replace(/(<figure class="drawing" id="draw-list"[^>]*>)/, `$1${pins}`));
     const found = check.checkTarget(file);
-    expect(found.length).toBeGreaterThan(5);
-    const over = found.filter((f) => f.length > 2000);
-    expect(over.map((f) => f.slice(0, 120))).toEqual([]);
+    // The 400 pins with no note, the list of them used twice, and the 10 findings of the long values.
+    expect(found.length).toBe(411);
+    // A list stops after 10 entries with "and N more", joined as the list is (L3: a space before "and" in a list of names).
+    expect(found).toContain(`proposal.html: [pins] #draw-list: pin ${many.slice(0, 10).map((_, i) => i + 100).join(', ')}, and 390 more used twice`);
+    expect(found.some((f) => f.startsWith(`proposal.html: [text] <what ${many.slice(0, 10).join(' ')} and 390 more> is not an HTML element`))).toBe(true);
+    // No long value is echoed past the 40-character cut, and no line passes the longest fixed message by much.
     const out = run(file);
-    expect(out.lines.filter((l) => l.length > 2000).map((l) => l.slice(0, 120))).toEqual([]);
+    for (const line of [...found, ...out.lines]) {
+      for (const c of 'ikvhqestdn') expect(line, c).not.toContain(c.repeat(41));
+      expect(line.length, line.slice(0, 120)).toBeLessThanOrEqual(400);
+    }
   });
 
   it('ties each map node\'s thumbnail to the screen it links: swapped thumbnails are findings', () => {
@@ -1003,5 +1041,146 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
       'proposal.html: [map] map node #screen-list shows "draw-details", a drawing outside that screen; its thumbnail shows the screen it links',
       'proposal.html: [map] map node #screen-details shows "draw-list", a drawing outside that screen; its thumbnail shows the screen it links',
     ]);
+  });
+});
+
+describe('the first-stage review fixes: linear quotes, links, the output budget, the read through one descriptor', () => {
+  const project = () => {
+    const root = fresh('p3');
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return { root, page };
+  };
+  const timed = (f) => {
+    const start = performance.now();
+    const value = f();
+    return { value, ms: performance.now() - start };
+  };
+
+  it('reads an unclosed 250 KB quote in linear time, in CHOICE.md and in a mark', () => {
+    const open = `"${'a'.repeat(250_000)}`;
+    const record = set(recordIn(2, 'declined'), "Person's words", open);
+    const choiceRun = timed(() => check.checkChoice(record, { options: null }));
+    expect(choiceRun.value).toContain('[choice] "Person\'s words" must be the person\'s reply quoted word for word, in double quotes, in a declined revision');
+    expect(choiceRun.ms).toBeLessThan(2000);
+    const { page } = project();
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    writeFileSync(path.join(page, 'declined.md'), MARK['declined.md'].replace('"Forget it."', open));
+    const markRun = timed(() => run(page));
+    expect(markRun.value.lines).toEqual(['declined.md: [record] "- Person\'s words:" is missing or not quoted word for word, in double quotes', 'state: damaged', '1 finding(s)']);
+    expect(markRun.ms).toBeLessThan(2000);
+  }, 120_000);
+
+  it.skipIf(!canLink)('refuses to publish a mark or a record over a link or a folder', () => {
+    const { root, page } = project();
+    const outside = path.join(root, 'outside.md');
+    writeFileSync(outside, 'kept');
+    // A mark published by mv -f onto a planted link would write where it leads.
+    writeFileSync(path.join(page, '.skipped.md.tmp'), MARK['skipped.md']);
+    symlinkSync(outside, path.join(page, 'skipped.md'));
+    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link; renaming .skipped.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    rmSync(path.join(page, 'skipped.md'));
+    mkdirSync(path.join(page, 'skipped.md'));
+    expect(run(path.join(page, '.skipped.md.tmp')).lines).toEqual(['skipped.md: [record] not a regular file; renaming .skipped.md.tmp over it would write through it, so the file is not published', '1 finding(s)']);
+    rmSync(path.join(page, 'skipped.md'), { recursive: true });
+    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    // The record of a revision: CHOICE.md a link beside its .CHOICE.md.tmp.
+    const r2 = path.join(page, 'r2');
+    writeFileSync(path.join(r2, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));
+    rmSync(choice(page, 'r2'));
+    symlinkSync(outside, choice(page, 'r2'));
+    expect(run(path.join(r2, '.CHOICE.md.tmp')).lines).toEqual(['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would write through it, so the file is not published', '1 finding(s)']);
+    expect(readText(outside)).toBe('kept');
+  });
+
+  it.skipIf(!canLink)('names a page folder damaged when a mark is a link or no regular file, though a revision decides', () => {
+    const { root, page } = project();
+    writeFileSync(path.join(root, 'outside.md'), 'kept');
+    symlinkSync(path.join(root, 'outside.md'), path.join(page, 'skipped.md'));
+    expect(run(page)).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '1 finding(s)'] });
+    rmSync(path.join(page, 'skipped.md'));
+    mkdirSync(path.join(page, 'declined.md'));
+    expect(run(page)).toEqual({ code: 1, lines: ['declined.md: [record] not a regular file', 'state: damaged', '1 finding(s)'] });
+    rmSync(path.join(page, 'declined.md'), { recursive: true });
+    // A whole mark beside a revision decides nothing.
+    writeFileSync(path.join(page, 'skipped.md'), MARK['skipped.md']);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+  });
+
+  it.skipIf(!canLink)('refuses a page given as a file when it is a link or is reached through one inside the project', () => {
+    const { page } = project();
+    const linked = path.join(page, 'r2/linked.html');
+    symlinkSync(path.join(page, 'r2/proposal.html'), linked);
+    expect(run(linked)).toEqual({ code: 1, lines: ['linked.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', '1 finding(s)'] });
+    symlinkSync(path.join(page, 'r2'), path.join(page, 'r9'));
+    expect(run(path.join(page, 'r9/proposal.html'))).toEqual({ code: 1, lines: ['proposal.html: [record] the path to it passes through a symbolic link (r9), which the check does not follow; give its real path', '1 finding(s)'] });
+  });
+
+  it.skipIf(!canLink)('reads a page through one descriptor that never follows a link, also when the check is called directly', () => {
+    const { page } = project();
+    const linked = path.join(page, 'r2/linked.html');
+    symlinkSync(path.join(page, 'r2/proposal.html'), linked);
+    expect(check.checkTarget(linked)).toEqual(['linked.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder']);
+    expect(check.checkTarget(path.join(page, 'r2/proposal.html'))).toEqual([]);
+  });
+
+  it.skipIf(!canLink)('never refuses a link above the project, and refuses one at .frontx inside it', () => {
+    const { root } = project();
+    // A link above the project is never refused: the project reached through it reads as it lies.
+    const above = `${root}-above`;
+    symlinkSync(root, above);
+    made.push(above);
+    expect(run(path.join(above, '.frontx/proposals/team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    expect(run(path.join(above, '.frontx/proposals/next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    expect(run(path.join(above, '.frontx/proposals/team-tasks/r2/proposal.html'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    // A link at .frontx, inside the project, is refused.
+    renameSync(path.join(root, '.frontx'), path.join(root, 'frontx-real'));
+    symlinkSync(path.join(root, 'frontx-real'), path.join(root, '.frontx'));
+    expect(run(path.join(root, '.frontx/proposals/team-tasks')).lines).toEqual(['team-tasks: [record] the path to it passes through a symbolic link (.frontx), which the check does not follow; give its real path', 'state: damaged', '1 finding(s)']);
+  });
+
+  it('keeps the printed findings under 16 KB and prints the svg rule once', () => {
+    const dir = fresh('svg');
+    cpSync(path.join(example, 'r2'), dir, { recursive: true });
+    const file = path.join(dir, 'proposal.html');
+    writeFileSync(file, readText(file).replace('</main>', `<svg>${'<blink></blink>'.repeat(2000)}</svg>\n</main>`));
+    const { code, lines } = run(file);
+    expect(code).toBe(1);
+    const total = Number(/^(\d+) finding\(s\)$/.exec(lines.at(-1))?.[1]);
+    const shown = lines.length - 2;
+    expect(lines.at(-2)).toBe(`... and ${total - shown} more finding(s), not shown; fix these and check again`);
+    expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThanOrEqual(16 * 1024);
+    const rule = 'an svg on a proposal page holds only drawing elements (';
+    expect(lines.filter((l) => l.includes(rule))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('the full rule is in the first svg finding above')).length).toBe(shown - 1);
+  });
+
+  it.skipIf(!canDenyRead)('names the unexpected error that stops the check, and never calls the folder or the page clean (L4)', () => {
+    const { page } = project();
+    chmodSync(page, 0o000);
+    try {
+      // The page folder: entry() stops on the folder it cannot list.
+      const folder = run(page);
+      expect(folder.code).toBe(1);
+      expect(folder.lines).toHaveLength(3);
+      expect(folder.lines[0]).toMatch(/^team-tasks: \[external\] the check stopped on an unexpected error \(EACCES: permission denied, scandir '.+team-tasks'\); the folder is not clean$/);
+      expect(folder.lines.slice(1)).toEqual(['state: damaged', '1 finding(s)']);
+    } finally {
+      chmodSync(page, 0o755);
+    }
+    // A revision folder given on its own: main stops on the page it cannot look up.
+    const r2 = path.join(page, 'r2');
+    chmodSync(r2, 0o000);
+    try {
+      const out = run(r2);
+      expect(out.code).toBe(1);
+      expect(out.lines).toHaveLength(2);
+      expect(out.lines[0]).toMatch(/^r2: \[external\] the check stopped on an unexpected error \(EACCES: permission denied, lstat '.+proposal\.html'\); the page is not clean$/);
+      expect(out.lines[1]).toBe('1 finding(s)');
+    } finally {
+      chmodSync(r2, 0o755);
+    }
   });
 });

@@ -244,11 +244,11 @@
  * A record without its page is still checked, with no comparison to the page.
  * For a page folder: its marks (offered.md, declined.md, skipped.md) while it has
  * no revision folder, else its highest revision, and the row of the entry table
- * of references/record.md, "Entering again", printed as "state: <name>" (exported
- * as entryState, the rows as ENTRY_STATES, the record states as RECORD_STATES).
+ * of references/record.md, "Entering again", printed as "state: <name>" (the
+ * record states are exported as RECORD_STATES).
  * A record file not yet published (.CHOICE.md.tmp, .<mark>.tmp) is checked as the
  * file it will become. Every value a finding echoes is cut short (snippet, clip,
- * listOf), the command prints at most FINDINGS_SHOWN findings, and control
+ * listOf), the command prints at most FINDINGS_SHOWN findings in BYTES_SHOWN bytes, and control
  * characters are escaped before they reach the terminal.
  *
  * A survey.json beside the page that is not an object, or whose look,
@@ -265,7 +265,7 @@
  * Exit 0 clean, 1 findings, 2 input error (bad flag, no such file).
  * The CLI runs only when this file is the entry point.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
@@ -439,7 +439,7 @@ const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.s
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
 // A list of page values a finding echoes, joined by ", " (or `sep`): its first LISTED entries, then how many more there are.
-const listOf = (xs, sep = ', ') => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(sep)}, and ${xs.length - LISTED} more` : xs.join(sep));
+const listOf = (xs, sep = ', ') => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(sep)}${sep}and ${xs.length - LISTED} more` : xs.join(sep));
 
 /** The comment that opens at html[lt] ("<!--"), read as a browser reads it: { end, text, closed }; an unclosed one runs to the end of the page. */
 function readComment(html, lt) {
@@ -1458,8 +1458,10 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     const named = (w, h) => (english || withOptions ? w.name === h.name : h.name !== '');
     const said = (w, h) => (withOptions ? `${w.value}. ${h.say}` === w.name : english ? h.say === w.say : h.say !== '');
     const same = want.length === have.length && want.every((w, i) => w.value === have[i].value && named(w, have[i]) && said(w, have[i]));
-    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${snippet(x.say)}`}`)) || 'none';
-    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say } : { value: w.value, name: w.name })))})`);
+    // The data-say a card of one design needs is the skeleton's own text, bounded, so it is printed in full; one the
+    // page holds is cut like any page value.
+    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${x.full ? JSON.stringify(x.say) : snippet(x.say)}`}`)) || 'none';
+    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say, full: true } : { value: w.value, name: w.name })))})`);
     // As with the phrases: a card of one design on a page in another language says its answer in that language.
     if (!english && !withOptions) {
       for (const h of have) {
@@ -2302,8 +2304,11 @@ const isDate = (value) => {
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
   return day >= 1 && day <= (days ?? 0);
 };
-/** A quote of the person's words: double quotes around at least one character that is not a space. */
-const QUOTED = /^".*\S.*"$/;
+/**
+ * A quote of the person's words: double quotes around at least one character that is not a space, on one line. Tested
+ * without a backtracking pattern, so a long unclosed quote costs time linear in its length.
+ */
+const isQuoted = (v) => typeof v === 'string' && v.length >= 3 && v[0] === '"' && v.at(-1) === '"' && !/[\n\r\u2028\u2029]/.test(v) && /\S/.test(v.slice(1, -1));
 
 /** The record states CHOICE.md can be in by its fields (references/record.md, "Entering again"). */
 export const RECORD_STATES = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined'];
@@ -2318,7 +2323,7 @@ const STATE_WORDS = {
 /** What a field may hold, and the finding when it does not. */
 const REQUIREMENTS = {
   'none yet': { fits: (v) => v === NONE_YET, say: (l, v, when) => `${snippet(l)} must be ${snippet(NONE_YET)} ${when}` },
-  quoted: { fits: (v) => QUOTED.test(v), say: (l, v, when) => `${snippet(l)} must be the person's reply quoted word for word, in double quotes, ${when}` },
+  quoted: { fits: isQuoted, say: (l, v, when) => `${snippet(l)} must be the person's reply quoted word for word, in double quotes, ${when}` },
   filled: { fits: (v) => v !== NONE_YET, say: (l, v, when) => `${snippet(l)} must be filled ${when}` },
   built: {
     fits: (v) => v !== NONE_YET && !/^none\b/i.test(v),
@@ -2508,12 +2513,44 @@ const isMissing = (file) => { try { lstatSync(file); return false; } catch (err)
 const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
 const revisionNumber = (name) => Number(name.slice(1));
 
+// Opened read-only, never through a symbolic link (O_NOFOLLOW, where the system has it), and never left waiting on a
+// FIFO (O_NONBLOCK).
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/**
+ * A record file read through one descriptor, so what is checked is what is read: { text } for a regular file under
+ * `cap`, else { why } with the reason it is not read ('link', 'not a file', 'over', with its size, or 'error', with its
+ * code). At most cap + 1 bytes are read, so a file that grows past the cap after its size was taken is still refused.
+ */
+function readCapped(file, cap) {
+  let fd;
+  try {
+    fd = openSync(file, READ_FLAGS);
+  } catch (err) {
+    if (err?.code === 'ELOOP' || err?.code === 'EMLINK') return { why: 'link' };
+    return { why: 'error', code: err?.code ?? 'error' };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { why: 'not a file' };
+    if (stat.size > cap) return { why: 'over', size: stat.size };
+    const buf = Buffer.alloc(cap + 1);
+    let got = 0;
+    for (let n = 1; n > 0 && got <= cap; got += n) n = readSync(fd, buf, got, cap + 1 - got, null);
+    if (got > cap) return { why: 'over', size: got };
+    return { text: buf.toString('utf8', 0, got) };
+  } catch (err) {
+    return { why: 'error', code: err?.code ?? 'error' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
  * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with a readable one
- * whose Revision names another revision, rN, or keeps the template's placeholder: an unfinished copy), `damaged` (a
- * CHOICE.md that is not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing,
- * empty or no revision name, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
+ * that keeps the template's placeholder Revision: unfinished), `damaged` (a CHOICE.md that is not a regular file, is
+ * over the cap or cannot be read or looked up, one whose Revision is missing, empty, names another revision or no
+ * revision name, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
@@ -2530,15 +2567,19 @@ function recordAt(pageFolder, revision) {
   if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
   if (!stat) return { kind: 'uncommitted' };
   if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
-  if (stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
-  let text;
-  try { text = readFileSync(file, 'utf8'); } catch (err) { return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${err.code ?? 'error'})` }; }
-  const fields = readFields(text);
+  // Read through one descriptor: the file read is the file whose kind and size are checked.
+  const read = readCapped(file, CAPS['CHOICE.md']);
+  if (read.why === 'link') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
+  if (read.why === 'not a file') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
+  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  if (read.why) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
+  const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only a copy names another revision or the template's placeholder; any other Revision is a record gone wrong.
-  if (named !== undefined && (REVISION.test(named) || named === TEMPLATE_REVISION)) return { kind: 'uncommitted' };
-  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : `names Revision ${snippet(named)}, no revision folder name`;
+  // Only the template's placeholder is an unfinished record: revise.md never copies CHOICE.md, so a Revision naming
+  // another revision is a hand edit or damage, and any other Revision a record gone wrong. Both are kept and reported.
+  if (named === TEMPLATE_REVISION) return { kind: 'uncommitted' };
+  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
   return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
 }
 
@@ -2578,9 +2619,6 @@ function lineageFindings(pageFolder, revision, fields) {
   return out;
 }
 
-/** The rows of references/record.md, "Entering again", in order: the first that matches the page folder applies. */
-export const ENTRY_STATES = ['no-record', 'declined', 'skipped', 'offered', 'uncommitted', 'damaged', 'page-missing', 'replace-pending', 'lineage-broken', 'record-findings', 'revision-declined', 'page-findings', 'selected', 'awaiting', 'replaced'];
-
 // The file a finding of checkTarget names: its label before the first ": ".
 const fileOf = (finding) => finding.slice(0, finding.indexOf(': '));
 // The findings of the files checkTarget could not read (fileStatus "unreadable"): such a folder is damaged. Readability
@@ -2596,7 +2634,7 @@ function markTextFindings(kind, text) {
   for (const [label, shape] of lines) {
     const value = new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
     if (shape === 'date' && !isDate(value)) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
-    if (shape === 'quoted' && !QUOTED.test(value ?? '')) out.push(`[record] "- ${label}:" is missing or not quoted word for word, in double quotes`);
+    if (shape === 'quoted' && !isQuoted(value)) out.push(`[record] "- ${label}:" is missing or not quoted word for word, in double quotes`);
   }
   return out;
 }
@@ -2617,10 +2655,12 @@ function markFindings(file) {
   if (stat.isSymbolicLink()) return result('unreadable', [`${name}: ${LINK_REFUSAL}`]);
   if (!stat.isFile()) return result('unreadable', [`${name}: [record] not a regular file`]);
   const kind = markKind(name);
-  if (stat.size > CAPS[kind]) return result('unreadable', [`${name}: [record] ${stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`]);
-  let text;
-  try { text = readFileSync(file, 'utf8'); } catch (err) { return result('unreadable', [`${name}: [record] cannot be read (${clip(err?.code ?? 'error')})`]); }
-  return result('read', markTextFindings(kind, text).map((f) => `${name}: ${f}`));
+  const read = readCapped(file, CAPS[kind]);
+  if (read.why === 'link') return result('unreadable', [`${name}: ${LINK_REFUSAL}`]);
+  if (read.why === 'not a file') return result('unreadable', [`${name}: [record] not a regular file`]);
+  if (read.why === 'over' || stat.size > CAPS[kind]) return result('unreadable', [`${name}: [record] ${read.size ?? stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`]);
+  if (read.why) return result('unreadable', [`${name}: [record] cannot be read (${clip(read.code)})`]);
+  return result('read', markTextFindings(kind, read.text).map((f) => `${name}: ${f}`));
 }
 
 const damaged = (findings) => ({ state: 'damaged', findings });
@@ -2647,6 +2687,13 @@ function entryOf(at) {
   const rec = recordAt(at, top);
   if (rec.kind === 'uncommitted') return { state: 'uncommitted', findings: [`${clip(top)}: [record] no CHOICE.md naming ${clip(top)}: an unfinished revision, removed before the record is read again`] };
   if (rec.kind === 'damaged') return damaged([rec.why]);
+  // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
+  // the next publication of that mark (mv -f onto it) would write where the link leads.
+  const badMarks = MARK_NAMES.flatMap((m) => {
+    const s = lstatOrNull(path.join(at, m));
+    return s && !s.isFile() ? [`${m}: ${s.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
+  });
+  if (badMarks.length) return damaged(badMarks);
   const { fields } = rec;
   const state = recordState(fields);
   const n = revisionNumber(top);
@@ -2696,7 +2743,10 @@ function entryOf(at) {
   return { state: clean, findings: now };
 }
 
-/** The entry state and its findings; a check that cannot finish names the folder damaged, never clean or without a record. */
+/**
+ * The entry state (the row of references/record.md, "Entering again", that applies; main prints it as "state: <name>")
+ * and its findings; a check that cannot finish names the folder damaged, never clean or without a record.
+ */
 function entry(pageFolder) {
   try {
     return entryOf(path.resolve(pageFolder));
@@ -2705,16 +2755,30 @@ function entry(pageFolder) {
   }
 }
 
-/** The row of references/record.md, "Entering again", that applies to a page folder (one of ENTRY_STATES). */
-export const entryState = (pageFolder) => entry(pageFolder).state;
-
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
-/** The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. */
+// The folder every page folder sits in: .frontx/proposals.
+const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';
+/**
+ * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
+ * is resolved and its part that exists is looked at: inside a project, every entry from .frontx down (a link there
+ * leads the record, and a publication onto it, out of the project); outside one, the target alone. A link above the
+ * project (/tmp to /private/tmp on macOS) is never refused.
+ */
 function linkRefusal(target) {
-  const name = path.basename(path.resolve(target));
-  if (lstatSync(path.resolve(target)).isSymbolicLink()) return `${name}: ${LINK_REFUSAL}`;
-  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
-  if (realpathSync(target) !== path.resolve(target)) return `${name}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`;
+  const abs = path.resolve(target);
+  const name = path.basename(abs);
+  let at = abs;
+  while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
+  const parts = [];
+  let inProject = false;
+  for (let p = at; ; p = path.dirname(p)) {
+    parts.push(p);
+    if (isProposalsPath(p)) { parts.push(path.dirname(p)); inProject = true; break; }
+    if (path.dirname(p) === p) break;
+  }
+  for (const p of inProject ? parts : parts.slice(0, 1)) {
+    if (lstatSync(p).isSymbolicLink()) return p === abs ? `${name}: ${LINK_REFUSAL}` : `${name}: [record] the path to it passes through a symbolic link (${clip(path.basename(p))}), which the check does not follow; give its real path`;
+  }
   return null;
 }
 
@@ -2737,19 +2801,15 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   const page = isDir ? path.join(target, 'proposal.html') : target;
   const pageName = path.basename(page);
   // A record file, read only when it is a regular file under its cap.
+  // Read through one descriptor that never follows a link: the file read is the file whose kind and size are checked.
   const load = (file, cap, name) => {
-    let stat;
-    let text;
-    try {
-      stat = statSync(file);
-      if (!stat.isFile()) return unreadable(name, '[record] not a regular file');
-      if (stat.size > cap) return unreadable(name, `[record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`);
-      text = readFileSync(file, 'utf8');
-    } catch (err) {
-      return unreadable(name, `[record] cannot be read (${clip(err?.code ?? 'error')})`);
-    }
+    const read = readCapped(file, cap);
+    if (read.why === 'link') return unreadable(name, LINK_REFUSAL);
+    if (read.why === 'not a file') return unreadable(name, '[record] not a regular file');
+    if (read.why === 'over') return unreadable(name, `[record] ${read.size} bytes, over the ${cap} byte cap; it is not read`);
+    if (read.why) return unreadable(name, `[record] cannot be read (${clip(read.code)})`);
     fileStatus[name] = 'read';
-    return text;
+    return read.text;
   };
   // In a revision folder the record is still read without its page, so a record beside a missing page is never taken as
   // clean. A link that leads nowhere is still a link: it gets the refusal below, never "missing".
@@ -2810,15 +2870,19 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
 // a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
-/** The most findings the command prints one by one. */
+/** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
+const BYTES_SHOWN = 16 * 1024;
+// The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
+const SVG_ONLY_AGAIN = 'an svg holds only drawing elements (the full rule is in the first svg finding above)';
 const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
  * folder nor a revision folder), or null (a page, a revision folder, a record file, which checkTarget reads). A page
  * folder is named as a page id and holds a revision entry (rN) or a mark, or nothing but hidden entries (the temporary
- * files, a folder made before r1); a page id that does not exist yet, in .frontx/proposals/, has no record.
+ * files, a folder made before r1). A page id that does not exist yet is a page folder with no record only inside
+ * .frontx/proposals/, also when that folder is not made yet; any other missing path is an input error.
  */
 function folderKind(target) {
   const name = path.basename(target);
@@ -2836,16 +2900,15 @@ function folderKind(target) {
 }
 
 /**
- * Whether the parent of a missing page folder is a record folder (.frontx/proposals/): a folder not named as a revision
- * that holds no revision entry, no mark and no proposal.html (a page folder or a revision folder is no record folder). A
- * link counts, so that main refuses it; a folder that cannot be read does not.
+ * Whether the parent of a missing page folder is the record folder: named .frontx/proposals, and missing (a project
+ * with no proposal yet), a folder, or a link (which main refuses). A file there, or a parent that cannot be looked at,
+ * is none.
  */
 function isRecordFolder(dir) {
+  if (!isProposalsPath(dir)) return false;
   let stat = null;
   try { stat = lstatOrNull(dir); } catch { return false; }
-  if (stat?.isSymbolicLink()) return true;
-  if (!stat?.isDirectory() || REVISION.test(path.basename(dir))) return false;
-  try { return !readdirSync(dir).some((n) => REVISION.test(n) || MARK_NAMES.includes(n) || n === 'proposal.html'); } catch { return false; }
+  return !stat || stat.isDirectory() || stat.isSymbolicLink();
 }
 
 export function main(argv, { log = console.log, error = console.error } = {}) {
@@ -2865,8 +2928,14 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // mark on its own.
     const mark = markKind(name) !== null;
     const pending = name === TEMP_OF['CHOICE.md'];
-    // A page folder that does not exist yet is reached through its parent, which is read as it lies too.
-    const refused = pageFolder || mark || pending ? linkRefusal(canLook(target) ? argv[0] : path.dirname(target)) : null;
+    // Every target is read as it lies: a link on its way (from .frontx down) refuses it before a read, and a page
+    // folder that does not exist yet is reached through the part of its path that does.
+    let refused = linkRefusal(target);
+    // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
+    // name beside it must be missing or a regular file.
+    const published = pending || (mark && name.startsWith('.')) ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
+    const over = published && !refused ? lstatOrNull(published) : null;
+    if (over && !over.isFile()) refused = `${path.basename(published)}: ${over.isSymbolicLink() ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings } = entry(target));
@@ -2878,9 +2947,21 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
     state = pageFolder ? 'damaged' : null;
   }
-  // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, with one line for the rest.
-  for (const f of findings.slice(0, FINDINGS_SHOWN)) log(forTerminal(f));
-  if (findings.length > FINDINGS_SHOWN) log(`... and ${findings.length - FINDINGS_SHOWN} more finding(s), not shown; fix these and check again`);
+  // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, or before the line that
+  // would pass BYTES_SHOWN, with one line for the rest.
+  let shown = 0;
+  let bytes = 0;
+  let svgRule = false;
+  for (const f of findings) {
+    let line = forTerminal(f);
+    if (line.includes(SVG_ONLY)) { if (svgRule) line = line.replaceAll(SVG_ONLY, SVG_ONLY_AGAIN); svgRule = true; }
+    const size = Buffer.byteLength(line) + 1;
+    if (shown === FINDINGS_SHOWN || bytes + size > BYTES_SHOWN) break;
+    log(line);
+    shown += 1;
+    bytes += size;
+  }
+  if (findings.length > shown) log(`... and ${findings.length - shown} more finding(s), not shown; fix these and check again`);
   if (state) log(`state: ${state}`);
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;

@@ -61,4 +61,4 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 
 ## Every task ends with
 
-What the row of the page folder hands back, item by item as `references/record.md`, "Every task ends with", lists it: a chosen design, a question waiting for the person, no chosen design, or damage to report.
+What the row of the page folder hands back, item by item as `references/record.md`, "Every task ends with", lists it: a chosen design, a question waiting for the person (also when a record finding needs the person's words or choice again, or a replaced revision has no feedback to draw the next one from), no chosen design, or damage to report.
