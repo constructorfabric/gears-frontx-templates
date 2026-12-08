@@ -19,6 +19,7 @@ Before reading the record, the check in SKILL.md, "When to use", has run: a proj
 
 The skill keeps no memory of earlier turns: on every entry for a page it reads that page's record first, in the record folder.
 
+- The highest revision is a half-made copy, its CHOICE.md's Revision or Replaces not matching its folder (`r2/CHOICE.md` still saying Revision r1, Status replaced: a run that stopped right after the copy): resume at `references/revise.md`, steps 2 and 3, in the same folder, before reading its Status.
 - A revision exists: read the highest revision's CHOICE.md. `selected`: the work is done; for the same pending request, return the same result as before, the revision folder whose CHOICE.md holds the choice, drawing nothing and asking nothing. A request that changes the chosen page is not the same pending request: say so and ask (as `references/propose.md` says). `awaiting selection`: record a reply that carries a choice as "Record the answer" says, otherwise ask for the answer and wait. `replaced`: continue with `references/revise.md`.
 - A revision folder without its `proposal.html` or without its `CHOICE.md` (a run that stopped midway): resume from the earliest unfinished step of `references/propose.md` into the same folder.
 - No revision, but a `declined.md` mark in the page folder: done with no choice, the same on every entry, unless the person now asks to see the page drawn (start `r1`).
@@ -28,7 +29,7 @@ A decline (the person does not want the choice page) writes `declined.md` in the
 
 ## Revisions
 
-A revision is what the person was shown, and it does not change after it is shown, except the fields under "Selection" and "Build hand-off" in CHOICE.md (and Status), filled once when the person answers. A new revision when the request changes, when the person asks to see changed drawings before choosing, or when an assumption the drawings rest on turns out wrong: `references/revise.md` is the procedure. The old revision's Status becomes `replaced` with the feedback quoted; the new one names it under Replaces; both folders stay. Small changes the person asks for together with a choice ("A, but due date first") need no new revision: they go into "Requested changes".
+A revision is what the person was shown, and it does not change after it is shown, except the fields under "Selection" and "Build hand-off" in CHOICE.md (and Status), filled once when the person answers. A new revision when the request changes, when the person asks to see changed drawings before choosing, or when an assumption the drawings rest on turns out wrong: `references/revise.md` is the procedure. The old revision's Status becomes `replaced` with the feedback quoted, or, when it was already selected, with its choice and build hand-off kept as they were (`references/revise.md`, step 1); the new one names it under Replaces; both folders stay. Small changes the person asks for together with a choice ("A, but due date first") need no new revision: they go into "Requested changes".
 
 ## Fill CHOICE.md before showing
 

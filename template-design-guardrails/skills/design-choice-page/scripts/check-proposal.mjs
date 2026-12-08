@@ -120,7 +120,8 @@
  *   design with no option fields; ids unique;
  * - overview: every option (or the one design) has exactly one overview link
  *   that holds its thumbnail and its name, the link's target exists, and the
- *   thumbnail's drawing exists; with options, the overview and the
+ *   thumbnail's drawing exists and is a drawing of that option (or of
+ *   #design); with options, the overview and the
  *   recommendation each mark exactly one link recommended
  *   (.opt-link.recommended), and every such mark names the same option;
  * - pins: every data-note in a drawing has a note, every note a pin, numbers
@@ -208,7 +209,7 @@
  *   one without links or with a link to nothing; in r1, such a line.
  * Optional parts (references/page-parts.md, "Optional parts"):
  * - flow: a flow outside #flow or more than one; a box off the grid
- *   (data-row, data-col) or two on one cell; a step that neither links a
+ *   (data-row, data-col, each a plain positive integer) or two on one cell; a step that neither links a
  *   drawing nor is marked outside the app (data-outside), or whose name is no
  *   screen of the map (without a map: not in the caption of the drawing it
  *   links); not exactly one start (data-start) or a start that is
@@ -238,13 +239,15 @@
  *   cue (nav.cue right after the head), or one on a shorter page; a cue entry
  *   to an id that is not a section; a section missing from the cue, or out of
  *   the page's order.
- * For a revision folder also CHOICE.md: required fields, no <placeholder>,
+ * For a revision folder also CHOICE.md: required fields, no <placeholder>
+ * outside the person's quoted words, Proposal naming proposal.html,
  * the optional parts each said added or not added with a reason, and each
  * matching the page (guarantees: added when a promising sentence links a pin),
  * a known Status, Replaces naming the previous revision, the options
  * matching the page, Chosen one of them whenever it is given, and the selection and hand-off fields "none yet" while
  * awaiting selection, filled when selected, and the person's words quoted
- * when replaced (references/record.md, references/revise.md).
+ * when replaced; a replaced revision that had been selected keeps its hand-off
+ * (references/record.md, references/revise.md).
  *
  * The look file beside the page (look.json; survey.json only when the folder
  * holds no look.json, for records made before the look file) that is not an
@@ -1005,13 +1008,12 @@ const LOOK_SHAPES = {
 };
 /**
  * A length the drawing can take: a size or a spacing needs its unit and never goes below zero, a bare
- * 0 needs no unit; the letter spacing (h1-track) may go below zero or read "normal"; the content
- * column's width (max) may read "none", as the kit uses it.
+ * 0 needs no unit; the letter spacing (h1-track) may go below zero or read "normal". The content
+ * column's width (max) is a length like the others: draw.css reads it inside calc(), where "none" is invalid.
  */
 const fitsLength = (key, v) => {
   if (v === '0') return true;
   if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
-  if (key === 'max') return v === 'none' || LOOK_LENGTH.test(v);
   return LOOK_LENGTH.test(v);
 };
 
@@ -1456,6 +1458,11 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       const mini = find(link, (n) => hasClass(n, 'mini'))[0];
       if (!mini) add('overview', `the link to #${target} holds no thumbnail (.mini)`);
       else if (!drawingIds.has(mini.attrs['data-mini-of'])) add('overview', `the thumbnail of #${target} shows "${mini.attrs['data-mini-of']}", which is not a drawing`);
+      else {
+        // The card of an option (or of #design) shows a drawing of that option: swapped thumbnails would show B under A's name.
+        const opt = optionNodes.find((o) => o.attrs.id === target);
+        if (opt && !find(opt, (n) => n.tag === 'figure' && hasClass(n, 'drawing') && n.attrs.id === mini.attrs['data-mini-of']).length) add('overview', `the thumbnail of #${target} shows "${mini.attrs['data-mini-of']}", which is not a drawing of #${target}`);
+      }
       if (!find(link, (n) => hasClass(n, 'opt-name')).length) add('overview', `the link to #${target} holds no name (.opt-name)`);
     }
     const linksTo = countBy(links, hrefOf);
@@ -1535,7 +1542,8 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const answerSec = sectionById.get('answer');
   const recMark = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
   const record = {
-    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] })).replace(/^[A-Z]\.\s+/, '')]) : []),
+    // Names as a browser shows them, entities decoded once as in data-say: "Board &amp; status" is the name Board & status.
+    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], decodeHtml(norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))).replace(/^[A-Z]\.\s+/, '')]) : []),
     recommended: withOptions && recMark ? hrefOf(recMark).slice(-1) : null,
     questions: qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => n.attrs.id.slice(2)) : [],
     answered: answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((n) => n.attrs['data-q']) : [],
@@ -1621,7 +1629,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     return {
       input,
       text: label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : '',
-      name: label ? norm(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] })) : '',
+      name: label ? decodeHtml(norm(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] }))) : '',
       suggested: !!label && find(label, (n) => hasClass(n, 'tag') && (english ? norm(textOf(n)) === 'suggested' : norm(textOf(n)) !== '')).length > 0,
       checked: input.attrs.checked !== undefined,
     };
@@ -1633,7 +1641,8 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   if (!optGroup) add('answer', 'no "Which option?" group (fieldset data-q="option")');
   else {
     const picks = picksOf(optGroup, 'option');
-    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] })) })) : DESIGN_PICKS;
+    // The visible names decoded with the rules data-say is read by, so a name holding "&amp;" compares with its data-say.
+    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: decodeHtml(norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))) })) : DESIGN_PICKS;
     const have = picks.map((p) => ({ value: p.input.attrs.value ?? '', name: p.name, say: norm(p.input.attrs['data-say'] ?? '') }));
     // On a page in another language the two cards of one design are named in that language: their values bind, a
     // name and a data-say. Copy answer writes the checked card's data-say, so every card carries one.
@@ -2000,7 +2009,7 @@ function checkFlow({ flowSec, main, map, english, add }) {
   if (!flow || flows.length !== 1) add('flow', '#flow holds the page\'s one flow (div.flow)');
   if (!flow) return;
   const cols = Number(flow.attrs['data-cols'] ?? 3);
-  if (![2, 3, 4].includes(cols)) add('flow', `data-cols="${flow.attrs['data-cols']}"; a flow has 2, 3 or 4 columns`);
+  if (![2, 3, 4].includes(cols) || (flow.attrs['data-cols'] !== undefined && !/^[1-9]\d*$/.test(flow.attrs['data-cols']))) add('flow', `data-cols="${flow.attrs['data-cols']}"; a flow has 2, 3 or 4 columns`);
   const KINDS = ['flow-step', 'flow-decision', 'flow-end'];
   const nodes = find(flow, (n) => KINDS.some((k) => hasClass(n, k)));
   const edges = find(flow, (n) => hasClass(n, 'flow-edge'));
@@ -2011,8 +2020,10 @@ function checkFlow({ flowSec, main, map, english, add }) {
     const id = n.attrs.id;
     if (!id) { add('flow', `the box "${label(n)}" has no id`); continue; }
     ids.set(id, n);
+    // Written as plain positive integers: Number() would read "02", " 2" or "2e0" as 2, and CSS grid lines would not.
+    const asWritten = /^[1-9]\d*$/.test(n.attrs['data-row'] ?? '') && /^[1-9]\d*$/.test(n.attrs['data-col'] ?? '');
     const row = Number(n.attrs['data-row']); const col = Number(n.attrs['data-col']);
-    if (!Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box "${label(n)}" is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
+    if (!asWritten || !Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box "${label(n)}" is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
     else if (cells.has(`${row}/${col}`)) add('flow', `"${label(n)}" and "${label(cells.get(`${row}/${col}`))}" sit on one cell (row ${row}, column ${col})`);
     else cells.set(`${row}/${col}`, n);
   }
@@ -2527,9 +2538,13 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
     else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field "${label}" is empty; write "none" when there is nothing`);
   }
   // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/docs/<id>); field values may not.
-  for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${m} left`);
+  // The person's quoted words are theirs ("Show <Admin> settings."), so only a quote that is the template's whole placeholder counts.
+  const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (/^"<[^<>\n]*>"$/.test(quote) ? m : `${head}""`));
+  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${m} left`);
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id "${fields.get('Page id')}" is not the folder's "${pageId}"`);
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision "${fields.get('Revision')}" is not the folder's "${revision}"`);
+  // In a revision folder the record names the page beside it, which is always proposal.html.
+  if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal "${fields.get('Proposal')}" is not "proposal.html", the page of this revision folder`);
   const revNo = Number(/^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1] ?? 0);
   if (revNo && fields.has('Replaces')) {
     const want = revNo > 1 ? `r${revNo - 1}` : 'none';
@@ -2621,7 +2636,9 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
     for (const label of SELECTION_FIELDS) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" must be "${NONE_YET}" while awaiting selection`);
   }
   if (status === 'replaced') {
-    for (const label of SELECTION_FIELDS.slice(5)) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
+    // A revision that was selected before a request changed it keeps its choice and its build hand-off (references/revise.md, step 1).
+    const wasSelected = /^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on') ?? '');
+    if (!wasSelected) for (const label of SELECTION_FIELDS.slice(5)) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
     if (!/^".+"$/.test(fields.get("Person's words") ?? '')) add("Person's words of a replaced revision quote the feedback word for word");
   }
   if (status === 'selected') {
@@ -2762,11 +2779,15 @@ export function checkTarget(target) {
   return out;
 }
 
+// A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
+// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
+const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${unknown[0]}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
-  if (!existsSync(argv[0])) { error(`no such file or folder: ${argv[0]}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(unknown[0])}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  if (!existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(argv[0])}`); return 2; }
   let findings;
   try {
     findings = checkTarget(argv[0]);
@@ -2774,9 +2795,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${path.basename(argv[0])}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the page is not clean`];
   }
-  // A finding quotes the page and the record, so a C0 or C1 control character (ESC, BEL) and a bidi control (which reorders
-  // what the terminal shows) are escaped before they reach the terminal.
-  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+  for (const f of findings) log(forTerminal(f));
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }

@@ -70,8 +70,8 @@
   "brandDefs": "<svg class=\"brand-defs\" aria-hidden=\"true\"><symbol id=\"brand-mark\" viewBox=\"0 0 32 32\" fill=\"currentColor\"><path d=\"M4 4h24v24H4z\" opacity=\"0.3\"/><path d=\"M10 10h12v12H10z\"/></symbol></svg>",
   "brandMark": {
     "kind": "svg",
-    "file": "the app's logo component, AppLogoIcon",
-    "why": "the app's logo component AppLogoIcon, imported by the app's header, its SVG inlined without class",
+    "file": "the app's logo component",
+    "why": "the app's logo component, imported by the app's header, its SVG inlined without class",
     "svg": "<svg viewBox=\"0 0 32 32\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M4 4h24v24H4z\" opacity=\"0.3\"/><path d=\"M10 10h12v12H10z\"/></svg>"
   }
 }

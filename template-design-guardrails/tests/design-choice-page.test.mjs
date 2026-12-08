@@ -27,6 +27,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { parseAst } from 'vite';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
@@ -317,6 +318,8 @@ describe('the scripts and the Content-Security-Policy of the skeleton', () => {
   const cspProblems = (pageText) => {
     const allowed = cspHashes(pageText);
     if (!allowed.length) return ['the CSP carries no script hashes'];
+    // A browser reads script-src-elem in place of script-src for script elements, so the hashes above would not apply.
+    if (/(?:^|;)\s*script-src-elem\b/.test(pageText.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/)?.[1] ?? '')) return ['the CSP sets script-src-elem, which a browser reads instead of the script-src hashes'];
     return scriptHashes(pageText).flatMap((hash, i) => (hash === null ? [`${scriptIds[i]} is missing`] : allowed.includes(hash) ? [] : [`${scriptIds[i]} is not allowed by the CSP`]));
   };
 
@@ -330,6 +333,13 @@ describe('the scripts and the Content-Security-Policy of the skeleton', () => {
     const broken = skeleton.replace('(() => {\n  const PIN = 20;', '(() => {\n  const PIN = 21;');
     expect(broken, 'the byte change did not apply').not.toBe(skeleton);
     expect(cspProblems(broken)).toEqual(['frame-js is not allowed by the CSP']);
+  });
+
+  it('sets no script-src-elem, which would replace the script hashes for the inline scripts', () => {
+    expect(skeleton).not.toMatch(/script-src-elem/);
+    const overridden = skeleton.replace("script-src 'sha256-", "script-src-elem 'none'; script-src 'sha256-");
+    expect(overridden, 'the directive was not added').not.toBe(skeleton);
+    expect(cspProblems(overridden)).toEqual(['the CSP sets script-src-elem, which a browser reads instead of the script-src hashes']);
   });
 });
 
@@ -567,8 +577,8 @@ describe('the look keys and values of the drawing kit', () => {
       ['h1', 'unresolved', false],
       // the letter spacing may go below zero, or read normal
       ['h1-track', '-0.02em', true], ['h1-track', '0.02em', true], ['h1-track', 'normal', true], ['h1-track', '40', false],
-      // the content column's width may be none
-      ['max', 'none', true], ['max', '865px', true], ['max', '-4px', false],
+      // the content column's width is a length: draw.css reads it inside calc(), where none is invalid
+      ['max', 'none', false], ['max', '865px', true], ['max', '-4px', false],
       // colours: hex, the named colours, and the colour functions with their argument counts
       ['bg', '#f1f5f9', true], ['surface', '#fff', true], ['text', 'white', true], ['muted', 'rgb(240, 245, 249)', true],
       ['subtle', 'rgba(240, 245, 249, 0.5)', true], ['line', 'rgb(240 245 249 / 50%)', true], ['accent', 'hsl(210deg, 50%, 50%)', true],
@@ -618,8 +628,8 @@ describe('the look keys and values of the drawing kit', () => {
   });
 
   it('draws a page whose values all fit their kinds clean, with the record and without', () => {
-    const appLook = '.d-app { --d-bg: #f1f5f9; --d-h1: 40px; --d-h1-track: -0.02em; --d-max: none; --d-font: Inter, sans-serif; --d-h1-weight: 600; --d-th-case: uppercase; }';
-    const record = JSON.stringify({ look: { bg: '#f1f5f9', h1: '40px', 'h1-track': '-0.02em', max: 'none', font: 'Inter, sans-serif', 'h1-weight': '600', 'th-case': 'uppercase' } });
+    const appLook = '.d-app { --d-bg: #f1f5f9; --d-h1: 40px; --d-h1-track: -0.02em; --d-max: 865px; --d-font: Inter, sans-serif; --d-h1-weight: 600; --d-th-case: uppercase; }';
+    const record = JSON.stringify({ look: { bg: '#f1f5f9', h1: '40px', 'h1-track': '-0.02em', max: '865px', font: 'Inter, sans-serif', 'h1-weight': '600', 'th-case': 'uppercase' } });
     for (const withRecord of [true, false]) {
       const dir = make(appLook, withRecord ? record : null);
       const rest = check.checkTarget(dir).filter((f) => f.includes('[app-look]') || f.includes('[record] look.'));
@@ -680,7 +690,8 @@ describe('the shape of the skill folder', () => {
     for (const rel of mdFiles) {
       for (const target of readText(path.join(skill, rel)).matchAll(/`([^`\n]*\/[^`\n]+)`/g)) {
         const t = target[1];
-        if (/^[\w.]+@|^https?:|^\{\{|^r\d|^[A-Z][\w-]*\.md$|^DESIGN-PATTERNS\.md$/.test(t)) continue;
+        // A revision folder (r2/CHOICE.md, r<n+1>/proposal.html) lies in the project's record, not in the skill.
+        if (/^[\w.]+@|^https?:|^\{\{|^r(?:\d|<n)|^[A-Z][\w-]*\.md$|^DESIGN-PATTERNS\.md$/.test(t)) continue;
         if (!/\.(md|mjs|css|html|json)$/.test(t)) continue;
         // Paths in the skill's md files are relative to the skill folder (SKILL.md: paths are
         // relative to this skill's directory), so the target is resolved there and must be shipped.
@@ -737,13 +748,40 @@ describe('the independence of the skill', () => {
     }
   });
 
+  /** Every module a script loads, read from its syntax tree: static, side-effect, re-export, dynamic and require. */
+  const loadsOf = (source) => {
+    const out = [];
+    const visit = (node) => {
+      if (!node || typeof node.type !== 'string') return;
+      const literal = (n) => (n?.type === 'Literal' && typeof n.value === 'string' ? n.value : null);
+      if (['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration'].includes(node.type) && node.source) out.push(literal(node.source));
+      if (node.type === 'ImportExpression') out.push(literal(node.source));
+      if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'require') out.push(literal(node.arguments[0]));
+      for (const value of Object.values(node)) {
+        if (Array.isArray(value)) value.forEach(visit);
+        else if (value && typeof value === 'object') visit(value);
+      }
+    };
+    visit(parseAst(source));
+    return out;
+  };
+
+  it('reads every import form of a script, quoted either way', () => {
+    expect(loadsOf(`import a from "./a.mjs"; import './b.mjs'; export * from "./c.mjs"; export { d } from './d.mjs'; await import("./e.mjs"); import(name); require('./f.mjs');`))
+      .toEqual(['./a.mjs', './b.mjs', './c.mjs', './d.mjs', './e.mjs', null, './f.mjs']);
+  });
+
   it('imports no script outside the skill', () => {
-    for (const rel of ownFiles(path.join(skill, 'scripts'))) {
-      for (const source of readText(path.join(skill, rel)).matchAll(/from\s+'([^']+)'/g)) {
-        const spec = source[1];
+    const scripts = ownFiles().filter((f) => /\.m?js$/.test(f));
+    expect(scripts.length, 'no script found in the skill').toBeGreaterThan(0);
+    for (const rel of scripts) {
+      for (const spec of loadsOf(readText(path.join(skill, rel)))) {
+        expect(spec, `${rel} loads a module named by an expression, which cannot be checked`).not.toBe(null);
         if (spec.startsWith('node:')) continue;
-        const resolved = path.resolve(path.join(skill, 'scripts'), spec);
+        expect(/^\.\.?\//.test(spec), `${rel} imports ${spec}, neither a node: builtin nor a relative path`).toBe(true);
+        const resolved = path.resolve(path.dirname(path.join(skill, rel)), spec);
         expect(resolved.startsWith(skill + path.sep), `${rel} imports ${spec}, outside the skill`).toBe(true);
+        expect(existsSync(resolved), `${rel} imports ${spec}, which the skill does not ship`).toBe(true);
       }
     }
   });
@@ -957,5 +995,97 @@ describe('the checks of the target, the record against its page, and the transfo
     const page = example.replace(twice, twice + twice);
     expect(page, 'the note was not repeated').not.toBe(example);
     expect(check.checkPage(page, { survey: null }).findings).toContain('[pins] #draw-list-phone: note 2 listed twice in its notes list');
+  });
+
+  it('resumes a half-made copy of the next revision in its own folder, and writes the revision steps for any round', () => {
+    const record = readText(path.join(skill, 'references/record.md'));
+    expect(record).toContain("- The highest revision is a half-made copy, its CHOICE.md's Revision or Replaces not matching its folder (`r2/CHOICE.md` still saying Revision r1, Status replaced: a run that stopped right after the copy): resume at `references/revise.md`, steps 2 and 3, in the same folder, before reading its Status.");
+    // The half-made check comes before the Status of the highest revision is read.
+    expect(record.indexOf('half-made copy')).toBeLessThan(record.indexOf("- A revision exists: read the highest revision's CHOICE.md."));
+    const revise = readText(path.join(skill, 'references/revise.md'));
+    expect(revise).toContain('cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"');
+    expect(revise).toContain('In `r<n+1>/CHOICE.md`: Revision `r<n+1>`, Replaces `r<n>`');
+    expect(revise).toContain('Changed since r<n>:');
+    expect(revise).not.toMatch(/"\$R\/<page-id>\/r[12]"|`r2\/(?:proposal\.html|CHOICE\.md)`/);
+    expect(revise).toContain('selected (a request changes the chosen page): the Selection and "Build hand-off" fields stay as they are');
+  });
+
+  it('keeps the choice and the build hand-off of a selected revision a later request replaced', () => {
+    const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
+    const dir = copyOf('team-tasks/r2');
+    const file = path.join(dir, 'CHOICE.md');
+    const replaced = selected.replace('- Status: selected', '- Status: replaced');
+    expect(replaced).not.toBe(selected);
+    writeFileSync(file, replaced);
+    expect(check.checkTarget(dir)).toEqual([]);
+    // Never selected (no date under Selected on): a filled hand-off is still refused on a replaced revision.
+    writeFileSync(file, replaced.replace('- Selected on: 2026-11-21', '- Selected on: none yet'));
+    expect(check.checkTarget(dir)).toEqual(['Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'].map((label) => `CHOICE.md: [choice] "${label}" stays "none yet" in a replaced revision`));
+  });
+
+  it('names an overview thumbnail that shows another option\'s drawing', () => {
+    const page = readText(path.join(proposals, 'team-tasks/r1/proposal.html'));
+    const swapped = page
+      .replace('href="#option-a"><span class="mini" data-mini-of="draw-a">', 'href="#option-a"><span class="mini" data-mini-of="draw-x">')
+      .replace('href="#option-b"><span class="mini" data-mini-of="draw-b">', 'href="#option-b"><span class="mini" data-mini-of="draw-a">')
+      .replace('href="#option-a"><span class="mini" data-mini-of="draw-x">', 'href="#option-a"><span class="mini" data-mini-of="draw-b">');
+    expect(swapped.match(/data-mini-of="draw-[ab]"/g)?.length).toBe(page.match(/data-mini-of="draw-[ab]"/g)?.length);
+    expect(swapped).not.toBe(page);
+    expect(check.checkPage(swapped, { survey: null }).findings.filter((f) => f.startsWith('[overview]'))).toEqual([
+      '[overview] the thumbnail of #option-a shows "draw-b", which is not a drawing of #option-a',
+      '[overview] the thumbnail of #option-b shows "draw-a", which is not a drawing of #option-b',
+    ]);
+    // One design: the thumbnail of #design shows a drawing inside #design.
+    expect(check.checkTarget(copyOf('account-settings/r1'))).toEqual([]);
+  });
+
+  it('keeps the person\'s quoted words with angle brackets, and still names a template placeholder', () => {
+    const request = '"I need a page where the team sees all our tasks: who has what, what is late, and what is done."';
+    expect(withChoice('team-tasks/r1', request, '"Show <Admin> settings."')).toEqual([]);
+    expect(withChoice('team-tasks/r1', request, '"<the request in the person\'s own words>"')).toEqual(["CHOICE.md: [choice] placeholder <the request in the person's own words> left"]);
+    expect(withChoice('team-tasks/r1', '- Purpose: ', '- Purpose: <what the page is for> ')).toEqual(['CHOICE.md: [choice] placeholder <what the page is for> left']);
+  });
+
+  it('takes a flow\'s grid numbers only as plain positive integers', () => {
+    const page = readText(path.join(proposals, 'invite-teammate/r1/proposal.html'));
+    const flowFindings = (from, to) => {
+      const changed = page.replace(from, to);
+      expect(changed, `the replacement of ${from} changed nothing`).not.toBe(page);
+      return check.checkPage(changed, { survey: null }).findings.filter((f) => f.startsWith('[flow]'));
+    };
+    expect(flowFindings('<div class="flow" data-cols="3">', '<div class="flow" data-cols="03">')).toEqual(['[flow] data-cols="03"; a flow has 2, 3 or 4 columns']);
+    for (const bad of ['data-row="01" data-col="2"', 'data-row="1" data-col="02"', 'data-row="1.0" data-col="2"']) {
+      const got = flowFindings('data-row="1" data-col="2"', bad);
+      expect(got.length, bad).toBe(1);
+      expect(got[0], bad).toMatch(/^\[flow\] the box ".+" is off the grid: data-row 1 to 10, data-col 1 to 3$/);
+    }
+  });
+
+  it('escapes control and bidi characters of an argument in the error messages', () => {
+    const errors = [];
+    const run = (argv) => check.main(argv, { log: () => {}, error: (m) => errors.push(m) });
+    expect(run(['--x\u001b[31m'])).toBe(2);
+    expect(run([path.join(tmp, 'no-such-\u202e-\u0007')])).toBe(2);
+    expect(errors[0].split('\n')[0]).toBe('unknown argument: --x\\u001b[31m');
+    expect(errors[1]).toBe(`no such file or folder: ${path.join(tmp, 'no-such-\\u202e-\\u0007')}`);
+    expect(errors.join('').match(/[\u0000-\u0009\u000b-\u001f\u202e]/)).toBe(null);
+  });
+
+  it('names a record whose Proposal is not the page of its revision folder', () => {
+    expect(withChoice('team-tasks/r1', '- Proposal: proposal.html', '- Proposal: page.html')).toEqual(['CHOICE.md: [choice] Proposal "page.html" is not "proposal.html", the page of this revision folder']);
+  });
+
+  it('reads an option name with a character reference as a browser shows it, in the answer block and the record', () => {
+    for (const [page, record] of [['Board &amp; status', 'Board & status'], ['Board &amp;amp; status', 'Board &amp; status']]) {
+      const dir = copyOf('team-tasks/r1');
+      for (const [name, to] of [['proposal.html', page], ['CHOICE.md', record]]) {
+        const file = path.join(dir, name);
+        const before = readText(file);
+        const after = before.replaceAll('Board by status', to);
+        expect(after, `${name} kept the name`).not.toBe(before);
+        writeFileSync(file, after);
+      }
+      expect(check.checkTarget(dir), page).toEqual([]);
+    }
   });
 });

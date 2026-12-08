@@ -1,6 +1,8 @@
 # Proposal record: Team tasks
 
-The hand-off between the proposal and the project's own build (references/record.md). Fill every field before the page is shown; a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`. Check it with `scripts/check-proposal.mjs <revision-dir>`.
+The hand-off between the proposal and the project's own build (references/record.md). Fill every field before the page is shown; a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`. Check it with `node scripts/check-proposal.mjs <revision-dir>`.
+
+This file is the selected record of the `r2` folder beside it, kept apart so `r2/CHOICE.md` can show the record awaiting selection; it is checked as that folder's CHOICE.md.
 
 ## Revision
 
@@ -50,10 +52,10 @@ The hand-off between the proposal and the project's own build (references/record
 
 ## Build hand-off
 
-- Route: /tasks, a new screen of the app; the task details are its in-screen /<id> sub-route, a sub-route with a back path, not a second menu entry; search, filters and Show done kept in the address of /tasks
+- Route: `/?screen=tasks`, a new screen of the app; the task details are its in-screen route `/?screen=tasks;route=<id>`, with a back path, not a second menu entry; search, filters and Show done kept in the address of the list
 - Navigation place: third, after Home and Docs, label Tasks; the details screen has no menu entry
 - Regions: list at 1440 and 768: page head, counters row, filter row (search, assignee and priority selects, Show done switch), status filter, table with Due first; list at 390: page head, the four counters in two rows, search, the status select instead of the toggle group with Show done beside it, list rows led by the due date instead of the table; details at 1440: back link, page head with Edit and Mark as done, description and activity on the left, the details card on the right; at 768 and 390 the details card moves above the description
-- Blocks: page head = the title and one primary Button, as on Home; counters = a row of Cards with one number each; search = Input; filters = Select; Show done = Switch; status filter = ToggleGroup with a count Badge per choice, sketched with the tabs block; table block = kit Table inside a bordered Card, as on Docs; status and overdue = Badge; owner initials = Avatar; details fields = Field with Select and Input; activity = rows in a bordered Card
-- Data fields: title, status, due date, priority, task id, description, activity: needs a new data request, to be agreed (mock data for now); assignee names exist today in AccountsApiService; counts are counted in the page from the list
+- Blocks: page head = the title and one primary Button, as on Home; counters = a row of Cards with one number each, a click on one filters the list to it and a second click clears it; search = Input; filters = Select; Show done = Switch; status filter = ToggleGroup with a count Badge per choice, sketched with the tabs block; table block = kit Table inside a bordered Card, as on Docs; status and overdue = Badge; owner initials = Avatar; details fields = Field with Select and Input; activity = rows in a bordered Card
+- Data fields: title, status, due date, priority, task id, description, activity and the link from a task to its assignee: needs a new data request, to be agreed (mock data for now); assignee names exist today in AccountsApiService; counts are counted in the page from the list
 - States to build: loading (skeleton rows under the head and filters), empty (no tasks, New task), error (message and Try again), full, nothing matches (clear search and filters), task not found (link back to the list)
 - Kit gaps: none
