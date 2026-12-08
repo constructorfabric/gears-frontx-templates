@@ -29,13 +29,14 @@ What keeps it fast: blocks are composed, not invented (`templates/draw/blocks.ht
 
 ```bash
 ls .frontx/proposals/ 2>/dev/null
+node "$S/scripts/check-proposal.mjs" ".frontx/proposals/<page-id>"
 ```
 
-Every entry reads the page's record first and acts by the table in `references/record.md`, "Entering again"; it decides before anything here. In short: `selected` for the same pending build hands back at once (`references/build.md`, "Hand-off"); a small change to a page already built follows `references/offer.md`'s "No offer" rules without reopening the choice; a substantial new design request is judged by `references/offer.md` again and, when a proposal follows, makes a new revision (`references/revise.md`); a revision whose step did not finish is resumed into the same folder at its earliest incomplete step, never redrawn; a replaced revision's feedback round continues with `references/revise.md`, and never the `r1` commands below over it. Those commands are only for a page with no revision yet. Never start a second page id for the same page without the person's word. A folder holding only an offer, decline or skip mark has no revision yet: the `r1` commands below apply, an offer mark's Request is the request to draw, and a skip mark's Request is the pending work the step skipped for.
+Every entry checks the page's folder first and acts on the row its `state:` line names in the table of `references/record.md`, "Entering again"; it decides before anything here. The `r1` commands below are only for the rows that start `r1`: a page with no revision yet, its folder empty or holding only an offer, decline or skip mark (an offer mark's Request is the request to draw, and a skip mark's Request is the pending work the step skipped for). Never start a second page id for the same page without the person's word.
 
 ## 1. Survey the app
 
-One command surveys the app and saves `survey.json` in the revision folder. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line (checked); step 2 refers back to it:
+One command surveys the app and saves `survey.json` in the revision folder. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line, and never shaped like a revision (`r1`, `r12`), which would read as a revision folder (checked); step 2 refers back to it:
 
 ```bash
 node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/r1/survey.json"
@@ -168,7 +169,7 @@ On a page of several screens, and on a revision that adds, moves or merges a sec
 
 ## 7. Record
 
-Copy `templates/CHOICE.md` into the revision folder and fill it as `references/record.md` says (status `awaiting selection`). Check the whole folder; the last line must read `clean: 0 findings`:
+Check the whole folder first: its only finding must be `CHOICE.md: [record] missing`. Then publish CHOICE.md, `templates/CHOICE.md` filled as `references/record.md` says (status `awaiting selection`): written whole to `.CHOICE.md.tmp`, checked, renamed (`references/record.md`, "Entering again", invariant 1). Check the whole folder again; the last line must read `clean: 0 findings`:
 
 ```bash
 node "$S/scripts/check-proposal.mjs" ".frontx/proposals/<page-id>/r1"

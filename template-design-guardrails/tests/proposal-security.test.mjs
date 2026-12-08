@@ -1589,8 +1589,8 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
   const copy = (pageId, revision) => { const dir = path.join(tempDir(), pageId, revision); mkdirSync(path.dirname(dir), { recursive: true }); cpSync(example, dir, { recursive: true }); return dir; };
 
   it.each([
-    ['Team_Tasks', 'r1', 'Team_Tasks: [record] the page id is lower-case letters, digits and single hyphens'],
-    ['team--tasks', 'r1', 'team--tasks: [record] the page id is lower-case letters, digits and single hyphens'],
+    ['Team_Tasks', 'r1', 'Team_Tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)'],
+    ['team--tasks', 'r1', 'team--tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)'],
     ['team-tasks', 'rev1', 'rev1: [record] a revision folder is r1, r2, and so on'],
     ['team-tasks', 'r0', 'r0: [record] a revision folder is r1, r2, and so on'],
   ])('refuses the folder %s/%s', (pageId, revision, finding) => {

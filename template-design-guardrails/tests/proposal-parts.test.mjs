@@ -92,7 +92,8 @@ describe('the revision fields of CHOICE.md', () => {
   it('reports a wrong Replaces and a replaced record without the feedback quoted', () => {
     const found = check.checkChoice(choice.replaceOrFail('- Replaces: none', '- Replaces: r0').replaceOrFail(/^- Person's words: .*$/m, "- Person's words: liked it"), { options: ['a', 'b', 'c'] });
     expect(found).toContain('[choice] Replaces is "r0"; revision r1 replaces none');
-    expect(found).toContain("[choice] Person's words of a replaced revision quote the feedback word for word");
+    // One requirement table per record state words every field rule the same way (references/record.md, "Entering again").
+    expect(found).toContain("[choice] \"Person's words\" must be the person's reply quoted word for word, in double quotes, in a revision replaced after feedback");
   });
 
   it('takes the chosen option letter in either case', () => {
@@ -101,7 +102,7 @@ describe('the revision fields of CHOICE.md', () => {
   });
 
   it('reports a field still holding its template text, an @ value included', () => {
-    expect(check.checkChoice(choice.replaceOrFail(/^- Kit version: .*$/m, '- Kit version: <@gears-frontx/ui-kit version from its package.json>'))).toContain('[choice] placeholder <@gears-frontx/ui-kit version from its package.json> left');
+    expect(check.checkChoice(choice.replaceOrFail(/^- Kit version: .*$/m, '- Kit version: <@gears-frontx/ui-kit version from its package.json>'))).toContain('[choice] placeholder <@gears-frontx/ui-kit version from its p... left'); // echoes are cut at 40 characters
   });
 
   it('takes an address written with a named part in the survey line as the address form, not a placeholder', () => {
@@ -118,8 +119,10 @@ describe('the revision fields of CHOICE.md', () => {
     expect(survey('The menu builds its links as `/?screen=<route>`; a task opens at (/tasks/<id>/edit), see "/?screen=<route>".')).toEqual([]);
   });
 
+  // A replaced record with one hand-off field filled fits no record state: replaced after feedback leaves the hand-off
+  // "none yet", a replaced selection fills all of it. The mix is one finding that names both sides.
   it('reports a replaced record that fills the build hand-off', () => {
-    expect(check.checkChoice(choice.replaceOrFail('- Route: none yet', '- Route: /tasks'), { options: ['a', 'b', 'c'] })).toContain('[choice] "Route" stays "none yet" in a replaced revision');
+    expect(check.checkChoice(choice.replaceOrFail('- Route: none yet', '- Route: /tasks'), { options: ['a', 'b', 'c'] })).toContain('[choice] Status "replaced" does not fit its Selection and Build hand-off fields: "none yet" in Selected on, Menu place, Regions, Blocks, Data fields, States to build, Kit gaps; filled in Person\'s words, Chosen, Answers, Requested changes, Route; Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)');
   });
 });
 

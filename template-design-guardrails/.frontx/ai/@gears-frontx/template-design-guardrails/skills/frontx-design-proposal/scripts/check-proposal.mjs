@@ -231,34 +231,54 @@
  *   cue (nav.cue right after the head), or one on a shorter page; a cue entry
  *   to an id that is not a section; a section missing from the cue, or out of
  *   the page's order.
- * For a revision folder also CHOICE.md: required fields, no <placeholder>,
- * the optional parts each said added or not added with a reason, and each
- * matching the page (guarantees: added when a promising sentence links a pin),
- * a known Status, Replaces naming the previous revision, the options
- * matching the page, Chosen one of them whenever it is given, and the selection and hand-off fields "none yet" while
- * awaiting selection, filled when selected, and the person's words quoted
- * when replaced (references/record.md, references/revise.md).
+ * For a revision folder also survey.json (missing is a finding) and CHOICE.md:
+ * required fields, no <placeholder>, the optional parts each said added or not
+ * added with a reason, and each matching the page (guarantees: added when a
+ * promising sentence links a pin), a known Status, Replaces naming the previous
+ * revision, the options matching the page, Chosen one of them whenever it is
+ * given, and the selection and hand-off fields by one requirement table per
+ * record state (awaiting, selected, declined, and replaced after feedback, after
+ * a selection or after a refusal; a mix of them is one finding); the revision
+ * before it replaced, and a replaced selection or refusal followed by the
+ * revision that replaced it (references/record.md, references/revise.md).
+ * A record without its page is still checked, with no comparison to the page.
+ * For a page folder: its marks (offered.md, declined.md, skipped.md) while it has
+ * no revision folder, else its highest revision, and the row of the entry table
+ * of references/record.md, "Entering again", printed as "state: <name>" (exported
+ * as entryState, the rows as ENTRY_STATES, the record states as RECORD_STATES).
+ * A record file not yet published (.CHOICE.md.tmp, .<mark>.tmp) is checked as the
+ * file it will become. Every value a finding echoes is cut short (snippet, clip,
+ * listOf), the command prints at most FINDINGS_SHOWN findings, and control
+ * characters are escaped before they reach the terminal.
  *
  * A survey.json beside the page that is not an object, or whose look,
  * variants, brandDefs or brandMark has the wrong shape, is a record finding
  * and is not used; the rest of the page and CHOICE.md are still checked. A
- * survey.json or CHOICE.md that is a symbolic link is a record finding and is
- * not read: the record is the files in the revision folder itself.
+ * survey.json, CHOICE.md or, in a revision folder, the page itself that is a
+ * symbolic link is a record finding and is not read: the record is the files in
+ * the revision folder itself. Only a path that is not there is missing: a lookup
+ * the system refuses (a folder without search permission) names the record
+ * damaged, never unfinished.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
  *
  * Exit 0 clean, 1 findings, 2 input error (bad flag, no such file).
  * The CLI runs only when this file is the entry point.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 
-const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir>
+const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
   <proposal.html>   A proposal page
-  <revision-dir>    .frontx/proposals/<page-id>/<revision>/ with proposal.html and CHOICE.md
+  <revision-dir>    .frontx/proposals/<page-id>/<revision>/ with proposal.html, survey.json and CHOICE.md
+  <page-dir>        .frontx/proposals/<page-id>/: checks its marks or its highest revision and ends with "state: <name>",
+                    the row of references/record.md, "Entering again", that applies; a page id with no folder
+                    yet is "state: no-record", and a folder with neither a revision nor a mark is no page-dir
+  <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
+                    <page-dir>/offered.md, declined.md or skipped.md, or its .<name>.tmp: checks the mark
   --help            Print this message
 
 Exit 0 clean, 1 findings, 2 input error.`;
@@ -410,7 +430,16 @@ const MAX_DEPTH = 512;
 const HEAD_PRELUDE = new Set(['html', 'head', 'meta', 'title']);
 const END_TAG = /<\/([a-zA-Z][^\t\n\f\r /><]*)[\t\n\f\r ]*>/y;
 const DOCTYPE = /<!doctype[\t\n\f\r ]+html[\t\n\f\r ]*>/iy;
-const snippet = (html, at) => JSON.stringify(html.slice(at, at + 40));
+// Every page or record value a finding echoes in quotes goes through snippet: 40 characters at most, JSON-quoted, so a finding
+// stays one short line whatever the page holds.
+const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40));
+// A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
+// number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
+const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+/** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
+const LISTED = 10;
+// A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
+const listOf = (xs) => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(', ')}, and ${xs.length - LISTED} more` : xs.join(', '));
 
 /** The comment that opens at html[lt] ("<!--"), read as a browser reads it: { end, text, closed }; an unclosed one runs to the end of the page. */
 function readComment(html, lt) {
@@ -1109,7 +1138,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (!ids.includes('map') && !ids.includes('overview')) add('sections', 'the page needs an overview, or a map of the screens');
   const known = ids.filter((id) => SECTION_ORDER.includes(id));
   const sorted = [...known].sort((a, b) => SECTION_ORDER.indexOf(a) - SECTION_ORDER.indexOf(b));
-  if (known.join() !== sorted.join()) add('sections', `sections out of order: ${known.join(', ')}; expected ${sorted.join(', ')}`);
+  if (known.join() !== sorted.join()) add('sections', `sections out of order: ${listOf(known)}; expected ${listOf(sorted)}`);
   const sectionById = new Map(sections.map((n) => [n.attrs.id, n]));
   const labels = optionLabels(sectionById.get('how'));
   checkTakeaways({ sections, spaceless: unspaced(root), lang: primaryLang(root), labels, add });
@@ -1181,7 +1210,13 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (defs.length > 1) add('mark', `${defs.length} brand definitions (svg.brand-defs); the logo is defined once`);
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
-  if (brandSymbol) checkBrandSymbol(brandSymbol, survey, add);
+  if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
+  // The whole page is counted too: one use for each logo (.d-logo) and the cap inside the logo definition, nothing
+  // more. A definition over its cap is named once, above; the page count names uses beyond it elsewhere.
+  const uses = find(root, (n) => n.tag === 'use').length;
+  const logos = find(root, (n) => hasClass(n, 'd-logo')).length;
+  const inDefs = defs.reduce((sum, d) => sum + find(d, (n) => n.tag === 'use').length, 0);
+  if (inDefs <= BRAND_USE_CAP && uses > logos + BRAND_USE_CAP) add('mark', `the page holds ${uses} <use> elements, more than the ${logos + BRAND_USE_CAP} its logos and the logo definition need (one in each .d-logo, ${BRAND_USE_CAP} in svg.brand-defs): a browser draws the target of each use`);
 
   // drawings and notes
   const drawings = find(main, (n) => n.tag === 'figure' && hasClass(n, 'drawing'));
@@ -1423,8 +1458,8 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     const named = (w, h) => (english || withOptions ? w.name === h.name : h.name !== '');
     const said = (w, h) => (withOptions ? `${w.value}. ${h.say}` === w.name : english ? h.say === w.say : h.say !== '');
     const same = want.length === have.length && want.every((w, i) => w.value === have[i].value && named(w, have[i]) && said(w, have[i]));
-    const show = (xs) => xs.map((x) => `${x.value} "${x.name}"`).join(', ') || 'none';
-    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: `${h.name}" say "${h.say}` })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: `${w.name}" say "${w.say}` } : w)))})`);
+    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${snippet(x.say)}`}`)) || 'none';
+    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say } : { value: w.value, name: w.name })))})`);
     // As with the phrases: a card of one design on a page in another language says its answer in that language.
     if (!english && !withOptions) {
       for (const h of have) {
@@ -1509,9 +1544,12 @@ function checkClean(mark, at, add) {
 const BRAND_USE_CAP = 16;
 
 /** The logo defined once: clean, within the survey's cap of <use> elements, and with survey.json beside the page the survey's own (brandDefs). */
-function checkBrandSymbol(symbol, survey, add) {
-  checkClean(symbol.parent, 'the logo definition (svg.brand-defs)', add);
-  const uses = find(symbol.parent, (n) => n.tag === 'use').length;
+function checkBrandSymbol(defsSvg, survey, add) {
+  // The whole definition svg is checked, not just the symbol's parent: a symbol nested in a
+  // <g> would otherwise leave its siblings and the svg's own attributes unchecked.
+  const symbol = find(defsSvg, (n) => n.tag === 'symbol' && n.attrs.id === 'brand-mark')[0];
+  checkClean(defsSvg, 'the logo definition (svg.brand-defs)', add);
+  const uses = find(defsSvg, (n) => n.tag === 'use').length;
   if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound`);
   if (survey && 'brandDefs' in survey) {
     const theirs = survey.brandDefs ? find(parseHtml(survey.brandDefs), (n) => n.tag === 'symbol')[0] : null;
@@ -1577,7 +1615,7 @@ function checkViews({ how, screens, optionNodes, add }) {
     viewsOf.set(unit, [...new Set(figs.map((x) => x.view))].sort().join('+') || 'none');
   }
   const optionViews = new Set(optionNodes.map((o) => viewsOf.get(o)));
-  if (optionViews.size > 1) add('views', `options differ in which views they show (${optionNodes.map((o) => `#${o.attrs.id}: ${viewsOf.get(o)}`).join(', ')}); show every option the same way`);
+  if (optionViews.size > 1) add('views', `options differ in which views they show (${listOf(optionNodes.map((o) => `#${clip(o.attrs.id)}: ${viewsOf.get(o)}`))}); show every option the same way`);
 }
 
 /** The parts of references/page-parts.md: thumbnails, map, chips, disclosures, glossary, tips, paths, data lines, mapping, revision. */
@@ -1845,7 +1883,7 @@ function checkStory({ main, how, english, add }) {
   if (withStory.length && withStory.length < options.length) {
     const rec = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended'))[0];
     const recId = rec ? fragment(rec) : null;
-    if (withStory.length > 1 || withStory[0].attrs.id !== recId) add('storyboard', `storyboards in ${withStory.map((o) => `#${o.attrs.id}`).join(', ')} but not in every option: one storyboard sits in the recommended option when the interaction is the same in all, else one per option`);
+    if (withStory.length > 1 || withStory[0].attrs.id !== recId) add('storyboard', `storyboards in ${listOf(withStory.map((o) => `#${clip(o.attrs.id)}`))} but not in every option: one storyboard sits in the recommended option when the interaction is the same in all, else one per option`);
     else if (!find(withStory[0], (n) => n.tag === 'p' && hasClass(n, 'story-same') && norm(textOf(n))).length) add('storyboard', `the storyboard in #${withStory[0].attrs.id} is the only one: add the line (p.story-same) saying it is the same in the other options`);
   }
   for (const story of find(main, (n) => n.tag === 'ol' && hasClass(n, 'story'))) {
@@ -2240,7 +2278,49 @@ const CHOICE_FIELDS = [
 ];
 const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Menu place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
 const NONE_YET = 'none yet';
-const STATUSES = ['awaiting selection', 'selected', 'replaced'];
+const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
+// The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
+const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
+// A refusal fills the person's words and the answer date, and leaves every other selection and hand-off field "none yet".
+const REFUSAL_FILLED = ["Person's words", 'Selected on'];
+const REFUSAL_EMPTY = SELECTION_FIELDS.filter((l) => !REFUSAL_FILLED.includes(l));
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A quote of the person's words: double quotes around at least one character that is not a space. */
+const QUOTED = /^".*\S.*"$/;
+
+/** The record states CHOICE.md can be in by its fields (references/record.md, "Entering again"). */
+export const RECORD_STATES = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined'];
+const STATE_WORDS = {
+  awaiting: 'while awaiting selection',
+  selected: 'once selected',
+  declined: 'in a declined revision',
+  'replaced-from-feedback': 'in a revision replaced after feedback',
+  'replaced-from-selected': 'in a selected revision a later request replaced',
+  'replaced-from-declined': 'in a declined revision a later request replaced',
+};
+/** What a field may hold, and the finding when it does not. */
+const REQUIREMENTS = {
+  'none yet': { fits: (v) => v === NONE_YET, say: (l, v, when) => `${snippet(l)} must be ${snippet(NONE_YET)} ${when}` },
+  quoted: { fits: (v) => QUOTED.test(v), say: (l, v, when) => `${snippet(l)} must be the person's reply quoted word for word, in double quotes, ${when}` },
+  filled: { fits: (v) => v !== NONE_YET, say: (l, v, when) => `${snippet(l)} must be filled ${when}` },
+  built: {
+    fits: (v) => v !== NONE_YET && !/^none\b/i.test(v),
+    say: (l, v, when) => (v === NONE_YET ? `${snippet(l)} must be filled ${when}` : `${snippet(l)} cannot be "none" ${when}: the build of the chosen page needs it`),
+  },
+  date: { fits: (v) => DATE.test(v), say: (l, v, when) => `${snippet(l)} must be a date, YYYY-MM-DD, ${when}` },
+  any: { fits: () => true },
+};
+/**
+ * The requirement table: per group of fields, what each record state needs, in the order of RECORD_STATES.
+ * "filled" for Chosen also takes the letter check that runs whenever Chosen is given; "built" is filled and never "none".
+ */
+const FIELD_RULES = [
+  [["Person's words"], 'none yet', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted'],
+  [['Chosen', 'Answers', 'Requested changes'], 'none yet', 'filled', 'none yet', 'any', 'filled', 'none yet'],
+  [['Selected on'], 'none yet', 'date', 'date', 'none yet', 'date', 'date'],
+  [['Route', 'Regions', 'Blocks', 'States to build'], 'none yet', 'built', 'none yet', 'none yet', 'built', 'none yet'],
+  [['Menu place', 'Data fields', 'Kit gaps'], 'none yet', 'filled', 'none yet', 'none yet', 'filled', 'none yet'],
+];
 
 function readFields(text) {
   const fields = new Map();
@@ -2251,26 +2331,72 @@ function readFields(text) {
   return fields;
 }
 
-/** Findings for CHOICE.md against the options of its page. */
+/**
+ * The record state of a CHOICE.md, from its Status and its field groups: awaiting with every selection and hand-off
+ * field "none yet", selected with every one filled, declined with the person's words and the answer date filled and
+ * every other one "none yet"; replaced after feedback with Selected on and the hand-off "none yet", a selected revision a
+ * later request replaced with them all filled, a declined one with the refusal's fields. Any other mix is "mixed", any
+ * other Status "unknown". A missing or empty field counts on neither side: it is a finding of its own, so a record
+ * with one is never clean, whatever shape the rest has.
+ */
+export function recordState(fieldsOrText) {
+  const fields = typeof fieldsOrText === 'string' ? readFields(fieldsOrText) : fieldsOrText;
+  const status = fields.get('Status');
+  if (!STATUSES.includes(status)) return 'unknown';
+  const given = (labels) => labels.filter((l) => fields.has(l) && fields.get(l) !== '').map((l) => fields.get(l));
+  const empty = (labels) => given(labels).every((v) => v === NONE_YET);
+  const full = (labels) => given(labels).every((v) => v !== NONE_YET);
+  const refusal = full(REFUSAL_FILLED) && empty(REFUSAL_EMPTY);
+  if (status === 'awaiting selection') return empty(SELECTION_FIELDS) ? 'awaiting' : 'mixed';
+  if (status === 'selected') return full(SELECTION_FIELDS) ? 'selected' : 'mixed';
+  if (status === 'declined') return refusal ? 'declined' : 'mixed';
+  if (empty(LATE_FIELDS)) return 'replaced-from-feedback';
+  if (full(LATE_FIELDS)) return 'replaced-from-selected';
+  return refusal ? 'replaced-from-declined' : 'mixed';
+}
+
+/**
+ * The one finding of a mixed record: every selection and hand-off field on its side. Each Status reads them all (a
+ * replaced record reads Chosen, Answers and Requested changes for the refusal shape), so the broken one is always named.
+ */
+function mixedFinding(fields) {
+  const status = fields.get('Status');
+  const labels = SELECTION_FIELDS.filter((l) => fields.has(l) && fields.get(l) !== '');
+  const list = (xs) => xs.join(', ') || 'none';
+  const yet = list(labels.filter((l) => fields.get(l) === NONE_YET));
+  const filled = list(labels.filter((l) => fields.get(l) !== NONE_YET));
+  const want = {
+    'awaiting selection': 'every one stays "none yet" until the person answers',
+    selected: 'a choice fills every one at once',
+    declined: 'a refusal fills Person\'s words and Selected on at once and leaves every other one "none yet"',
+    replaced: 'Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)',
+  }[status];
+  return `Status "${status}" does not fit its Selection and Build hand-off fields: "none yet" in ${yet}; filled in ${filled}; ${want}`;
+}
+
 // The optional parts CHOICE.md accounts for, by the name the field uses, and the key checkPage reports.
 const OPTIONAL_PARTS = [['flow', 'flow'], ['storyboard', 'storyboard'], ['guarantees', 'guarantees'], ['position cue', 'cue']];
 
+/**
+ * Findings for CHOICE.md against the options of its page. `options` null means the page is missing: nothing is
+ * compared with it (its absence is a finding of its own).
+ */
 export function checkChoice(text, { options = [], pageId, revision, parts = null } = {}) {
   const findings = [];
   const add = (message) => findings.push(`[choice] ${message}`);
   const fields = readFields(text);
   for (const label of CHOICE_FIELDS) {
-    if (!fields.has(label)) add(`field "${label}" is missing`);
-    else if (fields.get(label) === '') add(`field "${label}" is empty; write "none" when there is nothing`);
+    if (!fields.has(label)) add(`field ${snippet(label)} is missing`);
+    else if (fields.get(label) === '') add(`field ${snippet(label)} is empty; write "none" when there is nothing`);
   }
   // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/?screen=<route>); field values may not.
-  for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${m} left`);
-  if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id "${fields.get('Page id')}" is not the folder's "${pageId}"`);
-  if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision "${fields.get('Revision')}" is not the folder's "${revision}"`);
+  for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`);
+  if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`);
+  if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`);
   const revNo = Number(/^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1] ?? 0);
   if (revNo && fields.has('Replaces')) {
     const want = revNo > 1 ? `r${revNo - 1}` : 'none';
-    if (fields.get('Replaces') !== want) add(`Replaces is "${fields.get('Replaces')}"; revision r${revNo} replaces ${want}`);
+    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${revNo} replaces ${want}`);
   }
   // Optional parts: each one considered, "added" or "not added" with its reason, and what the page has
   if (fields.has('Optional parts') && fields.get('Optional parts') !== '') {
@@ -2288,37 +2414,55 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
     }
   }
   const status = fields.get('Status');
-  if (status !== undefined && !STATUSES.includes(status)) add(`unknown Status "${status}"; one of ${STATUSES.join(', ')}`);
+  if (status !== undefined && !STATUSES.includes(status)) add(`unknown Status ${snippet(status)}; one of ${STATUSES.join(', ')}`);
   const listed = [...text.matchAll(/^- Option ([a-z]): \S/gm)].map((m) => m[1]);
   const design = fields.get('Design');
   if (design !== undefined && !['one', 'options'].includes(design)) add('Design is "one" or "options"');
   if (design === 'options' && listed.length < 2) add('Design is "options" but fewer than two "- Option <letter>:" lines');
   if (design === 'one' && listed.length) add('Design is "one" but option lines are listed');
-  if (options.length && listed.join() !== options.join()) add(`options ${listed.join(', ') || 'none'} differ from the page's ${options.join(', ')}`);
-  if (!options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
+  if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
+  if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
-  if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen "${fields.get('Chosen')}" is not one of ${valid.join(', ')}`);
-  if (status === 'awaiting selection') {
-    for (const label of SELECTION_FIELDS) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" must be "${NONE_YET}" while awaiting selection`);
-  }
-  if (status === 'replaced') {
-    for (const label of SELECTION_FIELDS.slice(5)) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
-    if (!/^".+"$/.test(fields.get("Person's words") ?? '')) add("Person's words of a replaced revision quote the feedback word for word");
-  }
-  if (status === 'selected') {
-    for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled once selected`);
-    if (fields.has('Selected on') && !/^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on'))) add('Selected on must be a date, YYYY-MM-DD');
-    const words = fields.get("Person's words") ?? '';
-    if (words !== NONE_YET && !/^".+"$/.test(words)) add("Person's words must be the reply quoted word for word");
+  if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen ${snippet(fields.get('Chosen'))} is not one of ${clip(valid.join(', '))}`);
+  // One requirement table for every record state: what each Selection and Build hand-off field holds.
+  const state = recordState(fields);
+  if (state === 'mixed') add(mixedFinding(fields));
+  if (RECORD_STATES.includes(state)) {
+    for (const [labels, ...kinds] of FIELD_RULES) {
+      const kind = kinds[RECORD_STATES.indexOf(state)];
+      for (const label of labels) {
+        const value = fields.get(label);
+        if (value === undefined || value === '' || REQUIREMENTS[kind].fits(value)) continue;
+        add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]));
+      }
+    }
   }
   return findings;
 }
 
-/** The largest file the check reads: a proposal page, its survey.json, its CHOICE.md. */
-export const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024 };
-const PAGE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The largest file the check reads: a proposal page, its survey.json, its CHOICE.md, a mark. */
+export const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024, 'offered.md': 256 * 1024, 'declined.md': 256 * 1024, 'skipped.md': 256 * 1024 };
+/**
+ * The marks of a page folder with no revision yet (references/record.md, "Marks"): each one's heading and its lines,
+ * a date or a quoted value. A mark counts only when it is whole.
+ */
+const MARKS = {
+  'offered.md': { heading: '# Offered', lines: [['Date', 'date'], ['Offer', 'quoted'], ['Request', 'quoted']] },
+  'declined.md': { heading: '# Declined', lines: [['Date', 'date'], ["Person's words", 'quoted']] },
+  'skipped.md': { heading: '# Skipped', lines: [['Date', 'date'], ['Request', 'quoted'], ['Reason', 'quoted']] },
+};
+const MARK_NAMES = Object.keys(MARKS);
+/**
+ * A record file is published whole: written to ".<name>.tmp" in the same folder, checked, then renamed over <name>
+ * (references/record.md, "Entering again"). A folder check and the entry state ignore these files; the agent removes them.
+ */
+const TEMP_OF = Object.fromEntries(['CHOICE.md', ...MARK_NAMES].map((name) => [name, `.${name}.tmp`]));
+// A page id is never shaped like a revision (r1, r2, ...): such a folder would read as a revision folder.
+const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
+// The Revision line of templates/CHOICE.md before it is filled.
+const TEMPLATE_REVISION = '<r1, r2, ...>';
 
 /** What is wrong with the shape of a parsed survey.json where the check reads it; an empty list when nothing is. */
 function surveyShape(survey) {
@@ -2337,8 +2481,218 @@ function surveyShape(survey) {
   return wrong;
 }
 
-/** Checks a page file or a revision folder; returns findings as `file: message`. */
-export function checkTarget(target) {
+// Only a path that is not there is missing (ENOENT; ENOTDIR when a file stands where a folder on the way should be;
+// ENAMETOOLONG, a name no folder can hold). Any other error (EACCES on a folder without search permission) is thrown:
+// what the check cannot look at is never absent, so a written record behind it is never read as unfinished and removed.
+const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
+const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
+const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
+// Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
+const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
+const revisionNumber = (name) => Number(name.slice(1));
+
+/**
+ * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
+ * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with a readable one
+ * whose Revision names another revision, rN, or keeps the template's placeholder: an unfinished copy), `damaged` (a
+ * CHOICE.md that is not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing,
+ * empty or no revision name, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
+ */
+function recordAt(pageFolder, revision) {
+  const dir = path.join(pageFolder, revision);
+  const file = path.join(dir, 'CHOICE.md');
+  let dirStat;
+  let stat;
+  try {
+    dirStat = lstatOrNull(dir);
+    stat = dirStat?.isDirectory() ? lstatOrNull(file) : null;
+  } catch (err) {
+    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
+  }
+  if (!dirStat) return { kind: 'missing' };
+  if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
+  if (!stat) return { kind: 'uncommitted' };
+  if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
+  if (stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (err) { return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${err.code ?? 'error'})` }; }
+  const fields = readFields(text);
+  const named = fields.get('Revision');
+  if (named === revision) return { kind: 'written', fields };
+  // Only a copy names another revision or the template's placeholder; any other Revision is a record gone wrong.
+  if (named !== undefined && (REVISION.test(named) || named === TEMPLATE_REVISION)) return { kind: 'uncommitted' };
+  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : `names Revision ${snippet(named)}, no revision folder name`;
+  return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
+}
+
+/** The fields of a written revision, or null. */
+const writtenRecord = (pageFolder, revision) => {
+  const rec = recordAt(pageFolder, revision);
+  return rec.kind === 'written' ? rec.fields : null;
+};
+
+// A revision's answer that a later revision replaces: the one before it is still selected or declined while this one,
+// written and awaiting selection, replaces it (references/record.md, "Entering again", replace-pending).
+const ANSWERED = ['selected', 'declined'];
+// A replaced revision whose choice or refusal is kept: it needs the revision that replaces it.
+const REPLACED_ANSWER = { 'replaced-from-selected': 'a selected revision', 'replaced-from-declined': 'a declined revision' };
+
+/**
+ * The record against the revisions beside it: the one before it is replaced (or still selected or declined while this
+ * one, awaiting selection, replaces it), and a selected or declined revision a later request replaced has the revision
+ * that replaces it.
+ */
+function lineageFindings(pageFolder, revision, fields) {
+  const out = [];
+  const n = revisionNumber(revision);
+  const before = `r${n - 1}`;
+  if (n > 1 && lstatOrNull(path.join(pageFolder, before))) {
+    const prev = recordAt(pageFolder, before);
+    const status = prev.fields?.get('Status');
+    const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
+    const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
+    if (status !== 'replaced' && !pending) out.push(`[record] ${clip(before)} beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`);
+  }
+  const answer = REPLACED_ANSWER[recordState(fields)];
+  if (answer) {
+    const after = `r${n + 1}`;
+    if (writtenRecord(pageFolder, after)?.get('Replaces') !== revision) out.push(`[record] ${answer} becomes replaced only after the revision that replaces it is written; no written ${clip(after)} beside it replaces ${clip(revision)}`);
+  }
+  return out;
+}
+
+/** The rows of references/record.md, "Entering again", in order: the first that matches the page folder applies. */
+export const ENTRY_STATES = ['no-record', 'declined', 'skipped', 'offered', 'uncommitted', 'damaged', 'page-missing', 'replace-pending', 'lineage-broken', 'record-findings', 'revision-declined', 'page-findings', 'selected', 'awaiting', 'replaced'];
+
+// A finding of a file the check could not read (not a regular file, over its cap, a link): the folder is damaged.
+const UNREAD = /: \[record\] (?:not a regular file|\d+ bytes, over the \d+ byte cap|a symbolic link|the path to it passes through a symbolic link)/;
+
+/** What is wrong with a mark (references/record.md, "Marks"): its heading, its date and its quoted lines. */
+function markTextFindings(kind, text) {
+  const { heading, lines } = MARKS[kind];
+  const out = [];
+  const first = text.split('\n').find((l) => l.trim() !== '');
+  if (first?.trim() !== heading) out.push(`[record] does not start with the heading "${heading}"`);
+  for (const [label, shape] of lines) {
+    const value = new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
+    if (shape === 'date' && !DATE.test(value ?? '')) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
+    if (shape === 'quoted' && !QUOTED.test(value ?? '')) out.push(`[record] "- ${label}:" is missing or not quoted word for word, in double quotes`);
+  }
+  return out;
+}
+
+/** The mark a file name stands for: offered.md, declined.md or skipped.md, or its temporary file; else null. */
+const markKind = (name) => MARK_NAMES.find((m) => name === m || name === TEMP_OF[m]) ?? null;
+
+/** The findings of a mark file (a mark, or its temporary file before it is published), as `name: message`. */
+function markFindings(file) {
+  const name = path.basename(file);
+  const stat = lstatOrNull(file);
+  if (!stat) return [`${name}: [record] missing`];
+  if (stat.isSymbolicLink()) return [`${name}: ${LINK_REFUSAL}`];
+  if (!stat.isFile()) return [`${name}: [record] not a regular file`];
+  const kind = markKind(name);
+  if (stat.size > CAPS[kind]) return [`${name}: [record] ${stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`];
+  return markTextFindings(kind, readFileSync(file, 'utf8')).map((f) => `${name}: ${f}`);
+}
+
+const damaged = (findings) => ({ state: 'damaged', findings });
+
+/** The entry state of a page folder and the findings behind it: the row of references/record.md that applies. */
+function entryOf(at) {
+  let folder;
+  try { folder = lstatOrNull(at); } catch { return damaged([`${clip(path.basename(at))}: [record] the page folder cannot be read`]); }
+  if (!folder) return { state: 'no-record', findings: [] };
+  if (!folder.isDirectory()) return damaged([`${clip(path.basename(at))}: [record] not a page folder`]);
+  // Only rN entries are revisions: a temporary file (.CHOICE.md.tmp, .offered.md.tmp, ...) is never one.
+  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => revisionNumber(a) - revisionNumber(b));
+  if (!revisions.length) {
+    // The marks decide while no revision folder exists; each one counts only when it is whole.
+    const present = MARK_NAMES.filter((m) => lstatOrNull(path.join(at, m)));
+    if (!present.length) return { state: 'no-record', findings: [] };
+    const wrong = present.flatMap((m) => markFindings(path.join(at, m)));
+    if (wrong.length) return damaged(wrong);
+    if (present.includes('declined.md')) return { state: 'declined', findings: [] };
+    if (present.includes('skipped.md')) return { state: 'skipped', findings: [] };
+    return { state: 'offered', findings: [] };
+  }
+  const top = revisions.at(-1);
+  const rec = recordAt(at, top);
+  if (rec.kind === 'uncommitted') return { state: 'uncommitted', findings: [`${clip(top)}: [record] no CHOICE.md naming ${clip(top)}: an unfinished revision, removed before the record is read again`] };
+  if (rec.kind === 'damaged') return damaged([rec.why]);
+  const { fields } = rec;
+  const state = recordState(fields);
+  const n = revisionNumber(top);
+  const before = `r${n - 1}`;
+  const prev = n > 1 ? recordAt(at, before) : null;
+  // The pair a stopped revise leaves: this revision written and awaiting selection, naming the one before it, which is
+  // still selected or declined. Only a pair whose two records check clean is finished automatically.
+  const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
+  if (pair) {
+    const old = checkTarget(path.join(at, before)).map((f) => `${before}/${f}`);
+    // A missing page of the revision before is lost history, as row 7 is for the highest one: the pair is damaged, with
+    // the findings of its record, which is checked without the page.
+    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `) || f === `${before}/proposal.html: [record] missing`);
+    // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
+    if (bad.length) return damaged(bad);
+  }
+  // The revision before it cannot be read (a denied folder, a record that is no regular file, a malformed Revision): it is
+  // kept and reported as damaged, never read as an unwritten revision.
+  if (prev?.kind === 'damaged') return damaged([prev.why]);
+  if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
+  const now = checkTarget(path.join(at, top)).map((f) => `${top}/${f}`);
+  if (now.some((f) => UNREAD.test(f))) return damaged(now.filter((f) => UNREAD.test(f)));
+  const isRecord = (f) => f.startsWith(`${top}/CHOICE.md: `);
+  if (pair) {
+    // The new record is repaired before the change it would finish.
+    if (now.some(isRecord)) return { state: 'record-findings', findings: now };
+    return { state: 'replace-pending', findings: [`${clip(before)}/CHOICE.md: [record] still ${prev.fields.get('Status')} while ${clip(top)} replaces it; its Status becomes replaced`] };
+  }
+  // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
+  // of CHOICE.md itself (row 10), the same as on r1.
+  const names = REVISION.test(fields.get('Replaces') ?? '');
+  if (n > 1 && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
+    return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
+  }
+  if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
+  // Any finding in CHOICE.md is repaired first, whatever the page or the survey show beside it.
+  if (now.some(isRecord)) return { state: 'record-findings', findings: now };
+  // A valid refusal is the answer, whatever the frozen page shows: its findings are reported with it.
+  if (state === 'declined') return { state: 'revision-declined', findings: now };
+  if (now.length) return { state: 'page-findings', findings: now };
+  const clean = { selected: 'selected', awaiting: 'awaiting', 'replaced-from-feedback': 'replaced' }[state];
+  if (!clean) throw new Error(`no row of "Entering again" matches ${top} in record state ${state}`);
+  return { state: clean, findings: now };
+}
+
+/** The entry state and its findings; a check that cannot finish names the folder damaged, never clean or without a record. */
+function entry(pageFolder) {
+  try {
+    return entryOf(path.resolve(pageFolder));
+  } catch (err) {
+    return damaged([`${clip(path.basename(path.resolve(pageFolder)))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
+  }
+}
+
+/** The row of references/record.md, "Entering again", that applies to a page folder (one of ENTRY_STATES). */
+export const entryState = (pageFolder) => entry(pageFolder).state;
+
+const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+/** The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. */
+function linkRefusal(target) {
+  const name = path.basename(path.resolve(target));
+  if (lstatSync(path.resolve(target)).isSymbolicLink()) return `${name}: ${LINK_REFUSAL}`;
+  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
+  if (realpathSync(target) !== path.resolve(target)) return `${name}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`;
+  return null;
+}
+
+/**
+ * Checks a page file or a revision folder; returns findings as `file: message`. `choice` names the record file read as
+ * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
+ */
+export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   const out = [];
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
@@ -2349,19 +2703,28 @@ export function checkTarget(target) {
     if (stat.size > cap) { out.push(`${name}: [record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`); return null; }
     return readFileSync(file, 'utf8');
   };
-  if (!existsSync(page)) return [`${path.basename(page)}: [record] missing`];
+  // In a revision folder the record is still read without its page, so a record beside a missing page is never taken as
+  // clean. A link that leads nowhere is still a link: it gets the refusal below, never "missing".
+  const pageMissing = !existsSync(page) && !lstatOrNull(page);
+  if (pageMissing) out.push(`${clip(path.basename(page))}: [record] missing`);
+  if (pageMissing && !isDir) return out;
   const abs = path.resolve(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
     const revision = path.basename(abs);
-    if (!PAGE_ID.test(pageId)) out.push(`${pageId}: [record] the page id is lower-case letters, digits and single hyphens`);
-    if (!REVISION.test(revision)) out.push(`${revision}: [record] a revision folder is r1, r2, and so on`);
+    if (!PAGE_ID.test(pageId)) out.push(`${clip(pageId)}: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)`);
+    if (!REVISION.test(revision)) out.push(`${clip(revision)}: [record] a revision folder is r1, r2, and so on`);
+  }
+  // The record files are read as they lie in the folder: a symbolic link is named, never followed.
+  const linkStat = lstatOrNull;
+  const LINK = LINK_REFUSAL;
+  // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
+  if (isDir) {
+    const pageStat = linkStat(page);
+    if (pageStat?.isSymbolicLink()) { out.push(`${clip(path.basename(page))}: ${LINK}`); return out; }
   }
   const surveyFile = path.join(path.dirname(page), 'survey.json');
   let survey = null;
-  // The record files are read as they lie in the folder: a symbolic link is named, never followed.
-  const linkStat = (file) => { try { return lstatSync(file); } catch { return null; } };
-  const LINK = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
   const surveyStat = linkStat(surveyFile);
   if (surveyStat?.isSymbolicLink()) out.push(`survey.json: ${LINK}`);
   else if (surveyStat) {
@@ -2371,38 +2734,106 @@ export function checkTarget(target) {
     if (text !== null) { try { survey = JSON.parse(text); parsed = true; } catch { out.push('survey.json: [record] not valid JSON'); } }
     const wrong = parsed ? surveyShape(survey) : [];
     if (wrong.length) { out.push(...wrong.map((w) => `survey.json: [record] ${w}; write it with survey-app.mjs --out`)); survey = null; }
-  }
-  const html = load(page, CAPS['proposal.html'], path.basename(page));
-  if (html === null) return out;
+  } else if (isDir) out.push('survey.json: [record] missing'); // a revision folder keeps the survey its page was drawn from
+  const html = pageMissing ? null : load(page, CAPS['proposal.html'], path.basename(page));
+  if (html === null && !pageMissing) return out;
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
-  const { findings, options, parts } = checkPage(html, { survey, folder });
-  out.push(...findings.map((f) => `${path.basename(page)}: ${f}`));
+  // Without its page the record is checked on its own: options null leaves out every comparison with the page.
+  let options = null;
+  let parts = null;
+  if (html !== null) {
+    let findings;
+    ({ findings, options, parts } = checkPage(html, { survey, folder }));
+    out.push(...findings.map((f) => `${clip(path.basename(page))}: ${f}`));
+  }
   if (isDir) {
-    const choice = path.join(target, 'CHOICE.md');
+    const choice = path.join(target, choiceName);
     const choiceStat = linkStat(choice);
     if (!choiceStat) out.push('CHOICE.md: [record] missing');
     else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
       if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts }).map((f) => `CHOICE.md: ${f}`));
+      if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }
   return out;
 }
 
+// A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
+// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
+/** The most findings the command prints one by one. */
+const FINDINGS_SHOWN = 200;
+const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/**
+ * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
+ * folder nor a revision folder), or null (a page, a revision folder, a record file, which checkTarget reads). A page
+ * folder is named as a page id and holds a revision entry (rN) or a mark, or nothing but hidden entries (the temporary
+ * files, a folder made before r1); a page id that does not exist yet, in .frontx/proposals/, has no record.
+ */
+function folderKind(target) {
+  const name = path.basename(target);
+  let stat = null;
+  try { stat = lstatOrNull(target); } catch { /* not missing: read below as a page folder entry() names damaged */ }
+  // A link on the way to the parent is refused before the entry state is read (main, linkRefusal).
+  if (!stat) return PAGE_ID.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
+  // A link named as a page id that leads to a folder is a page folder the check refuses, without reading through it.
+  if (stat.isSymbolicLink()) { let to = null; try { to = statSync(target); } catch { /* a broken link */ } return PAGE_ID.test(name) && to?.isDirectory() ? 'page' : null; }
+  if (!stat.isDirectory() || REVISION.test(name) || existsSync(path.join(target, 'proposal.html'))) return null;
+  if (!PAGE_ID.test(name)) return 'other';
+  let names;
+  try { names = readdirSync(target); } catch { return 'page'; } // entry() names a folder it cannot read damaged
+  return names.every((n) => n.startsWith('.')) || names.some((n) => REVISION.test(n) || MARK_NAMES.includes(n)) ? 'page' : 'other';
+}
+
+/**
+ * Whether the parent of a missing page folder is a record folder (.frontx/proposals/): a folder not named as a revision
+ * that holds no revision entry, no mark and no proposal.html (a page folder or a revision folder is no record folder). A
+ * link counts, so that main refuses it; a folder that cannot be read does not.
+ */
+function isRecordFolder(dir) {
+  let stat = null;
+  try { stat = lstatOrNull(dir); } catch { return false; }
+  if (stat?.isSymbolicLink()) return true;
+  if (!stat?.isDirectory() || REVISION.test(path.basename(dir))) return false;
+  try { return !readdirSync(dir).some((n) => REVISION.test(n) || MARK_NAMES.includes(n) || n === 'proposal.html'); } catch { return false; }
+}
+
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${unknown[0]}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
-  if (!existsSync(argv[0])) { error(`no such file or folder: ${argv[0]}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(unknown[0])}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  const target = path.resolve(argv[0]);
+  const kind = folderKind(target);
+  if (kind === null && !existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(argv[0])}`); return 2; }
+  // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
+  const pageFolder = kind === 'page';
   let findings;
+  let state = null;
   try {
-    findings = checkTarget(argv[0]);
+    const name = path.basename(target);
+    // A record file names its folder: a record not yet published is checked in its revision folder as CHOICE.md, and a
+    // mark on its own.
+    const mark = markKind(name) !== null;
+    const pending = name === TEMP_OF['CHOICE.md'];
+    // A page folder that does not exist yet is reached through its parent, which is read as it lies too.
+    const refused = pageFolder || mark || pending ? linkRefusal(canLook(target) ? argv[0] : path.dirname(target)) : null;
+    if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
+    else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
+    else if (pageFolder) ({ state, findings } = entry(target));
+    else if (mark) findings = markFindings(target);
+    else if (pending) findings = checkTarget(path.dirname(target), { choice: name });
+    else findings = checkTarget(argv[0]);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
-    findings = [`${path.basename(argv[0])}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the page is not clean`];
+    findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
+    state = pageFolder ? 'damaged' : null;
   }
-  for (const f of findings) log(f);
+  // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, with one line for the rest.
+  for (const f of findings.slice(0, FINDINGS_SHOWN)) log(forTerminal(f));
+  if (findings.length > FINDINGS_SHOWN) log(`... and ${findings.length - FINDINGS_SHOWN} more finding(s), not shown; fix these and check again`);
+  if (state) log(`state: ${state}`);
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }

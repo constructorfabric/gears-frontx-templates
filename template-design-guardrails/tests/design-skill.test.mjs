@@ -9,7 +9,7 @@
  * against its own files and the frontx-design registry, plus the checks that
  * keep its drawing kit and page skeleton in step.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -363,28 +363,36 @@ describe('the proposal step\'s record states (finding 10)', () => {
   const reviseMd = ref('revise.md');
   const skillMd = readText(path.join(proposal, 'SKILL.md'));
 
-  const table = recordMd.slice(recordMd.indexOf('## Entering again'), recordMd.indexOf('## Revisions'));
-  const rows = table.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| The record') && !line.startsWith('|---'));
-  const rowBy = (needle) => {
-    const hit = rows.filter((row) => row.includes(needle));
-    expect(hit, needle).toHaveLength(1);
-    return hit[0];
+  // The ordered table of "Entering again": a numbered row opens each state, and the rows under it with no number are
+  // the same state's other requests (references/record.md, "Entering again").
+  const table = recordMd.slice(recordMd.indexOf('## Entering again'), recordMd.indexOf('### Every task ends with'));
+  const rows = table.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| # ') && !line.startsWith('|---'));
+  const cells = (row) => row.split(' | ').map((c) => c.replace(/^\| ?| ?\|$/g, '').trim());
+  const stateOf = (name) => {
+    const at = rows.findIndex((row) => cells(row)[1] === `\`${name}\``);
+    expect(at, name).toBeGreaterThanOrEqual(0);
+    const own = [rows[at]];
+    for (let i = at + 1; i < rows.length && cells(rows[i])[0] === ''; i += 1) own.push(rows[i]);
+    return own.join('\n');
   };
 
-  it('keeps the entry table in record.md to the twelve agreed scenarios', () => {
-    expect(rows).toHaveLength(12);
+  it('numbers the rows of the entry table in order, one state each, taken first match first', () => {
+    const numbered = rows.filter((row) => cells(row)[0] !== '');
+    expect(numbered.map((row) => cells(row)[0])).toEqual(numbered.map((_, i) => String(i + 1)));
+    expect(numbered).toHaveLength(15);
+    expect(recordMd).toContain('The rows below are taken in order and the first that matches applies');
   });
 
   it('an awaiting-selection record records an answer that carries a choice, else asks and waits, as build.md says', () => {
-    const row = rowBy('The highest revision is `awaiting selection`');
+    const row = stateOf('awaiting');
     for (const [name, text] of [['record.md', row], ['build.md', buildMd]]) {
       expect(text, name).toContain('"Record the answer"');
       expect(text, name).toContain('Status reads `selected`');
-      expect(text, name).toContain('reply that is not a choice is answered there, not built');
       expect(text, name).toContain('absolute path of that revision\'s `proposal.html`');
       expect(text, name).toContain('A recommendation is not a choice');
     }
-    expect(row).toContain('ask for the answer and wait');
+    expect(buildMd).toContain('reply that is not a choice is answered there, not built');
+    expect(row).toContain('and wait');
   });
 
   it('the direct build route reads the record first: generate.md applies build.md "Find the record" before coding', () => {
@@ -400,103 +408,98 @@ describe('the proposal step\'s record states (finding 10)', () => {
   });
 
   it('a replaced highest revision is not built: revise.md continues from step 2, or the person is asked, as build.md says', () => {
-    const row = rowBy('The highest revision is `replaced`');
-    for (const [name, text] of [['record.md', row], ['build.md', buildMd]]) {
-      expect(text, name).toContain('continue with `references/revise.md` from its step 2, or ask the person');
-    }
+    const row = stateOf('replaced');
     expect(row).toContain('Do not build');
+    expect(row).toContain('`references/revise.md` from step 2');
+    expect(row).toContain('or ask the person');
+    expect(buildMd).toContain('continue with `references/revise.md` from its step 2, or ask the person');
   });
 
-  it('marks only: the offer bullets decide, a decline hands back with no new offer, and a skip governs only its own request', () => {
-    const row = rowBy('Marks only');
-    expect(row).toContain('a decline mark hands back with no new offer');
-    expect(row).toContain('a skip mark governs only the request it records');
-    expect(row).not.toContain('a decline or a skip mark governs');
+  // Marks only: each mark has its own row now, in the order a decline, a skip, an offer.
+  it('marks only: a decline hands back with no new offer, a skip governs only its own request, an offer stays outstanding', () => {
+    expect(stateOf('declined')).toContain('Hand the build back with no choice and no new offer');
+    const skipped = stateOf('skipped');
+    expect(skipped).toContain('the pending request `skipped.md` records');
+    expect(skipped).toContain('A distinct request, judged by `references/offer.md` again');
+    expect(stateOf('offered')).toContain('The offer stays outstanding and the build stays paused');
   });
 
   it('an explicit request to draw after a skip or a decline always starts a proposal', () => {
-    const row = rowBy('an explicit request to see the page drawn');
-    expect(row).toContain('Always starts a proposal');
-    expect(row).toContain('`references/propose.md` from step 1, as `r1`');
+    for (const name of ['declined', 'skipped']) {
+      const row = stateOf(name);
+      expect(row, name).toContain('the person asks to see the page drawn');
+      expect(row, name).toContain('Start `r1`: `references/propose.md`');
+    }
   });
 
   it('the same pending build after the hand-off is handed back at once, asking nothing', () => {
-    expect(rowBy('also right after the hand-off')).toContain('hand that revision folder back at once');
+    expect(stateOf('selected')).toContain('also right after the hand-off | The step is done: hand that revision folder back at once');
   });
 
   it('an interrupted implementation continues the same pending build with no new proposal and no redraw', () => {
-    const row = rowBy('stopped before it finished');
+    const row = stateOf('selected');
+    expect(row).toContain('stopped before it finished');
     expect(row).toContain('return the choice at once');
     expect(row).toContain('no new proposal, no redraw');
   });
 
   it('a small change after a finished build follows the No offer rules without reopening the choice', () => {
-    expect(rowBy('a small change to the page already built')).toContain('"No offer" rules apply and the choice is not reopened');
+    expect(stateOf('selected')).toContain('"No offer" rules apply and the choice is not reopened');
   });
 
   it('a substantial new design request is judged by offer.md again and makes a new revision when a proposal follows', () => {
-    const row = rowBy('a substantial new design request');
+    const row = stateOf('selected');
     expect(row).toContain('Judged by `references/offer.md` again');
     expect(row).toContain('makes a new revision');
   });
 
-  it('an incomplete r1 is resumed into the same folder at its earliest incomplete step, keeping finished parts', () => {
-    const row = rowBy('The highest revision is unfinished');
-    expect(row).toContain('no `proposal.html`; or `proposal.html` without `CHOICE.md`; or a missing or unreadable `survey.json`');
-    expect(row).toContain('An interrupted run, not a broken record');
-    expect(row).toContain('resume `references/propose.md` into the same folder');
-    expect(row).toContain('earliest incomplete step');
-    expect(row).not.toContain('no `CHOICE.md`: step 7');
-    expect(row).toContain('`proposal.html` without `CHOICE.md`: run `check-proposal.mjs` on the folder');
-    expect(row).toContain('a page whose only finding is `CHOICE.md: [record] missing` resumes at step 7');
-    expect(row).toContain('never copy the skeleton over an existing `proposal.html`');
-    expect(row).toContain('re-run the survey only when `survey.json` is missing or invalid');
+  // The model changed this claim: an unfinished revision is no longer resumed in place but removed whole and done again,
+  // from the row of what remains, and only the highest one (references/record.md, "Entering again", invariant 3).
+  it('an unfinished revision, r1 or a later one, is removed whole and done again, never resumed or built on', () => {
+    const row = stateOf('uncommitted');
+    expect(row).toContain('Remove that whole folder and check again: the row of what remains decides the redo');
+    expect(recordMd).toContain('only the highest is removed this way');
+    expect(reviseMd).toContain('a stopped copy is an unfinished revision, removed and done again');
+    expect(offerMd).toContain('an unfinished revision is removed and done again, never built on');
   });
 
-  it('an incomplete r2 over a replaced r1 resumes revise.md in the same folder, never re-copying r1', () => {
-    const row = rowBy('unfinished feedback round over a replaced one');
-    expect(row).toContain('Resume `references/revise.md` in the same `r2`');
-    expect(row).toContain('never re-copy `r1`');
-    for (const [name, text] of [['record.md', row], ['revise.md', reviseMd]]) {
-      expect(text, name).not.toContain('no `CHOICE.md`: step 3');
-      expect(text, name).toContain('a page whose only finding is `CHOICE.md: [record] missing` resumes at step 3');
-    }
-  });
-
-  it.skipIf(process.platform === 'win32')('revise.md step 2 copies r1 into r2 without r1\'s CHOICE.md, so an interrupted round has no record of its own', () => {
+  it.skipIf(process.platform === 'win32')('revise.md step 2 copies r<n> into r<n+1> without its CHOICE.md, and stops when r<n+1> exists', () => {
     const start = reviseMd.indexOf('## 2. Copy and edit by sections');
     const open = reviseMd.indexOf('```bash\n', start) + '```bash\n'.length;
-    const script = reviseMd.slice(open, reviseMd.indexOf('```', open)).replaceAll('<page-id>', 'some-page');
+    const script = reviseMd.slice(open, reviseMd.indexOf('```', open)).replaceAll('<page-id>', 'some-page').replaceAll('r<n+1>', 'r2').replaceAll('r<n>', 'r1');
     const root = mkdtempSync(path.join(tmpdir(), 'revise-copy-'));
     try {
       const r1 = path.join(root, '.frontx/proposals/some-page/r1');
       mkdirSync(r1, { recursive: true });
-      for (const name of ['proposal.html', 'CHOICE.md', 'survey.json']) writeFileSync(path.join(r1, name), name);
-      execFileSync('bash', ['-e', '-c', script], { cwd: root });
+      for (const name of ['proposal.html', 'CHOICE.md', 'survey.json', '.CHOICE.md.tmp']) writeFileSync(path.join(r1, name), name);
+      execFileSync('sh', ['-c', script], { cwd: root });
       const r2 = path.join(root, '.frontx/proposals/some-page/r2');
       expect(readdirSync(r2).sort()).toEqual(['proposal.html', 'survey.json']);
       expect(existsSync(path.join(r1, 'CHOICE.md'))).toBe(true);
+      writeFileSync(path.join(r1, 'extra.txt'), 'x');
+      expect(() => execFileSync('sh', ['-c', script], { cwd: root, stdio: 'pipe' })).toThrow();
+      expect(readdirSync(r2).sort()).toEqual(['proposal.html', 'survey.json']);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it('record.md and revise.md both say to delete a CHOICE.md found in the new revision folder', () => {
-    for (const [name, text] of [['record.md', rowBy('unfinished feedback round over a replaced one')], ['revise.md', reviseMd]]) {
-      expect(text, name).toMatch(/CHOICE\.md in (the new folder|`r2`) whose Revision (names the replaced folder|is `r1`)[^.]*: delete it/);
-    }
+  // The model changed this claim: CHOICE.md is never copied, so there is no copied record to delete.
+  it('record.md and revise.md both say CHOICE.md is never copied into the new revision folder', () => {
+    expect(reviseMd).toContain('CHOICE.md is never copied');
+    expect(recordMd).toContain('copies every file of `r<n>` into `r<n+1>` but CHOICE.md');
   });
 
   it('a shown or selected record whose proposal.html is gone is a damaged record, reported and never redrawn', () => {
-    const row = rowBy('while its `proposal.html` is gone or unreadable');
-    expect(row).toContain('A damaged record: report it and ask the person');
-    expect(row).toContain('never redraw');
+    const row = stateOf('page-missing');
+    expect(row).toContain('Damaged: report it with the folder\'s absolute path and ask the person what to do');
+    expect(row).toContain('never draw it again');
+    expect(reviseMd).toContain('damaged record, reported and asked about, never redrawn');
   });
 
   it('r2 versus r10: revisions compare by number, never as text', () => {
-    const row = rowBy('Revisions `r2` and `r10` both exist');
-    expect(row).toContain('compare by number, never as text');
-    expect(row).toContain('`r10` is the highest');
+    expect(recordMd).toContain('compared by number (`r10` comes after `r9`)');
+    expect(buildMd).toContain('`r10` after `r9`, never the text order');
   });
 
   it('records a skip as a mark with date, request and reason, scoped to its own pending request', () => {
@@ -561,62 +564,5 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(recordMd).toContain('"Handed to build" is not "built"');
     expect(recordMd).not.toMatch(/- Built on:/);
     expect(readText(path.join(proposal, 'templates/CHOICE.md'))).not.toMatch(/- Built on:/);
-  });
-
-  it.skipIf(process.platform === 'win32')('finds the highest revision with the build.md one-liner on temp folders', () => {
-    const block = buildMd.slice(buildMd.indexOf('```bash'), buildMd.indexOf('```', buildMd.indexOf('```bash') + 7));
-    const line = block.split('\n').find((l) => l.trim().startsWith("node -e '"));
-    expect(line, 'build.md must carry the node -e highest-revision one-liner').toBeTruthy();
-    const js = line.trim().slice("node -e '".length, -1).replaceAll('<page-id>', 'some-page');
-    const runNew = (setup) => {
-      const root = mkdtempSync(path.join(tmpdir(), 'highest-rev-'));
-      try {
-        const page = path.join(root, '.frontx/proposals/some-page');
-        mkdirSync(page, { recursive: true });
-        setup(page);
-        return execFileSync(process.execPath, ['-e', js], { cwd: root, encoding: 'utf8' });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    };
-    const rev = (page, name) => mkdirSync(path.join(page, name), { recursive: true });
-    const file = (page, name, body = 'x') => writeFileSync(path.join(page, name), body);
-
-    expect(runNew((page) => {
-      rev(page, 'r1');
-      rev(page, 'r2');
-      rev(page, 'r10');
-      file(page, 'offered.md');
-      file(page, 'declined.md');
-      file(page, 'skipped.md');
-      file(page, 'CHOICE.selected.md');
-    })).toBe('r10\n');
-
-    expect(runNew((page) => {
-      file(page, 'offered.md');
-      file(page, 'skipped.md');
-      file(page, 'declined.md');
-    })).toBe('');
-
-    expect(runNew((page) => {
-      rev(page, 'r1');
-      file(page, 'r3');
-    })).toBe('r1\n');
-    expect(runNew((page) => file(page, 'r3'))).toBe('');
-
-    expect(runNew((page) => {
-      rev(page, 'r2');
-      symlinkSync(path.join(page, 'r2'), path.join(page, 'r9'), 'dir');
-    })).toBe('r2\n');
-    expect(runNew((page) => {
-      rev(page, 'r1');
-      symlinkSync(path.join(page, 'r1'), path.join(page, 'r9'), 'dir');
-    })).toBe('r1\n');
-
-    expect(runNew((page) => {
-      rev(page, 'r01');
-      rev(page, 'r2');
-    })).toBe('r2\n');
-    expect(runNew((page) => rev(page, 'r01'))).toBe('');
   });
 });

@@ -227,7 +227,8 @@ describe('check-proposal.mjs on broken copies', () => {
   it('reports a selected record without the person\'s words and an unknown option', () => {
     const selected = choice.replaceOrFail('- Status: replaced', '- Status: selected').replaceOrFail('- Chosen: a', '- Chosen: d').replaceOrFail(/^- Person's words: .*$/m, "- Person's words: none yet");
     const found = check.checkChoice(selected, { options: ['a', 'b', 'c'] });
-    expect(found).toContain('[choice] "Person\'s words" must be filled once selected');
+    // Person's words "none yet" in a selected record is a mixed record: one finding naming both sides.
+    expect(found.filter((f) => f.startsWith('[choice] Status "selected" does not fit its Selection and Build hand-off fields: "none yet" in Person\'s words, ')), found.join('\n')).toHaveLength(1);
     expect(found).toContain('[choice] Chosen "d" is not one of a, b, c');
   });
 
@@ -377,12 +378,14 @@ describe('the record lookup in references/build.md', () => {
   const block = /```bash\n([\s\S]*?)```/.exec(readFileSync(path.join(skill, 'references/build.md'), 'utf8'))?.[1] ?? '';
   const lookup = block.split('\n').find((line) => line.includes('<page-id>')) ?? '';
 
-  it.skipIf(process.platform === 'win32')('prints the highest revision by its number, r10 after r9, with the shell tools of macOS and Linux', () => {
+  // The lookup is the check of the page folder (references/record.md, "Entering again"): it reads the highest revision
+  // by its number, so the copies r1, r2, r9 and r10 of a record naming r1 leave r10 the unfinished one.
+  it.skipIf(process.platform === 'win32')('checks the highest revision by its number, r10 after r9, with the shell of macOS and Linux', () => {
     const root = tempDir();
     for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true });
-    const run = spawnSync('sh', ['-c', lookup.replaceAll('<page-id>', 'team-tasks')], { cwd: root, encoding: 'utf8' });
+    const run = spawnSync('sh', ['-c', `S='${skill}'; ${lookup.replaceAll('<page-id>', 'team-tasks')}`], { cwd: root, encoding: 'utf8' });
     expect(run.stderr).toBe('');
-    expect(run.stdout).toBe('r10\n');
+    expect(run.stdout).toBe('r10: [record] no CHOICE.md naming r10: an unfinished revision, removed before the record is read again\nstate: uncommitted\n1 finding(s)\n');
   });
 
   it('names no GNU-only listing option in SKILL.md or any reference', () => {
