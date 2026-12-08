@@ -3029,6 +3029,9 @@ function entryOf(at) {
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
+  // The revision before it cannot be read (a denied folder, a record that is no regular file, a malformed Revision): it is
+  // kept and reported as damaged, never read as an unwritten revision.
+  if (prev?.kind === 'damaged') return damaged([prev.why]);
   if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
   const found = checkTarget(path.join(at, top));
   const unread = unreadFindings(found);
@@ -3075,23 +3078,24 @@ const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow;
 const MARK_FILES = new Set(['declined.md', TEMP_OF['declined.md']]);
 /**
  * The record folder ($R) a target lies in, read from the shape of its path: the folder that holds the page folder. A page
- * folder target names it as its parent; a revision folder (rN in a folder named as a page id), or a file in one, as the
- * parent of that page folder; a refusal mark in a folder named as a page id as the parent of that folder. null for any
- * other target (a page given on its own, outside a revision folder).
+ * folder target names it as its parent; a revision folder (an rN entry) as its grandparent, and a file in one as its
+ * great-grandparent, whatever the name of the page folder (a page folder named as no page id is still one, and a link
+ * there still leads out of the project); a refusal mark in a folder named as a page id as the parent of that folder.
+ * null for any other target (a page given on its own, outside a revision folder).
  */
 function recordRootOf(abs, pageFolder) {
   const up = path.dirname;
-  const namedAsPage = (p) => PAGE_ID.test(path.basename(p));
   if (pageFolder) return up(abs);
-  for (const rev of [abs, up(abs)]) if (REVISION.test(path.basename(rev)) && namedAsPage(up(rev))) return up(up(rev));
-  if (MARK_FILES.has(path.basename(abs)) && namedAsPage(up(abs))) return up(up(abs));
+  for (const rev of [abs, up(abs)]) if (REVISION.test(path.basename(rev))) return up(up(rev));
+  if (MARK_FILES.has(path.basename(abs)) && PAGE_ID.test(path.basename(up(abs)))) return up(up(abs));
   return null;
 }
 /**
  * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
  * is resolved and its part that exists is looked at: inside a record folder, every entry from there up to the record
- * folder ($R) itself (a link there leads the record, and a publication onto it, out of the project); outside one, the
- * target alone. A link above the record folder (/tmp to /private/tmp on macOS) is never refused.
+ * folder ($R) itself (a link there leads the record, and a publication onto it, out of the project); with no record
+ * folder in its path, every entry from there up to the working folder when the target lies under it, else the target
+ * alone. A link above the record folder or the working folder (/tmp to /private/tmp on macOS) is never refused.
  */
 function linkRefusal(target, { pageFolder = false } = {}) {
   const abs = path.resolve(target);
@@ -3099,9 +3103,12 @@ function linkRefusal(target, { pageFolder = false } = {}) {
   const root = recordRootOf(abs, pageFolder);
   let at = abs;
   while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
+  const within = (top) => at === top || at.startsWith(`${top}${path.sep}`);
+  // With no record folder in the path, the working folder bounds the walk: the person runs the check from the project.
+  const top = root ?? (within(process.cwd()) ? process.cwd() : null);
   const parts = [];
-  if (!root) parts.push(at);
-  else if (at === root || at.startsWith(`${root}${path.sep}`)) for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === root) break; }
+  if (!top) parts.push(at);
+  else if (within(top)) for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === top) break; }
   for (const p of parts) {
     if (lstatSync(p).isSymbolicLink()) return p === abs ? `${name}: ${LINK_REFUSAL}` : `${name}: [record] the path to it passes through a symbolic link (${clip(path.basename(p))}), which the check does not follow; give its real path`;
   }

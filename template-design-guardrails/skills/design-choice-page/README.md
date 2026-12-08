@@ -25,8 +25,10 @@ Node 20 or later, for the check script only. No packages, no install step of its
 ## The check
 
 ```bash
-node scripts/check-proposal.mjs <revision folder>
+node "$S/scripts/check-proposal.mjs" <revision folder>
 ```
+
+`S` is the skill's folder, set by the `S=` line in `references/propose.md`.
 
 Exit 0 clean, 1 findings, 2 input error. The last line of a clean check reads `clean: 0 findings`.
 
