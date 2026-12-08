@@ -713,7 +713,8 @@ describe('the shape of the skill folder', () => {
 
   it('sends the agent to a project pre-build design step before using the skill', () => {
     const section = readText(path.join(skill, 'SKILL.md')).split('## When to use')[1]?.split(/\n## /)[0] ?? '';
-    expect(section).toContain(`grep -rl --include=extension.json 'before-build' . 2>/dev/null`);
+    expect(section).toContain(`grep -rl --include=extension.json --exclude-dir=node_modules --exclude-dir=.git 'before-build' . 2>/dev/null`);
+    expect(section).toContain("a project's own pre-build design step, if it declares one");
     expect(section).toContain('confirm the stage entry');
     expect(section).toContain('stop and follow that step instead');
   });
@@ -822,6 +823,35 @@ describe('the checks of the target, the record against its page, and the transfo
     const want = ['CHOICE.md: [choice] Open questions q-3 does not end with the page\'s note on the part it touches, "(Data it needs)", word for word'];
     expect(withChoice('team-tasks/r1', 'agreed now? (Data it needs)', 'agreed now? (data)')).toEqual(want);
     expect(withChoice('team-tasks/r1', 'agreed now? (Data it needs)', 'agreed now?')).toEqual(want);
+  });
+
+  /** The findings of the copy after one replacement in its page and, when given, one in its CHOICE.md, each of which must change the file. */
+  const withPageAndChoice = (rel, page, choice) => {
+    const dir = copyOf(rel);
+    for (const [name, [from, to]] of [['proposal.html', page], ...(choice ? [['CHOICE.md', choice]] : [])]) {
+      const file = path.join(dir, name);
+      const before = readText(file);
+      const after = before.replace(from, to);
+      expect(after, `the replacement of ${from} changed nothing`).not.toBe(before);
+      writeFileSync(file, after);
+    }
+    return check.checkTarget(dir);
+  };
+
+  it('compares the note on the part a question touches under the page\'s own label, as on a page in another language', () => {
+    const page = ['<span class="small">Touches: Data it needs</span>', '<span class="small">Betrifft: Daten</span>'];
+    expect(withPageAndChoice('team-tasks/r1', page, ['agreed now? (Data it needs)', 'agreed now? (Daten)'])).toEqual([]);
+    expect(withPageAndChoice('team-tasks/r1', page, ['agreed now? (Data it needs)', 'agreed now? (Data)'])).toEqual(['CHOICE.md: [choice] Open questions q-3 does not end with the page\'s note on the part it touches, "(Daten)", word for word']);
+  });
+
+  it('names a note in brackets on an open question whose page gives it none', () => {
+    expect(withPageAndChoice('team-tasks/r1', ['<span class="small">Touches: Data it needs</span>', '']))
+      .toEqual(['CHOICE.md: [choice] Open questions q-3 ends with a note in brackets, but the page gives q-3 no note on the part it touches']);
+  });
+
+  it('names a page note on the part a question touches that holds round brackets, which the record cannot carry', () => {
+    expect(withPageAndChoice('team-tasks/r1', ['Touches: Data it needs', 'Touches: Data it needs (mock)'], ['agreed now? (Data it needs)', 'agreed now? (Data it needs mock)']))
+      .toEqual(['proposal.html: [questions] open question 3 has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them']);
   });
 
   it('reads a question with a ";" in it as one question', () => {

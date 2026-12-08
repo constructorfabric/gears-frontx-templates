@@ -36,8 +36,8 @@ The hand-off between the proposal and the project's own build (references/record
 
 ## Versions and survey
 
-- Kit version: none
-- Template versions: design-choice-page skill 0.1.0
+- UI library version: none
+- Versions: design-choice-page skill 0.1.0
 - Survey: Team Hub, side menu; screens Home /home and Docs /docs; services AccountsApiService and DocsApiService, no tasks service; theme default, light; DESIGN.md present; full output in look.json
 
 ## Selection
@@ -51,7 +51,7 @@ The hand-off between the proposal and the project's own build (references/record
 ## Build hand-off
 
 - Route: /tasks, a new screen of the app; the task details are its in-screen /<id> sub-route, a sub-route with a back path, not a second menu entry; search, filters and Show done kept in the address of /tasks
-- Menu place: third, after Home and Docs, label Tasks; the details screen has no menu entry
+- Navigation place: third, after Home and Docs, label Tasks; the details screen has no menu entry
 - Regions: list at 1440 and 768: page head, counters row, filter row (search, assignee and priority selects, Show done switch), status filter, table with Due first; list at 390: page head, the four counters in two rows, search, the status select instead of the toggle group with Show done beside it, list rows led by the due date instead of the table; details at 1440: back link, page head with Edit and Mark as done, description and activity on the left, the details card on the right; at 768 and 390 the details card moves above the description
 - Blocks: page head = the title and one primary Button, as on Home; counters = a row of Cards with one number each; search = Input; filters = Select; Show done = Switch; status filter = ToggleGroup with a count Badge per choice, sketched with the tabs block; table block = kit Table inside a bordered Card, as on Docs; status and overdue = Badge; owner initials = Avatar; details fields = Field with Select and Input; activity = rows in a bordered Card
 - Data fields: title, status, due date, priority, task id, description, activity: needs a new data request, to be agreed (mock data for now); assignee names exist today in AccountsApiService; counts are counted in the page from the list

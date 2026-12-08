@@ -1545,10 +1545,10 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       const label = find(g, (n) => n.tag === 'label' && find(n, (t) => hasClass(t, 'tag') && norm(textOf(t))).length > 0)[0];
       return [g.attrs['data-q'], label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : ''];
     }) : []),
-    // Each question's note on the part it touches (the .small "Touches: ..." of li#q-N), without "Touches:".
+    // Each question's note on the part it touches, without its label.
     touches: new Map(qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).flatMap((n) => {
-      const note = find(n, (x) => hasClass(x, 'small') && !hasClass(x, 'why') && /^Touches:/.test(norm(textOf(x))))[0];
-      return note ? [[n.attrs.id.slice(2), norm(norm(textOf(note)).slice('Touches:'.length))]] : [];
+      const note = touchNote(n);
+      return note !== undefined ? [[n.attrs.id.slice(2), note]] : [];
     }) : []),
     // Each ready answer group's answers as the record lists them: every label in order, the suggested one followed by
     // " (suggested)", joined by ", ".
@@ -1667,6 +1667,8 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   const asked = new Set(blockQs.map((g) => g.attrs['data-q']));
   const itemOf = firstBy(items, (x) => x.attrs.id.slice(2));
   for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${n} is not in the answer block (fieldset data-q="${n}")`);
+  // CHOICE.md carries the note in round brackets, so a bracket inside it could not be told from the end of the record's.
+  for (const li of items) if (/[()]/.test(touchNote(li) ?? '')) add('questions', `open question ${li.attrs.id.slice(2)} has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them`);
   for (const g of blockQs) {
     const n = g.attrs['data-q'] ?? '';
     if (!itemOf.has(n)) { add('answer', `the answer block asks question "${n}", which the open questions do not have (#q-${n})`); continue; }
@@ -1688,6 +1690,16 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   if (!find(form, (n) => n.tag === 'textarea' && n.attrs.name === 'changes' && inside(n, (a) => a.tag === 'label')).length) add('answer', 'no "Anything to change?" textarea (name="changes") inside its label');
   for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${id}`);
 }
+
+/**
+ * An open question's note on the part it touches: the first .small of li#q-N that is not its .why, without the label
+ * up to the first colon ("Touches:" in English, the page's own word in another language). None without a colon.
+ */
+const touchNote = (li) => {
+  const note = find(li, (x) => hasClass(x, 'small') && !hasClass(x, 'why'))[0];
+  const m = note ? /^[^:：]+[:：](.*)$/.exec(norm(textOf(note))) : null;
+  return m ? norm(m[1]) : undefined;
+};
 
 /** text holds token whole: no letter, digit, "_" or "-" right before or after it. */
 const wholeToken = (text, token) => new RegExp(`(?<![\\w-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text);
@@ -2453,11 +2465,11 @@ const CHOICE_FIELDS = [
   'Page id', 'Revision', 'Replaces', 'Status', 'Created', 'Proposal',
   'Request', 'Purpose', 'Users', 'Main task', 'Assumptions', 'Non-goals',
   'Design', 'Recommended', 'Open questions', 'Ready answers', 'Decisions', 'Reuses', 'Optional parts',
-  'Kit version', 'Template versions', 'Survey',
+  'UI library version', 'Versions', 'Survey',
   "Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on',
-  'Route', 'Menu place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps',
+  'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps',
 ];
-const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Menu place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
 const NONE_YET = 'none yet';
 const STATUSES = ['awaiting selection', 'selected', 'replaced'];
 
@@ -2564,9 +2576,12 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       const want = plain(asked);
       const have = norm(said).toLowerCase();
       if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${id} is not the page's question "${asked}" (with the part it touches in brackets after it)`);
-      // The bracket carries the page's Touches note word for word.
+      // The bracket carries the page's note on the part it touches word for word, and is absent when the page has no note.
+      // A note with brackets in it is a page finding already.
       const touch = record.touches.get(id);
-      if (touch !== undefined && norm(/\(([^()]*)\)$/.exec(norm(said))?.[1] ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
+      const bracket = /\(([^()]*)\)$/.exec(norm(said))?.[1];
+      if (touch !== undefined && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
+      if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${id} ends with a note in brackets, but the page gives q-${id} no note on the part it touches`);
     }
     const ready = lists.get('Ready answers');
     if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
@@ -2605,7 +2620,7 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   if (status === 'selected') {
     for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled once selected`);
     // "none" is an answer where nothing is a real outcome (Kit gaps, Requested changes, Data fields of a page with no
-    // data, Menu place of a screen with no menu entry); a built page always has a route, regions, blocks and states.
+    // data, Navigation place of a screen with no menu entry); a built page always has a route, regions, blocks and states.
     for (const label of ['Route', 'Regions', 'Blocks', 'States to build']) if (fields.get(label) !== NONE_YET && /^none\b/i.test(fields.get(label) ?? '')) add(`"${label}" cannot be "none" once selected: the build of the chosen page needs it`);
     if (fields.has('Selected on') && !/^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on'))) add('Selected on must be a date, YYYY-MM-DD');
     const words = fields.get("Person's words") ?? '';

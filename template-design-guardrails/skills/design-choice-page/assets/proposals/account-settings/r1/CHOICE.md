@@ -34,8 +34,8 @@ The hand-off between the proposal and the project's own build (references/record
 
 ## Versions and survey
 
-- Kit version: none
-- Template versions: design-choice-page skill 0.1.0
+- UI library version: none
+- Versions: design-choice-page skill 0.1.0
 - Survey: Example App, top header with links at the far end and an underlined active link, phone header with a second row of links, its own SVG logo; screens Home /home, Docs /docs, their menu links carry /?screen=home and /?screen=docs (4 template examples, scaffolds and unregistered packages not shown); services AccountsApiService; theme default, light; DESIGN.md and DESIGN-RULES.md present
 
 ## Selection
@@ -49,7 +49,7 @@ The hand-off between the proposal and the project's own build (references/record
 ## Build hand-off
 
 - Route: none yet
-- Menu place: none yet
+- Navigation place: none yet
 - Regions: none yet
 - Blocks: none yet
 - Data fields: none yet

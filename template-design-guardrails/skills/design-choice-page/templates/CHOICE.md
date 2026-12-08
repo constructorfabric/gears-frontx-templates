@@ -27,7 +27,7 @@ The hand-off between the proposal and the project's own build (references/record
 - Option b: <name>. Best for: <...>. Trade-off: <...>.
 - Recommended: <option letter and the concrete reason | none (one design)>
 - Open questions:
-  - q-<n>: <the question as the page asks it, then in brackets the page's Touches note word for word, without "Touches:"; one line per open question, in the page's order>
+  - q-<n>: <the question as the page asks it, then in brackets the page's note on the part it touches word for word, without its label ("Touches:" in English), and no brackets when the page has no such note; one line per open question, in the page's order>
 - Ready answers:
   - q-<n>: <its ready answers word for word and in order as the answer block shows them, the suggested one marked "(suggested)"; separate them with ", "; one line per question>
 - Decisions: <each choice the page draws, with its source and state: "<choice> (<the request | the look file | your feedback | our proposal>): <accepted | proposed | open q-n>"; separate with "; ">
@@ -38,8 +38,8 @@ Delete the Option lines with one design. With no open questions, write `- Open q
 
 ## Versions and survey
 
-- Kit version: <the host app's UI kit version, or none>
-- Template versions: <each applied template and its version, then "design-choice-page skill" and the version in this skill's front matter>
+- UI library version: <the version of the UI library the host app uses, or none>
+- Versions: <the skill's own version and any templates the project applies: each applied template and its version, then "design-choice-page skill" and the version in this skill's front matter>
 - Survey: <app name, navigation, screens with routes, services, theme id; from the look file>
 
 ## Selection
@@ -53,7 +53,7 @@ Delete the Option lines with one design. With no open questions, write `- Open q
 ## Build hand-off
 
 - Route: none yet
-- Menu place: none yet
+- Navigation place: none yet
 - Regions: none yet
 - Blocks: none yet
 - Data fields: none yet

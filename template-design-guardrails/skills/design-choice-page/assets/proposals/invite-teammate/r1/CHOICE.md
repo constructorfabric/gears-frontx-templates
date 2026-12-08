@@ -38,8 +38,8 @@ The hand-off between the proposal and the project's own build (references/record
 
 ## Versions and survey
 
-- Kit version: none
-- Template versions: design-choice-page skill 0.1.0
+- UI library version: none
+- Versions: design-choice-page skill 0.1.0
 - Survey: Team Hub, side menu; screens Home /home and Docs /docs; services AccountsApiService and DocsApiService, no team or invitation service; theme default, light; DESIGN.md present; full output in look.json
 
 ## Selection
@@ -53,7 +53,7 @@ The hand-off between the proposal and the project's own build (references/record
 ## Build hand-off
 
 - Route: none yet
-- Menu place: none yet
+- Navigation place: none yet
 - Regions: none yet
 - Blocks: none yet
 - Data fields: none yet
