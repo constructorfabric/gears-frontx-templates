@@ -3047,7 +3047,7 @@ function entryOf(at) {
   // of CHOICE.md itself (row 8), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
   if (n > 1 && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
-    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
+    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
   if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
@@ -3077,35 +3077,38 @@ const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow;
 // The refusal mark and its temporary file: each lies in a page folder.
 const MARK_FILES = new Set(['declined.md', TEMP_OF['declined.md']]);
 /**
- * The record folder ($R) a target lies in, read from the shape of its path: the folder that holds the page folder. A page
- * folder target names it as its parent; a revision folder (an rN entry) as its grandparent, and a file in one as its
- * great-grandparent, whatever the name of the page folder (a page folder named as no page id is still one, and a link
- * there still leads out of the project); a refusal mark in a folder named as a page id as the parent of that folder.
- * null for any other target (a page given on its own, outside a revision folder).
+ * The page folder a target lies in, read from the shape of its path: the target itself for a page folder check; the
+ * parent of a revision folder (an rN entry), whatever its name; the folder of a refusal mark when it is named as a page
+ * id. null for any other target (a page given on its own, outside a revision folder).
  */
-function recordRootOf(abs, pageFolder) {
-  const up = path.dirname;
-  if (pageFolder) return up(abs);
-  for (const rev of [abs, up(abs)]) if (REVISION.test(path.basename(rev))) return up(up(rev));
-  if (MARK_FILES.has(path.basename(abs)) && PAGE_ID.test(path.basename(up(abs)))) return up(up(abs));
+function pageFolderOf(abs, pageFolder) {
+  if (pageFolder) return abs;
+  for (const rev of [abs, path.dirname(abs)]) if (REVISION.test(path.basename(rev))) return path.dirname(rev);
+  if (MARK_FILES.has(path.basename(abs)) && PAGE_ID.test(path.basename(path.dirname(abs)))) return path.dirname(abs);
   return null;
 }
 /**
  * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
- * is resolved and its part that exists is looked at: inside a record folder, every entry from there up to the record
- * folder ($R) itself (a link there leads the record, and a publication onto it, out of the project); with no record
- * folder in its path, every entry from there up to the working folder when the target lies under it, else the target
- * alone. A link above the record folder or the working folder (/tmp to /private/tmp on macOS) is never refused.
+ * is resolved and its part that exists is looked at, with one rule for how far up the walk goes:
+ * - the target and its parents up to the page folder, included;
+ * - on to the record folder ($R, the parent of the page folder), included, only when the page folder is named as a page
+ *   id: then the path reads as a record, and a link at $R leads the record, and a publication onto it, out of the project;
+ * - with no page folder in the path, the parents up to the working folder when the target lies under it, else the
+ *   target alone;
+ * - never anything above the working folder. The working folder is a real path, so its parents hold no link, and a
+ *   link above a page folder named as no page id or above the working folder (/tmp to /private/tmp on macOS) is never
+ *   refused.
  */
 function linkRefusal(target, { pageFolder = false } = {}) {
   const abs = path.resolve(target);
   const name = path.basename(abs);
-  const root = recordRootOf(abs, pageFolder);
+  const folder = pageFolderOf(abs, pageFolder);
   let at = abs;
   while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
   const within = (top) => at === top || at.startsWith(`${top}${path.sep}`);
-  // With no record folder in the path, the working folder bounds the walk: the person runs the check from the project.
-  const top = root ?? (within(process.cwd()) ? process.cwd() : null);
+  const top = folder
+    ? (PAGE_ID.test(path.basename(folder)) ? path.dirname(folder) : folder)
+    : (within(process.cwd()) ? process.cwd() : null);
   const parts = [];
   if (!top) parts.push(at);
   else if (within(top)) for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === top) break; }

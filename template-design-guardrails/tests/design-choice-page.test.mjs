@@ -2632,6 +2632,26 @@ describe('the record folder of a path whose page folder is no page id, and a dam
     expect(runIn(project, 'loose/proposal.html').lines.join('\n')).not.toMatch(/symbolic link/);
   });
 
+  it.skipIf(!canLink)('walks up to the page folder, and on to the record folder only when the page folder is named as a page id', () => {
+    const root = fresh();
+    const real = path.join(root, 'real');
+    // A page in an rN folder whose parent is no page id, reached through a link above that parent (/tmp on macOS): read.
+    mkdirSync(path.join(real, 'Scratch/r1'), { recursive: true });
+    cpSync(path.join(example, 'r2/proposal.html'), path.join(real, 'Scratch/r1/proposal.html'));
+    const tmpLike = path.join(root, 'tmp');
+    symlinkSync(real, tmpLike);
+    const loose = path.join(tmpLike, 'Scratch/r1/proposal.html');
+    expect([...check.checkTarget(loose)].join('\n')).not.toMatch(/symbolic link/);
+    expect(run(loose).lines.join('\n')).not.toMatch(/symbolic link/);
+    // The same link above a page folder named as a page id is the record folder itself: refused.
+    cpSync(example, path.join(real, 'team-tasks'), { recursive: true });
+    for (const rel of ['team-tasks/r2', 'team-tasks/r2/proposal.html']) {
+      const target = path.join(tmpLike, rel);
+      expect([...check.checkTarget(target)], rel).toEqual([through(target, 'tmp')]);
+      expect(run(target), rel).toEqual({ code: 1, lines: [through(target, 'tmp'), '1 finding(s)'] });
+    }
+  });
+
   it('names the page folder damaged, not lineage-broken, when the revision before the highest cannot be read', () => {
     const cases = [
       ['names another revision', (r1) => writeFileSync(path.join(r1, 'CHOICE.md'), readText(path.join(r1, 'CHOICE.md')).replace(/^- Revision: r1$/m, '- Revision: r2')), 'r1/CHOICE.md: [record] names Revision "r2", another revision; the record is kept and reported, never removed'],
