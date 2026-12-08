@@ -233,14 +233,31 @@ describe('the entry state of a page folder, over every state of its marks and it
       onDisk.set(rel, value);
     }
   };
+  // Read from the files on disk, not from the dimensions: the highest revision folder holds a CHOICE.md that is a
+  // regular file under its cap, reads, and whose Revision is not the template's placeholder.
+  const PLACEHOLDER = /^- Revision:(.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1].trim();
+  const readableRecord = () => {
+    const top = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => b.slice(1) - a.slice(1))[0];
+    if (!top) return false;
+    const file = path.join(page, top, 'CHOICE.md');
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size > check.CAPS['CHOICE.md']) return false;
+    let text;
+    try {
+      text = readText(file);
+    } catch {
+      return false;
+    }
+    return /^- Revision:(.*)$/m.exec(text)?.[1].trim() !== PLACEHOLDER;
+  };
   let results;
   beforeAll(() => {
     mkdirSync(path.join(root, 'store'), { recursive: true });
     results = cases.map((c) => {
-      if (!c.folder) return { c, state: stateOf(path.join(root, 'no-such-page')) };
+      if (!c.folder) return { c, state: stateOf(path.join(root, 'no-such-page')), readable: false };
       if (!existsSync(page)) mkdirSync(page);
       apply(layout(c));
-      return { c, state: stateOf(page) };
+      return { c, state: stateOf(page), readable: readableRecord() };
     });
   }, 120_000);
 
@@ -270,6 +287,14 @@ describe('the entry state of a page folder, over every state of its marks and it
       expect(state, JSON.stringify(c)).toBe(twin.state);
     }
   });
+
+  it('never prints the one row that removes a folder for a highest revision whose CHOICE.md is readable and no placeholder', () => {
+    // That `uncommitted` is the only row whose action removes anything is proven on the table below.
+    const kept = results.filter((r) => r.readable);
+    expect(kept.some((r) => r.c.d4 === 'names-another')).toBe(true);
+    const removing = removingRows();
+    expect(kept.filter((r) => r.state === 'uncommitted' || removing.includes(r.state)).map((r) => `${JSON.stringify(r.c)}: ${r.state}`)).toEqual([]);
+  });
 });
 
 /** The rows of the table in references/record.md, "Entering again": number, name, and the [request, action] pairs. */
@@ -283,6 +308,10 @@ const tableRows = () => {
   }
   return rows;
 };
+/** What an action does: what it rules out ("never draw it again", "no redraw") is no action. */
+const doesOf = (action) => action.replace(/\bnever [^;.]*|\bno redraw\b/gi, '');
+/** The names of the rows whose action removes anything. */
+const removingRows = () => tableRows().filter((r) => r.pairs.some(([, a]) => /\bremove/i.test(doesOf(a)))).map((r) => r.name);
 
 describe('the table of references/record.md, "Entering again"', () => {
   // That the names are the check's states, every one reached, is proven over the matrix of page folders above.
@@ -305,15 +334,10 @@ describe('the table of references/record.md, "Entering again"', () => {
   });
 
   it('removes a folder only in the uncommitted row, and never changes a page in any row', () => {
+    expect(removingRows()).toEqual(['uncommitted']);
     for (const { name, pairs } of tableRows()) {
-      for (const [, action] of pairs) {
-        // What an action rules out ("never draw it again", "no redraw") is no action.
-        const does = action.replace(/\bnever [^;.]*|\bno redraw\b/gi, '');
-        if (name !== 'uncommitted') expect(does, name).not.toMatch(/\bremove/i);
-        expect(does, name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
-      }
+      for (const [, action] of pairs) expect(doesOf(action), name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
     }
-    expect(tableRows().find((r) => r.name === 'uncommitted').pairs.map(([, a]) => a).join(' ')).toMatch(/\bRemove/);
   });
 
   it('publishes a mark only in the rows of an offer, a refusal of it and a skip (D9 with the marks)', () => {
