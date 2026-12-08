@@ -817,8 +817,30 @@ const readRecord = (file) => {
   return skipped.length > before ? null : text;
 };
 const rel = (root, file) => path.relative(root, file).split(path.sep).join('/');
-// A // right after a quote starts a protocol-relative URL (src="//cdn/x.svg"), not a comment.
-const stripComments = (text) => withoutBlocks(text, '/*', '*/').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+// A // inside a quoted string or a template literal (src="//cdn/a//b.svg") or right after a colon
+// (a URL in JSX text) is not a comment. A quote or double quote ends at its line's end, so an
+// apostrophe in JSX text hides comments for that line only.
+const stripComments = (text) => {
+  const code = withoutBlocks(text, '/*', '*/');
+  const kept = [];
+  let from = 0;
+  let quote = null;
+  for (let i = 0; i < code.length; i += 1) {
+    const c = code[i];
+    if (quote !== null) {
+      if (c === '\\') i += 1;
+      else if (c === quote || (c === '\n' && quote !== '`')) quote = null;
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '/' && code[i + 1] === '/' && code[i - 1] !== ':') {
+      kept.push(code.slice(from, i));
+      const end = code.indexOf('\n', i);
+      from = end === -1 ? code.length : end;
+      i = from - 1;
+    }
+  }
+  kept.push(code.slice(from));
+  return kept.join('');
+};
 
 /**
  * Files under dir that keep() accepts. dir itself is walked only when its
@@ -1707,8 +1729,7 @@ function resolveImport(root, from, spec) {
   else if (file.startsWith('/')) {
     const pub = path.join(root, 'public');
     base = path.join(pub, file.slice(1));
-    const inside = path.relative(pub, base);
-    if (inside.startsWith('..') || path.isAbsolute(inside)) return null;
+    if (!within(base, pub)) return null;
   } else return null;
   if (existsSync(base) && statSync(base).isFile()) return base;
   return CODE_EXT.map((x) => base + x).find((f) => existsSync(f)) ?? null;
@@ -1810,14 +1831,14 @@ function readBrandMark(root, files) {
     }
     const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{([^{}]*\bBASE_URL\b[^{}]*)\})/.exec(code);
     if (img) {
-      // The base URL joined to a quoted file name with +, in either order
-      // (import.meta.env.BASE_URL + 'frontx-mark.svg'): read as the template form below.
+      // The base URL followed by a quoted file name with + (import.meta.env.BASE_URL + 'frontx-mark.svg'):
+      // read as the template form below. The reverse order does not load at runtime: it cannot be read.
       const shown = img[4] ?? img[3];
       let literal = img[3];
       if (img[4] !== undefined) {
         const base = String.raw`(?:import\.meta\.env\.)?BASE_URL`;
         const quoted = String.raw`(['"\x60])([^'"\x60$]*)\1`;
-        const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]) ?? new RegExp(String.raw`^\s*${quoted}\s*\+\s*${base}\s*$`).exec(img[4]);
+        const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]);
         literal = joined ? `\${BASE_URL}${joined[2]}` : img[4];
       }
       // A template string of the build's base URL and a file name, as a built app's Header writes it
@@ -1832,9 +1853,8 @@ function readBrandMark(root, files) {
       }
       if (template) {
         const name = template[1].replace(/^\//, '');
-        const inside = !name.split('/').includes('..');
-        if (!inside) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
         const publicFile = path.join(root, 'public', name);
+        if (!within(publicFile, path.join(root, 'public'))) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
         if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${shown}): the app's public/ folder holds no ${name}: drawn as the accent square` };
         return markFromFile(root, publicFile, `the image in ${rel(root, file)}`);
       }

@@ -343,6 +343,8 @@ test('(1) stylesheets from the cache: a second visit, a step back, and a page lo
   // History steps back to screens already seen.
   await mountBy(page, net, rows, () => page.goBack(), BLANK_HOME_EXTENSION_ID, 'back to blank-home', true);
   await mountBy(page, net, rows, () => page.goBack(), PROFILE_EXTENSION_ID, 'back to profile', true);
+  // The reload drops the record, so the watch starts so far are checked first.
+  checkWatchStarts(await loadOrder(page), rows);
   // A new page load with every stylesheet already in the browser cache.
   await mountBy(page, net, rows, () => page.reload(), PROFILE_EXTENSION_ID, 'warm reload profile', true, true);
   await mountBy(page, net, rows, menu(BLANK_HOME_EXTENSION_ID), BLANK_HOME_EXTENSION_ID, 'warm blank-home', true);

@@ -130,7 +130,7 @@ interface LinkRecord {
   /**
    * The request changed (`href` or `rel`) after the link was first seen. A
    * `load` queued for the earlier request can still arrive, so a `load` counts
-   * only with a sheet that is neither `staleSheet` nor another address's.
+   * only with a sheet attached that is not `staleSheet`.
    */
   invalidated: boolean;
   /** The sheet the link held when its request changed. */
@@ -308,8 +308,8 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     const link = event.currentTarget as HTMLLinkElement;
     const record = records.get(link);
     if (record === undefined) return;
-    // An `error` is taken as it comes: it never opens the gate, and no later
-    // `load` overrides it until the request changes.
+    // An `error` is taken as it comes: it never opens the gate. Before any
+    // request change no later `load` overrides it.
     if (event.type === 'error') {
       record.outcome = 'error';
       record.loadedSheet = null;
@@ -318,15 +318,15 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     }
     // A `load` counts only with a sheet attached. Before any request change
     // it is the link's own, whatever address its sheet reports (a redirect).
-    // After one, a `load` queued for the earlier request can still arrive,
-    // while the link holds no sheet, the earlier request's sheet, or another
-    // address's: none of those says anything about the request the link has
-    // now, so the link's own later `load`, or the bound, decides.
+    // After one, a `load` or an `error` queued for the earlier request can
+    // still arrive. A `load` while the link holds no sheet or the earlier
+    // request's sheet says nothing about the request it has now; a `load`
+    // with a fresh sheet is the current request's, whatever address that
+    // sheet reports (a redirect again), and it replaces an `error` taken
+    // since the change, which may have been the earlier request's.
     const sheet = link.sheet;
     const ownLoad =
-      sheet !== null &&
-      record.outcome !== 'error' &&
-      (!record.invalidated || (sheet !== record.staleSheet && (sheet.href === null || sheet.href === link.href)));
+      sheet !== null && (record.invalidated ? sheet !== record.staleSheet : record.outcome !== 'error');
     if (ownLoad) {
       record.outcome = 'load';
       record.loadedSheet = sheet;

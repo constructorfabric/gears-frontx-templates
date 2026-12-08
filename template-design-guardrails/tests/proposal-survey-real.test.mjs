@@ -303,16 +303,22 @@ describe('survey-app.mjs reads a quoted variables key and blocks a variables key
 });
 
 describe('survey-app.mjs picks the theme file by a default: true outside comments', () => {
-  // The comment stripping is not string-aware: a // or /* inside a string can hide the default: true after it. The
+  // The block-comment stripping is not string-aware: a /* inside a string can hide the default: true after it. The
   // file that says it in its raw text is then taken, and its colours are blocked, never the kit's.
   it.each([
-    ['a // inside a string on its line', "  note: 'a // b', default: true,\n"],
     ['a /* inside a string above it', "  icons: 'icons/*.svg',\n  default: true,\n"],
   ])('blocks the theme colours, never falls back to the kit, when %s hides default: true from the stripped text', (what, line) => {
     const root = edit(realApp(), 'src-app/app/themes/default.ts', '  default: true,\n', line);
     const result = survey.survey(root);
     expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
     expect([result.lookSources.theme, result.lookFrom.accent]).toEqual(['src-app/app/themes/default.ts', 'src-app/app/themes/default.ts holds no theme object that says default: true the survey can read: the colours of the theme are not known']);
+  });
+
+  it('reads the theme colours when a // inside a string sits on the line of default: true', () => {
+    const root = edit(realApp(), 'src-app/app/themes/default.ts', '  default: true,\n', "  note: 'a // b', default: true,\n");
+    const result = survey.survey(root);
+    const stock = survey.survey(realApp());
+    expect([result.lookSources.theme, result.look, result.lookFrom]).toEqual(['src-app/app/themes/default.ts', stock.look, stock.lookFrom]);
   });
 
   it.each([
@@ -624,11 +630,16 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
   it.each([
     ['the base URL plus a quoted name', "src={import.meta.env.BASE_URL + 'frontx-mark.svg'}"],
     ['BASE_URL alone plus a double-quoted name', 'src={BASE_URL + "frontx-mark.svg"}'],
-    ['the reverse concatenation', "src={'frontx-mark.svg' + import.meta.env.BASE_URL}"],
   ])('reads %s as the file in public/, like the template form', (what, srcAttr) => {
     const result = survey.survey(headerApp(srcAttr));
     expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
     expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
+  });
+
+  it('cannot read the reverse concatenation, which does not load at runtime, and draws the accent square', () => {
+    const result = survey.survey(headerApp("src={'frontx-mark.svg' + import.meta.env.BASE_URL}"));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe("an image in src-app/app/layout/Header.tsx the survey cannot read ('frontx-mark.svg' + import.meta.env.BASE_URL): drawn as the accent square");
   });
 
   it('reads the concatenated img as the logo, never the next img in the file', () => {
@@ -659,5 +670,32 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     const result = survey.survey(root);
     expect(result.brandMark.kind).toBe('logo');
     expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (/../secret.svg): drawn as the accent square');
+  });
+
+  it.each([
+    ['an absolute src', 'src="/img/../../secret.svg"', 'the survey cannot find (/img/../../secret.svg)'],
+    ['a template string src', 'src={`${BASE_URL}img/../../secret.svg`}', 'the survey cannot read (${BASE_URL}img/../../secret.svg)'],
+  ])('refuses %s whose segments climb out of public/', (what, srcAttr, said) => {
+    const root = headerApp(srcAttr);
+    writeFileSync(path.join(root, 'secret.svg'), MARK);
+    const result = survey.survey(root);
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx ${said}: drawn as the accent square`);
+  });
+
+  it.each([
+    ['an absolute src to a file whose own name starts with ..', 'src="/..frontx-mark.svg"', 'public/..frontx-mark.svg'],
+    ['a template string src whose .. segment stays inside public/', 'src={`${BASE_URL}img/../..frontx-mark.svg`}', 'public/..frontx-mark.svg'],
+  ])('reads %s', (what, srcAttr, file) => {
+    const root = headerApp(srcAttr);
+    writeFileSync(path.join(root, 'public/..frontx-mark.svg'), MARK);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', file]);
+  });
+
+  it('keeps a second // inside a quoted src, never reading it as a comment', () => {
+    const result = survey.survey(headerApp('src="//cdn.example/a//frontx-mark.svg"'));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx from //cdn.example/a//frontx-mark.svg, outside the app: drawn as the accent square');
   });
 });

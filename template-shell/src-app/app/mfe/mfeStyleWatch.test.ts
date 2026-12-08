@@ -817,6 +817,66 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('counts a redirected load after the same address is set again as the link\'s own', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    links[0].setAttribute('href', '/assets/screen.css');
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // The new request is redirected to a hashed file: a fresh sheet under another address.
+    giveSheet(links[0], 'http://localhost:3000/assets/screen.0a1b2c.css');
+    links[0].dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(true);
+  });
+
+  it('counts a redirected load after an address change as the link\'s own', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    links[0].setAttribute('href', '/assets/dark.css');
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    giveSheet(links[0], 'http://localhost:3000/assets/dark.0a1b2c.css');
+    links[0].dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(true);
+  });
+
+  it('lets the current request\'s load replace an error of the earlier request that arrives after an address change', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    links[0].setAttribute('href', '/assets/dark.css');
+    await flushObservers();
+    // The `error` queued for the earlier request arrives after the change.
+    links[0].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    // A `load` while the link still holds the earlier request's sheet does not count.
+    links[0].dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(false);
+
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
   it('leaves the gate closed when the watch stops', async () => {
     const { slot, stop, isOpen } = setup();
     slot.appendChild(fragmentHost([]).host);

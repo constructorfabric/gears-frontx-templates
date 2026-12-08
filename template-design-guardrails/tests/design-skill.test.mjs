@@ -518,6 +518,14 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(marks).toContain('does not reopen, retire or override the chosen revision');
   });
 
+  it('writes the offer mark and the decline mark of a line that covered several pages into each page folder, with the same text', () => {
+    const marks = recordMd.slice(recordMd.indexOf('## Marks'));
+    expect(marks).toContain('`offered.md`, written when the offer is made, into each page folder the offer line covers, with the same text in each');
+    expect(marks).toContain('`declined.md`, written when the person refuses or asks to build at once, into each page folder the declined offer line covered, with the same text in each');
+    expect(offerMd).toContain('a line that covers several pages writes the same mark, with the same text, into each page\'s folder');
+    expect(offerMd).toContain('the decline of a line that covered several pages writes the same mark, with the same text, into each page\'s folder');
+  });
+
   it('routes every entry through the record.md entry table', () => {
     for (const [name, text] of [['offer.md', offerMd], ['build.md', buildMd], ['propose.md', proposeMd], ['SKILL.md', skillMd]]) {
       expect(text.includes('references/record.md`, "Entering again"'), name).toBe(true);
