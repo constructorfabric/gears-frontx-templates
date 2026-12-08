@@ -1357,10 +1357,16 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
   if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
   // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
-  // The cap holds only inside svg.brand-defs: anywhere on the page a use refers to the logo defined once and nothing else.
+  // The cap holds only inside svg.brand-defs: outside it a use refers to the logo defined once and nothing else, and
+  // inside it a use refers only to an id of that same definition, so every link of a chain lies within the cap.
   for (const u of find(root, (n) => n.tag === 'use')) {
     const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => decodeHtml(u.attrs[k]));
-    if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${refs.length ? refs.map((r) => JSON.stringify(r.slice(0, 60))).join(' and ') : 'nothing'}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
+    const shown = refs.length ? refs.map((r) => JSON.stringify(r.slice(0, 60))).join(' and ') : 'nothing';
+    const home = defs.find((d) => inside(u, (a) => a === d));
+    if (home) {
+      const ids = new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${decodeHtml(n.attrs.id)}`));
+      if (refs.length !== 1 || !ids.has(refs[0])) add('mark', `a <use> in the logo definition (svg.brand-defs) refers to ${shown}; a use there refers only to an id defined in that same definition`);
+    } else if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${shown}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
   }
 
   // drawings and notes
@@ -2615,8 +2621,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${path.basename(argv[0])}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the page is not clean`];
   }
-  // A finding quotes the page and the record, so a C0 or C1 control character (ESC, BEL) is escaped before it reaches the terminal.
-  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+  // A finding quotes the page and the record, so a C0 or C1 control character (ESC, BEL) and a bidi control (which reorders
+  // what the terminal shows) are escaped before they reach the terminal.
+  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }

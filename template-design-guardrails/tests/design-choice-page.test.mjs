@@ -233,6 +233,21 @@ describe('the brand definition and the page link checks', () => {
     expect(findings).toContain('[mark] a <use> refers to "#s3"; a use on the page refers only to the logo defined once (href="#brand-mark")');
   });
 
+  it('lets the logo definition use its own parts, and refuses a use there of a symbol outside it', () => {
+    // A real logo may draw a part twice with an internal <use>; every link of such a chain lies in
+    // the definition, under its cap of 16 uses. A use there of a symbol outside it escapes the cap.
+    const own = '<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark" viewBox="0 0 32 32" fill="currentColor"><circle id="dot" cx="8" cy="8" r="4"/><use href="#dot" x="16"/></symbol></svg>';
+    const ownPage = example.replace(/<svg class="brand-defs"[\s\S]*?<\/symbol><\/svg>/, own);
+    expect(ownPage, 'the brand definition was replaced').not.toBe(example);
+    const ownFindings = check.checkPage(ownPage, { survey: null }).findings.filter((f) => f.includes('<use>'));
+    expect(ownFindings).toEqual([]);
+    const away = '<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark" viewBox="0 0 32 32" fill="currentColor"><use href="#far"/></symbol></svg>';
+    const awayPage = example.replace(/<svg class="brand-defs"[\s\S]*?<\/symbol><\/svg>/, away)
+      .replace('<main>', '<main><svg aria-hidden="true"><symbol id="far"><path d="M0 0h1v1H0z"/></symbol></svg>');
+    expect(awayPage, 'the outside symbol was not inserted').toContain('id="far"');
+    expect(check.checkPage(awayPage, { survey: null }).findings).toContain('[mark] a <use> in the logo definition (svg.brand-defs) refers to "#far"; a use there refers only to an id defined in that same definition');
+  });
+
   it('refuses a proposal.html that is a symbolic link when the revision folder is checked', () => {
     const dir = path.join(os.tmpdir(), `dcp-page-link-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
@@ -259,6 +274,23 @@ describe('the brand definition and the page link checks', () => {
     const out = lines.join('\n');
     expect(out).toContain('unknown Status "\\u001b]8;;x\\u0007red\\u001b[0m"');
     expect(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(out), 'a raw control character reached the output').toBe(false);
+  });
+
+  it('prints a bidi control of a record escaped, never raw to the terminal', () => {
+    const src = path.join(skill, 'assets/proposals/docs-redesign/r1');
+    const dir = path.join(os.tmpdir(), `dcp-bidi-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
+    made.push(path.dirname(path.dirname(dir)));
+    mkdirSync(dir, { recursive: true });
+    for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(dir, name), readText(path.join(src, name)));
+    const choice = readText(path.join(src, 'CHOICE.md'));
+    const crafted = choice.replace('- Status: awaiting selection', '- Status: done\u202egnp.exe');
+    expect(crafted, 'the Status line was not replaced').not.toBe(choice);
+    writeFileSync(path.join(dir, 'CHOICE.md'), crafted);
+    const lines = [];
+    check.main([dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
+    const out = lines.join('\n');
+    expect(out).toContain('unknown Status "done\\u202egnp.exe"');
+    expect(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(out), 'a raw bidi control reached the output').toBe(false);
   });
 });
 
