@@ -154,7 +154,16 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => fixedDate,
         writeFile,
-        readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+        // Both trees carry the style gate and measure the reveal alike.
+        readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            revealMeasured: true,
+            sessionRevealMedians: [100],
+            medianMfeReveal: 100,
+          }),
       });
       const out = await r.run({ trees: TREES });
       const cells = r.cells();
@@ -556,6 +565,14 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] },
     [MFE]: { medianBoot: 9200, medianMfe: 1000 },
   };
+  // The head carries the style gate and the merge base predates it: the head
+  // records a reveal on the cells with real mounts, so the reveal comparisons
+  // are observational and only the mount guards are judged.
+  const headReveal = {
+    [H2('shell+1')]: { revealMeasured: true, sessionRevealMedians: [800] },
+    [H2('shell+5-sequential')]: { revealMeasured: true, sessionRevealMedians: [1000, 1000, 1000, 1000, 1000] },
+    [MFE]: { revealMeasured: true, medianMfeReveal: 1400, medianMfeMountToReveal: 400 },
+  };
   const nameOf = (file) => {
     const base = path.basename(file);
     return base === 'load-time-results-fast-4g.json' ? MFE : base.replace('-measurements.json', '');
@@ -568,7 +585,7 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
       const table = { ...same, ...(tree === 'head' ? head : base) };
       const m = table[nameOf(file)];
       if (m === undefined || m === null) throw new Error('missing');
-      return JSON.stringify(m);
+      return JSON.stringify(tree === 'head' ? { ...headReveal[nameOf(file)], ...m } : m);
     };
     const r = new LoadMatrixRunner({
       mode: 'gate-cells',
@@ -587,8 +604,8 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
 
   it('judges every guard of every cell, head against base, and passes when the trees measure alike (ratio 1)', async () => {
     const { json, status } = await run();
-    // This table's files record no reveal (no revealMeasured), so every
-    // reveal comparison is an observational record, never judged.
+    // The merge base records no reveal, so every reveal comparison is an
+    // observational record, never judged.
     const judged = json.verdicts.filter((v) => v.observational !== true);
     expect(judged.map((v) => `${v.step} ${v.guard}`)).toEqual([
       `${H2('shell+1')} shell boot`,
@@ -904,6 +921,39 @@ describe('LoadMatrixRunner - reveal verdicts (load-to-reveal judged like mount; 
       expect(v.finding, guard).toMatch(/head measurement/);
     }
     expect(status).toBe('fail');
+  });
+
+  it('fails closed when neither tree measures the reveal on a cell with real mounts (a head that lost its style gate)', async () => {
+    const noGate = {
+      [MFE]: mfeNoGate(1000),
+      [H2('shell+1')]: cellNoGate(2000, [500]),
+      [H2('shell+5-sequential')]: cellNoGate(2000, [800, 800, 800, 800, 800]),
+    };
+    const { json, status } = await run({ base: noGate, head: noGate });
+    for (const [step, guard] of [
+      [MFE_STEP, 'MFE load-to-reveal'],
+      [H2('shell+1'), 'session reveal shell+1'],
+      [H2('shell+5-sequential'), 'session reveal shell+5-sequential'],
+    ]) {
+      const v = verdict(json, step, guard);
+      expect(v.observational, guard).toBeUndefined();
+      expect(v.pass, guard).toBe(false);
+      expect(v.finding, guard).toMatch(/tree under test records no reveal measurement/);
+    }
+    // The parallel-startup cell holds no real mount: still observational.
+    expect(verdict(json, H2('shell+5-parallel-startup'), 'session reveal shell+5-parallel-startup').observational).toBe(true);
+    expect(status).toBe('fail');
+  });
+
+  it('fails closed on a negative session reveal median in either tree', async () => {
+    for (const side of ['head', 'base']) {
+      const { json, status } = await run({ [side]: { [H2('shell+1')]: cellRevealed(2000, [500], [-1]) } });
+      const v = verdict(json, H2('shell+1'), 'session reveal shell+1');
+      expect(v.observational, side).toBeUndefined();
+      expect(v.pass, side).toBe(false);
+      expect(v.finding, side).toMatch(/records revealMeasured: true but no usable reveal median/);
+      expect(status, side).toBe('fail');
+    }
   });
 
   it('reports an observational session reveal on the parallel-startup cell (no real mount to reveal) and still judges nothing for it', async () => {

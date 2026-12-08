@@ -245,9 +245,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
   let boundHosts: Element[] = [];
   let boundTimer: ReturnType<typeof setTimeout> | undefined;
   let boundPassed = false;
-  // The hosts the watch has marked while the gate is closed, and the nonce
-  // for the sheets it inserts, read once from the host document.
-  let markedHosts: Element[] = [];
+  // The hosts the watch has marked and given its own sheet while the gate is
+  // closed, kept until each is released (a reveal, the host leaving the slot,
+  // or stopping), and the nonce for the sheets, read once from the host
+  // document.
+  const guardedHosts = new Set<Element>();
   let cachedNonce: string | null | undefined;
 
   /**
@@ -269,9 +271,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     root.querySelector(`style[${MFE_GATE_SHEET_ATTRIBUTE}]`)?.remove();
   };
 
-  const unmarkHosts = (): void => {
-    for (const host of markedHosts) host.removeAttribute(MFE_GATE_HOST_ATTRIBUTE);
-    markedHosts = [];
+  /** Takes the mark and the watch's own sheet off a host it guarded. */
+  const releaseHost = (host: Element): void => {
+    host.removeAttribute(MFE_GATE_HOST_ATTRIBUTE);
+    if (host.shadowRoot !== null) removeOwnedSheet(host.shadowRoot);
+    guardedHosts.delete(host);
   };
 
   const clearBound = () => {
@@ -467,23 +471,17 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // same task. While the gate is closed, every host the reading discovered
     // is marked for the closed-gate CSS and every observed shadow root holds
     // the watch's own sheet. At the reveal both go; a re-close puts them
-    // back; stopping takes them away. A host that has left the slot is
-    // unmarked through the remembered list, and its sheet leaves with the
-    // tree it sits in.
-    if (open) {
-      unmarkHosts();
+    // back; stopping takes them away. A host that has left the slot loses
+    // both at this reading: it may live on elsewhere, and a sheet left in it
+    // would keep it hidden there.
+    for (const host of guardedHosts) {
+      if (open || !hosts.includes(host)) releaseHost(host);
+    }
+    if (!open) {
       for (const host of hosts) {
-        if (host.shadowRoot !== null) removeOwnedSheet(host.shadowRoot);
-      }
-    } else {
-      for (const host of hosts) {
-        if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) {
-          host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
-          markedHosts.push(host);
-        }
-      }
-      for (const host of hosts) {
+        if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
         if (host.shadowRoot !== null) insertOwnedSheet(host.shadowRoot);
+        guardedHosts.add(host);
       }
     }
 
@@ -502,9 +500,6 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     listeners.abort();
     clearBound();
     gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
-    unmarkHosts();
-    for (const host of hostsIn(gate)) {
-      if (host.shadowRoot !== null) removeOwnedSheet(host.shadowRoot);
-    }
+    for (const host of guardedHosts) releaseHost(host);
   };
 }

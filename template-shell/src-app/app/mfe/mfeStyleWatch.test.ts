@@ -731,6 +731,45 @@ describe('what the watch adds while the gate is closed', () => {
     expect(sheetIn(root)).toBeNull();
   });
 
+  it('takes the mark and its own sheet off a host that leaves the slot while the gate is closed', async () => {
+    const { slot, stop, isOpen } = setup();
+    stopWatch = stop;
+    const leaving = fragmentHost(['/assets/leaving.css']);
+    const staying = fragmentHost(['/assets/staying.css']);
+    slot.append(leaving.host, staying.host);
+    await flushObservers();
+    const leavingRoot = leaving.host.shadowRoot as ShadowRoot;
+    expect(sheetIn(leavingRoot)).not.toBeNull();
+
+    leaving.host.remove();
+    await flushObservers();
+
+    expect(isOpen()).toBe(false);
+    expect(leaving.host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(false);
+    expect(sheetIn(leavingRoot)).toBeNull();
+    // The host still in the slot stays guarded.
+    expect(staying.host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(true);
+    expect(sheetIn(staying.host.shadowRoot as ShadowRoot)).not.toBeNull();
+  });
+
+  it('takes the mark and its own sheet off a host that left the slot when the watch stops before reading again', async () => {
+    const { slot, stop } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    const root = host.shadowRoot as ShadowRoot;
+    expect(sheetIn(root)).not.toBeNull();
+
+    // No microtask runs between the removal and the stop, so no reading sees
+    // the host leave.
+    host.remove();
+    stop();
+
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(false);
+    expect(sheetIn(root)).toBeNull();
+  });
+
   it('keeps one import-free sheet in each observed shadow root while the gate is closed, and removes it at the reveal', async () => {
     const { slot, stop, isOpen } = setup();
     stopWatch = stop;

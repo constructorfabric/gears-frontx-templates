@@ -370,8 +370,28 @@ describe('the proposal step\'s record states (finding 10)', () => {
     return hit[0];
   };
 
-  it('keeps the entry table in record.md to the ten agreed scenarios', () => {
-    expect(rows).toHaveLength(10);
+  it('keeps the entry table in record.md to the twelve agreed scenarios', () => {
+    expect(rows).toHaveLength(12);
+  });
+
+  it('an awaiting-selection record records an answer that carries a choice, else asks and waits, as build.md says', () => {
+    const row = rowBy('The highest revision is `awaiting selection`');
+    for (const [name, text] of [['record.md', row], ['build.md', buildMd]]) {
+      expect(text, name).toContain('"Record the answer"');
+      expect(text, name).toContain('Status reads `selected`');
+      expect(text, name).toContain('reply that is not a choice is answered there, not built');
+      expect(text, name).toContain('absolute path of that revision\'s `proposal.html`');
+      expect(text, name).toContain('A recommendation is not a choice');
+    }
+    expect(row).toContain('ask for the answer and wait');
+  });
+
+  it('a replaced highest revision is not built: revise.md continues from step 2, or the person is asked, as build.md says', () => {
+    const row = rowBy('The highest revision is `replaced`');
+    for (const [name, text] of [['record.md', row], ['build.md', buildMd]]) {
+      expect(text, name).toContain('continue with `references/revise.md` from its step 2, or ask the person');
+    }
+    expect(row).toContain('Do not build');
   });
 
   it('marks only: the offer bullets decide, a decline hands back with no new offer, and a skip governs only its own request', () => {

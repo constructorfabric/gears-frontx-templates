@@ -430,7 +430,7 @@ export class LoadMatrixRunner {
    * mounts). Each timing is `undefined` when the file cannot be read, the
    * tree records no reveal (no style gate) or carries no usable number.
    * `revealMalformed` is true when the file claims `revealMeasured: true`
-   * but its reveal median is unusable (missing, 0, NaN): a broken
+   * but a reveal median is unusable (missing, 0, negative, NaN): a broken
    * measurement, not a tree without a reveal.
    *
    * @param {string} label
@@ -464,7 +464,7 @@ export class LoadMatrixRunner {
           : undefined;
       const revealLoads = wantsReveal && Array.isArray(m.sessionRevealMedians) ? m.sessionRevealMedians.map(Number) : [];
       const revealSession =
-        boot !== undefined && revealLoads.length > 0 && revealLoads.every(Number.isFinite)
+        boot !== undefined && revealLoads.length > 0 && revealLoads.every((v) => positive(v) !== undefined)
           ? boot + revealLoads.reduce((a, b) => a + b, 0)
           : undefined;
       return {
@@ -490,8 +490,8 @@ export class LoadMatrixRunner {
    * never judged. This is the case when the merge base has no style gate
    * (it predates the gate and records no reveal measurement), or when the
    * session holds no real mount to reveal (the parallel-startup cell). A tree
-   * under test that records no reveal while the base does is not this case:
-   * its guard fails closed.
+   * under test that records no reveal on a cell with real mounts is never
+   * this case, whatever the base records: its guard fails closed.
    *
    * @param {PlannedStep} p
    * @param {string} guard
@@ -526,7 +526,8 @@ export class LoadMatrixRunner {
    *    (shell+1, shell+5-sequential). A reveal the merge base cannot
    *    measure (no style gate in the merge base, no real mount in the
    *    session) is recorded as an observational verdict instead: reported,
-   *    never judged, never failing the run.
+   *    never judged, never failing the run. On a cell with real mounts the
+   *    tree under test must still measure the reveal, else it fails closed.
    * A measurement that is missing in either tree is a failed verdict (the
    * guard fails closed).
    *
@@ -559,11 +560,23 @@ export class LoadMatrixRunner {
         ]);
         return true;
       };
+      // On a cell with real mounts the tree under test must measure the
+      // reveal: a head without one (a lost style gate) fails closed even when
+      // the merge base has none either.
+      const missingHeadReveal = (guard) =>
+        judgments.push([
+          guard,
+          () => {
+            throw new Error(
+              'the tree under test records no reveal measurement (no usable style-gate reveal numbers) on a cell with real mounts',
+            );
+          },
+        ]);
       if (p.kind === 'mfe-load-to-mount') {
         judgments.push(['MFE load-to-mount', () => guards.judgeMfeLoadToMount({ ...common, headMs: head.mfe, baseMs: base.mfe })]);
-        // Observational only when the base lacks the reveal: a base that has it
-        // and a head that does not is a missing measurement, and the guard
-        // fails closed on it.
+        // Observational only when the base lacks the reveal and the head has
+        // it: a head without it is a missing measurement, and the guard fails
+        // closed on it.
         if (malformedReveal('MFE load-to-reveal')) {
           // judged above: failed closed
         } else if (base.mfeReveal !== undefined) {
@@ -571,6 +584,8 @@ export class LoadMatrixRunner {
             'MFE load-to-reveal',
             () => guards.judgeMfeLoadToReveal({ ...common, headMs: head.mfeReveal, baseMs: base.mfeReveal }),
           ]);
+        } else if (head.mfeReveal === undefined) {
+          missingHeadReveal('MFE load-to-reveal');
         } else {
           observational.push(this.#revealObservational(p, 'MFE load-to-reveal', head.mfeReveal, base));
         }
@@ -613,6 +628,8 @@ export class LoadMatrixRunner {
                 baseMs: base.revealSession,
               }),
           ]);
+        } else if (head.revealSession === undefined) {
+          missingHeadReveal(`session reveal ${cell.session}`);
         } else {
           observational.push(this.#revealObservational(p, `session reveal ${cell.session}`, head.revealSession, base));
         }
