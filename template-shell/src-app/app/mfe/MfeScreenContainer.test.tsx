@@ -1175,7 +1175,11 @@ describe('MfeScreenContainer', () => {
       await act(async () => {});
 
       const panel = screen.getByRole('dialog').querySelector('div[tabindex="-1"]') as HTMLDivElement;
-      (slot.querySelector('input') as HTMLInputElement).focus();
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      hiddenField.focus();
+      // Focus that stays inside the layer is left where it is.
+      fireEvent.focusIn(hiddenField);
+      expect(document.activeElement).toBe(hiddenField);
 
       // The closed gate changes no focus handling, only Tab: focus that
       // leaves the layer is brought back to the panel.

@@ -327,6 +327,11 @@ stylesheets are still travelling:
   such a nested root stays visible. A fullscreen element is not hidden
   either: the sheet hides `dialog:modal`, a popover and their backdrops, and
   a fullscreen element is none of those.
+- When a fragment has opened a native modal dialog and then one of its
+  stylesheets fails, the dialog stays modal under the gate's hiding, so the
+  page outside it, the error card's Retry button included, cannot be used
+  until the page is reloaded. A fragment should not open a native modal
+  before its stylesheets are applied.
 
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands

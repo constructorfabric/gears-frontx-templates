@@ -764,12 +764,38 @@ describe('what the watch adds while the gate is closed', () => {
     await flushObservers();
 
     const sheet = sheetIn(host.shadowRoot as ShadowRoot) as HTMLStyleElement;
-    const selectors = (sheet.textContent ?? '')
+    const rules = (sheet.textContent ?? '')
       .split('}')
-      .map((rule) => rule.slice(0, rule.indexOf('{')).trim())
-      .filter((selector) => selector.length > 0);
+      .filter((rule) => rule.includes('{'))
+      .map((rule) => {
+        const [selector, body] = rule.split('{');
+        const declarations = body
+          .split(';')
+          .map((declaration) => declaration.trim().replace(/\s+/g, ' '))
+          .filter((declaration) => declaration.length > 0)
+          .sort();
+        return { selector: selector.trim(), declarations };
+      });
+    const selectors = rules.map((rule) => rule.selector);
     expect(selectors.length).toBeGreaterThan(1);
     for (const selector of selectors) expect(selector).not.toContain(',');
+    // `dialog:modal`, not a bare `:modal`, which also matches a fullscreen element.
+    expect([...selectors].sort()).toEqual(
+      [
+        ':host',
+        'dialog:modal',
+        ':popover-open',
+        'dialog::backdrop',
+        ':popover-open::backdrop',
+      ].sort(),
+    );
+    for (const rule of rules) {
+      expect(rule.declarations).toEqual([
+        'opacity: 0 !important',
+        'pointer-events: none !important',
+        'transition: none !important',
+      ]);
+    }
   });
 
   it('puts its own sheet back on a re-close, with the nonce the host styles carry', async () => {

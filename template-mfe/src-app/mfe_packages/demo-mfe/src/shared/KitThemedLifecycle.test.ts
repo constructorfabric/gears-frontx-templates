@@ -280,6 +280,28 @@ describe('KitThemedLifecycle', () => {
   });
 
   /*
+   * After unmount nothing renders the screen again, so this case renders
+   * renderContent() by hand: it is the only place the cleared container shows.
+   */
+  it('leaves the screen without a portal container after unmount', async () => {
+    const lifecycle = new TestKitThemedLifecycle(testApp);
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    lifecycle.mount(shadowRoot, bridge);
+    await lifecycle.unmount(shadowRoot);
+
+    const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+      bridge: ChildMfeBridge
+    ) => ReactNode;
+    render(createElement(Fragment, null, renderContent.call(lifecycle, bridge)));
+
+    // The first entry is the screen at mount; the second, after unmount, has
+    // no provider above it, so the kit's own default applies.
+    expect(recordedPortalContainers).toEqual([shadowRoot, undefined]);
+  });
+
+  /*
    * No mount has happened here, so nothing rendered the screen yet and this
    * one case still renders renderContent() by hand: it pins the provider-less
    * branch of renderContent, the one a screen hits before any container is

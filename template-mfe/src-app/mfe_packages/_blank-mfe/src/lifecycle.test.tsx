@@ -445,4 +445,35 @@ describe('blank-mfe lifecycle', () => {
       homeScreenProbe.active = false;
     }
   });
+
+  /*
+   * After unmount nothing renders the screen again, so this case renders
+   * renderContent() by hand: it is the only place the cleared container shows.
+   */
+  it('leaves the screen without a portal container after unmount', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+      unmount: (container: Element | ShadowRoot) => Promise<void>;
+    };
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRoot, bridge);
+      await lifecycle.unmount(shadowRoot);
+
+      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+        b: TestBridge
+      ) => React.ReactNode;
+      render(<>{renderContent.call(lifecycle, bridge)}</>);
+
+      // The first entry is the screen at mount; the second, after unmount, has
+      // no provider above it, so the kit's own default applies.
+      expect(homeScreenProbe.recorded).toEqual([shadowRoot, undefined]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
 });
