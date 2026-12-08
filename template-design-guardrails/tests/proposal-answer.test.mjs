@@ -5,7 +5,7 @@
  * text builder alone, and the whole script of each example against a small
  * stand-in for the page's answer form.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -366,5 +366,22 @@ describe('the Ready answers field of CHOICE.md', () => {
     const selected = readFileSync(path.join(proposals, 'team-tasks/CHOICE.selected.md'), 'utf8');
     const pasted = defaultAnswer(readFileSync(path.join(proposals, 'team-tasks/r2/proposal.html'), 'utf8')).filter(Boolean).join(' / ');
     expect(/^- Person's words: (.*)$/m.exec(selected)[1]).toBe(`"${pasted}"`);
+  });
+});
+
+describe('the answer preview in a narrow page', () => {
+  it('wraps a long unbroken word or address in the skeleton and every example', () => {
+    const pages = [path.join(skill, 'templates/proposal.html')];
+    for (const name of readdirSync(proposals)) {
+      for (const rev of readdirSync(path.join(proposals, name))) {
+        if (/^r\d+$/.test(rev)) pages.push(path.join(proposals, name, rev, 'proposal.html'));
+      }
+    }
+    expect(pages.length).toBe(6);
+    for (const page of pages) {
+      const rule = /^\.ans-out pre \{([^}]*)\}/m.exec(readFileSync(page, 'utf8'));
+      expect(rule, page).not.toBeNull();
+      expect(rule[1], page).toMatch(/overflow-wrap:\s*anywhere/);
+    }
   });
 });
