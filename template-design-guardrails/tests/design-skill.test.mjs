@@ -381,6 +381,11 @@ describe('the proposal step\'s record states (finding 10)', () => {
     return hit[0][4];
   };
 
+  // The pin that the table is a decision list: the sentence in "Entering again" the rows below prove, word for word.
+  it('keeps the sentence that the rows are matched in order', () => {
+    expect(recordMd).toContain('The rows below are taken in order and the first that matches applies');
+  });
+
   it('an awaiting-selection record records an answer that carries a choice, else asks and waits, as build.md says', () => {
     const answer = actionFor('awaiting', 'a reply that carries a choice');
     const ask = actionFor('awaiting', 'a reply that is not a choice');

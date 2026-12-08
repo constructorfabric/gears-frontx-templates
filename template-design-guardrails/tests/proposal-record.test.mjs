@@ -939,16 +939,17 @@ describe('the bounds of the output and the target of a page folder check', () =>
     symlinkSync(path.join(root, 'team-tasks'), path.join(root, 'linked-page'));
     expect(run(path.join(root, 'linked-page'))).toEqual({ code: 1, lines: ['linked-page: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '1 finding(s)'] });
     // The record folder itself a link: a page id with no folder yet is reached through it, and refused.
-    const project = path.dirname(path.dirname(root));
     const elsewhere = fresh('elsewhere');
     renameSync(root, path.join(elsewhere, 'proposals'));
     symlinkSync(path.join(elsewhere, 'proposals'), root);
-    const through = '[record] the path to it passes through a symbolic link (proposals), which the check does not follow; give its real path';
-    expect(run(path.join(root, 'next-page'))).toEqual({ code: 1, lines: [`next-page: ${through}`, 'state: damaged', '1 finding(s)'] });
-    expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [`team-tasks: ${through}`, 'state: damaged', '1 finding(s)'] });
-    rmSync(root);
-    renameSync(path.join(elsewhere, 'proposals'), root);
-    expect(project).toBe(path.dirname(path.dirname(root)));
+    try {
+      const through = '[record] the path to it passes through a symbolic link (proposals), which the check does not follow; give its real path';
+      expect(run(path.join(root, 'next-page'))).toEqual({ code: 1, lines: [`next-page: ${through}`, 'state: damaged', '1 finding(s)'] });
+      expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [`team-tasks: ${through}`, 'state: damaged', '1 finding(s)'] });
+    } finally {
+      rmSync(root);
+      renameSync(path.join(elsewhere, 'proposals'), root);
+    }
     if (!canDenyRead) return;
     chmodSync(root, 0o000);
     try {
