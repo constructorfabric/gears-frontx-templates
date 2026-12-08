@@ -34,6 +34,7 @@
     "btn-h": "28px",
     "tab-active": "#0f172a"
   },
+  "colorScheme": "light",
   "variants": {
     "window": "d-app",
     "nav": "d-side d-active--filled",

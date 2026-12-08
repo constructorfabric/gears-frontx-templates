@@ -877,6 +877,8 @@ const countBy = (nodes, key) => {
   return map;
 };
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
+/** White space as a browser reads it in CSS, folded the way norm folds: for comparisons with CSS the page carries. */
+const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').trim();
 
 /** Elements a browser shows as blocks of their own; every other element sits inside a line of text. */
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'plaintext', 'pre', 'search', 'section', 'summary', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp']);
@@ -1251,25 +1253,35 @@ function frameOpaqueColour(value) {
   const hue = m[1].startsWith('hsl');
   const parts = m[2].replace(/\bnone\b/g, '0').split(/[\s,/]+/).filter(Boolean);
   if (parts.length !== 3 && parts.length !== 4) return null;
-  const numbers = parts.slice(0, 3).map((t) => (/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|grad|rad|turn)?$/.test(t) ? frameChannel(t, hue ? 1 : 255) : NaN));
-  if (numbers.some((n) => !Number.isFinite(n))) return null;
-  // A percentage channel of hsl is a proportion; a hue takes a bare degree or an angle unit.
-  if (hue) {
-    const [h, s, l] = parts;
-    if (s.endsWith('%') && l.endsWith('%')) {
-      const degrees = /(?:deg|grad|rad|turn)$/.test(h) ? frameChannel(h, FRAME_ANGLE[h.match(/[a-z]+$/)[0]]) : parseFloat(h);
-      if (!Number.isFinite(degrees)) return null;
-      return frameHslRgb(((degrees % 360) + 360) % 360, parseFloat(s) / 100, parseFloat(l) / 100).map((c) => Math.round(c));
-    }
-    return null;
-  }
+  // The alpha first, for rgb and hsl alike: a colour with any alpha below 1 is one the frame paints
+  // over nothing, so it resolves to no opaque colour whatever its channels.
   if (parts.length === 4) {
     const alpha = parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
     if (alpha !== 1) return null;
   }
+  const numbers = parts.slice(0, 3).map((t) => (/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|grad|rad|turn)?$/.test(t) ? frameChannel(t, hue ? 1 : 255) : NaN));
+  if (numbers.some((n) => !Number.isFinite(n))) return null;
+  // A percentage channel of hsl is a proportion; a hue takes a bare degree or an angle unit, each read
+  // by its own unit (0.5turn is 180 degrees, not 0.5).
+  if (hue) {
+    const [h, s, l] = parts;
+    if (s.endsWith('%') && l.endsWith('%')) {
+      const unit = h.match(/[a-z]+$/)?.[0];
+      const degrees = unit ? parseFloat(h) * FRAME_ANGLE[unit] : parseFloat(h);
+      if (!Number.isFinite(degrees)) return null;
+      // Saturation and lightness are clamped to the 0..1 window the browser paints: past it the colour
+      // on the page is not the one the contrast would be read from.
+      const sat = Math.max(0, Math.min(1, parseFloat(s) / 100));
+      const light = Math.max(0, Math.min(1, parseFloat(l) / 100));
+      return frameHslRgb(((degrees % 360) + 360) % 360, sat, light).map((c) => Math.round(c));
+    }
+    return null;
+  }
   return numbers.map((n) => Math.max(0, Math.min(255, n)));
 }
-const frameRatio = (ratio) => Math.round(ratio * 10) / 10;
+// Rounded down to one decimal: a ratio that rounds up to 4.5 while the pair is under the minimum would
+// read "4.5:1" beside "the minimum is not met".
+const frameRatio = (ratio) => Math.floor(ratio * 10) / 10;
 
 /**
  * The frame-look a look record generates: the groups it fills and in what order, the CSS of the page's one
@@ -1318,11 +1330,13 @@ export function frameLookPlan(survey) {
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
 }
 
+/** White space, then the frame-look block's opening tag: matched sticky, anchored where the frame block closes. */
+const placementRe = /[ \t\r\n]*<style id="frame-look"[^>]*>/y;
 /**
  * The generated frame-look block: at most one, right after the frame block, with the id alone, equal to the one
- * the look record generates after norm(). A "why:" comment waives nothing here: the block is read whole,
- * comments included, as the app-look waiver (checkAgainstSurvey) reads the app-look block only. A frame colour
- * custom property set in a style attribute is a finding of its own.
+ * the look record generates with ASCII white space folded. A "why:" comment waives nothing here: the block is
+ * read whole, comments included, as the app-look waiver (checkAgainstSurvey) reads the app-look block only. A
+ * frame colour custom property set in a style attribute is a finding of its own.
  */
 function checkFrameLook({ root, html, survey, add }) {
   const plan = frameLookPlan(survey);
@@ -1332,14 +1346,30 @@ function checkFrameLook({ root, html, survey, add }) {
   if (plan.css === '') {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value as the look record carries it`);
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value as the look record carries it. The one the record generates:\n${plan.css}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
     // The frame's own closing tag first: the match must not reach over the draw block's to a later block. The
-    // opening tag is read loosely, the attribute check above holds it to the id alone.
-    if (!/<style id="frame">(?:(?!<\/style>)[\s\S])*<\/style>[ \t\r\n]*<style id="frame-look"[^>]*>/.test(html)) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
-    if (norm(mine) !== norm(plan.css)) add('frame-look', 'the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own');
+    // opening tag is read loosely, the attribute check above holds it to the id alone. Read in one pass with
+    // indexOf and a sticky match anchored at the frame block's closing tag: an unanchored regex over a page
+    // that repeats the opening tag (in a comment, say) backtracks over every repeat of it, and the work grows
+    // with the square of the page's size.
+    const opener = html.indexOf('<style id="frame">');
+    let placed = false;
+    if (opener !== -1) {
+      const closed = html.indexOf('</style>', opener);
+      if (closed !== -1) {
+        placementRe.lastIndex = closed + '</style>'.length;
+        placed = placementRe.exec(html) !== null;
+      }
+    }
+    if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
+    // The comparison folds ASCII white space only (U+0009, U+000A, U+000C, U+000D, U+0020): these are the
+    // characters a browser treats as white space in CSS. A wider fold would let a block that puts another
+    // character there (a no-break space between the selector and the brace, say) pass, while the browser
+    // drops the rule it stands in.
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${plan.css}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -1357,10 +1387,16 @@ function checkFrameLook({ root, html, survey, add }) {
       : `the look record's frameFallback ${clip(JSON.stringify(given ?? null))} names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`);
   }
   // No other route sets a frame colour: the frame-look block is the only writer of the frame's colour variables.
-  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, 'color-scheme'].join('|')})\\s*:`);
+  // A browser reads the attribute with comments gone and, for a standard property such as color-scheme, with
+  // the name case-insensitive; custom property names are case-sensitive, so --Bg is another variable and no
+  // finding. The comments are stripped first, or `/**/--bg: red` would hide the declaration from the guard.
+  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS].join('|')})\\s*:`);
+  const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const m = frameVarRe.exec(n.attrs.style);
+    const style = n.attrs.style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+    const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
+    else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
   }
 }
 

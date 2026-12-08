@@ -61,6 +61,7 @@
     "section-phone": "28px",
     "mark-color": "#2f6fd6"
   },
+  "colorScheme": "light",
   "variants": {
     "window": "d-app d-app--top",
     "nav": "d-top d-top--end d-active--underline",
