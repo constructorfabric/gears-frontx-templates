@@ -998,7 +998,7 @@ const LOOK_KINDS = new Map([
 ]);
 /** The longest value each kind takes, read before its shape. */
 const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
-/** A length with its unit; a bare 0 needs none. Sizes and spacings never go below zero. */
+/** A length with its unit, 0 included. Sizes and spacings never go below zero. */
 const LOOK_LENGTH = /^(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
 const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
 const LOOK_SHAPES = {
@@ -1007,12 +1007,11 @@ const LOOK_SHAPES = {
   'text case': (v) => /^(?:uppercase|none)$/.test(v),
 };
 /**
- * A length the drawing can take: a size or a spacing needs its unit and never goes below zero, a bare
- * 0 needs no unit; the letter spacing (h1-track) may go below zero or read "normal". The content
- * column's width (max) is a length like the others: draw.css reads it inside calc(), where "none" is invalid.
+ * A length the drawing can take: a size or a spacing needs its unit and never goes below zero; the letter
+ * spacing (h1-track) may go below zero or read "normal". The content column's width (max) is a length like
+ * the others. draw.css reads these lengths inside calc() and max(), where "none" and a unitless 0 are invalid.
  */
 const fitsLength = (key, v) => {
-  if (v === '0') return true;
   if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
   return LOOK_LENGTH.test(v);
 };
@@ -2486,6 +2485,8 @@ const CHOICE_FIELDS = [
 ];
 const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
 const NONE_YET = 'none yet';
+/** The Request line of templates/CHOICE.md as the template writes it, the one quoted value that is a placeholder. */
+const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
 const STATUSES = ['awaiting selection', 'selected', 'replaced'];
 
 function readFields(text) {
@@ -2538,8 +2539,8 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
     else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field "${label}" is empty; write "none" when there is nothing`);
   }
   // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/docs/<id>); field values may not.
-  // The person's quoted words are theirs ("Show <Admin> settings."), so only a quote that is the template's whole placeholder counts.
-  const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (/^"<[^<>\n]*>"$/.test(quote) ? m : `${head}""`));
+  // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
+  const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
   for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${m} left`);
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id "${fields.get('Page id')}" is not the folder's "${pageId}"`);
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision "${fields.get('Revision')}" is not the folder's "${revision}"`);

@@ -584,15 +584,15 @@ describe('the look keys and values of the drawing kit', () => {
   it('takes the valid values of every kind on the page and refuses the loose ones', () => {
     // [property, value, fits]. One page per round, each property declared once in it.
     const rows = [
-      // sizes and spacings: a unit, or a bare zero, never below zero
-      ['h1', '40px', true], ['h2', '0', true], ['lead', '0px', true], ['gutter', '50px', true], ['radius', '12.5px', true],
+      // sizes and spacings: a unit, 0 included (draw.css reads them inside calc() and max()), never below zero
+      ['h1', '40px', true], ['h2', '0', false], ['radius', '0', false], ['lead', '0px', true], ['gutter', '50px', true], ['radius', '12.5px', true],
       ['body', '40', false], ['small', '-4px', false], ['stat', '40px (52px in the app)', false],
       // the legacy sentinel is no value a page may hold as one
       ['h1', 'unresolved', false],
       // the letter spacing may go below zero, or read normal
       ['h1-track', '-0.02em', true], ['h1-track', '0.02em', true], ['h1-track', 'normal', true], ['h1-track', '40', false],
       // the content column's width is a length: draw.css reads it inside calc(), where none is invalid
-      ['max', 'none', false], ['max', '865px', true], ['max', '-4px', false],
+      ['max', 'none', false], ['max', '865px', true], ['max', '-4px', false], ['max', '0', false],
       // colours: hex, the named colours, and the colour functions with their argument counts
       ['bg', '#f1f5f9', true], ['surface', '#fff', true], ['text', 'white', true], ['muted', 'rgb(240, 245, 249)', true],
       ['subtle', 'rgba(240, 245, 249, 0.5)', true], ['line', 'rgb(240 245 249 / 50%)', true], ['accent', 'hsl(210deg, 50%, 50%)', true],
@@ -1171,6 +1171,7 @@ describe('the checks of the target, the record against its page, and the transfo
   it('keeps the person\'s quoted words with angle brackets, and still names a template placeholder', () => {
     const request = '"I need a page where the team sees all our tasks: who has what, what is late, and what is done."';
     expect(withChoice('team-tasks/r1', request, '"Show <Admin> settings."')).toEqual([]);
+    expect(withChoice('team-tasks/r1', request, '"<Admin>"')).toEqual([]);
     expect(withChoice('team-tasks/r1', request, '"<the request in the person\'s own words>"')).toEqual(["CHOICE.md: [choice] placeholder <the request in the person's own words> left"]);
     expect(withChoice('team-tasks/r1', '- Purpose: ', '- Purpose: <what the page is for> ')).toEqual(['CHOICE.md: [choice] placeholder <what the page is for> left']);
   });
