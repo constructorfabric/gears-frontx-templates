@@ -854,7 +854,7 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(true);
   });
 
-  it('lets the current request\'s load replace an error of the earlier request that arrives after an address change', async () => {
+  it('keeps an error taken after an address change failed, even against a later load with a fresh sheet', async () => {
     const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/light.css']);
@@ -865,14 +865,17 @@ describe('the style watch of a shell slot', () => {
 
     links[0].setAttribute('href', '/assets/dark.css');
     await flushObservers();
-    // The `error` queued for the earlier request arrives after the change.
+    // The watch cannot tell whose `error` this is: the new request may be the blocked one.
     links[0].dispatchEvent(new Event('error'));
     expect(lastState()).toBe('failed');
 
-    // A `load` while the link still holds the earlier request's sheet does not count.
-    links[0].dispatchEvent(new Event('load'));
+    // A `load` with a fresh sheet does not undo it: only a new request does.
+    fireLoad(links[0]);
     expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('failed');
 
+    links[0].setAttribute('href', '/assets/light.css');
+    await flushObservers();
     fireLoad(links[0]);
     expect(isOpen()).toBe(true);
   });

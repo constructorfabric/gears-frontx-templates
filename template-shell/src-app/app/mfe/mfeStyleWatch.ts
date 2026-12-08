@@ -36,6 +36,9 @@
  *   not.
  * - A stylesheet that fails, or one still pending after the bound, never opens
  *   the gate: the state is `failed`, and the shell shows its error card.
+ *   An `error` is never undone without a new request (an `href` or `rel`
+ *   change): after such a change the watch cannot tell whose `error` it saw,
+ *   so a later `load` replacing it could open the gate over a blocked one.
  *
  * The gate is not made `inert` while closed: what is hidden stays focusable,
  * so focus set during mount survives the reveal. What that costs, and what
@@ -308,8 +311,8 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     const link = event.currentTarget as HTMLLinkElement;
     const record = records.get(link);
     if (record === undefined) return;
-    // An `error` is taken as it comes: it never opens the gate. Before any
-    // request change no later `load` overrides it.
+    // An `error` is taken as it comes: it never opens the gate, and no later
+    // `load` overrides it until the next request change.
     if (event.type === 'error') {
       record.outcome = 'error';
       record.loadedSheet = null;
@@ -322,11 +325,14 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // still arrive. A `load` while the link holds no sheet or the earlier
     // request's sheet says nothing about the request it has now; a `load`
     // with a fresh sheet is the current request's, whatever address that
-    // sheet reports (a redirect again), and it replaces an `error` taken
-    // since the change, which may have been the earlier request's.
+    // sheet reports (a redirect again). An `error` taken since the change
+    // still stands, even if it was the earlier request's: the gate fails
+    // closed rather than let a late `load` open it over a blocked request.
     const sheet = link.sheet;
     const ownLoad =
-      sheet !== null && (record.invalidated ? sheet !== record.staleSheet : record.outcome !== 'error');
+      sheet !== null &&
+      record.outcome !== 'error' &&
+      (!record.invalidated || sheet !== record.staleSheet);
     if (ownLoad) {
       record.outcome = 'load';
       record.loadedSheet = sheet;
