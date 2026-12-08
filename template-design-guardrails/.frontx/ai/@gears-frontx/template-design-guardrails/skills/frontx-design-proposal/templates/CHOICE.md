@@ -1,6 +1,6 @@
 # Proposal record: <page title>
 
-The hand-off between the proposal and the build (references/record.md). Published whole before the page is shown: written to `.CHOICE.md.tmp` beside the page, checked, then renamed to CHOICE.md; every field filled, and a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`; a choice fills them all in one publication, and a refusal (Status `declined`) fills Person's words and Selected on, the date of the answer, and leaves the rest `none yet`. Check it with `node scripts/check-proposal.mjs <revision-dir>/.CHOICE.md.tmp` before the rename and `node scripts/check-proposal.mjs <revision-dir>` after it.
+The hand-off between the proposal and the build (references/record.md). Published whole before the page is shown: written to `.CHOICE.md.tmp` beside the page, checked, then renamed to CHOICE.md; every field filled, and a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`; a choice fills them all in one publication, and a refusal (Status `declined`) fills Person's words and Selected on, the date of the answer, and leaves the rest `none yet`. Check it with `node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp` before the rename and `node "$S/scripts/check-proposal.mjs" <revision-dir>` after it; `S` is set in `references/propose.md`, its `S=` line.
 
 ## Revision
 
