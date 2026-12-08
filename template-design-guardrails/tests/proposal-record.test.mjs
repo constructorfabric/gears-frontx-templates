@@ -900,6 +900,20 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
   });
 
+  it('reads a page folder holding a stray page as a page folder, its row printed with the stray page named', () => {
+    const root = recordFolder();
+    const stray = 'proposal.html: [record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
+    cpSync(path.join(example, 'r1/proposal.html'), path.join(root, 'team-tasks/proposal.html'));
+    expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [stray, 'state: awaiting', '1 finding(s)'] });
+    mkdirSync(path.join(root, 'offered-page'));
+    writeFileSync(path.join(root, 'offered-page/offered.md'), MARK['offered.md']);
+    cpSync(path.join(example, 'r1/proposal.html'), path.join(root, 'offered-page/proposal.html'));
+    expect(run(path.join(root, 'offered-page'))).toEqual({ code: 1, lines: [stray, 'state: offered', '1 finding(s)'] });
+    // A page id folder with a page and no revision or mark is still read as a (misnamed) revision folder.
+    rmSync(path.join(root, 'offered-page/offered.md'));
+    expect(run(path.join(root, 'offered-page')).lines).not.toContain('state: offered');
+  });
+
   it('prints state no-record for a page id with no folder yet in .frontx/proposals, and an input error for any other missing path', () => {
     const root = recordFolder();
     expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
@@ -938,6 +952,10 @@ describe('the bounds of the output and the target of a page folder check', () =>
     const root = recordFolder();
     symlinkSync(path.join(root, 'team-tasks'), path.join(root, 'linked-page'));
     expect(run(path.join(root, 'linked-page'))).toEqual({ code: 1, lines: ['linked-page: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '1 finding(s)'] });
+    // A link that leads nowhere, or to a file, is refused the same way: never an input error, never read through.
+    symlinkSync(path.join(root, 'nowhere'), path.join(root, 'dangling-page'));
+    symlinkSync(path.join(root, 'team-tasks/r1/CHOICE.md'), path.join(root, 'file-page'));
+    for (const name of ['dangling-page', 'file-page']) expect(run(path.join(root, name)), name).toEqual({ code: 1, lines: [`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`, 'state: damaged', '1 finding(s)'] });
     // The record folder itself a link: a page id with no folder yet is reached through it, and refused.
     const elsewhere = fresh('elsewhere');
     renameSync(root, path.join(elsewhere, 'proposals'));
