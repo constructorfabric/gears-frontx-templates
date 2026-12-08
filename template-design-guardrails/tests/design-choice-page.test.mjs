@@ -348,7 +348,9 @@ describe('the restored page styles', () => {
   // The frame and draw style blocks and draw.css were copied from the frontx-design-proposal
   // bundle's templates/proposal.html and templates/draw/draw.css at commit a7f02664, with the
   // product mark's two .topbar-logo rules removed from the skeleton and from every example,
-  // and the title divider (the .topbar-title left padding and border) gone with the mark.
+  // and the title divider (the .topbar-title left padding and border) gone with the mark,
+  // and `overflow-wrap: anywhere` added to the answer preview (.ans-out pre), so a long
+  // unbroken answer wraps inside its box instead of widening the page past a phone screen.
   // Nothing reads the bundle any more: the bytes this skill ships are pinned here by sha256
   // instead. Comments are stripped before hashing, as the comparison they replaced did; the
   // frame pin covers every colour value of the page frame.
@@ -363,7 +365,7 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = 'b109e2679bcdf7666fa2f26b7bc2ce9aab5b8f910d7b5796f2c1b14293bb7e06';
+  const FRAME_PIN = '507d3c02b35857637ed4113fbec30bd4ddb0afc569eb551ade4766b78fc7f581';
   const DRAW_CSS_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -373,6 +375,19 @@ describe('the restored page styles', () => {
     expect(sha256(blockCss(page, 'frame', 'the skeleton')), 'the skeleton\'s frame block').toBe(FRAME_PIN);
     expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_CSS_PIN);
     expect(sha256(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))).trimEnd()), 'templates/draw/draw.css').toBe(DRAW_CSS_PIN);
+  });
+
+  it('wraps a long unbroken answer in the answer preview of the skeleton and every example', () => {
+    // Without overflow-wrap a 300-character word or a long link in Changes widens the preview,
+    // and the body's hidden horizontal overflow cuts it off on a phone.
+    const pages = [['the skeleton', page], ...examples().map((folder) => [path.relative(path.join(skill, 'assets/proposals'), folder), readText(path.join(folder, 'proposal.html'))])];
+    expect(pages).toHaveLength(6);
+    for (const [label, text] of pages) {
+      const rule = blockCss(text, 'frame', label).match(/\.ans-out pre \{([^}]*)\}/)?.[1];
+      expect(rule, `${label}: no .ans-out pre rule in the frame block`).toBeTruthy();
+      expect(rule, `${label}: .ans-out pre`).toMatch(/(?:^|;)\s*white-space: pre-wrap;/);
+      expect(rule, `${label}: .ans-out pre`).toMatch(/(?:^|;)\s*overflow-wrap: anywhere;/);
+    }
   });
 
   it('carries draw.css unchanged in the skeleton', () => {
