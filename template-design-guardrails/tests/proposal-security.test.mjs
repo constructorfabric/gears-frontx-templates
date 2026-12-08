@@ -1570,7 +1570,8 @@ describe('check-proposal.mjs on a page it cannot finish', () => {
     locked.push(file);
     const out = silent();
     expect(check.main([file], out.io)).toBe(1);
-    expect(out.out[0]).toMatch(/^proposal\.html: \[external\] the check stopped on an unexpected error \(.+\); the page is not clean$/);
+    // A page the check cannot read is named by its read status (fileStatus "unreadable"), not by an uncaught error.
+    expect(out.out[0]).toBe('proposal.html: [record] cannot be read (EACCES)');
   });
 });
 

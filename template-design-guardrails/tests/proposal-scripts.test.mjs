@@ -250,7 +250,8 @@ describe('check-proposal.mjs on broken copies', () => {
     writeFileSync(record, readFileSync(record, 'utf8').replaceOrFail(/^- Revision: r1$/m, '- Revision: r2').replaceOrFail(/^- Replaces: none$/m, '- Replaces: r1'));
     const found = check.checkTarget(dir);
     expect(found).toContain('proposal.html: [revision] the page facts name page "account-settings", revision "r1", but the page lies in account-settings/r2: a copied page names its own folder');
-    expect(found).toContain('proposal.html: [answer] data-subject "the Account settings proposal (page account-settings, revision r1)" does not name page account-settings and revision r2 as its folder does');
+    // The data-subject echo goes through snippet (40 characters, JSON-quoted), so a finding line stays bounded.
+    expect(found).toContain('proposal.html: [answer] data-subject "the Account settings proposal (page acco" does not name page account-settings and revision r2 as its folder does');
     expect(check.checkTarget(path.join(skill, 'assets/proposals/account-settings/r1'))).toEqual([]);
   });
 

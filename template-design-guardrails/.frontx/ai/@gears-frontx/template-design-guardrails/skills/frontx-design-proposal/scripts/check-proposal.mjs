@@ -438,8 +438,8 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
-// A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
-const listOf = (xs) => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(', ')}, and ${xs.length - LISTED} more` : xs.join(', '));
+// A list of page values a finding echoes, joined by ", " (or `sep`): its first LISTED entries, then how many more there are.
+const listOf = (xs, sep = ', ') => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(sep)}, and ${xs.length - LISTED} more` : xs.join(sep));
 
 /** The comment that opens at html[lt] ("<!--"), read as a browser reads it: { end, text, closed }; an unclosed one runs to the end of the page. */
 function readComment(html, lt) {
@@ -568,12 +568,12 @@ function parseHtml(html) {
       // The end tag of a title read as a text block in the head keeps the head open, as in a browser.
       if (!(tag === 'title' && titleEnd === lt)) prelude = false;
       i = textStart = END_TAG.lastIndex;
-      if (ODD_NAME.test(tag)) unread.push(`markup the check cannot read: the end tag name ${JSON.stringify(tag)} holds a character outside printable ASCII; write tag names in plain ASCII letters`);
+      if (ODD_NAME.test(tag)) unread.push(`markup the check cannot read: the end tag name ${snippet(tag)} holds a character outside printable ASCII; write tag names in plain ASCII letters`);
       if (node.ns !== 'html') {
         // Inside svg or math an end tag closes exactly the element it is in, or the page is refused:
         // a browser reads the other end tags by rules (closing outer elements, leaving at </p> and
         // </br>) that a page has no honest use for.
-        if (tag !== node.tag) unread.push(`markup the check cannot read: the end tag </${tag}> inside <${svgName(node.tag)}> does not close it; close <${svgName(node.tag)}> with /> or </${svgName(node.tag)}> before </${tag}>; ${SVG_ONLY}: ${snippet(html, lt)}`);
+        if (tag !== node.tag) unread.push(`markup the check cannot read: the end tag </${clip(tag)}> inside <${clip(svgName(node.tag))}> does not close it; close <${clip(svgName(node.tag))}> with /> or </${clip(svgName(node.tag))}> before </${clip(tag)}>; ${SVG_ONLY}: ${snippet(html, lt)}`);
         if (tag === 'p' || tag === 'br') {
           while (node.ns !== 'html') popTo(node.parent); // the browser leaves svg or math here
         } else {
@@ -593,15 +593,15 @@ function parseHtml(html) {
     if (!t) { unread.push(`a tag the page never closes hides the rest of the page from ${snippet(html, lt)}`); flush(lt); textStart = n; break; }
     flush(lt);
     i = textStart = t.end;
-    if (t.odd !== null) unread.push(`markup the check cannot read: the name ${JSON.stringify(t.odd)} holds a character outside printable ASCII; write tag and attribute names in plain ASCII: ${snippet(html, lt)}`);
-    if (NO_SUCH_ELEMENT.has(t.tag)) unread.push(`<${svgName(t.tag)}> is not allowed: a proposal page has no math and no svg ${t.tag === 'desc' || t.tag === 'foreignobject' ? 'description or embedded HTML' : 'formula'}; ${SVG_ONLY}`);
-    else if (node.ns === 'svg' && !SVG_ELEMENTS.has(t.tag)) unread.push(`<svg> holds <${t.tag}>; ${SVG_ONLY}: ${snippet(html, lt)}`);
+    if (t.odd !== null) unread.push(`markup the check cannot read: the name ${snippet(t.odd)} holds a character outside printable ASCII; write tag and attribute names in plain ASCII: ${snippet(html, lt)}`);
+    if (NO_SUCH_ELEMENT.has(t.tag)) unread.push(`<${clip(svgName(t.tag))}> is not allowed: a proposal page has no math and no svg ${t.tag === 'desc' || t.tag === 'foreignobject' ? 'description or embedded HTML' : 'formula'}; ${SVG_ONLY}`);
+    else if (node.ns === 'svg' && !SVG_ELEMENTS.has(t.tag)) unread.push(`<svg> holds <${clip(t.tag)}>; ${SVG_ONLY}: ${snippet(html, lt)}`);
     if (node.ns !== 'html' && BREAKOUT.has(t.tag)) {
       while (node.ns !== 'html') popTo(node.parent); // the browser leaves svg or math here
     }
     const ns = node.ns === 'html' ? (FOREIGN.has(t.tag) ? t.tag : 'html') : node.ns;
     if (ns === 'html' && (t.tag === 'html' || t.tag === 'head' || t.tag === 'body')) {
-      if (seen.has(t.tag)) unread.push(`markup the check cannot read: a second <${t.tag}> start tag, which a browser does not open again (it adds the attributes of a second <html> or <body> to the first): ${snippet(html, lt)}`);
+      if (seen.has(t.tag)) unread.push(`markup the check cannot read: a second <${clip(t.tag)}> start tag, which a browser does not open again (it adds the attributes of a second <html> or <body> to the first): ${snippet(html, lt)}`);
       seen.add(t.tag);
     }
     const attrs = {};
@@ -768,25 +768,25 @@ function checkExternal({ html, template, root, tpl, add }) {
   const facts = factsOf(root);
   const css = [];
   for (const n of walk(root)) {
-    if (NOT_ALLOWED.has(n.tag)) add('external', `<${n.tag}> is not allowed`);
-    if (n.tag === 'meta' && n.attrs['http-equiv'] !== undefined && !tplMetas.has(serialize(n))) add('external', `<meta http-equiv="${n.attrs['http-equiv']}"> is not allowed; the page keeps only the skeleton's meta`);
+    if (NOT_ALLOWED.has(n.tag)) add('external', `<${clip(n.tag)}> is not allowed`);
+    if (n.tag === 'meta' && n.attrs['http-equiv'] !== undefined && !tplMetas.has(serialize(n))) add('external', `<meta http-equiv=${snippet(n.attrs['http-equiv'])}> is not allowed; the page keeps only the skeleton's meta`);
     if (n.tag === 'title' && !(n.ns === 'html' && n.parent.tag === 'head')) add('external', 'a <title> outside the document head; the page has one title, in the head');
     if (n.tag === 'style') css.push(textOf(n));
     for (const [name, raw] of n.list) {
       const value = decodeHtml(raw);
       const scheme = bare(value);
       if (readsCss(name)) css.push(value);
-      if (takesUrl(name) && ADDRESS_CONTROL.test(value)) add('external', `<${n.tag} ${name}> holds a control character, which a browser keeps in the address; write the address without it`);
-      if (name.startsWith('on')) add('external', `<${n.tag} ${name}> is an event handler; the page runs only its own scripts`);
-      else if (/(?:java|vb)script:/.test(scheme)) add('external', `<${n.tag} ${name}="${raw}"> runs code`);
-      else if (name === 'srcdoc') add('external', `<${n.tag} srcdoc> embeds another page`);
-      else if (changesBase(name)) add('external', `<${n.tag} ${name}> changes the base the page's addresses resolve against, which a proposal page does not need; drop it`);
-      else if (MULTI_URL_ATTRS.has(name)) add('external', `<${n.tag} ${name}> holds a list of addresses, which a proposal page does not need; drop it (a logo is an img src with a data image)`);
+      if (takesUrl(name) && ADDRESS_CONTROL.test(value)) add('external', `<${clip(n.tag)} ${clip(name)}> holds a control character, which a browser keeps in the address; write the address without it`);
+      if (name.startsWith('on')) add('external', `<${clip(n.tag)} ${clip(name)}> is an event handler; the page runs only its own scripts`);
+      else if (/(?:java|vb)script:/.test(scheme)) add('external', `<${clip(n.tag)} ${clip(name)}=${snippet(raw)}> runs code`);
+      else if (name === 'srcdoc') add('external', `<${clip(n.tag)} srcdoc> embeds another page`);
+      else if (changesBase(name)) add('external', `<${clip(n.tag)} ${clip(name)}> changes the base the page's addresses resolve against, which a proposal page does not need; drop it`);
+      else if (MULTI_URL_ATTRS.has(name)) add('external', `<${clip(n.tag)} ${clip(name)}> holds a list of addresses, which a proposal page does not need; drop it (a logo is an img src with a data image)`);
       else if (takesUrl(name) && scheme !== '' && !scheme.startsWith('#')) {
         const address = urlStripped(value);
         const image = n.tag === 'img' && name === 'src' && DATA_IMAGE.test(address);
         const factsLink = name === 'href' && isFactsLink(n, facts) && /^https:\/\/[^\s"'<>\\]+$/i.test(address);
-        if (!image && !factsLink) add('external', `<${n.tag} ${name}="${raw}"> points outside the page`);
+        if (!image && !factsLink) add('external', `<${clip(n.tag)} ${clip(name)}=${snippet(raw)}> points outside the page`);
       }
     }
   }
@@ -800,7 +800,7 @@ function checkExternal({ html, template, root, tpl, add }) {
       const address = urlStripped(m[1]);
       const left = outside.get(m[1]) ?? 0;
       if (left) outside.set(m[1], left - 1);
-      if (!address.startsWith('#') && !DATA_IMAGE.test(address)) add('external', `url(${m[1]}) points outside the page${left ? '' : ' (comments are read as CSS)'}`);
+      if (!address.startsWith('#') && !DATA_IMAGE.test(address)) add('external', `url(${clip(m[1])}) points outside the page${left ? '' : ' (comments are read as CSS)'}`);
     }
     for (const [re, name] of CSS_LOADS) if (re.test(text)) add('external', `${name} is not allowed`);
   }
@@ -1007,13 +1007,13 @@ function checkAgainstSurvey({ look, drawings, survey, add }) {
       const name = `--d-${key}`;
       const mine = declared.get(name);
       if (value === 'unresolved') {
-        if (!mine) add('app-look', `survey.json left ${name} unresolved; fill it from the files the survey names, with a reason comment (/* why: ... */)`);
-        else if (!enoughWhy(mine.why)) add('app-look', `${name} fills a value the survey left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
-      } else if (!mine) add('app-look', `${name} is missing; survey.json gives ${value}`);
-      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why)) add('app-look', `${name} is ${mine.value} but survey.json gives ${value}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
+        if (!mine) add('app-look', `survey.json left ${clip(name)} unresolved; fill it from the files the survey names, with a reason comment (/* why: ... */)`);
+        else if (!enoughWhy(mine.why)) add('app-look', `${clip(name)} fills a value the survey left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
+      } else if (!mine) add('app-look', `${clip(name)} is missing; survey.json gives ${clip(value)}`);
+      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why)) add('app-look', `${clip(name)} is ${clip(mine.value)} but survey.json gives ${clip(value)}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
     }
     for (const [name, mine] of declared) {
-      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why)) add('app-look', `${name} is not in survey.json; give the reason in a comment beside it (/* why: ... */)`);
+      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why)) add('app-look', `${clip(name)} is not in survey.json; give the reason in a comment beside it (/* why: ... */)`);
     }
   }
   const variants = survey.variants;
@@ -1026,17 +1026,17 @@ function checkAgainstSurvey({ look, drawings, survey, add }) {
       const nav = w.children.find((c) => typeof c !== 'string' && (hasClass(c, 'd-side') || hasClass(c, 'd-top')));
       if (!phone && w.attrs['data-why'] === undefined) {
         const lack = missing(w, variants.window);
-        if (lack.length) add('variants', `#${d.attrs.id}: an app window without ${lack.join(', ')} (survey.json variants.window "${variants.window}")`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: an app window without ${listOf(lack.map(clip))} (survey.json variants.window ${snippet(variants.window)})`);
       }
       if (nav && nav.attrs['data-why'] === undefined) {
         const want = phone ? variants.phone : variants.nav;
         const lack = missing(nav, want);
-        if (lack.length) add('variants', `#${d.attrs.id}: ${phone ? 'the phone header' : 'the navigation'} lacks ${lack.join(', ')} (survey.json variants.${phone ? 'phone' : 'nav'} "${want}"); or say why in data-why`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: ${phone ? 'the phone header' : 'the navigation'} lacks ${listOf(lack.map(clip))} (survey.json variants.${phone ? 'phone' : 'nav'} ${snippet(want)}); or say why in data-why`);
       }
       for (const brand of find(w, (n) => hasClass(n, 'd-brand'))) {
         const lack = brand.attrs['data-why'] === undefined ? missing(brand, variants.brand) : [];
-        if (lack.length) add('variants', `#${d.attrs.id}: the brand lacks ${lack.join(', ')} (survey.json variants.brand "${variants.brand}")`);
-        else if (brand.attrs['data-why'] === undefined && /\bd-brand--logo\b/.test(variants.brand) && !find(brand, (n) => hasClass(n, 'd-logo')).length) add('mark', `#${d.attrs.id}: the brand has no logo (.d-logo); paste survey.json brandHtml as it is`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: the brand lacks ${listOf(lack.map(clip))} (survey.json variants.brand ${snippet(variants.brand)})`);
+        else if (brand.attrs['data-why'] === undefined && /\bd-brand--logo\b/.test(variants.brand) && !find(brand, (n) => hasClass(n, 'd-logo')).length) add('mark', `#${clip(d.attrs.id)}: the brand has no logo (.d-logo); paste survey.json brandHtml as it is`);
       }
     }
   }
@@ -1079,7 +1079,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     if (mine !== null) {
       const attrsOf = (r) => (find(r, (n) => n.tag === tag && n.attrs.id === id)[0]?.list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
       const [have, want] = [attrsOf(root), attrsOf(tpl)];
-      if (have !== want) add('frame', `the ${id} block has the attributes ${have}; templates/proposal.html gives it ${want} and nothing else, as an attribute changes how a browser reads the block`);
+      if (have !== want) add('frame', `the ${id} block has the attributes ${clip(have)}; templates/proposal.html gives it ${want} and nothing else, as an attribute changes how a browser reads the block`);
     }
   }
   const isCsp = (n) => n.tag === 'meta' && (n.attrs['http-equiv'] ?? '').toLowerCase() === 'content-security-policy';
@@ -1099,17 +1099,17 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     if (!m) add('frame', 'the app-look block must be one .d-app { --d-*: value; } rule');
     else {
       for (const decl of m[1].split(';').map((d) => d.trim()).filter(Boolean)) {
-        if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares "${decl}"; only --d-* properties belong there`);
+        if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares "${clip(decl)}"; only --d-* properties belong there`);
         // No string may hold a ";", "(", "{" or "[", so the split above and the count below read the rule as CSS does:
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
         const font = decl.slice(0, decl.indexOf(':')).trim() === '--d-font';
         if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\w\s,'-]*$/.test(value) || decl.split("'").length % 2 === 0))) {
-          add('frame', `app-look declares "${decl}" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
+          add('frame', `app-look declares "${clip(decl)}" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
         let depth = 0;
         for (const c of decl) depth = c === '(' ? depth + 1 : c === ')' ? Math.max(0, depth - 1) : depth;
-        if (depth) add('frame', `app-look declares "${decl}" with a "(" it does not close; a browser would lose the rest of the rule`);
+        if (depth) add('frame', `app-look declares "${clip(decl)}" with a "(" it does not close; a browser would lose the rest of the rule`);
       }
     }
   }
@@ -1118,7 +1118,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (!zoom) add('frame', 'no zoom dialog (dialog#zoom) with its #zoom-body: the frame script enlarges a drawing into it; keep it as templates/proposal.html has it, only Close in the page\'s language');
   else if (!find(zoom, (n) => n.attrs.id === 'zoom-body').length) add('frame', 'the zoom dialog (dialog#zoom) holds no #zoom-body, where the frame script puts the enlarged drawing; keep it as templates/proposal.html has it');
   for (const n of find(root, (x) => x.tag === 'style' || x.tag === 'script')) {
-    if (!['frame','draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) add('frame', `an extra <${n.tag}> block${n.attrs.id ? ` (#${n.attrs.id})` : ''}`);
+    if (!['frame','draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) add('frame', `an extra <${clip(n.tag)}> block${n.attrs.id ? ` (#${clip(n.attrs.id)})` : ''}`);
   }
 
   // placeholders
@@ -1133,8 +1133,8 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const main = find(root, (n) => n.tag === 'main')[0] ?? root;
   const sections = main.children.filter((n) => typeof n !== 'string' && n.attrs.id && hasClass(n, 'sec'));
   const ids = sections.map((n) => n.attrs.id);
-  for (const id of ids) if (!SECTION_ORDER.includes(id)) add('sections', `unknown section #${id}`);
-  for (const id of REQUIRED_SECTIONS) if (!ids.includes(id)) add('sections', `required section #${id} is missing`);
+  for (const id of ids) if (!SECTION_ORDER.includes(id)) add('sections', `unknown section #${clip(id)}`);
+  for (const id of REQUIRED_SECTIONS) if (!ids.includes(id)) add('sections', `required section #${clip(id)} is missing`);
   if (!ids.includes('map') && !ids.includes('overview')) add('sections', 'the page needs an overview, or a map of the screens');
   const known = ids.filter((id) => SECTION_ORDER.includes(id));
   const sorted = [...known].sort((a, b) => SECTION_ORDER.indexOf(a) - SECTION_ORDER.indexOf(b));
@@ -1147,7 +1147,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const english = inEnglish(root);
   if (!find(root, (n) => n.tag === 'html' && norm(n.attrs.lang ?? '')).length) add('head', 'the page has no lang on <html>: the language the page is written in, the person\'s own');
   const lang = langOf(root);
-  if (lang && !LANG_TAG.test(lang)) add('head', `the lang on <html> is not a language tag: "${lang}" (two or three letters, then optional parts joined by hyphens, as de or pt-BR)`);
+  if (lang && !LANG_TAG.test(lang)) add('head', `the lang on <html> is not a language tag: ${snippet(lang)} (two or three letters, then optional parts joined by hyphens, as de or pt-BR)`);
 
   // top bar: the FrontX mark, the page title as the page's only h1, the page facts
   const topbar = find(root, (n) => hasClass(n, 'topbar'))[0];
@@ -1159,7 +1159,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     if (!title || !(english ? /^Proposal: \S/ : /^[^:\uff1a]+(?:: |\uff1a ?)\S/).test(norm(textOf(title)))) add('head', `the title must read ${english ? '"Proposal: <page title>"' : '"<the word for proposal>: <page title>"'} (h1.topbar-title in the top bar)`);
     if (h1s.length !== 1) add('head', `${h1s.length} h1 elements; the top bar's title is the page's only h1`);
     const docTitle = find(root, (n) => n.tag === 'title')[0];
-    if (title && (!docTitle || norm(textOf(docTitle)) !== norm(textOf(title)))) add('head', `the document <title> "${docTitle ? norm(textOf(docTitle)) : ''}" differs from the h1 "${norm(textOf(title))}"`);
+    if (title && (!docTitle || norm(textOf(docTitle)) !== norm(textOf(title)))) add('head', `the document <title> ${snippet(docTitle ? norm(textOf(docTitle)) : '')} differs from the h1 ${snippet(norm(textOf(title)))}`);
     if (!find(topbar, (n) => hasClass(n, 'topbar-meta')).length) add('head', 'the top bar has no page facts (.topbar-meta): page id, revision, date and the scope chip');
     const logo = find(topbar, (n) => hasClass(n, 'topbar-logo'))[0];
     const tplLogo = find(tpl, (n) => hasClass(n, 'topbar-logo'))[0];
@@ -1191,10 +1191,10 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (withOptions) {
     if (optionNodes.length < 2 || optionNodes.length > 3) add('options', `${optionNodes.length} options; two or three, or one design`);
     for (const opt of optionNodes) {
-      if (opt.attrs['data-option'] === undefined || opt.attrs.id !== `option-${opt.attrs['data-option']}`) add('options', `option #${opt.attrs.id} needs data-option and the id option-<letter>`);
+      if (opt.attrs['data-option'] === undefined || opt.attrs.id !== `option-${opt.attrs['data-option']}`) add('options', `option #${clip(opt.attrs.id)} needs data-option and the id option-<letter>`);
       const dts = find(opt, (n) => n.tag === 'dt').map((n) => norm(textOf(n)));
-      if (english) for (const label of ['Best for', 'Trade-off']) if (!dts.includes(label)) add('options', `option #${opt.attrs.id} has no "${label}"`);
-      if (!english && find(opt, (n) => n.tag === 'dl' && hasClass(n, 'fields')).flatMap((dl) => find(dl, (n) => n.tag === 'dt' && norm(textOf(n)))).length < 2) add('options', `option #${opt.attrs.id} has fewer than two fields (dl.fields: what it is best for, its trade-off)`);
+      if (english) for (const label of ['Best for', 'Trade-off']) if (!dts.includes(label)) add('options', `option #${clip(opt.attrs.id)} has no ${snippet(label)}`);
+      if (!english && find(opt, (n) => n.tag === 'dl' && hasClass(n, 'fields')).flatMap((dl) => find(dl, (n) => n.tag === 'dt' && norm(textOf(n)))).length < 2) add('options', `option #${clip(opt.attrs.id)} has fewer than two fields (dl.fields: what it is best for, its trade-off)`);
     }
     if (!sectionById.has('recommendation')) add('sections', 'with options the recommendation section is required');
   } else {
@@ -1233,12 +1233,12 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   for (const n of numbered) {
     for (const key of ['data-note', 'data-n']) {
       const v = n.attrs[key];
-      if (v !== undefined && !/^\d+$/.test(v)) add('pins', `<${n.tag} ${key}=${JSON.stringify(v)}>: a pin or note number is digits only`);
+      if (v !== undefined && !/^\d+$/.test(v)) add('pins', `<${clip(n.tag)} ${key}=${snippet(v)}>: a pin or note number is digits only`);
     }
   }
   const notesFor = firstBy(noteLists, (n) => n.attrs['data-for']);
   for (const [id, count] of countBy(noteLists, (n) => n.attrs['data-for'])) {
-    if (id !== undefined && count > 1) add('pins', `${count === 2 ? 'two' : count} notes lists for #${id}; a drawing has one`);
+    if (id !== undefined && count > 1) add('pins', `${count === 2 ? 'two' : count} notes lists for #${clip(id)}; a drawing has one`);
   }
   for (const d of drawings) {
     if (!d.attrs.id) { add('pins', 'a drawing without an id'); continue; }
@@ -1246,48 +1246,48 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const pinSet = new Set();
     const dup = new Set();
     for (const p of pins) (pinSet.has(p) ? dup : pinSet).add(p);
-    if (dup.size) add('pins', `#${d.attrs.id}: pin ${[...dup].join(', ')} used twice`);
+    if (dup.size) add('pins', `#${clip(d.attrs.id)}: pin ${listOf([...dup].map(clip))} used twice`);
     const list = notesFor.get(d.attrs.id);
     const notes = list ? find(list, (n) => n.tag === 'li').map((n) => n.attrs['data-n']) : [];
     const noteSet = new Set(notes);
-    for (const p of pinSet) if (!noteSet.has(p)) add('pins', `#${d.attrs.id}: pin ${p} has no note`);
-    for (const n of notes) if (!pinSet.has(n)) add('pins', `#${d.attrs.id}: note ${n} has no pin`);
+    for (const p of pinSet) if (!noteSet.has(p)) add('pins', `#${clip(d.attrs.id)}: pin ${clip(p)} has no note`);
+    for (const n of notes) if (!pinSet.has(n)) add('pins', `#${clip(d.attrs.id)}: note ${clip(n)} has no pin`);
     const canvas = find(d, (n) => hasClass(n, 'canvas'))[0];
     const windows = canvas ? find(canvas, (n) => hasClass(n, 'd-app')) : [];
-    if (!windows.length) add('drawing', `#${d.attrs.id}: no .canvas with a .d-app window`);
+    if (!windows.length) add('drawing', `#${clip(d.attrs.id)}: no .canvas with a .d-app window`);
     const zoomOf = d.attrs['data-zoom-of'];
     if (zoomOf !== undefined) {
       const target = drawingById.get(zoomOf);
-      if (!target || target.attrs['data-zoom-of'] !== undefined) add('drawing', `#${d.attrs.id}: zoom of "${zoomOf}", which is not a full drawing`);
-      for (const w of windows) if (!hasClass(w, 'd-app--zoom')) add('drawing', `#${d.attrs.id}: a zoom holds only .d-app--zoom windows`);
+      if (!target || target.attrs['data-zoom-of'] !== undefined) add('drawing', `#${clip(d.attrs.id)}: zoom of ${snippet(zoomOf)}, which is not a full drawing`);
+      for (const w of windows) if (!hasClass(w, 'd-app--zoom')) add('drawing', `#${clip(d.attrs.id)}: a zoom holds only .d-app--zoom windows`);
     } else {
       for (const w of windows) {
-        if (hasClass(w, 'd-app--zoom')) add('drawing', `#${d.attrs.id}: a .d-app--zoom window outside a zoom (data-zoom-of)`);
-        else if (!w.children.some((c) => typeof c !== 'string' && (hasClass(c, 'd-side') || hasClass(c, 'd-top')))) add('drawing', `#${d.attrs.id}: an app window without its navigation (.d-side or .d-top); a bare part is a zoom`);
+        if (hasClass(w, 'd-app--zoom')) add('drawing', `#${clip(d.attrs.id)}: a .d-app--zoom window outside a zoom (data-zoom-of)`);
+        else if (!w.children.some((c) => typeof c !== 'string' && (hasClass(c, 'd-side') || hasClass(c, 'd-top')))) add('drawing', `#${clip(d.attrs.id)}: an app window without its navigation (.d-side or .d-top); a bare part is a zoom`);
       }
     }
     for (const n of canvas ? walk(canvas) : []) {
       if (isLogoPart(n)) continue;
       if (hasClass(n, 'd-logo')) checkLogo(n, d.attrs.id, survey, add, brandSymbol);
-      if (FORBIDDEN_IN_DRAWING.has(n.tag)) add('drawing', `#${d.attrs.id}: <${n.tag}> inside a drawing`);
-      for (const c of classes(n)) if (!kitClasses.has(c)) add('drawing', `#${d.attrs.id}: class "${c}" is not in the drawing kit`);
+      if (FORBIDDEN_IN_DRAWING.has(n.tag)) add('drawing', `#${clip(d.attrs.id)}: <${clip(n.tag)}> inside a drawing`);
+      for (const c of classes(n)) if (!kitClasses.has(c)) add('drawing', `#${clip(d.attrs.id)}: class ${snippet(c)} is not in the drawing kit`);
       if (n.attrs.style !== undefined) {
         for (const decl of n.attrs.style.split(';').map((s) => s.trim()).filter(Boolean)) {
           const [prop, ...rest] = decl.split(':');
-          if (!ALLOWED_STYLE_PROPS.has(prop.trim())) add('drawing', `#${d.attrs.id}: style sets "${prop.trim()}"; only --cols, --w and --h`);
-          else if (RAW_COLOUR.test(rest.join(':'))) add('drawing', `#${d.attrs.id}: raw colour in style "${decl}"`);
+          if (!ALLOWED_STYLE_PROPS.has(prop.trim())) add('drawing', `#${clip(d.attrs.id)}: style sets ${snippet(prop.trim())}; only --cols, --w and --h`);
+          else if (RAW_COLOUR.test(rest.join(':'))) add('drawing', `#${clip(d.attrs.id)}: raw colour in style ${snippet(decl)}`);
         }
       }
-      for (const t of n.children) if (typeof t === 'string' && words(t) > 16) add('drawing', `#${d.attrs.id}: a text of ${words(t)} words; drawings carry labels, not paragraphs`);
+      for (const t of n.children) if (typeof t === 'string' && words(t) > 16) add('drawing', `#${clip(d.attrs.id)}: a text of ${words(t)} words; drawings carry labels, not paragraphs`);
     }
   }
   for (const list of noteLists) {
-    if (!drawingIds.has(list.attrs['data-for'])) add('pins', `notes list for "${list.attrs['data-for']}" has no drawing`);
+    if (!drawingIds.has(list.attrs['data-for'])) add('pins', `notes list for ${snippet(list.attrs['data-for'])} has no drawing`);
     for (const li of find(list, (n) => n.tag === 'li')) {
       const label = find(li, (n) => n.tag === 'b')[0];
-      if (!label) add('text', `note ${li.attrs['data-n']} of ${list.attrs['data-for']} has no bold label`);
-      else if (words(textOf(label)) > 5) add('text', `note ${li.attrs['data-n']} of ${list.attrs['data-for']}: label "${norm(textOf(label))}" is longer than five words`);
-      if (words(textOf(li)) > 36) add('text', `note ${li.attrs['data-n']} of ${list.attrs['data-for']} is longer than one line`);
+      if (!label) add('text', `note ${clip(li.attrs['data-n'])} of ${clip(list.attrs['data-for'])} has no bold label`);
+      else if (words(textOf(label)) > 5) add('text', `note ${clip(li.attrs['data-n'])} of ${clip(list.attrs['data-for'])}: label ${snippet(norm(textOf(label)))} is longer than five words`);
+      if (words(textOf(li)) > 36) add('text', `note ${clip(li.attrs['data-n'])} of ${clip(list.attrs['data-for'])} is longer than one line`);
     }
   }
 
@@ -1298,16 +1298,16 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const mainIds = new Set(find(main, (n) => n.attrs.id !== undefined).map((n) => n.attrs.id));
     for (const link of links) {
       const target = fragment(link);
-      if (!mainIds.has(target)) add('overview', `link to #${target}, which does not exist`);
+      if (!mainIds.has(target)) add('overview', `link to #${clip(target)}, which does not exist`);
       const mini = find(link, (n) => hasClass(n, 'mini'))[0];
-      if (!mini) add('overview', `the link to #${target} holds no thumbnail (.mini)`);
-      else if (!drawingIds.has(mini.attrs['data-mini-of'])) add('overview', `the thumbnail of #${target} shows "${mini.attrs['data-mini-of']}", which is not a drawing`);
-      if (!find(link, (n) => hasClass(n, 'opt-name')).length) add('overview', `the link to #${target} holds no name (.opt-name)`);
+      if (!mini) add('overview', `the link to #${clip(target)} holds no thumbnail (.mini)`);
+      else if (!drawingIds.has(mini.attrs['data-mini-of'])) add('overview', `the thumbnail of #${clip(target)} shows ${snippet(mini.attrs['data-mini-of'])}, which is not a drawing`);
+      if (!find(link, (n) => hasClass(n, 'opt-name')).length) add('overview', `the link to #${clip(target)} holds no name (.opt-name)`);
     }
     const linksTo = countBy(links, hrefOf);
     for (const id of optionIds) {
       const count = linksTo.get(`#${id}`) ?? 0;
-      if (count !== 1) add('overview', `#${id} has ${count} overview links; exactly one, the thumbnail with its name`);
+      if (count !== 1) add('overview', `#${clip(id)} has ${count} overview links; exactly one, the thumbnail with its name`);
     }
     // On a page in English the comparison is found by its label; in another language by its structure, a dl of the
     // overview with two terms or more (what is the same, what differs).
@@ -1331,15 +1331,15 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       for (const opt of optionNodes) {
         const own = new Set(find(opt, (n) => n.tag === 'figure' && hasClass(n, 'drawing') && n.attrs['data-zoom-of'] === undefined).map((n) => n.attrs.id));
         const mine = [...own].reduce((sum, id) => sum + (cellsOf.get(id) ?? 0), 0);
-        if (mine !== 1) add('strip', `option #${opt.attrs.id} has ${mine} strip cells; exactly one, cut from its drawing`);
+        if (mine !== 1) add('strip', `option #${clip(opt.attrs.id)} has ${mine} strip cells; exactly one, cut from its drawing`);
       }
       const fullById = firstBy(drawings.filter((x) => x.attrs['data-zoom-of'] === undefined), (x) => x.attrs.id);
       for (const c of cells) {
         const id = c.attrs['data-strip-of'];
         const d = fullById.get(id);
-        if (!d) add('strip', `a strip cell of "${id}", which is not a full drawing`);
-        else if (!find(d, (n) => n.attrs['data-strip'] !== undefined).length) add('strip', `#${id} marks no region (data-strip) for the strip`);
-        else if (inside(d, (a) => a.tag === 'details')) add('strip', `the strip cell of "${id}" shows a drawing inside a disclosure`);
+        if (!d) add('strip', `a strip cell of ${snippet(id)}, which is not a full drawing`);
+        else if (!find(d, (n) => n.attrs['data-strip'] !== undefined).length) add('strip', `#${clip(id)} marks no region (data-strip) for the strip`);
+        else if (inside(d, (a) => a.tag === 'details')) add('strip', `the strip cell of ${snippet(id)} shows a drawing inside a disclosure`);
       }
     }
   } else if (strips.length) add('strip', 'a strip compares options; with one design there is none');
@@ -1355,7 +1355,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
-      if (!optionIds.includes(fragment(link))) add('overview', `recommendation link ${link.attrs.href} is not an option`);
+      if (!optionIds.includes(fragment(link))) add('overview', `recommendation link ${clip(link.attrs.href)} is not an option`);
     }
   }
   // With options the overview and the recommendation each mark the recommended option once, and every mark on the
@@ -1365,10 +1365,10 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     for (const [id, sec] of [['overview', overview], ['recommendation', rec]]) {
       if (!sec) continue;
       const count = marks.filter((m) => inside(m, (a) => a === sec)).length;
-      if (count !== 1) add('overview', `#${id} marks ${count} options recommended (.opt-link.recommended); exactly one, the option the page suggests`);
+      if (count !== 1) add('overview', `#${clip(id)} marks ${count} options recommended (.opt-link.recommended); exactly one, the option the page suggests`);
     }
     const named = [...new Set(marks.map(hrefOf))];
-    if (named.length > 1) add('overview', `the recommended marks (.opt-link.recommended) name different options: ${named.join(', ')}; every mark names the one recommended option`);
+    if (named.length > 1) add('overview', `the recommended marks (.opt-link.recommended) name different options: ${listOf(named.map(clip))}; every mark names the one recommended option`);
   }
   checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english, folder, add });
   checkViews({ how, screens, optionNodes, add });
@@ -1402,29 +1402,29 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   const [pageId, revision] = meta ? find(meta, (n) => n.tag === 'code').map((n) => norm(textOf(n))) : [];
   // In a folder check the page names its folder: a page copied from r1 into r2 (references/revise.md) and left
   // naming r1 would have Copy answer name the old revision.
-  if (folder && (pageId !== folder.pageId || revision !== folder.revision)) add('revision', `the page facts name page "${pageId ?? ''}", revision "${revision ?? ''}", but the page lies in ${folder.pageId}/${folder.revision}: a copied page names its own folder`);
+  if (folder && (pageId !== folder.pageId || revision !== folder.revision)) add('revision', `the page facts name page ${snippet(pageId ?? '')}, revision ${snippet(revision ?? '')}, but the page lies in ${clip(folder.pageId)}/${clip(folder.revision)}: a copied page names its own folder`);
   const subject = form.attrs['data-subject'] ?? '';
   const want = folder ?? { pageId, revision };
   // Each name is a whole token: account-settings-v2 does not name account-settings, nor r12 r1.
   const names = english ? [`page ${want.pageId}`, `revision ${want.revision}`] : [want.pageId, want.revision];
-  if (want.pageId && want.revision && !names.every((x) => wholeToken(subject, x))) add('answer', `data-subject "${subject}" does not name page ${want.pageId} and revision ${want.revision} as ${folder ? 'its folder' : 'the top bar'} does`);
+  if (want.pageId && want.revision && !names.every((x) => wholeToken(subject, x))) add('answer', `data-subject ${snippet(subject)} does not name page ${clip(want.pageId)} and revision ${clip(want.revision)} as ${folder ? 'its folder' : 'the top bar'} does`);
   // The scripts' own words: English by default, so a page in another language gives each one in its language,
   // never the skeleton's English left as it was.
   const tplForm = find(tpl, (n) => n.tag === 'form' && n.attrs.id === 'answer-form')[0];
   for (const [key, places] of Object.entries(PHRASES)) {
     const words = norm(form.attrs[`data-phrase-${key}`] ?? '');
     if (!words) { if (!english) add('answer', `the answer form has no words in data-phrase-${key}: the script writes them, so give them in the page's language`); continue; }
-    if (!english && words === norm(tplForm?.attrs[`data-phrase-${key}`] ?? '')) add('answer', `data-phrase-${key} keeps the skeleton's English "${decodeHtml(words)}" on a page not in English; write it in the page's language`);
+    if (!english && words === norm(tplForm?.attrs[`data-phrase-${key}`] ?? '')) add('answer', `data-phrase-${key} keeps the skeleton's English ${snippet(decodeHtml(words))} on a page not in English; write it in the page's language`);
     for (const place of places) if (!words.includes(place)) add('answer', `data-phrase-${key} leaves out ${place}, the place the script fills in`);
   }
   const groups = find(form, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q'));
-  for (const g of groups) if (!g.children.some((c) => typeof c !== 'string' && c.tag === 'legend' && norm(textOf(c)))) add('answer', `the group "${g.attrs['data-q'] ?? ''}" has no legend`);
+  for (const g of groups) if (!g.children.some((c) => typeof c !== 'string' && c.tag === 'legend' && norm(textOf(c)))) add('answer', `the group ${snippet(g.attrs['data-q'] ?? '')} has no legend`);
   // An input's type as a browser reads it: entities decoded, ASCII letters in any case (type="RADIO" and type="radi&#111;"
   // are radios of their group). Copy answer reads the checked radio of each group, so an input of an answer group that
   // is no radio (a checkbox matches :checked too) is refused, never passed over.
   const inputType = (n) => decodeHtml(n.attrs.type ?? '').replace(/[A-Z]+/g, (x) => x.toLowerCase());
   for (const g of groups) {
-    for (const n of find(g, (x) => x.tag === 'input' && inputType(x) !== 'radio')) add('answer', `the answer group "${g.attrs['data-q'] ?? ''}" holds an <input type="${inputType(n)}" name="${n.attrs.name ?? ''}">, which is not a radio: a ready answer is a radio, and Copy answer reads only the radios`);
+    for (const n of find(g, (x) => x.tag === 'input' && inputType(x) !== 'radio')) add('answer', `the answer group ${snippet(g.attrs['data-q'] ?? '')} holds an <input type=${snippet(inputType(n))} name=${snippet(n.attrs.name ?? '')}>, which is not a radio: a ready answer is a radio, and Copy answer reads only the radios`);
   }
   // A browser puts every radio of a name into one group wherever it stands in the form, the last checked wins, and the
   // answer script reads the checked one of the form: an input named option or q<N> anywhere on the page stands in its
@@ -1432,7 +1432,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   for (const n of find(root, (x) => x.tag === 'input' && /^(?:option|q\d+)$/.test(x.attrs.name ?? ''))) {
     const q = n.attrs.name === 'option' ? 'option' : n.attrs.name.slice(1);
     const own = [...ancestors(n)].find((a) => a.tag === 'fieldset' && hasClass(a, 'ans-q'));
-    if (!own || own.attrs['data-q'] !== q || !inside(own, (a) => a === form)) add('answer', `an <input name="${n.attrs.name}"> stands outside the answer group "${q}": a browser makes one group of the radios of a name across the form, and Copy answer reads its checked one, so a ready answer stands in its own group's fieldset only`);
+    if (!own || own.attrs['data-q'] !== q || !inside(own, (a) => a === form)) add('answer', `an <input name=${snippet(n.attrs.name)}> stands outside the answer group ${snippet(q)}: a browser makes one group of the radios of a name across the form, and Copy answer reads its checked one, so a ready answer stands in its own group's fieldset only`);
   }
   const picksOf = (g, name) => find(g, (n) => n.tag === 'input' && inputType(n) === 'radio' && n.attrs.name === name).map((input) => {
     const label = [...ancestors(input)].find((a) => a.tag === 'label');
@@ -1464,16 +1464,16 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     if (!english && !withOptions) {
       for (const h of have) {
         const skeleton = DESIGN_PICKS.find((w) => w.value === h.value)?.say;
-        if (skeleton && h.say === skeleton) add('answer', `the card ${h.value}'s data-say keeps the skeleton's English "${skeleton}" on a page not in English; write it in the page's language`);
+        if (skeleton && h.say === skeleton) add('answer', `the card ${clip(h.value)}'s data-say keeps the skeleton's English "${skeleton}" on a page not in English; write it in the page's language`);
       }
     }
     const sug = picks.filter((p) => p.suggested);
     if (sug.length !== 1) add('answer', `"Which option?" marks ${sug.length} options suggested; exactly one, the recommended one`);
     else {
-      if (!oneChecked(picks, sug[0])) add('answer', `the suggested option ${sug[0].input.attrs.value} is not the one checked`);
+      if (!oneChecked(picks, sug[0])) add('answer', `the suggested option ${clip(sug[0].input.attrs.value)} is not the one checked`);
       const rec = find(root, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
       const letter = rec ? hrefOf(rec).slice(-1).toUpperCase() : null;
-      if (letter && sug[0].input.attrs.value !== letter) add('answer', `the suggested option ${sug[0].input.attrs.value} is not the recommended option ${letter}`);
+      if (letter && sug[0].input.attrs.value !== letter) add('answer', `the suggested option ${clip(sug[0].input.attrs.value)} is not the recommended option ${clip(letter)}`);
     }
   }
 
@@ -1484,27 +1484,27 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   const blockQs = groups.filter((g) => g.attrs['data-q'] !== 'option');
   const asked = new Set(blockQs.map((g) => g.attrs['data-q']));
   const itemOf = firstBy(items, (x) => x.attrs.id.slice(2));
-  for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${n} is not in the answer block (fieldset data-q="${n}")`);
+  for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${clip(n)} is not in the answer block (fieldset data-q=${snippet(n)})`);
   for (const g of blockQs) {
     const n = g.attrs['data-q'] ?? '';
-    if (!itemOf.has(n)) { add('answer', `the answer block asks question "${n}", which the open questions do not have (#q-${n})`); continue; }
+    if (!itemOf.has(n)) { add('answer', `the answer block asks question ${snippet(n)}, which the open questions do not have (#q-${clip(n)})`); continue; }
     const picks = picksOf(g, `q${n}`);
-    if (picks.length < 2 || picks.length > 4) add('answer', `question ${n} has ${picks.length} ready answer(s) (radios named q${n}); two to four`);
+    if (picks.length < 2 || picks.length > 4) add('answer', `question ${clip(n)} has ${picks.length} ready answer(s) (radios named q${clip(n)}); two to four`);
     const sug = picks.filter((p) => p.suggested);
-    if (sug.length !== 1) add('answer', `question ${n} marks ${sug.length} answers suggested; exactly one`);
-    else if (!oneChecked(picks, sug[0])) add('answer', `the suggested answer of question ${n} is not the one checked`);
+    if (sug.length !== 1) add('answer', `question ${clip(n)} marks ${sug.length} answers suggested; exactly one`);
+    else if (!oneChecked(picks, sug[0])) add('answer', `the suggested answer of question ${clip(n)} is not the one checked`);
     for (const p of picks) {
       const say = norm(p.input.attrs['data-say'] ?? '');
-      if (wordsFor(say, spaceless) < 5) add('answer', `the answer "${p.text}" of question ${n} has ${say ? 'a data-say of fewer than five words' : 'no data-say'}; write the full sentence the copied answer carries`);
-      if (NOT_DECIDED.test(p.text) || NOT_DECIDED.test(p.input.attrs.value ?? '')) add('answer', `the answer "${p.text}" of question ${n} is a "not decided" placeholder; offer real answers and pick the suggested one`);
+      if (wordsFor(say, spaceless) < 5) add('answer', `the answer ${snippet(p.text)} of question ${clip(n)} has ${say ? 'a data-say of fewer than five words' : 'no data-say'}; write the full sentence the copied answer carries`);
+      if (NOT_DECIDED.test(p.text) || NOT_DECIDED.test(p.input.attrs.value ?? '')) add('answer', `the answer ${snippet(p.text)} of question ${clip(n)} is a "not decided" placeholder; offer real answers and pick the suggested one`);
     }
     const li = itemOf.get(n);
-    if (!find(li, (x) => hasClass(x, 'why') && wordsFor(textOf(x), spaceless) >= 3).length) add('answer', `open question ${n} gives no reason for its suggested answer (.why)`);
+    if (!find(li, (x) => hasClass(x, 'why') && wordsFor(textOf(x), spaceless) >= 3).length) add('answer', `open question ${clip(n)} gives no reason for its suggested answer (.why)`);
   }
 
   // the changes, the text and the Copy button
   if (!find(form, (n) => n.tag === 'textarea' && n.attrs.name === 'changes' && inside(n, (a) => a.tag === 'label')).length) add('answer', 'no "Anything to change?" textarea (name="changes") inside its label');
-  for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${id}`);
+  for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${clip(id)}`);
 }
 
 /** text holds token whole: no letter, digit, "_" or "-" right before or after it. */
@@ -1525,12 +1525,12 @@ const BRAND_USE_NODE = serialize(parseHtml(BRAND_USE).children.find((c) => typeo
 /** Clean elements and attributes only, no text: an inlined mark or the logo's one definition. */
 function checkClean(mark, at, add) {
   for (const n of [mark, ...walk(mark)]) {
-    if (!SVG_ELEMENTS.has(n.tag)) add('mark', `${at} holds <${n.tag}>, which an inlined mark may not`);
+    if (!SVG_ELEMENTS.has(n.tag)) add('mark', `${at} holds <${clip(n.tag)}>, which an inlined mark may not`);
     for (const k of Object.keys(n.attrs)) {
       // safeSvgValue decodes once itself, so it gets the value as written (the first of equal names, as in attrs).
       const v = n.list.find(([name]) => name === k)[1];
-      if (!SVG_ATTRIBUTES.has(k) && !(n === mark && n.tag === 'svg' && k === 'class')) add('mark', `${at} carries the attribute ${k}, which an inlined mark may not`);
-      else if (!safeSvgValue(k, v)) add('mark', `${at} carries ${k}="${v}", which points outside the page or runs code`);
+      if (!SVG_ATTRIBUTES.has(k) && !(n === mark && n.tag === 'svg' && k === 'class')) add('mark', `${at} carries the attribute ${clip(k)}, which an inlined mark may not`);
+      else if (!safeSvgValue(k, v)) add('mark', `${at} carries ${clip(k)}=${snippet(v)}, which points outside the page or runs code`);
     }
     for (const t of n.children) if (typeof t === 'string' && t.trim()) add('mark', `${at} holds text`);
   }
@@ -1561,7 +1561,7 @@ function checkBrandSymbol(defsSvg, survey, add) {
 /** A logo: a use of the logo defined once, one svg of clean elements and attributes, or one img with a small data: image; the survey's own mark when known. */
 function checkLogo(logo, id, survey, add, brandSymbol = null) {
   const kids = logo.children.filter((c) => typeof c !== 'string' || c.trim());
-  const at = `#${id}: the logo (.d-logo)`;
+  const at = `#${clip(id)}: the logo (.d-logo)`;
   if (kids.length !== 1 || typeof kids[0] === 'string' || !['svg', 'img'].includes(kids[0].tag)) { add('mark', `${at} holds one svg or one img and nothing else`); return; }
   const mark = kids[0];
   if (find(mark, (n) => n.tag === 'use').length) {
@@ -1580,7 +1580,7 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
   if (want) {
     const theirs = want.kind === 'svg' ? want.svg : want.kind === 'raster' ? `<img src="${want.src}" alt="">` : null;
     const theirNode = theirs === null ? null : parseHtml(theirs).children.find((c) => typeof c !== 'string');
-    if (theirs === null) add('mark', `${at}: survey.json draws no logo (brandMark ${want.kind}); use its brandHtml`);
+    if (theirs === null) add('mark', `${at}: survey.json draws no logo (brandMark ${clip(want.kind)}); use its brandHtml`);
     else if (!theirNode) add('mark', `${at}: survey.json brandMark holds no element to compare with; run the survey again`);
     else if (serialize(mark) !== serialize(theirNode)) add('mark', `${at} differs from the mark survey.json gives (brandMark); paste its brandHtml as it is`);
   }
@@ -1604,14 +1604,14 @@ function checkViews({ how, screens, optionNodes, add }) {
   const units = [...optionNodes, ...screens.filter((s) => !find(s, (n) => hasClass(n, 'option')).length)];
   const viewsOf = new Map();
   for (const unit of units) {
-    const name = `${hasClass(unit, 'screen') ? 'screen' : 'option'} #${unit.attrs.id}`;
+    const name = `${hasClass(unit, 'screen') ? 'screen' : 'option'} #${clip(unit.attrs.id)}`;
     const figs = find(unit, (n) => n.tag === 'figure' && hasClass(n, 'drawing')).map((f) => ({ f, view: viewOf(f) })).filter((x) => x.view);
     const phones = figs.filter((x) => x.view === 'phone');
     const desktops = figs.filter((x) => x.view === 'desktop');
     if (!phones.length) add('views', `${name} has no phone drawing (a .d-app--phone figure of its own); a phone view comes first, then the desktop`);
     if (!desktops.length) add('views', `${name} has no desktop drawing`);
     if (phones.length && desktops.length && figs.indexOf(phones[0]) > figs.indexOf(desktops[0])) add('views', `${name}: the phone drawing comes after the desktop one; the phone comes first`);
-    for (const { f } of phones) if (inside(f, (a) => a.tag === 'details')) add('views', `${name}: the phone drawing #${f.attrs.id} is inside a disclosure; a phone view is never secondary`);
+    for (const { f } of phones) if (inside(f, (a) => a.tag === 'details')) add('views', `${name}: the phone drawing #${clip(f.attrs.id)} is inside a disclosure; a phone view is never secondary`);
     viewsOf.set(unit, [...new Set(figs.map((x) => x.view))].sort().join('+') || 'none');
   }
   const optionViews = new Set(optionNodes.map((o) => viewsOf.get(o)));
@@ -1629,8 +1629,8 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   for (const mini of find(main, (n) => hasClass(n, 'mini'))) {
     const id = mini.attrs['data-mini-of'];
     const target = full.get(id);
-    if (!target) add('thumbnail', `a thumbnail of "${id ?? ''}", which is not a full drawing`);
-    else if (inside(target, (a) => a.tag === 'details')) add('thumbnail', `the thumbnail of "${id}" shows a drawing inside a disclosure`);
+    if (!target) add('thumbnail', `a thumbnail of ${snippet(id ?? '')}, which is not a full drawing`);
+    else if (inside(target, (a) => a.tag === 'details')) add('thumbnail', `the thumbnail of ${snippet(id)} shows a drawing inside a disclosure`);
   }
 
   // map
@@ -1639,17 +1639,25 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   if (map) {
     const nodes = find(map, (n) => n.tag === 'a' && hasClass(n, 'map-node'));
     if (nodes.length < 2) add('map', 'a map shows two screens or more');
-    const screenIds = new Set(screens.map((s) => s.attrs.id));
+    const screenById = new Map(screens.map((s) => [s.attrs.id, s]));
     for (const node of nodes) {
       const target = fragment(node);
-      if (!screenIds.has(target)) add('map', `map node #${target} is not a screen (.screen in #how)`);
-      if (!find(node, (n) => hasClass(n, 'mini')).length) add('map', `map node #${target} holds no thumbnail (.mini)`);
-      if (!find(node, (n) => hasClass(n, 'map-name')).length) add('map', `map node #${target} holds no name (.map-name)`);
+      const screen = screenById.get(target);
+      if (!screen) add('map', `map node #${clip(target)} is not a screen (.screen in #how)`);
+      const minis = find(node, (n) => hasClass(n, 'mini'));
+      if (!minis.length) add('map', `map node #${clip(target)} holds no thumbnail (.mini)`);
+      // Each node's thumbnail shows the screen it links: a full drawing inside that screen's section, so two nodes
+      // cannot swap their thumbnails unnoticed.
+      for (const mini of minis) {
+        const drawing = full.get(mini.attrs['data-mini-of']);
+        if (screen && drawing && !inside(drawing, (a) => a === screen)) add('map', `map node #${clip(target)} shows ${snippet(mini.attrs['data-mini-of'])}, a drawing outside that screen; its thumbnail shows the screen it links`);
+      }
+      if (!find(node, (n) => hasClass(n, 'map-name')).length) add('map', `map node #${clip(target)} holds no name (.map-name)`);
     }
     const nodesTo = countBy(nodes, hrefOf);
     for (const s of screens) {
       const count = nodesTo.get(`#${s.attrs.id}`) ?? 0;
-      if (count !== 1) add('map', `screen #${s.attrs.id} has ${count} map nodes; exactly one`);
+      if (count !== 1) add('map', `screen #${clip(s.attrs.id)} has ${count} map nodes; exactly one`);
     }
     if (!find(map, (n) => hasClass(n, 'map-key') && norm(textOf(n))).length) add('map', 'no line saying what the arrows mean (.map-key)');
   }
@@ -1673,10 +1681,10 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   const questionIds = new Set(questions ? find(questions, (n) => n.tag === 'li' && n.attrs.id).map((n) => n.attrs.id) : []);
   for (const chip of [...(topMeta ? find(topMeta, (n) => hasClass(n, 'chip')) : []), ...find(main, (n) => hasClass(n, 'chip'))]) {
     const state = chip.attrs['data-state'];
-    if (!STATES.includes(state)) { add('chips', `a chip with state "${state ?? ''}"; one of ${STATES.join(', ')}`); continue; }
-    if (english ? norm(textOf(chip)).toLowerCase() !== state : !norm(textOf(chip))) add('chips', `a chip reads "${norm(textOf(chip))}" but its state is ${state}`);
+    if (!STATES.includes(state)) { add('chips', `a chip with state ${snippet(state ?? '')}; one of ${STATES.join(', ')}`); continue; }
+    if (english ? norm(textOf(chip)).toLowerCase() !== state : !norm(textOf(chip))) add('chips', `a chip reads ${snippet(norm(textOf(chip)))} but its state is ${state}`);
     if (isScope(chip)) continue;
-    if (scopeOf(chip)?.attrs['data-state'] === state) add('chips', `a chip repeats "${state}", which its heading already gives`);
+    if (scopeOf(chip)?.attrs['data-state'] === state) add('chips', `a chip repeats ${snippet(state)}, which its heading already gives`);
     if (state === 'open' && (chip.tag !== 'a' || !questionIds.has(fragment(chip)))) add('chips', 'an open chip links to its open question (<a class="chip" href="#q-n">)');
   }
 
@@ -1701,19 +1709,19 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   for (const t of terms) {
     const key = t.attrs['data-term'] ?? '';
     used.add(key);
-    if (!entryKeys.has(key)) add('glossary', `term "${key}" has no glossary entry (#term-${key})`);
+    if (!entryKeys.has(key)) add('glossary', `term ${snippet(key)} has no glossary entry (#term-${clip(key)})`);
     const sec = [...ancestors(t)].find((a) => hasClass(a, 'sec'));
-    if (['overview', 'map'].includes(sec?.attrs.id)) add('glossary', `term "${key}" is marked in #${sec.attrs.id}; the ${sec.attrs.id} says it in plain words, the section that draws it introduces the term`);
+    if (['overview', 'map'].includes(sec?.attrs.id)) add('glossary', `term ${snippet(key)} is marked in #${clip(sec.attrs.id)}; the ${sec.attrs.id} says it in plain words, the section that draws it introduces the term`);
     const mark = `${sec?.attrs.id}/${key}`;
-    if (perSection.has(mark)) add('glossary', `term "${key}" is marked twice in #${sec?.attrs.id}; mark its first use only`);
+    if (perSection.has(mark)) add('glossary', `term ${snippet(key)} is marked twice in #${clip(sec?.attrs.id)}; mark its first use only`);
     perSection.add(mark);
   }
   for (const dt of entries) {
     const key = (dt.attrs.id ?? '').replace(/^term-/, '');
-    if (!dt.attrs.id?.startsWith('term-')) add('glossary', `entry "${norm(textOf(dt))}" needs the id term-<key>`);
-    else if (!used.has(key)) add('glossary', `entry "${key}" is used by no term on the page`);
+    if (!dt.attrs.id?.startsWith('term-')) add('glossary', `entry ${snippet(norm(textOf(dt)))} needs the id term-<key>`);
+    else if (!used.has(key)) add('glossary', `entry ${snippet(key)} is used by no term on the page`);
     const dd = sibling(dt, 1);
-    if (!dd || dd.tag !== 'dd' || !norm(textOf(dd))) add('glossary', `entry "${key}" has no meaning (dd)`);
+    if (!dd || dd.tag !== 'dd' || !norm(textOf(dd))) add('glossary', `entry ${snippet(key)} has no meaning (dd)`);
     // A term is met first in the section its entry links to; before it the page says the thing in plain words.
     const home = dd ? find(dd, (n) => n.tag === 'a' && /^#./.test(hrefOf(n)))[0] : undefined;
     const target = home && byId.get(fragment(home));
@@ -1730,7 +1738,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
       for (const sec of order.slice(0, at)) {
         if (sec.attrs.id === 'head') continue;
         if (!prose.has(sec)) prose.set(sec, proseOf(sec, (n) => into(n) || hasClass(n, 'strip') || hasClass(n, 'request')));
-        if (re.test(prose.get(sec))) add('glossary', `"${term}" appears in #${sec.attrs.id}, before #${homeSec.attrs.id}, the section its entry links to; say it in plain words there`);
+        if (re.test(prose.get(sec))) add('glossary', `${snippet(term)} appears in #${clip(sec.attrs.id)}, before #${clip(homeSec.attrs.id)}, the section its entry links to; say it in plain words there`);
       }
     }
   }
@@ -1755,14 +1763,14 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     const id = fragment(ref);
     const d = drawingById.get(id);
     if (d && !pinsByDrawing.has(d)) pinsByDrawing.set(d, pinsOf(d));
-    if (!d) add('paths', `a pin reference to "${id}", which is not a drawing`);
-    else if (!pinsByDrawing.get(d).has(ref.attrs['data-n'])) add('paths', `a pin reference to pin ${ref.attrs['data-n']} of #${id}, which has no such pin`);
+    if (!d) add('paths', `a pin reference to ${snippet(id)}, which is not a drawing`);
+    else if (!pinsByDrawing.get(d).has(ref.attrs['data-n'])) add('paths', `a pin reference to pin ${clip(ref.attrs['data-n'])} of #${clip(id)}, which has no such pin`);
   }
 
   // data lines
   if (sectionById.has('data') && how) {
     for (const holder of screens.length ? screens : [how]) {
-      if (!find(holder, (n) => hasClass(n, 'reads')).length) add('data', `${holder === how ? '#how' : `screen #${holder.attrs.id}`} has no data line (.reads) under its drawing`);
+      if (!find(holder, (n) => hasClass(n, 'reads')).length) add('data', `${holder === how ? '#how' : `screen #${clip(holder.attrs.id)}`} has no data line (.reads) under its drawing`);
     }
   }
   for (const r of find(main, (n) => hasClass(n, 'reads'))) if (!find(r, (n) => hasClass(n, 'mark')).length) add('data', 'a data line without "exists today" or "needs a new data request" (.mark)');
@@ -1783,7 +1791,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
       else {
         const links = find(changed, (x) => x.tag === 'a');
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
-        for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${a.attrs.href}, which does not exist`);
+        for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${clip(a.attrs.href)}, which does not exist`);
       }
     } else if (changed) add('revision', 'r1 has no "Changed since" line');
   }
@@ -1803,7 +1811,7 @@ function checkFlow({ flowSec, main, map, english, add }) {
   if (!flow || flows.length !== 1) add('flow', '#flow holds the page\'s one flow (div.flow)');
   if (!flow) return;
   const cols = Number(flow.attrs['data-cols'] ?? 3);
-  if (![2, 3, 4].includes(cols)) add('flow', `data-cols="${flow.attrs['data-cols']}"; a flow has 2, 3 or 4 columns`);
+  if (![2, 3, 4].includes(cols)) add('flow', `data-cols=${snippet(flow.attrs['data-cols'])}; a flow has 2, 3 or 4 columns`);
   const KINDS = ['flow-step', 'flow-decision', 'flow-end'];
   const nodes = find(flow, (n) => KINDS.some((k) => hasClass(n, k)));
   const edges = find(flow, (n) => hasClass(n, 'flow-edge'));
@@ -1812,11 +1820,11 @@ function checkFlow({ flowSec, main, map, english, add }) {
   const cells = new Map();
   for (const n of nodes) {
     const id = n.attrs.id;
-    if (!id) { add('flow', `the box "${label(n)}" has no id`); continue; }
+    if (!id) { add('flow', `the box ${snippet(label(n))} has no id`); continue; }
     ids.set(id, n);
     const row = Number(n.attrs['data-row']); const col = Number(n.attrs['data-col']);
-    if (!Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box "${label(n)}" is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
-    else if (cells.has(`${row}/${col}`)) add('flow', `"${label(n)}" and "${label(cells.get(`${row}/${col}`))}" sit on one cell (row ${row}, column ${col})`);
+    if (!Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box ${snippet(label(n))} is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
+    else if (cells.has(`${row}/${col}`)) add('flow', `${snippet(label(n))} and ${snippet(label(cells.get(`${row}/${col}`)))} sit on one cell (row ${row}, column ${col})`);
     else cells.set(`${row}/${col}`, n);
   }
   const mapNames = map ? new Set(find(map, (n) => hasClass(n, 'map-name')).map((n) => norm(textOf(n)))) : null;
@@ -1824,53 +1832,53 @@ function checkFlow({ flowSec, main, map, english, add }) {
   const drawingById = firstBy(find(main, (n) => n.tag === 'figure' && hasClass(n, 'drawing')), (n) => n.attrs.id);
   for (const s of steps) {
     if (s.attrs['data-outside'] !== undefined) {
-      if (s.tag === 'a') add('flow', `the step "${label(s)}" is outside the app and links nowhere`);
+      if (s.tag === 'a') add('flow', `the step ${snippet(label(s))} is outside the app and links nowhere`);
       continue;
     }
     const target = s.tag === 'a' ? fragment(s) : '';
     const drawing = target && drawingById.get(target);
-    if (!drawing) add('flow', `the step "${label(s)}" links no drawing; link the drawing that shows it, or mark it outside the app (data-outside)`);
-    if (!find(s, (n) => hasClass(n, 'flow-name')).length) add('flow', `the step "${label(s)}" has no name (.flow-name)`);
-    else if (mapNames && !mapNames.has(label(s))) add('flow', `the step "${label(s)}" is not a screen of the map (${[...mapNames].join(', ')})`);
+    if (!drawing) add('flow', `the step ${snippet(label(s))} links no drawing; link the drawing that shows it, or mark it outside the app (data-outside)`);
+    if (!find(s, (n) => hasClass(n, 'flow-name')).length) add('flow', `the step ${snippet(label(s))} has no name (.flow-name)`);
+    else if (mapNames && !mapNames.has(label(s))) add('flow', `the step ${snippet(label(s))} is not a screen of the map (${listOf([...mapNames].map(clip))})`);
     else if (!mapNames && drawing) {
       const cap = find(drawing, (n) => n.tag === 'figcaption')[0];
-      if (!cap || !norm(textOf(cap)).toLowerCase().includes(label(s).toLowerCase())) add('flow', `the step "${label(s)}" is not the name of the drawing it links (#${target}'s caption); a page without a map names a step by its screen's drawing`);
+      if (!cap || !norm(textOf(cap)).toLowerCase().includes(label(s).toLowerCase())) add('flow', `the step ${snippet(label(s))} is not the name of the drawing it links (#${clip(target)}'s caption); a page without a map names a step by its screen's drawing`);
     }
   }
   const out = new Map(nodes.map((n) => [n, []]));
   const into = new Map(nodes.map((n) => [n, []]));
   for (const e of edges) {
     const from = ids.get(e.attrs['data-from']); const to = ids.get(e.attrs['data-to']);
-    if (!from || !to) { add('flow', `a connector from "${e.attrs['data-from'] ?? ''}" to "${e.attrs['data-to'] ?? ''}" names a box the flow lacks`); continue; }
+    if (!from || !to) { add('flow', `a connector from ${snippet(e.attrs['data-from'] ?? '')} to ${snippet(e.attrs['data-to'] ?? '')} names a box the flow lacks`); continue; }
     out.get(from).push({ e, to });
     into.get(to).push(from);
-    if (words(textOf(e)) > 5) add('flow', `the connector label "${norm(textOf(e))}" runs past five words`);
+    if (words(textOf(e)) > 5) add('flow', `the connector label ${snippet(norm(textOf(e)))} runs past five words`);
   }
   const starts = nodes.filter((n) => n.attrs['data-start'] !== undefined);
   if (starts.length !== 1) add('flow', `${starts.length} starts; a flow has one (data-start)`);
   if (!english && starts.some((n) => !norm(n.attrs['data-start']))) add('flow', 'the start has no word in data-start: the word shown above it, "Start" in the page\'s language');
-  for (const s of starts) if (!hasClass(s, 'flow-step')) add('flow', `the start "${label(s)}" is not a step`);
+  for (const s of starts) if (!hasClass(s, 'flow-step')) add('flow', `the start ${snippet(label(s))} is not a step`);
   for (const n of nodes) {
     const end = hasClass(n, 'flow-end');
-    if (n.attrs['data-start'] === undefined && !into.get(n).length) add('flow', `"${label(n)}" has no way in`);
+    if (n.attrs['data-start'] === undefined && !into.get(n).length) add('flow', `${snippet(label(n))} has no way in`);
     if (end) {
-      if (!['done', 'stop'].includes(n.attrs['data-end'])) add('flow', `the end "${label(n)}" needs data-end="done" or "stop"`);
-      if (out.get(n).length) add('flow', `the end "${label(n)}" leads on; an end has no way out`);
-    } else if (!out.get(n).length) add('flow', `"${label(n)}" has no way out; it leads to a box or is an end (.flow-end)`);
+      if (!['done', 'stop'].includes(n.attrs['data-end'])) add('flow', `the end ${snippet(label(n))} needs data-end="done" or "stop"`);
+      if (out.get(n).length) add('flow', `the end ${snippet(label(n))} leads on; an end has no way out`);
+    } else if (!out.get(n).length) add('flow', `${snippet(label(n))} has no way out; it leads to a box or is an end (.flow-end)`);
     if (hasClass(n, 'flow-decision')) {
-      if (out.get(n).length < 2) add('flow', `the decision "${label(n)}" has ${out.get(n).length} way out; two or more`);
-      for (const { e, to } of out.get(n)) if (!norm(textOf(e))) add('flow', `the way out of "${label(n)}" to "${label(to)}" has no label`);
+      if (out.get(n).length < 2) add('flow', `the decision ${snippet(label(n))} has ${out.get(n).length} way out; two or more`);
+      for (const { e, to } of out.get(n)) if (!norm(textOf(e))) add('flow', `the way out of ${snippet(label(n))} to ${snippet(label(to))} has no label`);
     }
   }
   if (starts.length === 1) {
     const seen = new Set([starts[0]]);
     for (const queue = [starts[0]]; queue.length;) for (const { to } of out.get(queue.shift())) if (!seen.has(to)) { seen.add(to); queue.push(to); }
-    for (const n of nodes) if (!seen.has(n)) add('flow', `"${label(n)}" cannot be reached from the start`);
+    for (const n of nodes) if (!seen.has(n)) add('flow', `${snippet(label(n))} cannot be reached from the start`);
   }
   const ends = nodes.filter((n) => hasClass(n, 'flow-end'));
   const reach = new Set(ends);
   for (const queue = [...ends]; queue.length;) for (const from of into.get(queue.shift())) if (!reach.has(from)) { reach.add(from); queue.push(from); }
-  for (const n of nodes) if (!reach.has(n)) add('flow', `no end is reached from "${label(n)}": every branch reaches an end`);
+  for (const n of nodes) if (!reach.has(n)) add('flow', `no end is reached from ${snippet(label(n))}: every branch reaches an end`);
   const decisions = nodes.filter((n) => hasClass(n, 'flow-decision'));
   if (decisions.length && !ends.some((n) => n.attrs['data-end'] === 'stop')) add('flow', 'a flow with a decision draws its refusal or error branch: an end with data-end="stop"');
   if (!decisions.length && steps.length < 3) add('flow', 'a flow of fewer than three steps and no decision says nothing the map does not; leave it out');
@@ -1884,11 +1892,11 @@ function checkStory({ main, how, english, add }) {
     const rec = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended'))[0];
     const recId = rec ? fragment(rec) : null;
     if (withStory.length > 1 || withStory[0].attrs.id !== recId) add('storyboard', `storyboards in ${listOf(withStory.map((o) => `#${clip(o.attrs.id)}`))} but not in every option: one storyboard sits in the recommended option when the interaction is the same in all, else one per option`);
-    else if (!find(withStory[0], (n) => n.tag === 'p' && hasClass(n, 'story-same') && norm(textOf(n))).length) add('storyboard', `the storyboard in #${withStory[0].attrs.id} is the only one: add the line (p.story-same) saying it is the same in the other options`);
+    else if (!find(withStory[0], (n) => n.tag === 'p' && hasClass(n, 'story-same') && norm(textOf(n))).length) add('storyboard', `the storyboard in #${clip(withStory[0].attrs.id)} is the only one: add the line (p.story-same) saying it is the same in the other options`);
   }
   for (const story of find(main, (n) => n.tag === 'ol' && hasClass(n, 'story'))) {
     const holder = [...ancestors(story)].find((a) => a.tag === 'section' && (hasClass(a, 'screen') || hasClass(a, 'option')));
-    const name = `the storyboard "${story.attrs['aria-label'] ?? ''}"`;
+    const name = `the storyboard ${snippet(story.attrs['aria-label'] ?? '')}`;
     if (!holder) add('storyboard', `${name} sits outside a screen, an option or the design`);
     if (inside(story, (a) => a.tag === 'details')) add('storyboard', `${name} is inside a disclosure`);
     if (!norm(story.attrs['aria-label'] ?? '')) add('storyboard', 'a storyboard (ol.story) without an aria-label naming what it shows');
@@ -1941,7 +1949,7 @@ function checkGuarantees({ sections, add }) {
       for (const sentence of norm(flat(h)).match(/[^.!?]+[.!?]*/g) ?? []) {
         const said = sentence.replaceAll(MARK, '').replaceAll(PIN, '');
         if (GUARANTEE.test(said) && sentence.includes(PIN)) drawn = true;
-        if (GUARANTEE.test(said) && !sentence.includes(MARK)) add('guarantee', `#${sec.attrs.id}: "${norm(said).slice(0, 80)}" promises a guarantee; link the pin of what makes it true (a.pinref), or its open question`);
+        if (GUARANTEE.test(said) && !sentence.includes(MARK)) add('guarantee', `#${clip(sec.attrs.id)}: "${norm(said).slice(0, 80)}" promises a guarantee; link the pin of what makes it true (a.pinref), or its open question`);
       }
     }
   }
@@ -1968,8 +1976,8 @@ function checkCue({ main, sections, screens, add }) {
   const ids = after.map((s) => s.attrs.id);
   const idSet = new Set(ids);
   const targetSet = new Set(targets);
-  for (const t of targets) if (!idSet.has(t)) add('cue', `the cue entry #${t} points at no section of the page`);
-  for (const id of ids) if (!targetSet.has(id)) add('cue', `section #${id} is missing from the cue`);
+  for (const t of targets) if (!idSet.has(t)) add('cue', `the cue entry #${clip(t)} points at no section of the page`);
+  for (const id of ids) if (!targetSet.has(id)) add('cue', `section #${clip(id)} is missing from the cue`);
   const listed = targets.filter((t) => idSet.has(t));
   if (listed.join() !== ids.filter((id) => targetSet.has(id)).join()) add('cue', 'the cue lists the sections out of the page\'s order');
 }
@@ -2085,9 +2093,9 @@ function checkText({ root, add }) {
   const body = find(root, (n) => n.tag === 'body')[0] ?? root;
   const text = proseOf(body);
   const left = UNFILLED.exec(dropAddresses(text, ADDRESS_FORM_HTML));
-  if (left) add('text', `template text "${left[0]}" left in the page`);
+  if (left) add('text', `template text ${snippet(left[0])} left in the page`);
   const bad = GARBLED.exec(text);
-  if (bad) add('text', `garbled characters ${JSON.stringify(bad[0])}: the text was saved in one encoding and read in another`);
+  if (bad) add('text', `garbled characters ${snippet(bad[0])}: the text was saved in one encoding and read in another`);
   // A control character (C0, DEL or C1) other than tab, line feed, form feed and carriage return shows as nothing, in
   // the text or in an attribute value, and the check's own reading of sentences uses two of them as private marks
   // (checkGuarantees).
@@ -2098,12 +2106,12 @@ function checkText({ root, add }) {
     for (const c of n.children) if (typeof c === 'string') scan(c);
     for (const [, v] of n.list ?? []) scan(v);
   }
-  if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${[...controls].join(', ')}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);
+  if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${listOf([...controls])}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);
   for (const n of walk(root)) {
     // A placeholder written as <what goes here> is read as an element a browser shows as nothing.
-    if (n.ns === 'html' && !HTML_ELEMENTS.has(n.tag) && !NO_SUCH_ELEMENT.has(n.tag) && !NOT_ALLOWED.has(n.tag)) add('text', `<${n.tag}${n.list.length ? ` ${n.list.map(([k]) => k).join(' ')}` : ''}> is not an HTML element, so a browser shows nothing for it; write the text it stands for, or escape "<" as &lt;`);
+    if (n.ns === 'html' && !HTML_ELEMENTS.has(n.tag) && !NO_SUCH_ELEMENT.has(n.tag) && !NOT_ALLOWED.has(n.tag)) add('text', `<${clip(n.tag)}${n.list.length ? ` ${listOf(n.list.map(([k]) => clip(k)), ' ')}` : ''}> is not an HTML element, so a browser shows nothing for it; write the text it stands for, or escape "<" as &lt;`);
     const label = n.attrs['aria-label'];
-    if (label && /<[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}>|\bREPLACE\b|\bTODO\b|\{\{/.test(label)) add('text', `aria-label "${label}" still holds template text`);
+    if (label && /<[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}>|\bREPLACE\b|\bTODO\b|\{\{/.test(label)) add('text', `aria-label ${snippet(label)} still holds template text`);
   }
 }
 
@@ -2114,16 +2122,16 @@ function checkTakeaways({ sections, spaceless, lang, labels, add }) {
     if (id === 'head') continue;
     const kids = sec.children.filter((c) => typeof c !== 'string');
     const h2 = kids[0]?.tag === 'h2' ? kids[0] : null;
-    if (!h2) { add('sections', `#${id} does not start with its heading (h2)`); continue; }
+    if (!h2) { add('sections', `#${clip(id)} does not start with its heading (h2)`); continue; }
     if (id === 'glossary' || id === 'answer') continue;
     const take = kids[1];
-    if (!take || take.tag !== 'p' || !hasClass(take, 'takeaway')) { add('takeaway', `#${id} has no takeaway (p.takeaway) right under its heading: one sentence saying what the section settles`); continue; }
+    if (!take || take.tag !== 'p' || !hasClass(take, 'takeaway')) { add('takeaway', `#${clip(id)} has no takeaway (p.takeaway) right under its heading: one sentence saying what the section settles`); continue; }
     const t = norm(textOf(take));
     const wrong = sentenceFindings(unlabel(t, labels), spaceless, lang);
-    if (wrong) add('takeaway', `the takeaway of #${id} ${wrong}`);
-    if (words(t) > TAKEAWAY_MAX) add('takeaway', `the takeaway of #${id} runs ${words(t)} words; ${TAKEAWAY_MAX} at most`);
+    if (wrong) add('takeaway', `the takeaway of #${clip(id)} ${wrong}`);
+    if (words(t) > TAKEAWAY_MAX) add('takeaway', `the takeaway of #${clip(id)} runs ${words(t)} words; ${TAKEAWAY_MAX} at most`);
     const heading = new Set(contentWords(textOf(h2)));
-    if (contentWords(t).every((w) => heading.has(w))) add('takeaway', `the takeaway of #${id} only says its heading again; say what the section settles`);
+    if (contentWords(t).every((w) => heading.has(w))) add('takeaway', `the takeaway of #${clip(id)} only says its heading again; say what the section settles`);
   }
 }
 
@@ -2134,8 +2142,8 @@ function checkDensity({ sections, add }) {
   const units = [];
   for (const sec of sections) {
     if (sec.attrs.id === 'head') continue;
-    units.push([`#${sec.attrs.id}`, sec]);
-    for (const u of find(sec, (n) => n.tag === 'section' && (hasClass(n, 'screen') || hasClass(n, 'option')))) units.push([`#${u.attrs.id}`, u]);
+    units.push([`#${clip(sec.attrs.id)}`, sec]);
+    for (const u of find(sec, (n) => n.tag === 'section' && (hasClass(n, 'screen') || hasClass(n, 'option')))) units.push([`#${clip(u.attrs.id)}`, u]);
   }
   for (const [name, node] of units) {
     const own = { ...node, children: node.children };
@@ -2148,9 +2156,9 @@ function checkDensity({ sections, add }) {
 function checkLinksAndIds({ root, byId, add }) {
   const seen = new Map();
   for (const n of walk(root)) if (n.attrs.id) seen.set(n.attrs.id, (seen.get(n.attrs.id) ?? 0) + 1);
-  for (const [id, count] of seen) if (count > 1) add('ids', `id "${id}" is used ${count} times`);
+  for (const [id, count] of seen) if (count > 1) add('ids', `id ${snippet(id)} is used ${count} times`);
   for (const a of find(root, (n) => n.tag === 'a' && /^#./.test(hrefOf(n)))) {
-    if (!byId.has(fragment(a))) add('links', `a link to ${a.attrs.href}, which the page does not have`);
+    if (!byId.has(fragment(a))) add('links', `a link to ${clip(a.attrs.href)}, which the page does not have`);
   }
   for (const table of find(root, (n) => n.tag === 'table' && ['mapping', 'paths-tbl', 'addresses'].some((c) => hasClass(n, c)))) {
     for (const cell of find(table, (n) => (n.tag === 'td' || n.tag === 'th') && inside(n, (a) => a.tag === 'tbody'))) {
@@ -2162,7 +2170,7 @@ function checkLinksAndIds({ root, byId, add }) {
   const isLabelled = new Set(labelled);
   for (const holder of labelled.filter((h) => !inside(h, (a) => isLabelled.has(a)))) {
     const arrow = ARROW.exec(shownText(proseOf(holder)));
-    if (arrow) add('label', `"${arrow[0]}" written in a label; draw the relation, or name it in words`);
+    if (arrow) add('label', `${snippet(arrow[0])} written in a label; draw the relation, or name it in words`);
   }
 }
 
@@ -2181,17 +2189,17 @@ function checkMapping({ mapping, english, spaceless, add }) {
     const th = find(tr, (n) => n.tag === 'th')[0];
     const cells = find(tr, (n) => n.tag === 'td');
     const part = th ? norm(textOf(th)) : '';
-    if (!part || cells.length !== 2 || !norm(textOf(cells[0]))) add('mapping', `a mapping row needs the part (th), where it is today and where it goes${part ? `: "${part}"` : ''}`);
+    if (!part || cells.length !== 2 || !norm(textOf(cells[0]))) add('mapping', `a mapping row needs the part (th), where it is today and where it goes${part ? `: ${snippet(part)}` : ''}`);
     const change = tr.attrs['data-change'];
-    if (!CHANGES.includes(change)) { add('mapping', `the row "${part}" has no change mark (data-change: ${CHANGES.join(', ')})`); continue; }
+    if (!CHANGES.includes(change)) { add('mapping', `the row ${snippet(part)} has no change mark (data-change: ${CHANGES.join(', ')})`); continue; }
     used.add(change);
     const proposed = cells[1] ? norm(textOf(cells[1])) : '';
-    if (change === 'removed' && wordsFor(proposed, spaceless) < 3) add('mapping', `the removed part "${part}" does not say why it goes`);
-    if (change !== 'removed' && !proposed) add('mapping', `the row "${part}" does not say where it goes`);
+    if (change === 'removed' && wordsFor(proposed, spaceless) < 3) add('mapping', `the removed part ${snippet(part)} does not say why it goes`);
+    if (change !== 'removed' && !proposed) add('mapping', `the row ${snippet(part)} does not say where it goes`);
   }
   const legend = find(mapping, (n) => hasClass(n, 'legend'))[0];
   for (const change of used) {
-    if (!legend || !find(legend, (n) => hasClass(n, 'swatch') && n.attrs['data-change'] === change).length) add('mapping', `the legend (.legend) does not name the mark "${change}" the table uses`);
+    if (!legend || !find(legend, (n) => hasClass(n, 'swatch') && n.attrs['data-change'] === change).length) add('mapping', `the legend (.legend) does not name the mark ${snippet(change)} the table uses`);
   }
   const today = find(mapping, (n) => n.tag === 'details')[0];
   if (!today || !find(today, (n) => n.tag === 'figure' && hasClass(n, 'drawing')).length) add('mapping', 'today\'s page, drawn full size, goes in a disclosure (details) in this section');
@@ -2217,26 +2225,26 @@ function checkPaths({ paths, changes, byId, main, english, add }) {
     const name = th ? norm(proseOf(th, (n) => hasClass(n, 'longer'))) : '';
     if (!name) add('paths', 'a path row without its task (th scope="row")');
     const steps = find(tr, (n) => n.tag === 'td' && hasClass(n, 'step'));
-    if (steps.length < 2) add('paths', `the task "${name}" has fewer than two steps`);
+    if (steps.length < 2) add('paths', `the task ${snippet(name)} has fewer than two steps`);
     steps.forEach((td, i) => {
       const no = find(td, (n) => hasClass(n, 'step-no'))[0];
-      if (!no || norm(textOf(no)) !== String(i + 1)) add('paths', `step ${i + 1} of "${name}" does not show its number ${i + 1} (.step-no)`);
-      if (!find(td, (n) => hasClass(n, 'step-screen') && norm(textOf(n))).length) add('paths', `step ${i + 1} of "${name}" does not name its screen (.step-screen)`);
-      if (!find(td, (n) => n.tag === 'a' && hasClass(n, 'pinref')).length) add('paths', `step ${i + 1} of "${name}" has no pin (a.pinref) of the control used`);
-      if (!find(td, (n) => hasClass(n, 'step-what') && norm(textOf(n))).length) add('paths', `step ${i + 1} of "${name}" does not say what is used there (.step-what)`);
+      if (!no || norm(textOf(no)) !== String(i + 1)) add('paths', `step ${i + 1} of ${snippet(name)} does not show its number ${i + 1} (.step-no)`);
+      if (!find(td, (n) => hasClass(n, 'step-screen') && norm(textOf(n))).length) add('paths', `step ${i + 1} of ${snippet(name)} does not name its screen (.step-screen)`);
+      if (!find(td, (n) => n.tag === 'a' && hasClass(n, 'pinref')).length) add('paths', `step ${i + 1} of ${snippet(name)} has no pin (a.pinref) of the control used`);
+      if (!find(td, (n) => hasClass(n, 'step-what') && norm(textOf(n))).length) add('paths', `step ${i + 1} of ${snippet(name)} does not say what is used there (.step-what)`);
     });
     const today = find(tr, (n) => n.tag === 'td' && hasClass(n, 'today'))[0];
     if (hasToday) {
-      if (!today || !norm(textOf(today))) add('paths', `the task "${name}" has no Today cell saying how it goes today`);
-      else if (!/^\d+$/.test(today.attrs['data-steps'] ?? '')) add('paths', `the Today cell of "${name}" has no count of steps (data-steps)`);
+      if (!today || !norm(textOf(today))) add('paths', `the task ${snippet(name)} has no Today cell saying how it goes today`);
+      else if (!/^\d+$/.test(today.attrs['data-steps'] ?? '')) add('paths', `the Today cell of ${snippet(name)} has no count of steps (data-steps)`);
       else {
         const before = Number(today.attrs['data-steps']);
         const longer = before > 0 && steps.length > before;
-        if (longer && !mark) add('paths', `"${name}" takes ${steps.length} steps, today ${before}: mark it with "!" (.longer) linked to its open question`);
-        if (!longer && mark) add('paths', `"${name}" carries the "!" mark but takes no more steps than today`);
+        if (longer && !mark) add('paths', `${snippet(name)} takes ${steps.length} steps, today ${before}: mark it with "!" (.longer) linked to its open question`);
+        if (!longer && mark) add('paths', `${snippet(name)} carries the "!" mark but takes no more steps than today`);
       }
     } else if (mark) add('paths', 'a "!" mark with no Today column to compare against');
-    if (mark && (!/^#q-\d+$/.test(hrefOf(mark)) || !byId.has(fragment(mark)))) add('paths', `the "!" mark of "${name}" links to no open question`);
+    if (mark && (!/^#q-\d+$/.test(hrefOf(mark)) || !byId.has(fragment(mark)))) add('paths', `the "!" mark of ${snippet(name)} links to no open question`);
   }
 }
 
@@ -2246,7 +2254,7 @@ function checkAddresses({ addresses, screens, changes, english, add }) {
   const table = find(addresses, (n) => n.tag === 'table' && hasClass(n, 'addresses'))[0];
   if (!table) { add('addresses', 'no addresses table (table.addresses): a row per screen'); return; }
   const heads = find(table, (n) => n.tag === 'th' && inside(n, (a) => a.tag === 'thead')).map((n) => norm(textOf(n)));
-  if (english) for (const h of ['Screen', 'Address']) if (!heads.includes(h)) add('addresses', `the addresses table has no "${h}" column`);
+  if (english) for (const h of ['Screen', 'Address']) if (!heads.includes(h)) add('addresses', `the addresses table has no ${snippet(h)} column`);
   if (!english && heads.length < 2) add('addresses', 'the addresses table has no screen and address columns');
   if (!english && !headsEveryColumn(table)) add('addresses', 'the addresses table has a column without a heading (th in thead, with text)');
   const todayOpens = english ? heads.includes('Today the same link opens') : find(table, (n) => n.tag === 'td' && hasClass(n, 'today-opens')).length > 0;
@@ -2284,7 +2292,16 @@ const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on
 // A refusal fills the person's words and the answer date, and leaves every other selection and hand-off field "none yet".
 const REFUSAL_FILLED = ["Person's words", 'Selected on'];
 const REFUSAL_EMPTY = SELECTION_FIELDS.filter((l) => !REFUSAL_FILLED.includes(l));
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** A real calendar day written YYYY-MM-DD: 2028-02-29 is one, 2026-02-29 and 2026-13-45 are not. */
+const isDate = (value) => {
+  const m = DATE.exec(value ?? '');
+  if (!m) return false;
+  const [year, month, day] = m.slice(1).map(Number);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day >= 1 && day <= (days ?? 0);
+};
 /** A quote of the person's words: double quotes around at least one character that is not a space. */
 const QUOTED = /^".*\S.*"$/;
 
@@ -2307,7 +2324,7 @@ const REQUIREMENTS = {
     fits: (v) => v !== NONE_YET && !/^none\b/i.test(v),
     say: (l, v, when) => (v === NONE_YET ? `${snippet(l)} must be filled ${when}` : `${snippet(l)} cannot be "none" ${when}: the build of the chosen page needs it`),
   },
-  date: { fits: (v) => DATE.test(v), say: (l, v, when) => `${snippet(l)} must be a date, YYYY-MM-DD, ${when}` },
+  date: { fits: isDate, say: (l, v, when) => `${snippet(l)} must be a date, YYYY-MM-DD, ${when}` },
   any: { fits: () => true },
 };
 /**
@@ -2564,8 +2581,11 @@ function lineageFindings(pageFolder, revision, fields) {
 /** The rows of references/record.md, "Entering again", in order: the first that matches the page folder applies. */
 export const ENTRY_STATES = ['no-record', 'declined', 'skipped', 'offered', 'uncommitted', 'damaged', 'page-missing', 'replace-pending', 'lineage-broken', 'record-findings', 'revision-declined', 'page-findings', 'selected', 'awaiting', 'replaced'];
 
-// A finding of a file the check could not read (not a regular file, over its cap, a link): the folder is damaged.
-const UNREAD = /: \[record\] (?:not a regular file|\d+ bytes, over the \d+ byte cap|a symbolic link|the path to it passes through a symbolic link)/;
+// The file a finding of checkTarget names: its label before the first ": ".
+const fileOf = (finding) => finding.slice(0, finding.indexOf(': '));
+// The findings of the files checkTarget could not read (fileStatus "unreadable"): such a folder is damaged. Readability
+// comes from fileStatus alone, never from the words of a finding, so a record that quotes a diagnostic is not damaged.
+const unreadFindings = (found) => found.filter((f) => found.fileStatus[fileOf(f)] === 'unreadable');
 
 /** What is wrong with a mark (references/record.md, "Marks"): its heading, its date and its quoted lines. */
 function markTextFindings(kind, text) {
@@ -2575,7 +2595,7 @@ function markTextFindings(kind, text) {
   if (first?.trim() !== heading) out.push(`[record] does not start with the heading "${heading}"`);
   for (const [label, shape] of lines) {
     const value = new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
-    if (shape === 'date' && !DATE.test(value ?? '')) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
+    if (shape === 'date' && !isDate(value)) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
     if (shape === 'quoted' && !QUOTED.test(value ?? '')) out.push(`[record] "- ${label}:" is missing or not quoted word for word, in double quotes`);
   }
   return out;
@@ -2584,16 +2604,23 @@ function markTextFindings(kind, text) {
 /** The mark a file name stands for: offered.md, declined.md or skipped.md, or its temporary file; else null. */
 const markKind = (name) => MARK_NAMES.find((m) => name === m || name === TEMP_OF[m]) ?? null;
 
-/** The findings of a mark file (a mark, or its temporary file before it is published), as `name: message`. */
+/**
+ * The findings of a mark file (a mark, or its temporary file before it is published), as `name: message`, with the same
+ * non-enumerable `fileStatus` as checkTarget: the mark's name mapped to read, unreadable or missing. A mark that is not
+ * whole, readable or not, is damage of the page folder.
+ */
 function markFindings(file) {
   const name = path.basename(file);
+  const result = (status, findings) => Object.defineProperty(findings, 'fileStatus', { value: { [name]: status } });
   const stat = lstatOrNull(file);
-  if (!stat) return [`${name}: [record] missing`];
-  if (stat.isSymbolicLink()) return [`${name}: ${LINK_REFUSAL}`];
-  if (!stat.isFile()) return [`${name}: [record] not a regular file`];
+  if (!stat) return result('missing', [`${name}: [record] missing`]);
+  if (stat.isSymbolicLink()) return result('unreadable', [`${name}: ${LINK_REFUSAL}`]);
+  if (!stat.isFile()) return result('unreadable', [`${name}: [record] not a regular file`]);
   const kind = markKind(name);
-  if (stat.size > CAPS[kind]) return [`${name}: [record] ${stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`];
-  return markTextFindings(kind, readFileSync(file, 'utf8')).map((f) => `${name}: ${f}`);
+  if (stat.size > CAPS[kind]) return result('unreadable', [`${name}: [record] ${stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`]);
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (err) { return result('unreadable', [`${name}: [record] cannot be read (${clip(err?.code ?? 'error')})`]); }
+  return result('read', markTextFindings(kind, text).map((f) => `${name}: ${f}`));
 }
 
 const damaged = (findings) => ({ state: 'damaged', findings });
@@ -2629,10 +2656,11 @@ function entryOf(at) {
   // still selected or declined. Only a pair whose two records check clean is finished automatically.
   const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
-    const old = checkTarget(path.join(at, before)).map((f) => `${before}/${f}`);
+    const old = checkTarget(path.join(at, before));
     // A missing page of the revision before is lost history, as row 7 is for the highest one: the pair is damaged, with
     // the findings of its record, which is checked without the page.
-    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `) || f === `${before}/proposal.html: [record] missing`);
+    const lost = (f) => old.fileStatus[fileOf(f)] === 'unreadable' || fileOf(f) === 'CHOICE.md' || (fileOf(f) === 'proposal.html' && old.fileStatus['proposal.html'] === 'missing');
+    const bad = old.filter(lost).map((f) => `${before}/${f}`);
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
@@ -2640,8 +2668,10 @@ function entryOf(at) {
   // kept and reported as damaged, never read as an unwritten revision.
   if (prev?.kind === 'damaged') return damaged([prev.why]);
   if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
-  const now = checkTarget(path.join(at, top)).map((f) => `${top}/${f}`);
-  if (now.some((f) => UNREAD.test(f))) return damaged(now.filter((f) => UNREAD.test(f)));
+  const found = checkTarget(path.join(at, top));
+  const unread = unreadFindings(found);
+  if (unread.length) return damaged(unread.map((f) => `${top}/${f}`));
+  const now = found.map((f) => `${top}/${f}`);
   const isRecord = (f) => f.startsWith(`${top}/CHOICE.md: `);
   if (pair) {
     // The new record is repaired before the change it would finish.
@@ -2691,23 +2721,41 @@ function linkRefusal(target) {
 /**
  * Checks a page file or a revision folder; returns findings as `file: message`. `choice` names the record file read as
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
+ *
+ * The returned array also carries `fileStatus`, a non-enumerable property (so callers and tests that compare the list of
+ * findings see only the findings): an object mapping each file the check reads (the page, `survey.json`, `CHOICE.md`) to
+ * `read`, `unreadable` (not a regular file, a symbolic link, over its cap, a read error) or `missing`. Whether a file
+ * could be read is taken from it, never from the text of a finding. The record is checked even when the page or the
+ * survey cannot be read.
  */
 export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   const out = [];
+  const fileStatus = {};
+  const done = () => Object.defineProperty(out, 'fileStatus', { value: fileStatus });
+  const unreadable = (name, why) => { out.push(`${clip(name)}: ${why}`); fileStatus[name] = 'unreadable'; return null; };
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
+  const pageName = path.basename(page);
   // A record file, read only when it is a regular file under its cap.
   const load = (file, cap, name) => {
-    const stat = statSync(file);
-    if (!stat.isFile()) { out.push(`${name}: [record] not a regular file`); return null; }
-    if (stat.size > cap) { out.push(`${name}: [record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`); return null; }
-    return readFileSync(file, 'utf8');
+    let stat;
+    let text;
+    try {
+      stat = statSync(file);
+      if (!stat.isFile()) return unreadable(name, '[record] not a regular file');
+      if (stat.size > cap) return unreadable(name, `[record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`);
+      text = readFileSync(file, 'utf8');
+    } catch (err) {
+      return unreadable(name, `[record] cannot be read (${clip(err?.code ?? 'error')})`);
+    }
+    fileStatus[name] = 'read';
+    return text;
   };
   // In a revision folder the record is still read without its page, so a record beside a missing page is never taken as
   // clean. A link that leads nowhere is still a link: it gets the refusal below, never "missing".
   const pageMissing = !existsSync(page) && !lstatOrNull(page);
-  if (pageMissing) out.push(`${clip(path.basename(page))}: [record] missing`);
-  if (pageMissing && !isDir) return out;
+  if (pageMissing) { out.push(`${clip(pageName)}: [record] missing`); fileStatus[pageName] = 'missing'; }
+  if (pageMissing && !isDir) return done();
   const abs = path.resolve(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
@@ -2715,18 +2763,14 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     if (!PAGE_ID.test(pageId)) out.push(`${clip(pageId)}: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)`);
     if (!REVISION.test(revision)) out.push(`${clip(revision)}: [record] a revision folder is r1, r2, and so on`);
   }
-  // The record files are read as they lie in the folder: a symbolic link is named, never followed.
-  const linkStat = lstatOrNull;
-  const LINK = LINK_REFUSAL;
-  // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
-  if (isDir) {
-    const pageStat = linkStat(page);
-    if (pageStat?.isSymbolicLink()) { out.push(`${clip(path.basename(page))}: ${LINK}`); return out; }
-  }
+  // The record files are read as they lie in the folder: a symbolic link is named, never followed. The page gets the
+  // same refusal when the folder is checked; the record beside it is still checked.
+  const pageLinked = isDir && Boolean(lstatOrNull(page)?.isSymbolicLink());
+  if (pageLinked) unreadable(pageName, LINK_REFUSAL);
   const surveyFile = path.join(path.dirname(page), 'survey.json');
   let survey = null;
-  const surveyStat = linkStat(surveyFile);
-  if (surveyStat?.isSymbolicLink()) out.push(`survey.json: ${LINK}`);
+  const surveyStat = lstatOrNull(surveyFile);
+  if (surveyStat?.isSymbolicLink()) unreadable('survey.json', LINK_REFUSAL);
   else if (surveyStat) {
     const text = load(surveyFile, CAPS['survey.json'], 'survey.json');
     // A file that parses is shape-checked whatever it holds, null included: only a missing file means no survey.
@@ -2734,9 +2778,13 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     if (text !== null) { try { survey = JSON.parse(text); parsed = true; } catch { out.push('survey.json: [record] not valid JSON'); } }
     const wrong = parsed ? surveyShape(survey) : [];
     if (wrong.length) { out.push(...wrong.map((w) => `survey.json: [record] ${w}; write it with survey-app.mjs --out`)); survey = null; }
-  } else if (isDir) out.push('survey.json: [record] missing'); // a revision folder keeps the survey its page was drawn from
-  const html = pageMissing ? null : load(page, CAPS['proposal.html'], path.basename(page));
-  if (html === null && !pageMissing) return out;
+  } else {
+    fileStatus['survey.json'] = 'missing';
+    if (isDir) out.push('survey.json: [record] missing'); // a revision folder keeps the survey its page was drawn from
+  }
+  const html = pageMissing || pageLinked ? null : load(page, CAPS['proposal.html'], pageName);
+  // A page file the check cannot read has no record beside it to check.
+  if (html === null && !isDir) return done();
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
   // Without its page the record is checked on its own: options null leaves out every comparison with the page.
   let options = null;
@@ -2744,20 +2792,20 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   if (html !== null) {
     let findings;
     ({ findings, options, parts } = checkPage(html, { survey, folder }));
-    out.push(...findings.map((f) => `${clip(path.basename(page))}: ${f}`));
+    out.push(...findings.map((f) => `${clip(pageName)}: ${f}`));
   }
   if (isDir) {
     const choice = path.join(target, choiceName);
-    const choiceStat = linkStat(choice);
-    if (!choiceStat) out.push('CHOICE.md: [record] missing');
-    else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
+    const choiceStat = lstatOrNull(choice);
+    if (!choiceStat) { out.push('CHOICE.md: [record] missing'); fileStatus['CHOICE.md'] = 'missing'; }
+    else if (choiceStat.isSymbolicLink()) unreadable('CHOICE.md', LINK_REFUSAL);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
       if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts }).map((f) => `CHOICE.md: ${f}`));
       if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }
-  return out;
+  return done();
 }
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and

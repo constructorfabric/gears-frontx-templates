@@ -11,7 +11,8 @@
  * - a record folder the check cannot read, the pair a stopped revise leaves, a refusal in a revision, the revise copy;
  * - the five bundle cases: a stopped copy of r<n> into r<n+1>, a record never checked after it was written, a selected
  *   revision with half a build hand-off, a revision replaced after it was selected, a refusal after r1 was shown;
- * - the bounds of the command's output and the target of a page folder check.
+ * - the bounds of the command's output and the target of a page folder check;
+ * - the read status of each file (fileStatus), calendar dates, bounded finding lines and map thumbnails tied to their screen.
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -892,5 +893,115 @@ describe('the bounds of the output and the target of a page folder check', () =>
     } finally {
       chmodSync(root, 0o755);
     }
+  });
+});
+
+describe('the read status of each file, calendar dates, bounded echoes and map thumbnails', () => {
+  const copyOf = () => {
+    const page = path.join(fresh('p2'), '.frontx/proposals/team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return page;
+  };
+
+  it('takes readability from fileStatus: a readable CHOICE.md whose Status quotes a diagnostic is a record finding, not damage', () => {
+    const page = copyOf();
+    const r2 = path.join(page, 'r2');
+    expect(check.checkTarget(r2).fileStatus).toEqual({ 'proposal.html': 'read', 'survey.json': 'read', 'CHOICE.md': 'read' });
+    for (const status of ['note: [record] not a regular file', 'x: [record] 9 bytes, over the 1 byte cap', 'y: [record] a symbolic link']) {
+      writeFileSync(choice(page, 'r2'), set(readText(path.join(example, 'r2/CHOICE.md')), 'Status', status));
+      const found = check.checkTarget(r2);
+      expect(found.fileStatus['CHOICE.md'], status).toBe('read');
+      expect(found.some((f) => f.startsWith('CHOICE.md: [choice] unknown Status')), status).toBe(true);
+      expect(check.entryState(page), status).toBe('record-findings');
+    }
+    // fileStatus is not enumerable: a caller comparing the findings sees only the findings.
+    writeFileSync(choice(page, 'r2'), readText(path.join(example, 'r2/CHOICE.md')));
+    expect(Object.keys(check.checkTarget(r2))).toEqual([]);
+  });
+
+  it('checks the record even when the page cannot be read: a three-line .CHOICE.md.tmp beside a page that is a folder or a link', () => {
+    const page = copyOf();
+    const r2 = path.join(page, 'r2');
+    const pageFile = path.join(r2, 'proposal.html');
+    writeFileSync(path.join(r2, '.CHOICE.md.tmp'), '# Proposal record\n- Page id: team-tasks\n- Revision: r2\n');
+    for (const make of [() => mkdirSync(pageFile), () => symlinkSync(path.join(example, 'r2/proposal.html'), pageFile)]) {
+      rmSync(pageFile, { recursive: true, force: true });
+      make();
+      const found = check.checkTarget(r2, { choice: '.CHOICE.md.tmp' });
+      expect(found.fileStatus['proposal.html']).toBe('unreadable');
+      expect(found.fileStatus['CHOICE.md']).toBe('read');
+      expect(found).toContain('CHOICE.md: [choice] field "Status" is missing');
+      const out = run(path.join(r2, '.CHOICE.md.tmp'));
+      expect(out.code).toBe(1);
+      expect(out.lines.filter((l) => l.startsWith('CHOICE.md: ')).length).toBeGreaterThan(10);
+      // The page folder itself is damaged by the unreadable page, whatever its record holds.
+      expect(check.entryState(page)).toBe('damaged');
+    }
+  });
+
+  it('reads every date the record and the marks hold as a real calendar day', () => {
+    const selected = recordIn(2, 'selected');
+    const dateFinding = (text) => check.checkChoice(text, { options: null }).filter((f) => f.includes('"Selected on" must be a date'));
+    for (const [date, ok] of [['2026-02-29', false], ['2026-13-45', false], ['2026-04-31', false], ['2026-00-10', false], ['1900-02-29', false], ['2028-02-29', true], ['2000-02-29', true], ['2026-12-31', true]]) {
+      expect(dateFinding(set(selected, 'Selected on', date)), date).toHaveLength(ok ? 0 : 1);
+      const declined = set(recordIn(2, 'declined'), 'Selected on', date);
+      expect(check.checkChoice(declined, { options: null }).some((f) => f.includes('"Selected on" must be a date')), `declined ${date}`).toBe(!ok);
+    }
+    const page = copyOf();
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    for (const m of MARK_FILES) {
+      for (const [date, ok] of [['2026-02-29', false], ['2026-13-45', false], ['2028-02-29', true]]) {
+        writeFileSync(path.join(page, m), MARK[m].replace('2026-12-08', date));
+        expect(run(path.join(page, m)).code, `${m} ${date}`).toBe(ok ? 0 : 1);
+        expect(check.entryState(page), `${m} ${date}`).toBe(ok ? m.replace('.md', '') : 'damaged');
+        rmSync(path.join(page, m));
+      }
+    }
+  });
+
+  it('keeps every finding line bounded: long ids, attribute values, tag names and many short values', () => {
+    const dir = fresh('bounds');
+    cpSync(path.join(example, 'r2'), dir, { recursive: true });
+    const file = path.join(dir, 'proposal.html');
+    const long = (c) => c.repeat(6000);
+    const many = Array.from({ length: 400 }, (_, i) => `a${i}`);
+    const extra = [
+      `<div id="${long('i')}" class="${long('k')}" data-x="${long('v')}"><a href="#${long('h')}">x</a></div>`,
+      `<div id="${long('i')}"></div>`,
+      `<${long('q')} ${many.join(' ')}></${long('q')}>`,
+      `<what ${many.join(' ')}></what>`,
+      `<a href="https://${long('e')}.example/">out</a>`,
+      `<span class="chip" data-state="${long('s')}">x</span>`,
+      `<span class="term" data-term="${long('t')}">x</span>`,
+      `<a class="pinref" href="#${long('d')}" data-n="${long('n')}">x</a>`,
+    ].join('\n');
+    const html = readText(file).replace('</main>', `${extra}\n</main>`);
+    // Many short pins used twice in one drawing: the list of them is cut.
+    const pins = many.map((p) => `<span data-pin="${p}"></span><span data-pin="${p}"></span>`).join('');
+    writeFileSync(file, html.replace(/(<figure class="drawing" id="draw-list"[^>]*>)/, `$1${pins}`));
+    const found = check.checkTarget(file);
+    expect(found.length).toBeGreaterThan(5);
+    const over = found.filter((f) => f.length > 2000);
+    expect(over.map((f) => f.slice(0, 120))).toEqual([]);
+    const out = run(file);
+    expect(out.lines.filter((l) => l.length > 2000).map((l) => l.slice(0, 120))).toEqual([]);
+  });
+
+  it('ties each map node\'s thumbnail to the screen it links: swapped thumbnails are findings', () => {
+    const dir = fresh('map');
+    cpSync(path.join(example, 'r2'), dir, { recursive: true });
+    const file = path.join(dir, 'proposal.html');
+    expect(check.checkTarget(file)).toEqual([]);
+    const html = readText(file)
+      .replace('href="#screen-list"><span class="mini" data-mini-of="draw-list"', 'href="#screen-list"><span class="mini" data-mini-of="@@"')
+      .replace('href="#screen-details"><span class="mini" data-mini-of="draw-details"', 'href="#screen-details"><span class="mini" data-mini-of="draw-list"')
+      .replace('data-mini-of="@@"', 'data-mini-of="draw-details"');
+    writeFileSync(file, html);
+    expect(check.checkTarget(file).filter((f) => f.includes('[map]'))).toEqual([
+      'proposal.html: [map] map node #screen-list shows "draw-details", a drawing outside that screen; its thumbnail shows the screen it links',
+      'proposal.html: [map] map node #screen-details shows "draw-list", a drawing outside that screen; its thumbnail shows the screen it links',
+    ]);
   });
 });
