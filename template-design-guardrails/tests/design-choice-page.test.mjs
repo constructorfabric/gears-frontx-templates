@@ -849,6 +849,11 @@ describe('the checks of the target, the record against its page, and the transfo
       .toEqual(['CHOICE.md: [choice] Open questions q-3 ends with a note in brackets, but the page gives q-3 no note on the part it touches']);
   });
 
+  it('asks for the "Label: text" form of a note without a colon, and does not call the page note missing', () => {
+    expect(withPageAndChoice('team-tasks/r1', ['<span class="small">Touches: Data it needs</span>', '<span class="small">Data it needs</span>']))
+      .toEqual(['proposal.html: [questions] open question 3 has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page\'s language)']);
+  });
+
   it('names a page note on the part a question touches that holds round brackets, which the record cannot carry', () => {
     expect(withPageAndChoice('team-tasks/r1', ['Touches: Data it needs', 'Touches: Data it needs (mock)'], ['agreed now? (Data it needs)', 'agreed now? (Data it needs mock)']))
       .toEqual(['proposal.html: [questions] open question 3 has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them']);

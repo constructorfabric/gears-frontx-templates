@@ -1668,6 +1668,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   const itemOf = firstBy(items, (x) => x.attrs.id.slice(2));
   for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${n} is not in the answer block (fieldset data-q="${n}")`);
   // CHOICE.md carries the note in round brackets, so a bracket inside it could not be told from the end of the record's.
+  for (const li of items) if (touchNote(li) === null) add('questions', `open question ${li.attrs.id.slice(2)} has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page's language)`);
   for (const li of items) if (/[()]/.test(touchNote(li) ?? '')) add('questions', `open question ${li.attrs.id.slice(2)} has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them`);
   for (const g of blockQs) {
     const n = g.attrs['data-q'] ?? '';
@@ -1693,12 +1694,14 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
 
 /**
  * An open question's note on the part it touches: the first .small of li#q-N that is not its .why, without the label
- * up to the first colon ("Touches:" in English, the page's own word in another language). None without a colon.
+ * up to the first colon ("Touches:" in English, the page's own word in another language). Undefined when the question
+ * has no note; null when the note has no colon.
  */
 const touchNote = (li) => {
   const note = find(li, (x) => hasClass(x, 'small') && !hasClass(x, 'why'))[0];
-  const m = note ? /^[^:：]+[:：](.*)$/.exec(norm(textOf(note))) : null;
-  return m ? norm(m[1]) : undefined;
+  if (!note) return undefined;
+  const m = /^[^:：]+[:：](.*)$/.exec(norm(textOf(note)));
+  return m ? norm(m[1]) : null;
 };
 
 /** text holds token whole: no letter, digit, "_" or "-" right before or after it. */
@@ -2580,7 +2583,7 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       // A note with brackets in it is a page finding already.
       const touch = record.touches.get(id);
       const bracket = /\(([^()]*)\)$/.exec(norm(said))?.[1];
-      if (touch !== undefined && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
+      if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
       if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${id} ends with a note in brackets, but the page gives q-${id} no note on the part it touches`);
     }
     const ready = lists.get('Ready answers');
