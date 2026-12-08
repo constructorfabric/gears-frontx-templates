@@ -563,7 +563,7 @@ dialog button:hover { background: var(--raise); }
     <span class="flow-decision" id="f-member" data-row="3" data-col="2">Already in the team?</span>
     <span class="flow-end" id="f-refused" data-end="stop" data-row="4" data-col="3">Refused, says who it is</span>
     <span class="flow-decision" id="f-invited" data-row="4" data-col="2">Already invited?</span>
-    <span class="flow-end" id="f-waiting" data-end="stop" data-row="5" data-col="3">Refused, points to Send again</span>
+    <span class="flow-end" id="f-waiting" data-end="stop" data-row="5" data-col="3">Refused, says the last day of its link</span>
     <a class="flow-step" id="f-sent" href="#draw-send-3" data-row="5" data-col="2"><span class="flow-name">Invite a teammate</span><span class="flow-what">says the invitation went out, and the link's last day</span></a>
     <a class="flow-step" id="f-list" href="#draw-team" data-row="6" data-col="2"><span class="flow-name">Team members</span><span class="flow-what">back on the list, the address shows as Invited</span></a>
     <span class="flow-step flow-step--outside" id="f-mail" data-outside data-row="7" data-col="2"><span class="flow-name">Email</span><span class="flow-what">outside the app; the invitee opens the link</span></span>
@@ -834,7 +834,7 @@ dialog button:hover { background: var(--raise); }
     <li><b>Already in the team</b>: the refused address. <span class="small">drawn under Invite a teammate</span></li>
     <li><b>Link no longer works</b>: used or expired. <span class="small">drawn under Join the team</span></li>
     <li><b>Only the team lead</b>: a new team; the list shows the lead and Invite a teammate. <span class="small">not drawn</span></li>
-    <li><b>Already invited</b>: an address whose invitation still waits is not invited twice; the form says so and points to Send again on its row. <span class="small">not drawn</span></li>
+    <li><b>Already invited</b>: an address whose invitation still waits is not invited twice; the form says it is already invited and names the last day of its link. <span class="small">not drawn</span></li>
   </ul>
 </section>
 

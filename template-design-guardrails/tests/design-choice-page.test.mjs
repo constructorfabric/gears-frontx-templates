@@ -10,11 +10,13 @@
  * - the skeleton's runtime helpers (stripFit, answerText) at their edge
  *   cases, lifted out of the skeleton's own script blocks;
  * - the restored page styles, read from this skill alone: the skeleton's
- *   frame and draw style blocks and draw.css pinned by sha256, the examples'
- *   frame and draw blocks equal to the skeleton's, each example's app-look
- *   block, inline styles and SVG paint pinned per example by sha256, the
- *   app-look block one .d-app rule of --d-* values, the skeleton's draw
- *   block draw.css unchanged, and no product mark in the frame;
+ *   frame and draw style blocks and draw.css pinned by sha256, each
+ *   example's app-look block, inline styles and SVG paint pinned per example
+ *   by sha256, the skeleton's draw block draw.css unchanged, and no product
+ *   mark in the frame (the checker holds every example's frame and draw
+ *   blocks, scripts and CSP to the skeleton's);
+ * - the look values the drawing kit takes, read through the checker on the
+ *   page and in the record;
  * - the shape of the skill folder, installed beside the template's own
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
@@ -36,12 +38,26 @@ const examples = () => readdirSync(path.join(skill, 'assets/proposals')).flatMap
   return readdirSync(dir).filter((name) => /^r\d+$/.test(name) && statSync(path.join(dir, name)).isDirectory())
     .map((rev) => path.join(dir, rev));
 });
-// One traversal over the whole skill folder, assets included, deduplicated: the examples
-// are part of what this skill ships, so every scan below reads them like any other file.
+// One traversal over the whole skill folder, assets included: the examples are part of what
+// this skill ships, so every scan below reads them like any other file.
 const ownFiles = (dir = skill) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   if (e.isDirectory()) return ownFiles(path.join(dir, e.name));
   return [path.relative(skill, path.join(dir, e.name)).split(path.sep).join('/')];
-}).filter((rel, i, all) => all.indexOf(rel) === i);
+});
+const skeleton = readText(path.join(skill, 'templates/proposal.html'));
+/** The skeleton with its head placeholders filled minimally and the given app-look rule. */
+const fillSkeleton = (appLook) => skeleton
+  .replaceAll('{{PAGE_TITLE}}', 'Notes')
+  .replace('{{PAGE_ID}}', 'notes')
+  .replace('{{REVISION}}', 'r1')
+  .replace('{{DATE}}', '2026-01-01')
+  .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
+  .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
+  .replace('{{ONE_SENTENCE: what the request asks for and the one assumption the drawings rest on most.}}', 'The person asked for a page that lists the notes.')
+  .replace('{{REQUEST_IN_THE_PERSONS_WORDS}}', 'Give the team a page that lists the notes.')
+  .replace('{{ASSUMPTION}}', 'The notes already exist in the app.')
+  .replace('{{NON_GOAL}}', 'Editing notes is not part of this page.')
+  .replace(/\{\{APP_LOOK[^}]*\}\}/, appLook);
 
 describe('the design-choice-page skill checks its own examples and skeleton', () => {
   it('checks every worked example revision folder clean', () => {
@@ -53,24 +69,10 @@ describe('the design-choice-page skill checks its own examples and skeleton', ()
     }
   });
 
-  it('accepts the page skeleton with its placeholders filled minimally', () => {
-    const tpl = readText(path.join(skill, 'templates/proposal.html'));
-    const filled = tpl
-      .replace('{{PAGE_TITLE}}', 'Notes')
-      .replace('{{PAGE_ID}}', 'notes')
-      .replace('{{REVISION}}', 'r1')
-      .replace('{{DATE}}', '2026-01-01')
-      .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
-      .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
-      .replace('{{ONE_SENTENCE: what the request asks for and the one assumption the drawings rest on most.}}', 'The person asked for a page that lists the notes.')
-      .replace('{{REQUEST_IN_THE_PERSONS_WORDS}}', 'Give the team a page that lists the notes.')
-      .replace('{{ASSUMPTION}}', 'The notes already exist in the app.')
-      .replace('{{NON_GOAL}}', 'Editing notes is not part of this page.')
-      .replace(/\{\{APP_LOOK[^}]*\}\}/, '.d-app {}');
-    // The skeleton's sections carry placeholders of their own; the frame comparison runs on the
-    // head and body blocks, so check the frame finding only: it is the finding the skeleton must
-    // never have, whatever the sections hold.
-    const findings = check.checkPage(filled).findings.filter((f) => f.startsWith('[frame] '));
+  it('keeps the skeleton\'s app-look shape, zoom dialog and block set when its placeholders are filled', () => {
+    // The sections keep placeholders of their own; the frame findings are the ones the skeleton
+    // must never have, whatever the sections hold.
+    const findings = check.checkPage(fillSkeleton('.d-app {}')).findings.filter((f) => f.startsWith('[frame] '));
     expect(findings).toEqual([]);
   });
 });
@@ -107,22 +109,18 @@ describe('the runtime helpers of the skeleton', () => {
       'For notes I answer: Keep the list as it is.\n\nMy answers to the open questions:\n1. Where do the notes live?\n\nChanges: Rename the tab',
     );
   });
+
+  it('answers in the page\'s words and leaves a placeholder it does not know as written', () => {
+    const answerText = lift('answerText');
+    const words = { phraseChoose: 'Pour {subject} je choisis {letter} ({name}) {unknown}.', phraseChanges: 'Modifications : {changes}', phraseNone: 'aucune' };
+    expect(answerText('notes', { value: 'B', say: 'Une liste' }, [], '', words)).toBe(
+      'Pour notes je choisis B (Une liste) {unknown}.\n\nModifications : aucune',
+    );
+  });
 });
 
 describe('the look file loader of checkTarget', () => {
-  const tpl = readText(path.join(skill, 'templates/proposal.html'));
-  const page = tpl
-    .replace('{{PAGE_TITLE}}', 'Notes')
-    .replace('{{PAGE_ID}}', 'notes')
-    .replace('{{REVISION}}', 'r1')
-    .replace('{{DATE}}', '2026-01-01')
-    .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
-    .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
-    .replace('{{ONE_SENTENCE: what the request asks for and the one assumption the drawings rest on most.}}', 'The person asked for a page that lists the notes.')
-    .replace('{{REQUEST_IN_THE_PERSONS_WORDS}}', 'Give the team a page that lists the notes.')
-    .replace('{{ASSUMPTION}}', 'The notes already exist in the app.')
-    .replace('{{NON_GOAL}}', 'Editing notes is not part of this page.')
-    .replace(/\{\{APP_LOOK[^}]*\}\}/, '.d-app { --d-line: #0a0a0a; }');
+  const page = fillSkeleton('.d-app { --d-line: #0a0a0a; }');
   const LOOK = JSON.stringify({
     look: { line: '#123456', bg: '#010101' },
     variants: { window: 'd-app', nav: 'd-side', phone: 'd-top--rows', brand: 'd-brand' },
@@ -156,9 +154,11 @@ describe('the look file loader of checkTarget', () => {
     expect(findings.join('\n')).toContain('--d-line is #0a0a0a but the look file gives #123456');
   });
 
-  it('checks without a look file when the folder holds none', () => {
-    const findings = check.checkTarget(make({}));
-    expect(findings.join('\n')).not.toContain('--d-line');
+  it('reads no look file from outside the revision folder', () => {
+    const dir = make({});
+    writeFileSync(path.join(path.dirname(dir), 'look.json'), LOOK);
+    const findings = check.checkTarget(dir);
+    expect(findings.join('\n')).not.toContain('#123456');
   });
 
   it('lets look.json win over survey.json when both lie beside the page', () => {
@@ -176,12 +176,24 @@ describe('the look file loader of checkTarget', () => {
     expect(findings.join('\n')).not.toContain('#123456');
   });
 
-  it('refuses a look.json that is a symbolic link', () => {
+  it('refuses a look.json that is a symbolic link, with no fallback to survey.json', () => {
     const outside = path.join(os.tmpdir(), `dcp-look-src-${Math.random().toString(36).slice(2)}.json`);
     writeFileSync(outside, LOOK);
-    const dir = make({}, { link: { name: 'look.json', target: outside } });
-    const findings = check.checkTarget(dir);
-    expect(findings.join('\n')).toContain('look.json: [record] a symbolic link');
+    const dir = make({ 'survey.json': LOOK.replace('#123456', '#654321') }, { link: { name: 'look.json', target: outside } });
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('look.json: [record] a symbolic link');
+    expect(text).not.toContain('#123456');
+    expect(text).not.toContain('#654321');
+    rmSync(outside);
+  });
+
+  it('refuses a survey.json that is a symbolic link', () => {
+    const outside = path.join(os.tmpdir(), `dcp-survey-src-${Math.random().toString(36).slice(2)}.json`);
+    writeFileSync(outside, LOOK);
+    const dir = make({}, { link: { name: 'survey.json', target: outside } });
+    const text = check.checkTarget(dir).join('\n');
+    expect(text).toContain('survey.json: [record] a symbolic link');
+    expect(text).not.toContain('#123456');
     rmSync(outside);
   });
 
@@ -210,6 +222,17 @@ describe('the brand definition and the page link checks', () => {
     expect(findings.some((f) => f.includes('holds 40 <use> elements, more than the 16 allowed')), `no use-cap finding among: ${findings.join(' | ')}`).toBe(true);
   });
 
+  it('refuses a nested chain of symbols and uses in an svg outside the brand definition', () => {
+    // Ten uses per level across three levels already draw a thousand shapes; the cap of the brand
+    // definition does not reach an svg in main, so a use there may only refer to #brand-mark.
+    const level = (i) => `<symbol id="s${i}">${`<use href="#s${i - 1}"/>`.repeat(10)}</symbol>`;
+    const chain = `<svg aria-hidden="true"><symbol id="s0"><path d="M0 0h1v1H0z"/></symbol>${[1, 2, 3].map(level).join('')}<use href="#s3"/></svg>`;
+    const page = example.replace('<main>', `<main>${chain}`);
+    expect(page, 'the chain was not inserted').not.toBe(example);
+    const findings = check.checkPage(page, { survey: null }).findings;
+    expect(findings).toContain('[mark] a <use> refers to "#s3"; a use on the page refers only to the logo defined once (href="#brand-mark")');
+  });
+
   it('refuses a proposal.html that is a symbolic link when the revision folder is checked', () => {
     const dir = path.join(os.tmpdir(), `dcp-page-link-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
@@ -220,13 +243,30 @@ describe('the brand definition and the page link checks', () => {
     const findings = check.checkTarget(path.join(dir, 'notes/r1'));
     expect(findings.join('\n')).toContain('proposal.html: [record] a symbolic link');
   });
+
+  it('prints a control character of a record escaped, never raw to the terminal', () => {
+    const src = path.join(skill, 'assets/proposals/docs-redesign/r1');
+    const dir = path.join(os.tmpdir(), `dcp-ctl-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
+    made.push(path.dirname(path.dirname(dir)));
+    mkdirSync(dir, { recursive: true });
+    for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(dir, name), readText(path.join(src, name)));
+    const choice = readText(path.join(src, 'CHOICE.md'));
+    const crafted = choice.replace('- Status: awaiting selection', '- Status: \u001b]8;;x\u0007red\u001b[0m');
+    expect(crafted, 'the Status line was not replaced').not.toBe(choice);
+    writeFileSync(path.join(dir, 'CHOICE.md'), crafted);
+    const lines = [];
+    check.main([dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
+    const out = lines.join('\n');
+    expect(out).toContain('unknown Status "\\u001b]8;;x\\u0007red\\u001b[0m"');
+    expect(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(out), 'a raw control character reached the output').toBe(false);
+  });
 });
 
-describe('the scripts and the Content-Security-Policy of the pages', () => {
-  // A browser honours the policy, so every page's CSP must carry the sha256 of each inline
-  // script's exact text: one changed byte in a script makes the browser refuse to run it.
-  const pages = [['the skeleton', readText(path.join(skill, 'templates/proposal.html'))],
-    ...examples().map((folder) => [path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/'), readText(path.join(folder, 'proposal.html'))])];
+describe('the scripts and the Content-Security-Policy of the skeleton', () => {
+  // A browser honours the policy, so the skeleton's CSP must carry the sha256 of each inline
+  // script's exact text: one changed byte in a script makes the browser refuse to run it. The
+  // checker holds every page to the skeleton's scripts and CSP byte for byte, so the skeleton is
+  // the one page checked here.
   const scriptIds = ['frame-js', 'answer-js'];
   const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('base64');
   const scriptHashes = (pageText) => scriptIds.map((id) => {
@@ -238,25 +278,23 @@ describe('the scripts and the Content-Security-Policy of the pages', () => {
     return [...csp.match(/script-src ([^;]*)/)?.[1].matchAll(/'sha256-([A-Za-z0-9+/=]+)'/g) ?? []].map((m) => m[1]);
   };
 
-  it('allows both inline scripts of every page by the hashes in its CSP', () => {
-    for (const [label, text] of pages) {
-      const hashes = scriptHashes(text);
-      for (const hash of hashes) expect(hash, `${label}: a script is missing`).toBeTruthy();
-      const allowed = cspHashes(text);
-      expect(allowed.length, `${label}: the CSP carries no script hashes`).toBeGreaterThan(0);
-      for (const hash of hashes) expect(allowed, `${label}: the CSP does not allow ${hash}`).toContain(hash);
-    }
+  /** What keeps a browser from running a script of the page: a script missing or not allowed by the CSP. */
+  const cspProblems = (pageText) => {
+    const allowed = cspHashes(pageText);
+    if (!allowed.length) return ['the CSP carries no script hashes'];
+    return scriptHashes(pageText).flatMap((hash, i) => (hash === null ? [`${scriptIds[i]} is missing`] : allowed.includes(hash) ? [] : [`${scriptIds[i]} is not allowed by the CSP`]));
+  };
+
+  it('allows both inline scripts of the skeleton by the hashes in its CSP', () => {
+    expect(cspProblems(skeleton)).toEqual([]);
   });
 
   it('stops allowing a script after one byte of it changes in a copy', () => {
-    // The bite: the same hash check over a temp copy with one byte of the frame script
-    // changed must no longer find that script allowed, so the test above cannot pass
-    // on both the real pages and a broken one.
-    const [label, text] = pages.find(([l]) => l === 'the skeleton');
-    const broken = text.replace('(() => {\n  const PIN = 20;', '(() => {\n  const PIN = 21;');
-    expect(broken, 'the byte change did not apply').not.toBe(text);
-    const [frameHash] = scriptHashes(broken);
-    expect(cspHashes(broken), `${label}: a changed script is still allowed by the CSP`).not.toContain(frameHash);
+    // The same check over a copy with one byte of the frame script changed must fail, so the
+    // test above cannot pass on both the real skeleton and a broken one.
+    const broken = skeleton.replace('(() => {\n  const PIN = 20;', '(() => {\n  const PIN = 21;');
+    expect(broken, 'the byte change did not apply').not.toBe(skeleton);
+    expect(cspProblems(broken)).toEqual(['frame-js is not allowed by the CSP']);
   });
 });
 
@@ -281,15 +319,14 @@ describe('the restored page styles', () => {
     return css;
   };
   const FRAME_PIN = 'b109e2679bcdf7666fa2f26b7bc2ce9aab5b8f910d7b5796f2c1b14293bb7e06';
-  const DRAW_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
   const DRAW_CSS_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
 
-  it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned bytes', () => {
+  it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
     // so the pins below cannot pass vacuously.
     expect(styleBlocks(page).map(([id]) => id)).toEqual(['frame', 'draw']);
     expect(sha256(blockCss(page, 'frame', 'the skeleton')), 'the skeleton\'s frame block').toBe(FRAME_PIN);
-    expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_PIN);
+    expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_CSS_PIN);
     expect(sha256(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))).trimEnd()), 'templates/draw/draw.css').toBe(DRAW_CSS_PIN);
   });
 
@@ -298,21 +335,7 @@ describe('the restored page styles', () => {
     expect(draw).toBe(readText(path.join(skill, 'templates/draw/draw.css')).trimEnd());
   });
 
-  it('keeps every example\'s frame and draw blocks equal to the skeleton\'s', () => {
-    const rel = (folder) => path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/');
-    const folders = examples();
-    expect(folders.map(rel).sort(), 'the example folders').toEqual(['account-settings/r1', 'docs-redesign/r1', 'invite-teammate/r1', 'team-tasks/r1', 'team-tasks/r2']);
-    expect(folders.length, 'the example folders compared').toBe(5);
-    for (const folder of folders) {
-      const label = rel(folder);
-      const mine = readText(path.join(folder, 'proposal.html'));
-      expect(styleBlocks(mine).map(([id]) => id), `${label}: style blocks found`).toEqual(['frame', 'draw', 'app-look']);
-      expect(blockCss(mine, 'frame', label), `${label}: frame block`).toBe(blockCss(page, 'frame', 'the skeleton'));
-      expect(blockCss(mine, 'draw', label), `${label}: draw block`).toBe(blockCss(page, 'draw', 'the skeleton'));
-    }
-  });
-
-  it('keeps each example\'s app-look block, inline styles and SVG paint at their pinned bytes', () => {
+  it('keeps each example\'s app-look block, inline styles and SVG paint at their pinned rules (comments aside)', () => {
     // A changed but valid value (say --w: 50% turned into 51%) renders differently and is
     // still a finding-free page for the checker, so each example's values are pinned by the
     // sha256 of the extraction the comparison they replaced used: the app-look block with
@@ -357,10 +380,11 @@ describe('the restored page styles', () => {
         paintCount: 0,
       },
     };
+    const rel = (folder) => path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/');
     const folders = examples();
-    expect(folders.length, 'the example folders pinned').toBe(5);
+    expect(folders.map(rel).sort(), 'the example folders').toEqual(Object.keys(pins).sort());
     for (const folder of folders) {
-      const label = path.relative(path.join(skill, 'assets/proposals'), folder).split(path.sep).join('/');
+      const label = rel(folder);
       const pin = pins[label];
       expect(pin, `${label}: no pins recorded`).toBeTruthy();
       const mine = readText(path.join(folder, 'proposal.html'));
@@ -392,36 +416,27 @@ describe('the restored page styles', () => {
     // .topbar-logo element, or an svg or img in the top bar) is present.
     const rel = 'assets/proposals/team-tasks/r2/proposal.html';
     const example = readText(path.join(skill, rel));
-    const withMark = example.replace(
-      '<div class="topbar"><div class="topbar-in"><h1 class="topbar-title">',
-      '<div class="topbar"><div class="topbar-in"><span class="topbar-logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg></span><h1 class="topbar-title">',
-    );
-    expect(withMark, `${rel}: the mark insertion did not apply`).not.toBe(example);
-    const findings = check.checkPage(withMark).findings;
-    expect(findings.some((f) => f.includes('product mark')), `no mark finding among: ${findings.join(' | ')}`).toBe(true);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg>';
+    const byClass = '[head] the top bar carries a product mark (a .topbar-logo element); the proposal frame has no mark: remove it';
+    const byTag = '[head] the top bar carries a mark (an svg or img in the top bar); the proposal frame has no product mark: remove it';
+    for (const [mark, want] of [[`<span class="topbar-logo">${svg}</span>`, byClass], [svg, byTag], ['<img alt="">', byTag]]) {
+      const withMark = example.replace(
+        '<div class="topbar"><div class="topbar-in"><h1 class="topbar-title">',
+        `<div class="topbar"><div class="topbar-in">${mark}<h1 class="topbar-title">`,
+      );
+      expect(withMark, `${rel}: the mark insertion did not apply`).not.toBe(example);
+      expect(check.checkPage(withMark).findings, mark).toContain(want);
+    }
   });
 });
 
 describe('the look keys and values of the drawing kit', () => {
-  const tpl = readText(path.join(skill, 'templates/proposal.html'));
-  const fill = (appLook) => tpl
-    .replace('{{PAGE_TITLE}}', 'Notes')
-    .replace('{{PAGE_ID}}', 'notes')
-    .replace('{{REVISION}}', 'r1')
-    .replace('{{DATE}}', '2026-01-01')
-    .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
-    .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
-    .replace('{{ONE_SENTENCE: what the request asks for and the one assumption the drawings rest on most.}}', 'The person asked for a page that lists the notes.')
-    .replace('{{REQUEST_IN_THE_PERSONS_WORDS}}', 'Give the team a page that lists the notes.')
-    .replace('{{ASSUMPTION}}', 'The notes already exist in the app.')
-    .replace('{{NON_GOAL}}', 'Editing notes is not part of this page.')
-    .replace(/\{\{APP_LOOK[^}]*\}\}/, appLook);
   const made = [];
   const make = (appLook, record = null, recordName = 'look.json') => {
     const dir = path.join(os.tmpdir(), `dcp-lookkeys-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
     mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
-    writeFileSync(path.join(dir, 'notes/r1/proposal.html'), fill(appLook));
+    writeFileSync(path.join(dir, 'notes/r1/proposal.html'), fillSkeleton(appLook));
     writeFileSync(path.join(dir, 'notes/r1/CHOICE.md'), '');
     if (record !== null) writeFileSync(path.join(dir, 'notes/r1', recordName), record);
     return path.join(dir, 'notes/r1');
@@ -429,6 +444,11 @@ describe('the look keys and values of the drawing kit', () => {
   afterAll(() => {
     for (const dir of made) rmSync(dir, { recursive: true, force: true });
   });
+  /** The app-look findings of the skeleton whose app-look block declares the given properties, with no look file. */
+  const appLookFindings = (declarations) => {
+    const appLook = `.d-app {\n${[...declarations].map(([key, value]) => `  --d-${key}: ${value};`).join('\n')}\n}`;
+    return check.checkPage(fillSkeleton(appLook), { survey: null }).findings.filter((f) => f.startsWith('[app-look] '));
+  };
 
   it('names a look.json key the drawing kit does not define', () => {
     const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ look: { line: '#123456', 'heading-size': '30px' } }));
@@ -453,18 +473,20 @@ describe('the look keys and values of the drawing kit', () => {
   });
 
   it('takes every brandMark shape references/look.md documents', () => {
-    // Shape level: the record findings are the shape check's, so a documented kind passes and
-    // only the record is judged here, not the drawn brands (the svg and initials kinds are the
-    // worked examples' own marks, checked clean by the example runs).
-    const svg = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg>';
-    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-    const shapes = [
-      null,
-      { kind: 'svg', file: 'the app logo component', why: 'the logo component of the app header, inlined without class', svg },
-      { kind: 'raster', file: 'the app logo image', why: 'an image file of the app chrome, embedded', src: png },
-      { kind: 'initials', file: null, why: 'no logo in the app layout and chrome: drawn as initials' },
-    ];
-    for (const brandMark of shapes) {
+    // The shapes and their kinds are read from the list under "The brandMark shapes"; the
+    // documented placeholders ("<svg ...>", "data:image/png;base64,...") are filled with a real
+    // mark of that kind. Only the record is judged here, not the drawn brands.
+    const section = readText(path.join(skill, 'references/look.md')).split('## The brandMark shapes')[1].split('\n## ')[0];
+    const documented = [...section.matchAll(/^- `(null|\{[^`]*\})`/gm)].map((m) => JSON.parse(m[1]));
+    expect(documented.length, 'no shape read from references/look.md').toBeGreaterThan(0);
+    const filled = {
+      svg: { file: 'the app logo component', why: 'the logo component of the app header, inlined without class', svg: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg>' },
+      raster: { file: 'the app logo image', why: 'an image file of the app chrome, embedded', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' },
+      initials: {},
+    };
+    for (const shape of documented) {
+      if (shape !== null) expect(filled[shape.kind], `no filled mark for the documented kind ${shape.kind}`).toBeTruthy();
+      const brandMark = shape === null ? null : { ...shape, ...filled[shape.kind] };
       const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ brandMark }));
       const findings = check.checkTarget(dir).filter((f) => /^look\.json: \[record\]/.test(f));
       expect(findings, `brandMark ${JSON.stringify(brandMark).slice(0, 60)}`).toEqual([]);
@@ -490,115 +512,77 @@ describe('the look keys and values of the drawing kit', () => {
     expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] brandMark of kind raster holds an image over the 16384 byte cap');
   });
 
-  it('names a colour the drawing cannot take in the record', () => {
-    const dir = make(
-      '.d-app { --d-bg: rgb(1); --d-accent: color-mix(red); --d-line: notacolour; }',
-      JSON.stringify({ look: { bg: 'rgb(1)', accent: 'color-mix(red)', line: 'notacolour' } }),
-    );
-    const text = check.checkTarget(dir).join('\n');
-    expect(text).toContain('look.json: [record] look.bg is not a colour');
-    expect(text).toContain('look.json: [record] look.accent is not a colour');
-    expect(text).toContain('look.json: [record] look.line is not a colour');
-  });
-
-  it('names a size the drawing cannot take in the record', () => {
-    const dir = make(
-      '.d-app { --d-h1: 40; --d-body: -4px; --d-lead: 40px (52px in the app); }',
-      JSON.stringify({ look: { h1: '40', body: '-4px', lead: '40px (52px in the app)' } }),
-    );
-    const text = check.checkTarget(dir).join('\n');
-    expect(text).toContain('look.json: [record] look.h1 is not a length');
-    expect(text).toContain('look.json: [record] look.body is not a length');
-    expect(text).toContain('look.json: [record] look.lead is not a length');
+  it('names a value the drawing cannot take in the record', () => {
+    const dir = make('.d-app { --d-bg: #f1f5f9; }', JSON.stringify({ look: { bg: 'notacolour' } }));
+    expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] look.bg is not a colour');
   });
 
   it('names a bad size on the page even when a why comment stands beside it', () => {
-    const dir = make('.d-app {\n  --d-h1: 40; /* why: the app sets the page heading at 52 pixels */\n  --d-body: -4px; /* why: the app draws the body text one size smaller */\n  --d-lead: 40px (52px in the app); /* why: the app sets the lead at 52 pixels, drawn by the scale rule */\n}');
-    const text = check.checkTarget(dir).join('\n');
-    expect(text).toContain('--d-h1 is not a length');
-    expect(text).toContain('--d-body is not a length');
-    expect(text).toContain('--d-lead is not a length');
+    const dir = make('.d-app {\n  --d-h1: 40; /* why: the app sets the page heading at 52 pixels */\n}');
+    expect(check.checkTarget(dir).join('\n')).toContain('--d-h1 is not a length');
   });
 
-  it('takes the valid values of every kind and refuses the loose ones', () => {
-    const fits = check.lookValueFits;
-    expect(typeof fits, 'the checker exports the value check').toBe('function');
-    // sizes and spacings: a unit, or a bare zero
-    expect(fits('h1', '40px')).toBe(true);
-    expect(fits('h1', '0')).toBe(true);
-    expect(fits('h1', '0px')).toBe(true);
-    expect(fits('h1', '40')).toBe(false);
-    expect(fits('h1', '-4px')).toBe(false);
-    expect(fits('h1', '40px (52px in the app)')).toBe(false);
-    expect(fits('gutter', '50px')).toBe(true);
-    expect(fits('gutter', '0')).toBe(true);
-    expect(fits('radius', '12.5px')).toBe(true);
-    // the letter spacing may go below zero, or read normal
-    expect(fits('h1-track', '-0.02em')).toBe(true);
-    expect(fits('h1-track', '0.02em')).toBe(true);
-    expect(fits('h1-track', 'normal')).toBe(true);
-    expect(fits('h1-track', '40')).toBe(false);
-    // the content column's width may be none
-    expect(fits('max', 'none')).toBe(true);
-    expect(fits('max', '865px')).toBe(true);
-    expect(fits('max', '-4px')).toBe(false);
-    // colours: hex, the named colours, and the colour functions with their argument counts
-    expect(fits('bg', '#f1f5f9')).toBe(true);
-    expect(fits('bg', '#fff')).toBe(true);
-    expect(fits('bg', 'white')).toBe(true);
-    expect(fits('bg', 'rgb(240, 245, 249)')).toBe(true);
-    expect(fits('bg', 'rgba(240, 245, 249, 0.5)')).toBe(true);
-    expect(fits('bg', 'rgb(240 245 249 / 50%)')).toBe(true);
-    expect(fits('bg', 'hsl(210deg, 50%, 50%)')).toBe(true);
-    expect(fits('bg', 'oklch(0.5 0.1 250)')).toBe(true);
-    expect(fits('bg', 'color-mix(in oklab, #f1f5f9 70%, #0f172a)')).toBe(true);
-    expect(fits('bg', 'rgb(1)')).toBe(false);
-    expect(fits('bg', 'rgb(1, 2)')).toBe(false);
-    expect(fits('bg', 'color-mix(red)')).toBe(false);
-    expect(fits('bg', 'notacolour')).toBe(false);
-    expect(fits('bg', '#12345')).toBe(false);
-    // the other kinds
-    expect(fits('font', "'Inter', ui-sans-serif, system-ui, sans-serif")).toBe(true);
-    expect(fits('h1-weight', '600')).toBe(true);
-    expect(fits('h1-weight', 'normal')).toBe(true);
-    expect(fits('h1-weight', '450')).toBe(false);
-    expect(fits('th-case', 'uppercase')).toBe(true);
-    expect(fits('th-case', 'none')).toBe(true);
-    expect(fits('th-case', 'lowercase')).toBe(false);
-    // a key with no kind fits nothing
-    expect(fits('heading-size', '30px')).toBe(false);
-    expect(fits('constructor', '30px')).toBe(false);
-    expect(fits('__proto__', '30px')).toBe(false);
+  it('takes the valid values of every kind on the page and refuses the loose ones', () => {
+    // [property, value, fits]. One page per round, each property declared once in it.
+    const rows = [
+      // sizes and spacings: a unit, or a bare zero, never below zero
+      ['h1', '40px', true], ['h2', '0', true], ['lead', '0px', true], ['gutter', '50px', true], ['radius', '12.5px', true],
+      ['body', '40', false], ['small', '-4px', false], ['stat', '40px (52px in the app)', false],
+      // the legacy sentinel is no value a page may hold as one
+      ['h1', 'unresolved', false],
+      // the letter spacing may go below zero, or read normal
+      ['h1-track', '-0.02em', true], ['h1-track', '0.02em', true], ['h1-track', 'normal', true], ['h1-track', '40', false],
+      // the content column's width may be none
+      ['max', 'none', true], ['max', '865px', true], ['max', '-4px', false],
+      // colours: hex, the named colours, and the colour functions with their argument counts
+      ['bg', '#f1f5f9', true], ['surface', '#fff', true], ['text', 'white', true], ['muted', 'rgb(240, 245, 249)', true],
+      ['subtle', 'rgba(240, 245, 249, 0.5)', true], ['line', 'rgb(240 245 249 / 50%)', true], ['accent', 'hsl(210deg, 50%, 50%)', true],
+      ['accent-text', 'oklch(0.5 0.1 250)', true], ['ok', 'color-mix(in oklab, #f1f5f9 70%, #0f172a)', true],
+      ['ok-soft', 'rgb(1)', false], ['warn', 'rgb(1, 2)', false], ['warn-soft', 'color-mix(red)', false], ['danger', 'notacolour', false], ['danger-soft', '#12345', false],
+      // the other kinds
+      ['font', "'Inter', ui-sans-serif, system-ui, sans-serif", true],
+      ['h1-weight', '600', true], ['band-title-weight', 'normal', true], ['h1-weight', '450', false],
+      ['th-case', 'uppercase', true], ['th-case', 'none', true], ['th-case', 'lowercase', false],
+      // a property the drawing kit does not define fits nothing
+      ['heading-size', '30px', false], ['constructor', '30px', false], ['__proto__', '30px', false],
+    ];
+    const rounds = [];
+    for (const [key, value] of rows) {
+      const round = rounds.find((r) => !r.has(key)) ?? rounds[rounds.push(new Map()) - 1];
+      round.set(key, value);
+    }
+    const refused = rounds.flatMap((round) => appLookFindings(round).map((f) => {
+      const key = f.match(/^\[app-look\] --d-([\w-]+) is not a /)?.[1];
+      expect(key, `not a value finding: ${f}`).toBeTruthy();
+      return `${key}=${round.get(key)}`;
+    }));
+    expect(refused.sort()).toEqual(rows.filter(([, , fits]) => !fits).map(([key, value]) => `${key}=${value}`).sort());
   });
 
-  it('holds one kind per property, the set the drawing kit defines', () => {
-    expect(check.LOOK_KINDS.size, 'the properties the drawing kit defines').toBe(60);
-    const kinds = ['colour', 'length', 'weight', 'text case', 'font family list'];
-    const kit = [...check.LOOK_KINDS.keys()].sort();
-    // The property table of references/drawing-kit.md ("Custom properties") names the same set.
+  it('takes every property the drawing-kit table lists, the set draw.css reads', () => {
+    // The property table of references/drawing-kit.md ("Custom properties").
     const table = readText(path.join(skill, 'references/drawing-kit.md'))
       .split('### The scale rule')[0]
       .split('\n')
       .filter((line) => line.startsWith('| `--d-'))
-      .flatMap((line) => [...line.matchAll(/`(--d-[\w-]+)`/g)].map((m) => m[1].slice(4)))
-      .sort();
-    expect(table, 'the properties the drawing-kit table defines').toEqual(kit);
+      .flatMap((line) => [...line.matchAll(/`(--d-[\w-]+)`/g)].map((m) => m[1].slice(4)));
+    expect(table.length, 'no property read from the drawing-kit table').toBeGreaterThan(0);
+    expect(new Set(table).size, 'a property the table lists twice').toBe(table.length);
+    expect(appLookFindings(table.map((key) => [key, '0'])).filter((f) => f.includes('is not a property'))).toEqual([]);
     // draw.css reads two derived properties it sets itself (--d-bleed, --d-main-w); every other
-    // --d-* name it reads is a look property, and every look property is read somewhere.
+    // --d-* name it reads is in the table, and every property of the table is read somewhere.
     const derived = ['bleed', 'main-w'];
     for (const [label, css] of [
       ['templates/draw/draw.css', readText(path.join(skill, 'templates/draw/draw.css'))],
-      ['the skeleton', tpl],
+      ['the skeleton', skeleton],
     ]) {
       const used = new Set([...css.matchAll(/var\((--d-[\w-]+)/g)].map((m) => m[1].slice(4)));
-      expect([...used].filter((k) => !check.LOOK_KINDS.has(k)).sort(), `${label} reads beyond the look properties`).toEqual(derived);
-      expect(kit.filter((k) => !used.has(k)), `${label} never reads`).toEqual([]);
+      expect([...used].filter((k) => !table.includes(k)).sort(), `${label} reads beyond the look properties`).toEqual(derived);
+      expect(table.filter((k) => !used.has(k)), `${label} never reads`).toEqual([]);
     }
-    for (const kind of check.LOOK_KINDS.values()) expect(kinds, `the kind ${kind}`).toContain(kind);
   });
 
   it('draws a page whose values all fit their kinds clean, with the record and without', () => {
-    expect(check.LOOK_KINDS.size, 'the value check is in place').toBe(60);
     const appLook = '.d-app { --d-bg: #f1f5f9; --d-h1: 40px; --d-h1-track: -0.02em; --d-max: none; --d-font: Inter, sans-serif; --d-h1-weight: 600; --d-th-case: uppercase; }';
     const record = JSON.stringify({ look: { bg: '#f1f5f9', h1: '40px', 'h1-track': '-0.02em', max: 'none', font: 'Inter, sans-serif', 'h1-weight': '600', 'th-case': 'uppercase' } });
     for (const withRecord of [true, false]) {
@@ -608,22 +592,16 @@ describe('the look keys and values of the drawing kit', () => {
     }
   });
 
-  it('lets the letter spacing go below zero in the record and on the page', () => {
-    expect(check.lookValueFits('h1-track', '-0.02em')).toBe(true);
-    const dir = make('.d-app { --d-h1-track: -0.02em; }', JSON.stringify({ look: { 'h1-track': '-0.02em' } }));
-    const rest = check.checkTarget(dir).filter((f) => f.includes('[app-look]') || f.includes('[record] look.'));
-    expect(rest.join('\n')).toBe('');
-  });
-
   it('lets a legacy unresolved value stand until the page fills it validly', () => {
-    const dir = make(
-      '.d-app {\n  --d-line: #123456;\n  --d-h1: 24px; /* why: the theme file sets the page heading, drawn at 24 pixels */\n}',
-      JSON.stringify({ look: { line: '#123456', h1: 'unresolved' } }),
-    );
-    const text = check.checkTarget(dir).join('\n');
-    expect(text).not.toContain('unresolved');
-    // the sentinel itself is no value a page or a record may hold as one
-    expect(check.lookValueFits('h1', 'unresolved')).toBe(false);
+    const record = JSON.stringify({ look: { line: '#123456', h1: 'unresolved' } });
+    const about = (dir) => check.checkTarget(dir).filter((f) => /\[(record|app-look)\] .*(look\.h1|--d-h1) /.test(f));
+    expect(about(make('.d-app {\n  --d-line: #123456;\n  --d-h1: 24px; /* why: the theme file sets the page heading, drawn at 24 pixels */\n}', record))).toEqual([]);
+    expect(about(make('.d-app { --d-line: #123456; }', record))).toEqual([
+      'proposal.html: [app-look] the look file left --d-h1 unresolved; fill it from the files it names, with a reason comment (/* why: ... */)',
+    ]);
+    expect(about(make('.d-app { --d-line: #123456; --d-h1: 24px; }', record))).toEqual([
+      'proposal.html: [app-look] --d-h1 fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)',
+    ]);
   });
 });
 
@@ -651,9 +629,7 @@ describe('the shape of the skill folder', () => {
     const mdFiles = ownFiles().filter((f) => f.endsWith('.md'));
     expect(mdFiles).toContain('assets/proposals/team-tasks/CHOICE.selected.md');
     for (const rel of mdFiles) {
-      const file = path.join(skill, rel);
-      if (!existsSync(file)) continue;
-      for (const target of readText(file).matchAll(/`([^`\n]*\/[^`\n]+)`/g)) {
+      for (const target of readText(path.join(skill, rel)).matchAll(/`([^`\n]*\/[^`\n]+)`/g)) {
         const t = target[1];
         if (/^[\w.]+@|^https?:|^\{\{|^r\d|^[A-Z][\w-]*\.md$|^DESIGN-PATTERNS\.md$/.test(t)) continue;
         if (!/\.(md|mjs|css|html|json)$/.test(t)) continue;

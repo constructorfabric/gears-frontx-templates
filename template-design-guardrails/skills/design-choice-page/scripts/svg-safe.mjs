@@ -6,7 +6,7 @@
  */
 
 /** Whitespace, as CSS and HTML read it. */
-export const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
 
 /** The text without every block from `open` to `close`; a block left open runs to the end. One pass, no regular expression. */
 export function withoutBlocks(text, open, close) {
@@ -24,7 +24,7 @@ export function withoutBlocks(text, open, close) {
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 /** The basic HTML entities of a text, decoded once: an app name is escaped once on the page, an svg value is judged as read. */
-export const decodeEntities = (s) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (m, dec, hex, name) => {
+const decodeEntities = (s) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (m, dec, hex, name) => {
   if (name) return ENTITIES[name.toLowerCase()];
   const code = dec ? Number(dec) : parseInt(hex, 16);
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;

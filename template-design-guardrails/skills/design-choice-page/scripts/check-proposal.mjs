@@ -6,7 +6,8 @@
  *
  *   node check-proposal.mjs <proposal.html | revision-dir>
  *
- * Findings, one line each as `file: [kind] message`:
+ * Findings, one line each as `file: [kind] message`, a C0 or C1 control
+ * character printed as \u00XX:
  * - external: the page is not self-contained or runs code of its own: an
  *   attribute that holds a list of addresses (srcset, imagesrcset, ping,
  *   itemtype, profile, attributionsrc, archive), whatever it holds; an
@@ -137,7 +138,8 @@
  *   (no script, no reference outside the page), or an img whose src is a
  *   data: image under the look file's size cap; with a look file beside the
  *   page, the same mark the look file gives (brandMark), and when it gives
- *   brandDefs, the logo defined once and never inlined again;
+ *   brandDefs, the logo defined once and never inlined again; anywhere on
+ *   the page, a <use> that refers to anything but #brand-mark;
  * - text: a {{placeholder}}, TODO, REPLACE or <what goes here> left in the
  *   visible text or an aria-label (written as a tag, it is an element name
  *   that is not HTML, which a browser shows as nothing), garbled characters (UTF-8 read as another
@@ -986,7 +988,7 @@ const enoughWhy = (why) => why !== null && words(why) >= 3;
 // "constructor" or "__proto__" are read as plain names, never as inherited keys. A value is read by
 // its kind against a small allow-list, as strict as the values the kit writes itself; no general CSS
 // parser.
-export const LOOK_KINDS = new Map([
+const LOOK_KINDS = new Map([
   ...['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'].map((k) => [k, 'colour']),
   ...['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'].map((k) => [k, 'length']),
   ['font', 'font family list'], ['h1-weight', 'weight'], ['band-title-weight', 'weight'], ['th-case', 'text case'],
@@ -1123,7 +1125,7 @@ const fitsColour = (v) => {
   return COLOUR_HEX_ONLY.test(l) || NAMED_COLOURS.has(l) || colourFunction(l);
 };
 /** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
-export const lookValueFits = (key, value) => {
+const lookValueFits = (key, value) => {
   const kind = LOOK_KINDS.get(key);
   if (kind === undefined) return false;
   const v = String(value).trim();
@@ -1354,6 +1356,12 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
   if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
+  // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
+  // The cap holds only inside svg.brand-defs: anywhere on the page a use refers to the logo defined once and nothing else.
+  for (const u of find(root, (n) => n.tag === 'use')) {
+    const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => decodeHtml(u.attrs[k]));
+    if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${refs.length ? refs.map((r) => JSON.stringify(r.slice(0, 60))).join(' and ') : 'nothing'}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
+  }
 
   // drawings and notes
   const drawings = find(main, (n) => n.tag === 'figure' && hasClass(n, 'drawing'));
@@ -2429,7 +2437,7 @@ function readFields(text) {
 // The optional parts CHOICE.md accounts for, by the name the field uses, and the key checkPage reports.
 const OPTIONAL_PARTS = [['flow', 'flow'], ['storyboard', 'storyboard'], ['guarantees', 'guarantees'], ['position cue', 'cue']];
 
-export function checkChoice(text, { options = [], pageId, revision, parts = null } = {}) {
+function checkChoice(text, { options = [], pageId, revision, parts = null } = {}) {
   const findings = [];
   const add = (message) => findings.push(`[choice] ${message}`);
   const fields = readFields(text);
@@ -2490,7 +2498,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
 }
 
 /** The largest file the check reads: a proposal page, its look file, its CHOICE.md. */
-export const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024 };
+const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024 };
 const PAGE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
 
@@ -2607,7 +2615,8 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${path.basename(argv[0])}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the page is not clean`];
   }
-  for (const f of findings) log(f);
+  // A finding quotes the page and the record, so a C0 or C1 control character (ESC, BEL) is escaped before it reaches the terminal.
+  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }
