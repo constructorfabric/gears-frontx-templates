@@ -36,7 +36,7 @@ When a folder for the same page exists, check it and act on the row it names in 
 
 ## 1. Get the look
 
-Read the app and save the look file, `look.json`, in the revision folder; `references/look.md` tells the keys it holds and how to fill them, by hand or with the project's own survey tool. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line (checked); step 2 refers back to it:
+Read the app and save the look file, `look.json`, in the revision folder; `references/look.md` tells the keys it holds and how to fill them, by hand or with the project's own survey tool. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line, and never shaped like a revision (`r1`, `r12`), which would read as a revision folder (checked); step 2 refers back to it:
 
 ```bash
 mkdir -p "$R/<page-id>/r1"

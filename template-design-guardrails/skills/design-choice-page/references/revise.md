@@ -18,16 +18,11 @@ The old page is not changed: it records what was shown.
 ## 2. Copy and edit by sections
 
 ```bash
-cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"
+mkdir "$R/<page-id>/r<n+1>" &&
+for f in "$R/<page-id>/r<n>"/*; do [ "${f##*/}" = CHOICE.md ] || cp -R "$f" "$R/<page-id>/r<n+1>/"; done
 ```
 
-`r<n+1>` must not exist before the copy: `cp -R` into an existing folder nests the copy inside it. Remove the copied record right after the copy:
-
-```bash
-rm "$R/<page-id>/r<n+1>/CHOICE.md"
-```
-
-It names `r<n>`, and `r<n+1>` gets its own in step 3; until then the folder is unfinished (`references/record.md`, "Entering again", invariant 3).
+Every file of `r<n>` but its CHOICE.md is copied: the page, the look file and anything else beside them; a hidden temporary file is not. `mkdir` stops when `r<n+1>` exists already. CHOICE.md is never copied, so a copy stopped at any point leaves no record in `r<n+1>`, never half of one: the folder is unfinished (`references/record.md`, "Entering again", invariant 3) until step 3 publishes its own.
 
 Edit `r<n+1>/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 

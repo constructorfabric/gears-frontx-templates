@@ -22,6 +22,7 @@
  *   bundle.
  */
 import { readdirSync, readFileSync, realpathSync, statSync, lstatSync, symlinkSync, linkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync, chmodSync, renameSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -1676,6 +1677,28 @@ describe('the publication of a record, a refusal, and a record folder the check 
     }
   });
 
+  it.skipIf(!canDenyRead)('names the folder damaged when its highest revision folder cannot be searched, and never reads it unfinished', () => {
+    // r2 lists its entries but lets no lookup through: CHOICE.md there cannot be told from no CHOICE.md, so it is no absence.
+    const page = copyOf();
+    const r2 = path.join(page, 'r2');
+    chmodSync(r2, 0o000);
+    try {
+      expect(check.entryState(page)).toBe('damaged');
+      expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
+    } finally {
+      chmodSync(r2, 0o755);
+    }
+    expect(readText(choice(page, 'r2'))).toBe(readText(path.join(example, 'r2/CHOICE.md')));
+    // The revision before it, behind the same denial, is no unwritten revision either: the check stops, never reads it absent.
+    const r1 = path.join(page, 'r1');
+    chmodSync(r1, 0o000);
+    try {
+      expect(check.entryState(page)).toBe('damaged');
+    } finally {
+      chmodSync(r1, 0o755);
+    }
+  });
+
   it('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
@@ -1736,6 +1759,14 @@ describe('the publication of a record, a refusal, and a record folder the check 
       expect(check.entryState(page), `${/Status: (.*)/.exec(first)[1]} then ${/Status: (.*)/.exec(second)[1]}`).toBe(want);
       expect(readText(r1)).toBe(first);
     }
+    // The page of the revision before is gone: the pair is damaged, never finished, and its record is still checked.
+    writeFileSync(r2, awaiting);
+    rmSync(path.join(page, 'r1/proposal.html'));
+    writeFileSync(r1, recordOf(1, 'selected'));
+    expect(run(page)).toEqual({ code: 1, lines: ['r1/proposal.html: [record] missing', 'state: damaged', '1 finding(s)'] });
+    writeFileSync(r1, recordOf(1, 'selected').replace(/^- Purpose: .*\n/m, ''));
+    expect(run(page)).toEqual({ code: 1, lines: ['r1/proposal.html: [record] missing', 'r1/CHOICE.md: [choice] field "Purpose" is missing', 'state: damaged', '2 finding(s)'] });
+    expect(readText(r1)).toBe(recordOf(1, 'selected').replace(/^- Purpose: .*\n/m, ''));
   });
 
   it('holds a refusal in a revision to its exact fields, and keeps it once a later revision replaces it', () => {
@@ -1797,7 +1828,10 @@ describe('the publication of a record, a refusal, and a record folder the check 
     }
     return { state: 'no end', steps: 6 };
   };
-  /** A page folder with r1 in a record state, and r2 copied from r1 then given the worked example's r2 page, when asked. */
+  /**
+   * A page folder with r1 in a record state, and r2 copied from r1 as references/revise.md, step 2, copies it (every file
+   * but CHOICE.md), then given the worked example's r2 page, when asked.
+   */
   const stage = ({ r1, r2 = 'none' }) => {
     const page = copyOf();
     rmSync(path.join(page, 'r2'), { recursive: true });
@@ -1805,7 +1839,7 @@ describe('the publication of a record, a refusal, and a record folder the check 
     else if (r1 === 'none') rmSync(path.join(page, 'r1'), { recursive: true });
     else writeFileSync(choice(page, 'r1'), recordOf(1, r1));
     if (r2 !== 'none') {
-      cpSync(path.join(page, 'r1'), path.join(page, 'r2'), { recursive: true });
+      cpSync(path.join(page, 'r1'), path.join(page, 'r2'), { recursive: true, filter: (src) => path.basename(src) !== 'CHOICE.md' });
       if (r2 === 'edited') for (const f of ['proposal.html', 'look.json']) writeFileSync(path.join(page, 'r2', f), readText(path.join(example, 'r2', f)));
     }
     return page;
@@ -1863,18 +1897,47 @@ describe('the publication of a record, a refusal, and a record folder the check 
     expect(check.entryState(later)).toBe('awaiting');
   });
 
-  /** The rows of the table in references/record.md, "Entering again", with each row's request cells. */
-  const requestsByRow = () => {
+  it.skipIf(process.platform === 'win32')('copies a revision as references/revise.md, step 2, says: never its CHOICE.md, so a copy stopped anywhere is unfinished', () => {
+    const step = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+    const script = /```bash\n([\s\S]*?)```/.exec(step)[1].replaceAll('r<n+1>', 'r2').replaceAll('r<n>', 'r1').replaceAll('<page-id>', 'team-tasks');
+    const page = stage({ r1: 'selected' });
+    const copy = () => execFileSync('sh', ['-c', script], { env: { ...process.env, R: path.dirname(page) }, stdio: 'pipe' });
+    writeFileSync(path.join(page, 'r1/.CHOICE.md.tmp'), 'half a record');
+    copy();
+    // Every file but CHOICE.md, as it is; no hidden temporary file.
+    const files = readdirSync(path.join(page, 'r1')).filter((n) => n !== 'CHOICE.md' && !n.startsWith('.')).sort();
+    expect(readdirSync(path.join(page, 'r2')).sort()).toEqual(files);
+    for (const f of files) expect(readText(path.join(page, 'r2', f)), f).toBe(readText(path.join(page, 'r1', f)));
+    expect(check.entryState(page)).toBe('uncommitted');
+    // An r2 there already stops the copy before it writes anything into it.
+    writeFileSync(path.join(page, 'r2/marker'), '');
+    expect(copy).toThrow();
+    expect(readdirSync(path.join(page, 'r2')).sort()).toEqual([...files, 'marker'].sort());
+    // Stopped at any point: the files before copied, the next one half written. The folder holds no record, never half of
+    // one, so it is unfinished, and its removal returns to the revision before.
+    for (let i = 0; i <= files.length; i += 1) {
+      rmSync(path.join(page, 'r2'), { recursive: true, force: true });
+      mkdirSync(path.join(page, 'r2'));
+      files.slice(0, i).forEach((f) => cpSync(path.join(page, 'r1', f), path.join(page, 'r2', f)));
+      if (i < files.length) writeFileSync(path.join(page, 'r2', files[i]), readText(path.join(page, 'r1', files[i])).slice(0, 100));
+      expect(check.entryState(page), `stopped after ${i} file(s)`).toBe('uncommitted');
+      expect(recover(page), `stopped after ${i} file(s)`).toEqual({ state: 'selected', steps: 1 });
+    }
+  });
+
+  /** The rows of the table in references/record.md, "Entering again", with each row's [request, action] pairs. */
+  const pairsByRow = () => {
     const section = readText(path.join(skill, 'references/record.md')).split('\n## Entering again\n')[1].split('\n## ')[0];
     const rows = new Map();
     let name = null;
     for (const line of section.split('\n').filter((l) => /^\| *\d* *\| /.test(l))) {
       const cells = line.split('|').slice(1, -1).map((x) => x.trim());
       if (cells[0]) name = /^`([a-z-]+)`$/.exec(cells[1])?.[1];
-      rows.set(name, [...(rows.get(name) ?? []), cells[3]]);
+      rows.set(name, [...(rows.get(name) ?? []), [cells[3], cells[4]]]);
     }
     return rows;
   };
+  const requestsByRow = () => new Map([...pairsByRow()].map(([name, pairs]) => [name, pairs.map(([request]) => request)]));
 
   it('names one action for every reply at hand (D9) in each row it matters to, and "any" elsewhere', () => {
     const D9 = ['none, or the same pending request', 'a reply that carries a choice', 'an explicit refusal', 'a reply that is not a choice, or none', 'a request to see changes before choosing', 'a request that changes the chosen page', 'the person asks to see the page drawn', 'a request to see a design again', 'keep this page'];
@@ -1896,6 +1959,48 @@ describe('the publication of a record, a refusal, and a record folder the check 
     // Each reply of D9 has its row: refusal before a page and after one, choice, keep, both kinds of new revision.
     const all = [...rows.values()].flat().map((c) => c.replace(/^Status [a-z ]+: /, ''));
     for (const reply of D9) expect(all, reply).toContain(reply);
+  });
+
+  it('pairs each reply (D9) with its own action: refusal, choice, feedback first, new revision first, keep this page', () => {
+    const REFUSE = '"Record a refusal" below';
+    const ANSWER = '"Record the answer" below';
+    const FEEDBACK_FIRST = '`references/revise.md`, the feedback recorded first.';
+    const NEW_FIRST = '`references/revise.md`, the new revision published first';
+    const ASK = 'ask one short question that settles the choice';
+    // Each request cell of a row it matters to, with a part of its action that only that action holds.
+    const want = {
+      'no-record': { 'an explicit refusal': `${REFUSE}, before any revision.`, 'anything else': 'Start: `references/propose.md`, `r1`.' },
+      declined: { 'the person asks to see the page drawn': 'Start `r1`: `references/propose.md`.', 'anything else': 'Hand back no chosen design with the recorded refusal' },
+      'revision-declined': { 'a request to see a design again': NEW_FIRST, 'anything else': 'Hand back no chosen design, the revision folder and the recorded refusal' },
+      'page-findings': {
+        'Status selected: none, or the same pending request': 'Return the revision folder and name the findings; ask nothing.',
+        'Status selected: a request that changes the chosen page': 'As row 11.',
+        'Status replaced: any': 'As row 13, and name the findings.',
+        'a reply that carries a choice': ANSWER,
+        'an explicit refusal': `${REFUSE}; check again.`,
+        'keep this page': `Ask the one short question that settles the choice, as row 12 does.`,
+        'a request to see changes before choosing': FEEDBACK_FIRST,
+        'a reply that is not a choice, or none': 'keep this page and choose, or draw the next revision',
+      },
+      selected: { 'none, or the same pending request': 'draw nothing, ask nothing', 'a request that changes the chosen page': NEW_FIRST },
+      awaiting: {
+        'a reply that carries a choice': ANSWER,
+        'an explicit refusal': `${REFUSE}; check again.`,
+        'a request to see changes before choosing': FEEDBACK_FIRST,
+        'a reply that is not a choice, or none': ASK,
+      },
+    };
+    const others = { [REFUSE]: 'a refusal', [ANSWER]: 'an answer', [FEEDBACK_FIRST]: 'feedback first', [NEW_FIRST]: 'new revision first' };
+    for (const [name, pairs] of pairsByRow()) {
+      if (!want[name]) continue;
+      expect(pairs.map(([request]) => request), name).toEqual(Object.keys(want[name]));
+      for (const [request, action] of pairs) {
+        const part = want[name][request];
+        expect(action, `${name}: ${request}`).toContain(part);
+        // No action holds the mark of another kind of action: a refusal never records an answer, and so on.
+        for (const [mark, kind] of Object.entries(others)) if (!part.includes(mark)) expect(action, `${name}: ${request} is not ${kind}`).not.toContain(mark);
+      }
+    }
   });
 });
 
@@ -1943,6 +2048,28 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
       expect(f).not.toContain('x'.repeat(41));
     }
     expect(echoes).toContain(`[external] <meta http-equiv=${JSON.stringify(long.slice(0, 40))}> is not allowed; the page keeps only the skeleton's meta`);
+  });
+
+  it('lists at most ten page values in one finding, then how many more, however many short values the page holds', () => {
+    const dir = path.join(tmp, `dcp-list-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(dir);
+    try {
+      const file = path.join(dir, 'proposal.html');
+      const tasks = readText(path.join(skill, 'assets/proposals/team-tasks/r2/proposal.html'));
+      const at = tasks.indexOf('</fieldset>', tasks.indexOf('data-q="option"'));
+      // Five thousand more option cards in the answer block, each value and data-say short enough to be echoed whole.
+      const cards = Array.from({ length: 5000 }, (_, i) => `<label><input type="radio" name="option" value="Z${i}" data-say="${'y'.repeat(40)}"> <b>N</b></label>`).join('');
+      writeFileSync(file, tasks.slice(0, at) + cards + tasks.slice(at));
+      const lines = [];
+      expect(check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(1);
+      const differ = lines.filter((l) => l.includes('the options of the answer block'));
+      expect(differ).toHaveLength(1);
+      expect(differ[0]).toContain(', and 4992 more)');
+      expect(differ[0].split(' say ').length - 1).toBeLessThanOrEqual(20);
+      for (const l of lines) expect(l.length, l.slice(0, 80)).toBeLessThan(2000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('prints at most 200 findings, then one line for the rest, and counts them all', () => {
@@ -2026,6 +2153,21 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     writeFileSync(r1, set(readText(r1), 'Status', 'awaiting selection'));
     writeFileSync(r2, set(text, 'Replaces', 'none'));
     expect(run(page).lines.slice(-2)).toEqual(['state: lineage-broken', '1 finding(s)']);
+  });
+
+  it('reserves page ids shaped like a revision: a page folder r1 is named in a finding, and a missing one is no page', () => {
+    const root = recordFolder();
+    const page = path.join(root, 'r1');
+    cpSync(path.join(skill, 'assets/proposals/account-settings/r1'), path.join(page, 'r1'), { recursive: true });
+    writeFileSync(path.join(page, 'r1/CHOICE.md'), set(readText(path.join(page, 'r1/CHOICE.md')), 'Page id', 'r1'));
+    const finding = 'r1: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)';
+    expect(check.checkTarget(path.join(page, 'r1'))).toEqual([finding]);
+    expect(check.entryState(page)).toBe('page-findings');
+    expect(run(path.join(page, 'r1'))).toEqual({ code: 1, lines: [finding, '1 finding(s)'] });
+    // A page id shaped like a revision, with no folder yet, is an input error, never state no-record.
+    const fresh = recordFolder();
+    expect(run(path.join(fresh, 'r7')).code).toBe(2);
+    for (const id of ['r', 'r0', 'r01', 'rr1', 'r1-list']) expect(run(path.join(fresh, id)), id).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
   });
 
   it('prints state no-record for a page id with no folder yet, and an input error when its record folder is missing', () => {
@@ -2140,12 +2282,8 @@ describe('the target of a page folder check, the Revision marker, the mixed find
   it('keeps the record prose on the rules the check follows', () => {
     const record = readText(path.join(skill, 'references/record.md'));
     const revise = readText(path.join(skill, 'references/revise.md'));
-    // The copied record is removed right after the copy, so the folder check before publishing names only CHOICE.md.
-    const copy = revise.indexOf('cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"');
-    const remove = revise.indexOf('rm "$R/<page-id>/r<n+1>/CHOICE.md"');
-    expect(copy).toBeGreaterThan(-1);
-    expect(remove).toBeGreaterThan(copy);
-    expect(revise.slice(copy, remove)).not.toContain('## ');
+    // The copy itself runs in the test of references/revise.md, step 2; the record says what it leaves out.
+    expect(record).toContain('`references/revise.md` copies every file of `r<n>` into `r<n+1>` but CHOICE.md');
     for (const text of [record, revise]) expect(text).toContain('the new request when a selected or declined page is replaced');
     expect(record).toContain('only the highest is removed this way');
     expect(readText(path.join(skill, 'templates/CHOICE.md'))).toContain('`node scripts/check-proposal.mjs <revision-dir>/.CHOICE.md.tmp`');

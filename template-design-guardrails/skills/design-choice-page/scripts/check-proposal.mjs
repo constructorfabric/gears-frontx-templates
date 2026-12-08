@@ -435,6 +435,10 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+/** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
+const LISTED = 10;
+// A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
+const listOf = (xs) => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(', ')}, and ${xs.length - LISTED} more` : xs.join(', '));
 
 /** The comment that opens at html[lt] ("<!--"), read as a browser reads it: { end, text, closed }; an unclosed one runs to the end of the page. */
 function readComment(html, lt) {
@@ -1294,7 +1298,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (!ids.includes('map') && !ids.includes('overview')) add('sections', 'the page needs an overview, or a map of the screens');
   const known = ids.filter((id) => SECTION_ORDER.includes(id));
   const sorted = [...known].sort((a, b) => SECTION_ORDER.indexOf(a) - SECTION_ORDER.indexOf(b));
-  if (known.join() !== sorted.join()) add('sections', `sections out of order: ${known.join(', ')}; expected ${sorted.join(', ')}`);
+  if (known.join() !== sorted.join()) add('sections', `sections out of order: ${listOf(known)}; expected ${listOf(sorted)}`);
   const sectionById = new Map(sections.map((n) => [n.attrs.id, n]));
   const labels = optionLabels(sectionById.get('how'));
   checkTakeaways({ sections, spaceless: unspaced(root), lang: primaryLang(root), labels, add });
@@ -1673,7 +1677,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     const named = (w, h) => (english || withOptions ? w.name === h.name : h.name !== '');
     const said = (w, h) => (withOptions ? `${w.value}. ${h.say}` === w.name : english ? h.say === w.say : h.say !== '');
     const same = want.length === have.length && want.every((w, i) => w.value === have[i].value && named(w, have[i]) && said(w, have[i]));
-    const show = (xs) => xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${snippet(x.say)}`}`).join(', ') || 'none';
+    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${snippet(x.say)}`}`)) || 'none';
     if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say } : w)))})`);
     // As with the phrases: a card of one design on a page in another language says its answer in that language.
     if (!english && !withOptions) {
@@ -1845,7 +1849,7 @@ function checkViews({ how, screens, optionNodes, add }) {
     viewsOf.set(unit, [...new Set(figs.map((x) => x.view))].sort().join('+') || 'none');
   }
   const optionViews = new Set(optionNodes.map((o) => viewsOf.get(o)));
-  if (optionViews.size > 1) add('views', `options differ in which views they show (${optionNodes.map((o) => `#${clip(o.attrs.id)}: ${viewsOf.get(o)}`).join(', ')}); show every option the same way`);
+  if (optionViews.size > 1) add('views', `options differ in which views they show (${listOf(optionNodes.map((o) => `#${clip(o.attrs.id)}: ${viewsOf.get(o)}`))}); show every option the same way`);
 }
 
 /** The parts of references/page-parts.md: thumbnails, map, chips, disclosures, glossary, tips, paths, data lines, mapping, revision. */
@@ -2115,7 +2119,7 @@ function checkStory({ main, how, english, add }) {
   if (withStory.length && withStory.length < options.length) {
     const rec = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended'))[0];
     const recId = rec ? fragment(rec) : null;
-    if (withStory.length > 1 || withStory[0].attrs.id !== recId) add('storyboard', `storyboards in ${withStory.map((o) => `#${clip(o.attrs.id)}`).join(', ')} but not in every option: one storyboard sits in the recommended option when the interaction is the same in all, else one per option`);
+    if (withStory.length > 1 || withStory[0].attrs.id !== recId) add('storyboard', `storyboards in ${listOf(withStory.map((o) => `#${clip(o.attrs.id)}`))} but not in every option: one storyboard sits in the recommended option when the interaction is the same in all, else one per option`);
     else if (!find(withStory[0], (n) => n.tag === 'p' && hasClass(n, 'story-same') && norm(textOf(n))).length) add('storyboard', `the storyboard in #${clip(withStory[0].attrs.id)} is the only one: add the line (p.story-same) saying it is the same in the other options`);
   }
   for (const story of find(main, (n) => n.tag === 'ol' && hasClass(n, 'story'))) {
@@ -2684,8 +2688,9 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   if (design !== undefined && !['one', 'options'].includes(design)) add('Design is "one" or "options"');
   if (design === 'options' && listed.length < 2) add('Design is "options" but fewer than two "- Option <letter>:" lines');
   if (design === 'one' && listed.length) add('Design is "one" but option lines are listed');
-  if (options.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
-  if (!options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
+  // options null: the page is missing, so nothing is compared with it (its absence is a finding of its own).
+  if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
+  if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
   if (record) {
     // Each option line starts with the option's name as the page's h3 gives it ("- Option a: Table. Best for: ...").
     for (const [, letter, rest] of text.matchAll(/^- Option ([a-z]): (.*)$/gm)) {
@@ -2766,7 +2771,8 @@ const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, '
  * (references/record.md, "Entering again"). A folder check and the entry state ignore these files; the agent removes them.
  */
 const TEMP_OF = { 'CHOICE.md': '.CHOICE.md.tmp', 'declined.md': '.declined.md.tmp' };
-const PAGE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// A page id is never shaped like a revision (r1, r2, ...): such a folder would read as a revision folder.
+const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
 // The Revision line of templates/CHOICE.md before it is filled.
 const TEMPLATE_REVISION = '<r1, r2, ...>';
@@ -2803,9 +2809,14 @@ function surveyShape(survey) {
   return wrong;
 }
 
-const lstatOrNull = (file) => { try { return lstatSync(file); } catch { return null; } };
-// Only a path that is not there is missing: one the check may not look at (EACCES) is a folder it cannot read.
-const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return err.code === 'ENOENT'; } };
+// Only a path that is not there is missing (ENOENT; ENOTDIR when a file stands where a folder on the way should be;
+// ENAMETOOLONG, a name no folder can hold). Any other error (EACCES on a folder without search permission) is thrown:
+// what the check cannot look at is never absent, so a written record behind it is never read as unfinished and removed.
+const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
+const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
+const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
+// Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
+const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
 const revisionNumber = (name) => Number(name.slice(1));
 
 /**
@@ -2817,11 +2828,17 @@ const revisionNumber = (name) => Number(name.slice(1));
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
-  const dirStat = lstatOrNull(dir);
+  const file = path.join(dir, 'CHOICE.md');
+  let dirStat;
+  let stat;
+  try {
+    dirStat = lstatOrNull(dir);
+    stat = dirStat?.isDirectory() ? lstatOrNull(file) : null;
+  } catch (err) {
+    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
+  }
   if (!dirStat) return { kind: 'missing' };
   if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
-  const file = path.join(dir, 'CHOICE.md');
-  const stat = lstatOrNull(file);
   if (!stat) return { kind: 'uncommitted' };
   if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
   if (stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
@@ -2904,8 +2921,9 @@ const damaged = (findings) => ({ state: 'damaged', findings });
 
 /** The entry state of a page folder and the findings behind it: the row of references/record.md that applies. */
 function entryOf(at) {
-  const folder = lstatOrNull(at);
-  if (!folder) return isMissing(at) ? { state: 'no-record', findings: [] } : damaged([`${clip(path.basename(at))}: [record] the page folder cannot be read`]);
+  let folder;
+  try { folder = lstatOrNull(at); } catch { return damaged([`${clip(path.basename(at))}: [record] the page folder cannot be read`]); }
+  if (!folder) return { state: 'no-record', findings: [] };
   if (!folder.isDirectory()) return damaged([`${clip(path.basename(at))}: [record] not a page folder`]);
   // Only rN entries are revisions: a temporary file (.CHOICE.md.tmp, .declined.md.tmp) is never one.
   const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => revisionNumber(a) - revisionNumber(b));
@@ -2929,7 +2947,9 @@ function entryOf(at) {
   const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
     const old = checkTarget(path.join(at, before)).map((f) => `${before}/${f}`);
-    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `));
+    // A missing page of the revision before is lost history, as row 5 is for the highest one: the pair is damaged, with
+    // the findings of its record, which is checked without the page.
+    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `) || f === `${before}/proposal.html: [record] missing`);
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
@@ -3003,16 +3023,19 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     if (stat.size > cap) { out.push(`${name}: [record] ${stat.size} bytes, over the ${cap} byte cap; it is not read`); return null; }
     return readFileSync(file, 'utf8');
   };
-  // A link that leads nowhere is still a link: it gets the refusal below, never "missing".
-  if (!existsSync(page) && !lstatOrNull(page)) return [`${clip(path.basename(page))}: [record] missing`];
+  // A link that leads nowhere is still a link: it gets the refusal below, never "missing". In a revision folder the
+  // record is still read without its page, so a record beside a missing page is never taken as clean.
+  const pageMissing = !existsSync(page) && !lstatOrNull(page);
+  if (pageMissing) out.push(`${clip(path.basename(page))}: [record] missing`);
+  if (pageMissing && !isDir) return out;
   const abs = path.resolve(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
     const revision = path.basename(abs);
-    if (!PAGE_ID.test(pageId)) out.push(`${clip(pageId)}: [record] the page id is lower-case letters, digits and single hyphens`);
+    if (!PAGE_ID.test(pageId)) out.push(`${clip(pageId)}: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)`);
     if (!REVISION.test(revision)) out.push(`${clip(revision)}: [record] a revision folder is r1, r2, and so on`);
   }
-  const linkStat = (file) => { try { return lstatSync(file); } catch { return null; } };
+  const linkStat = lstatOrNull;
   // The page gets the same refusal when the folder is checked: read as it lies, never through a link.
   if (isDir) {
     const pageStat = linkStat(page);
@@ -3043,11 +3066,18 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   else if (linkStat(path.join(dir, 'survey.json'))) survey = recordOf('survey.json');
   // A revision folder keeps the look its page was drawn from; with neither file the folder is not complete.
   else if (isDir) out.push('look.json: [record] missing');
-  const html = load(page, CAPS['proposal.html'], path.basename(page));
-  if (html === null) return out;
+  const html = pageMissing ? null : load(page, CAPS['proposal.html'], path.basename(page));
+  if (html === null && !pageMissing) return out;
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
-  const { findings, options, parts, record } = checkPage(html, { survey, folder });
-  out.push(...findings.map((f) => `${clip(path.basename(page))}: ${f}`));
+  // Without its page the record is checked on its own: options null leaves out every comparison with the page.
+  let options = null;
+  let parts = null;
+  let record = null;
+  if (html !== null) {
+    let findings;
+    ({ findings, options, parts, record } = checkPage(html, { survey, folder }));
+    out.push(...findings.map((f) => `${clip(path.basename(page))}: ${f}`));
+  }
   if (isDir) {
     const choice = path.join(target, choiceName);
     const choiceStat = linkStat(choice);
@@ -3091,9 +3121,10 @@ const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u2
  */
 function folderKind(target) {
   const name = path.basename(target);
-  const stat = lstatOrNull(target);
+  let stat = null;
+  try { stat = lstatOrNull(target); } catch { /* not missing: read below as a page folder entry() names damaged */ }
   // A link on the way to the parent is refused before the entry state is read (main, linkRefusal).
-  if (!stat) return PAGE_ID.test(name) && !REVISION.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
+  if (!stat) return PAGE_ID.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
   // A link named as a page id that leads to a folder is a page folder the check refuses, without reading through it.
   if (stat.isSymbolicLink()) { let to = null; try { to = statSync(target); } catch { /* a broken link */ } return PAGE_ID.test(name) && to?.isDirectory() ? 'page' : null; }
   if (!stat.isDirectory() || REVISION.test(name) || existsSync(path.join(target, 'proposal.html'))) return null;
@@ -3109,7 +3140,8 @@ function folderKind(target) {
  * counts, so that main refuses it; a folder that cannot be read does not.
  */
 function isRecordFolder(dir) {
-  const stat = lstatOrNull(dir);
+  let stat = null;
+  try { stat = lstatOrNull(dir); } catch { return false; }
   if (stat?.isSymbolicLink()) return true;
   if (!stat?.isDirectory() || REVISION.test(path.basename(dir))) return false;
   try { return !readdirSync(dir).some((n) => REVISION.test(n) || n === 'declined.md' || n === 'proposal.html'); } catch { return false; }
@@ -3133,7 +3165,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
     const pending = name === TEMP_OF['CHOICE.md'];
     // A page folder that does not exist yet is reached through its parent, which is read as it lies too.
-    const refused = pageFolder || mark || pending ? linkRefusal(lstatOrNull(target) ? argv[0] : path.dirname(target)) : null;
+    const refused = pageFolder || mark || pending ? linkRefusal(canLook(target) ? argv[0] : path.dirname(target)) : null;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no declined.md, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder ($R/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings } = entry(target));
