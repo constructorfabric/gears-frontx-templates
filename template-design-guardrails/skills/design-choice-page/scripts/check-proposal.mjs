@@ -436,6 +436,8 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+/** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
+const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
 // A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
@@ -3325,10 +3327,12 @@ function upThroughLink(given) {
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(clip(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   const target = path.resolve(argv[0]);
   const kind = folderKind(target);
-  if (kind === null && !existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(clip(argv[0]))}`); return 2; }
+  // The target is looked up, walked and read as resolved: a ".." is dropped before the system could follow a link
+  // under it (upThroughLink refuses that case).
+  if (kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
   const pageFolder = kind === 'page';
   let findings;
@@ -3341,10 +3345,12 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     const pending = name === TEMP_OF['CHOICE.md'];
     // Every target is read as it lies: a link on its way (up to the record folder) refuses it before a read, and a page
     // folder that does not exist yet is reached through the part of its path that does.
-    let refused = linkRefusal(target, { pageFolder });
-    // The check reads the resolved path, but mv -f renames the argument as given, and the system takes a ".." in it
-    // after the link before it: a temporary file reached that way would be checked in one folder and published in another.
-    if (!refused && (pending || name === TEMP_OF['declined.md']) && upThroughLink(argv[0])) refused = `${clip(name)}: [record] the path to it goes up ("..") from a symbolic link, so mv -f would publish another file than the one checked; give its real path`;
+    // The check reads the resolved path, but the system takes a ".." in the argument after the link before it: a page or
+    // folder reached that way names another place than the one checked, and a temporary file would be checked in one
+    // folder and published by mv -f in another.
+    let refused = upThroughLink(argv[0])
+      ? `${clip(name)}: [record] the path to it goes up ("..") from a symbolic link, so ${pending || name === TEMP_OF['declined.md'] ? 'mv -f would publish another file than the one checked' : 'it names another place than the one the check would read'}; give its real path`
+      : linkRefusal(target, { pageFolder });
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;

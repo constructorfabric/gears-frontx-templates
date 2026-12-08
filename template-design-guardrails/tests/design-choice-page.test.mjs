@@ -1310,11 +1310,15 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(errors[0].split('\n')[0]).toBe('unknown argument: --x\\u001b[31m');
     expect(errors[1]).toBe('no such file or folder: no-such-\\u202e-\\u0007');
     expect(errors.join('').match(/[\u0000-\u0009\u000b-\u001f\u202e]/)).toBe(null);
-    // An argument of any length is echoed in its first 40 characters.
-    expect(run([`--${'y'.repeat(5000)}`])).toBe(2);
-    expect(run([path.join(tmp, 'Z'.repeat(200))])).toBe(2);
-    expect(errors[2].split('\n')[0]).toBe(`unknown argument: --${'y'.repeat(38)}...`);
-    expect(errors[3]).toBe(`no such file or folder: ${path.join(tmp, 'Z'.repeat(200)).slice(0, 40)}...`);
+    // An argument of any length is echoed in its first and last 20 characters, so a long path still shows its end.
+    expect(run([`--${'y'.repeat(5000)}z-tail`])).toBe(2);
+    const long = path.join(tmp, 'Z'.repeat(200), 'my-page-id/r3/proposal.html');
+    expect(run([long])).toBe(2);
+    expect(errors[2].split('\n')[0]).toBe(`unknown argument: --${'y'.repeat(18)}...${'y'.repeat(14)}z-tail`);
+    expect(errors[3]).toBe(`no such file or folder: ${long.slice(0, 20)}...-id/r3/proposal.html`);
+    // Up to 40 characters an argument is echoed whole.
+    expect(run([`--${'w'.repeat(38)}`])).toBe(2);
+    expect(errors[4].split('\n')[0]).toBe(`unknown argument: --${'w'.repeat(38)}`);
   });
 
   it('names a record whose Proposal is not the page of its revision folder', () => {
@@ -2296,7 +2300,7 @@ describe('the target of a page folder check, the Revision marker, the mixed find
 
   it('reads a missing target as a page folder only inside a record folder, else as an input error', () => {
     const root = recordFolder();
-    const missing = (target) => ({ code: 2, lines: [`no such file or folder: ${target.length > 40 ? `${target.slice(0, 40)}...` : target}`] });
+    const missing = (target) => ({ code: 2, lines: [`no such file or folder: ${target.length > 40 ? `${target.slice(0, 20)}...${target.slice(-20)}` : target}`] });
     // A page named without .html inside a revision folder, and a page id inside a page folder.
     for (const rel of ['team-tasks/r2/proposal', 'team-tasks/proposal']) expect(run(path.join(root, rel))).toEqual(missing(path.join(root, rel)));
     // A mistyped page id in the record folder cannot be told from a new page.
@@ -2727,6 +2731,8 @@ describe('the record folder of a path whose page folder is no page id, and a dam
     mkdirSync(path.join(project, 'proposals'), { recursive: true });
     cpSync(example, path.join(project, 'proposals/team-tasks'), { recursive: true });
     cpSync(path.join(example, 'r2/CHOICE.md'), path.join(project, 'proposals/team-tasks/r2/.CHOICE.md.tmp'));
+    // A target is looked up as resolved, so each temporary file exists in the project too.
+    writeFileSync(path.join(project, 'proposals/team-tasks/.declined.md.tmp'), 'inside');
     const outside = path.join(root, 'outside');
     mkdirSync(path.join(outside, 'x'), { recursive: true });
     mkdirSync(path.join(outside, 'team-tasks/r2'), { recursive: true });
@@ -2737,12 +2743,26 @@ describe('the record folder of a path whose page folder is no page id, and a dam
     return project;
   };
 
-  it.skipIf(!canLink)('reads a page given with ".." after a link where the check walked, never the file the system reaches outside', () => {
+  it.skipIf(!canLink)('refuses a page, a revision folder or a page folder given with ".." after a link, which the system takes outside', () => {
     const project = upThroughLink();
     // The system takes ".." after the link: the raw path leads outside.
     expect(spawnSync('cat', ['proposals/alias/../team-tasks/r2/proposal.html'], { cwd: project, encoding: 'utf8' }).stdout).toBe('<html>outside</html>');
-    // The check reads the page in the project, the same as without "alias/..".
-    expect(runIn(project, 'proposals/alias/../team-tasks/r2/proposal.html')).toEqual(runIn(project, 'proposals/team-tasks/r2/proposal.html'));
+    const refusal = (name) => `${name}: [record] the path to it goes up ("..") from a symbolic link, so it names another place than the one the check would read; give its real path`;
+    for (const rel of ['proposals/alias/../team-tasks/r2/proposal.html', 'proposals/alias/../team-tasks/r2']) {
+      expect(runIn(project, rel), rel).toEqual({ code: 1, lines: [refusal(path.basename(rel)), '1 finding(s)'] });
+    }
+    expect(runIn(project, 'proposals/alias/../team-tasks')).toEqual({ code: 1, lines: [refusal('team-tasks'), 'state: damaged', '1 finding(s)'] });
+  });
+
+  it.skipIf(!canLink)('names a target missing as resolved an input error, even when its raw path through a link exists', () => {
+    const project = upThroughLink();
+    mkdirSync(path.join(project, '../outside/only-outside/r1'), { recursive: true });
+    writeFileSync(path.join(project, '../outside/only-outside/r1/proposal.html'), '<html>outside</html>');
+    const rel = 'proposals/alias/../only-outside/r1/proposal.html';
+    // Resolved, the path names proposals/only-outside, which does not exist.
+    expect(existsSync(path.join(project, 'proposals/only-outside'))).toBe(false);
+    expect(spawnSync('cat', [rel], { cwd: project, encoding: 'utf8' }).stdout).toBe('<html>outside</html>');
+    expect(runIn(project, rel)).toEqual({ code: 2, lines: [`no such file or folder: ${rel.slice(0, 20)}...${rel.slice(-20)}`] });
   });
 
   it.skipIf(!canLink)('refuses a temporary record file given with ".." after a link, and never a plain ".." or one through a link above the project', () => {
