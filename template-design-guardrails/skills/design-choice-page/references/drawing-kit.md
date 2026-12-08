@@ -4,7 +4,7 @@ Blocks that mirror the host app's components and the app's chrome, in plain HTML
 
 ## Custom properties
 
-Every colour, size and spacing of a block comes from a `--d-*` property on `.d-app`. The look file records each value with the file it was read from, and per screen what it uses beyond the shared values (its own heading, section heading and bands, `screenLooks`), in the order the app uses them: the CSS Modules of the screens the app shows (and the kit tokens their root re-declares), the shell's header and menu styles, the active theme's own variables, and only then the installed kit. The defaults in `draw.css` are the kit's light values.
+Every colour, size and spacing of a block comes from a `--d-*` property on `.d-app`. The look file records each value with the file it was read from, and per screen what it uses beyond the shared values (its own heading, section heading and bands, `screenLooks`), in the order the app uses them: the CSS Modules of the screens the app shows (and the kit tokens their root re-declares), the shell's header and menu styles, the active theme's own variables, and only then the installed kit. The defaults in `draw.css` are the browser's system colours (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`), so a block keeps drawing when the app gives nothing; every value of the look file overrides its default.
 
 | Property | Read from (app first, kit last) | Used for |
 |---|---|---|

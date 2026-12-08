@@ -7,23 +7,25 @@
   proposal page sets them in its app-look style. Shapes the app's chrome can
   take (where the header links sit, how the active link is marked, a phone
   header with a second row of links) are block variants: classes the look
-  file names. The defaults below are the kit's light values, so a block
-  renders without them. This file is copied unchanged into
+  file names. The defaults below are system colour fallbacks (Canvas,
+  CanvasText, Highlight, HighlightText), so a block renders without the
+  app's values, and every look key still overrides its default. This file
+  is copied unchanged into
   templates/proposal.html; a drawing uses only these classes and never
   restyles them.
 */
 .d-app {
-  --d-bg: #f1f5f9; --d-surface: #ffffff; --d-text: #0f172a; --d-muted: #334155;
-  --d-subtle: #f1f5f9; --d-line: #e2e8f0; --d-accent: #0065e3; --d-accent-text: #ffffff;
-  --d-ok: #047857; --d-ok-soft: #e8f8f1; --d-warn: #92400e; --d-warn-soft: #fff7d6;
-  --d-danger: #be123c; --d-danger-soft: #fff1f2; --d-info: #2563eb; --d-info-soft: #eaf2ff;
-  --d-nav-bg: #0f172a; --d-nav-text: #b3b9c3; --d-nav-active: #0065e3; --d-nav-active-text: #ffffff;
+  --d-bg: Canvas; --d-surface: Canvas; --d-text: CanvasText; --d-muted: CanvasText;
+  --d-subtle: Canvas; --d-line: CanvasText; --d-accent: Highlight; --d-accent-text: HighlightText;
+  --d-ok: CanvasText; --d-ok-soft: Canvas; --d-warn: CanvasText; --d-warn-soft: Canvas;
+  --d-danger: CanvasText; --d-danger-soft: Canvas; --d-info: CanvasText; --d-info-soft: Canvas;
+  --d-nav-bg: Canvas; --d-nav-text: CanvasText; --d-nav-active: Highlight; --d-nav-active-text: HighlightText;
   --d-radius: 0.625rem; --d-font: ui-sans-serif, system-ui, sans-serif;
   --d-h1: 1.25rem; --d-h2: 1rem; --d-body: 0.875rem; --d-small: 0.75rem;
   --d-h1-weight: 600; --d-h1-track: normal; --d-lead: 0.875rem; --d-stat: 1.75rem; --d-th-case: none;
   --d-gutter: 28px; --d-max: 100%; --d-top: 24px; --d-btn-h: 34px; --d-btn-radius: 8px;
   --d-nav-h: 52px; --d-nav-pad: 20px; --d-nav-gap: 16px; --d-nav-size: 0.875rem;
-  --d-toplink: #334155; --d-toplink-active: #0f172a; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: #0f172a;
+  --d-toplink: CanvasText; --d-toplink-active: CanvasText; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: CanvasText;
   --d-h1-phone: 1.25rem; --d-gutter-phone: 16px; --d-top-phone: 16px; --d-nav-h-phone: 52px; --d-navrow-h-phone: 40px;
   --d-section: calc(var(--d-h1) * 0.8); --d-section-phone: calc(var(--d-h1-phone) * 0.8);
   --d-band-bg: var(--d-accent); --d-band-text: var(--d-accent-text); --d-band-alt-bg: var(--d-text); --d-band-alt-text: var(--d-surface);

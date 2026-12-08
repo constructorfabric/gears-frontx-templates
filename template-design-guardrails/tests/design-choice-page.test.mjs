@@ -353,7 +353,10 @@ describe('the restored page styles', () => {
   // unbroken answer wraps inside its box instead of widening the page past a phone screen.
   // Nothing reads the bundle any more: the bytes this skill ships are pinned here by sha256
   // instead. Comments are stripped before hashing, as the comparison they replaced did; the
-  // frame pin covers every colour value of the page frame.
+  // frame pin covers every colour value of the page frame. The pins moved when the frame's
+  // own light palette and the drawing kit's fixed defaults were replaced by system colour
+  // fallbacks; the palette test below parses the declarations themselves, so a changed hash
+  // alone does not carry the "no colour of its own" rule.
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
@@ -365,8 +368,8 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '507d3c02b35857637ed4113fbec30bd4ddb0afc569eb551ade4766b78fc7f581';
-  const DRAW_CSS_PIN = 'c11d3767fd4fde1f41888c7815af0b31e044f9d3df4b0f43d3a4796d28dc74e1';
+  const FRAME_PIN = '79ce66b5703b0c502ddfa735a1de971ba0cf0f6ce6ffbf1989dd6e777b7b3257';
+  const DRAW_CSS_PIN = '1682349e94465f870b01f96aa263dcd638df6c3c60688bc82d9d93130a0ab0f9';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -375,6 +378,59 @@ describe('the restored page styles', () => {
     expect(sha256(blockCss(page, 'frame', 'the skeleton')), 'the skeleton\'s frame block').toBe(FRAME_PIN);
     expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_CSS_PIN);
     expect(sha256(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))).trimEnd()), 'templates/draw/draw.css').toBe(DRAW_CSS_PIN);
+  });
+
+  // The frame and the drawing kit carry no colour of their own: every colour-bearing
+  // declaration resolves to a frame or --d-* variable, a system colour, currentColor,
+  // transparent, or one of the fixed color-mix(in srgb, var(--text) N%, transparent)
+  // recipes (the window shadow and the dialog backdrop). Stripping those allowed forms
+  // from every declaration must leave nothing that names a colour: no hex, no rgb(),
+  // hsl() or other colour function, no named colour. GrayText is held to disabled
+  // controls only; the frame has none, so it must not appear there at all.
+  const SYSTEM_COLOURS = ['Canvas', 'CanvasText', 'Highlight', 'HighlightText', 'ButtonFace', 'ButtonText', 'LinkText'];
+  const NAMED_COLOURS = ['aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen', 'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke', 'yellow', 'yellowgreen'];
+  const stripAllowed = (value) => value
+    .replace(/color-mix\(\s*in\s+srgb\s*,\s*var\(--[\w-]+\)\s+[\d.]+%\s*,\s*transparent\s*\)/gi, ' ')
+    .replace(/var\(--[\w-]+(?:\s*,[^()]*)?\)/g, ' ')
+    .replace(new RegExp(`\\b(?:${SYSTEM_COLOURS.join('|')})\\b`, 'gi'), ' ')
+    .replace(/\b(?:currentcolor|transparent)\b/gi, ' ');
+  const colourBearer = (prop) => prop.startsWith('--')
+    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration'].includes(prop)
+    || prop.endsWith('-color')
+    || ['background', 'border', 'outline'].some((p) => prop.startsWith(p));
+  const colourLiterals = (css, label) => {
+    const bad = [];
+    // One rule at a time, so a finding names its selector and GrayText can be held to
+    // a disabled control's rules; rules inside at-rules match on their own selectors.
+    for (const rule of css.match(/[^{}]+\{[^{}]*\}/g) ?? []) {
+      const selector = rule.slice(0, rule.indexOf('{')).trim().replace(/\s+/g, ' ');
+      for (const decl of rule.slice(rule.indexOf('{') + 1, rule.lastIndexOf('}')).split(';')) {
+        const m = decl.trim().match(/^([-\w]+)\s*:\s*([\s\S]*)$/);
+        if (!m || !colourBearer(m[1])) continue;
+        const [, prop, value] = m;
+        const rest = stripAllowed(value);
+        if (/\bGrayText\b/i.test(rest) && !/disabled/i.test(selector)) {
+          bad.push(`${label}: GrayText outside a disabled control in "${prop}: ${value.trim()}" (${selector})`);
+        }
+        const found = [
+          ...(rest.match(/#[0-9a-f]{3,8}\b/gi) ?? []),
+          ...(rest.match(/\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix|device-cmyk)\s*\(/gi) ?? []),
+          ...(rest.match(new RegExp(`\\b(?:${NAMED_COLOURS.join('|')})\\b`, 'gi')) ?? []),
+        ];
+        for (const literal of [...new Set(found)]) {
+          bad.push(`${label}: colour literal ${literal} in "${prop}: ${value.trim()}" (${selector})`);
+        }
+      }
+    }
+    return bad;
+  };
+
+  it('carries no colour literal in the frame rules or the drawing kit defaults', () => {
+    expect([
+      ...colourLiterals(blockCss(page, 'frame', 'the skeleton frame block'), 'the skeleton frame block'),
+      ...colourLiterals(blockCss(page, 'draw', 'the skeleton draw block'), 'the skeleton draw block'),
+      ...colourLiterals(withoutComments(readText(path.join(skill, 'templates/draw/draw.css'))), 'templates/draw/draw.css'),
+    ]).toEqual([]);
   });
 
   it('wraps a long unbroken answer in the answer preview of the skeleton and every example', () => {
@@ -676,6 +732,159 @@ describe('the look keys and values of the drawing kit', () => {
     expect(about('テーマ')).toEqual([
       'proposal.html: [app-look] --d-h1 fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)',
     ]);
+  });
+});
+
+describe('the generated frame-look block', () => {
+  // A look whose every frame-look group is complete and whose every pair reaches 4.5:1 (the ratios are read
+  // with the same WCAG 2.2 formula the checker uses; each is far over the minimum).
+  const FULL = { bg: '#ffffff', surface: '#f5f5f5', subtle: '#ededed', text: '#171717', muted: '#595959', line: '#d4d4d4', ok: '#047857', 'ok-soft': '#ecfdf5', warn: '#92400e', 'warn-soft': '#fef3c7', info: '#1d4ed8', 'info-soft': '#eff6ff', danger: '#b91c1c', 'danger-soft': '#fef2f2', accent: '#7c3aed', 'accent-text': '#ffffff' };
+  const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
+  const DIFFERS = '[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own';
+  /** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
+  const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
+    .replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look"${attrs}>\n${css}\n</style>`);
+  // The frame findings of a page: the frame-look findings, and the frame findings that cover the block set, so
+  // a page whose block is not welcome is not read as clean through a hole in the filter.
+  const blockFindings = (page, survey = null) => check.checkPage(page, { survey, html: page }).findings.filter((f) => /^\[(?:frame-look|frame)\] /.test(f));
+
+  let root;
+  const made = [];
+  const make = (lookJson) => {
+    const dir = path.join(tmp, `dcp-framelook-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
+    writeFileSync(path.join(dir, 'notes/r1/proposal.html'), withBlock(FULL_CSS));
+    writeFileSync(path.join(dir, 'notes/r1/CHOICE.md'), '');
+    writeFileSync(path.join(dir, 'notes/r1/look.json'), lookJson);
+    return path.join(dir, 'notes/r1');
+  };
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('gives the expected block for a complete look, right after the frame block', () => {
+    expect(check.frameLookPlan({ look: FULL }).css).toBe(FULL_CSS);
+    expect(check.frameLookPlan({ look: FULL })).toMatchObject({ included: ['base', 'secondary-surfaces', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger', 'action'], fallback: [], colorScheme: null });
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL })).toEqual([]);
+  });
+
+  it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
+      '[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value as the look record carries it',
+    ]);
+    // With no look values at all the page has no frame-look block.
+    expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: {} })).toEqual([]);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: { 'nav-bg': '#1d2433' } })).toEqual([]);
+    expect(blockFindings(withBlock(FULL_CSS), null)).toEqual([
+      '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record',
+    ]);
+  });
+
+  it('leaves an incomplete group out whole, and records nothing for it', () => {
+    const look = { ...FULL };
+    delete look.subtle; // secondary surfaces incomplete: --raise-2 and --raise with it
+    delete look['accent-text']; // the action pair incomplete
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toEqual(['base', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger']);
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n}');
+    expect(plan.fallback).toEqual([]);
+    expect(blockFindings(withBlock(plan.css), { look })).toEqual([]);
+    // A legacy unresolved value leaves its group out too.
+    const unresolved = check.frameLookPlan({ look: { ...FULL, 'ok-soft': 'unresolved' } });
+    expect(unresolved.included).not.toContain('status-ok');
+    expect(unresolved.fallback).toEqual([]);
+    // A value the checker cannot resolve to an opaque colour does the same: alpha, currentColor, transparent.
+    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'oklch(0.5 0.1 200)']) {
+      expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
+    }
+    // A page that fills the incomplete groups anyway differs from what the record generates.
+    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS]);
+  });
+
+  it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
+    // #ffffff on #3b82f6 is 3.7:1: the whole action pair falls back to Highlight and HighlightText.
+    const look = { ...FULL, accent: '#3b82f6' };
+    const FALLBACK = [{ group: 'action', ratio: 3.7, why: 'accent-text on accent is 3.7:1; the 4.5:1 minimum is not met' }];
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).not.toContain('action');
+    expect(plan.fallback).toEqual(FALLBACK);
+    // Without the record entry the page is a finding; with it the page checks clean.
+    const without = blockFindings(withBlock(plan.css), { look });
+    expect(without).toHaveLength(1);
+    expect(without[0]).toContain('the look record\'s frameFallback must name the groups the look\'s contrast leaves out');
+    expect(without[0]).toContain('{"group":"action","ratio":3.7,"why":"accent-text on accent is 3.7:1; the 4.5:1 minimum is not met"}');
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: FALLBACK })).toEqual([]);
+    // A stale entry, and an entry when nothing fails, are findings of their own.
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toHaveLength(1);
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toHaveLength(1);
+    // A page that fills the failing pair anyway differs from what the record generates.
+    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS]);
+    // A muted that fails on any panel leaves the secondary text out with the ratio of its worst panel.
+    const dim = { ...FULL, muted: '#8c8c8c' };
+    const textPlan = check.frameLookPlan({ look: dim });
+    expect(textPlan.included).not.toContain('secondary-text');
+    expect(textPlan.fallback).toEqual([{ group: 'secondary-text', ratio: 2.9, why: 'muted on bg is 3.4:1, muted on surface is 3.1:1, muted on subtle is 2.9:1; the 4.5:1 minimum is not met' }]);
+  });
+
+  it('is a finding when a value is hand-edited, and a why comment does not waive it', () => {
+    const page = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe;'));
+    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS]);
+    // The reason comment beside the changed value changes nothing: the block is read whole, comments included.
+    const why = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe; /* why: the app paints its panels this colour, read from the theme file */'));
+    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS]);
+    // Neither do !important, an at-rule or a second rule pass: the block is one :root rule and nothing else.
+    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS]);
+    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS]);
+  });
+
+  it('sets color-scheme from colorScheme, one mode of the captured theme', () => {
+    const dark = check.frameLookPlan({ look: FULL, colorScheme: 'dark' });
+    expect(dark.colorScheme).toBe('dark');
+    expect(dark.css.startsWith(':root {\n  color-scheme: dark;\n')).toBe(true);
+    expect(blockFindings(withBlock(dark.css), { look: FULL, colorScheme: 'dark' })).toEqual([]);
+    expect(check.frameLookPlan({ look: FULL, colorScheme: 'light' }).css).toContain('color-scheme: light;');
+    // Without colorScheme the block carries no scheme line, and the template's light dark stays.
+    expect(check.frameLookPlan({ look: FULL }).css).not.toContain('color-scheme');
+  });
+
+  it('validates colorScheme with the other look checks', () => {
+    expect(check.checkTarget(make(JSON.stringify({ look: FULL, colorScheme: 'system' }))).join('\n'))
+      .toContain('look.json: [record] colorScheme is neither "light" nor "dark"');
+    // The scheme stands only beside look values the frame reads, never beside drawing-kit values alone.
+    expect(check.checkTarget(make(JSON.stringify({ look: { 'nav-bg': '#1d2433' }, colorScheme: 'dark' }))).join('\n'))
+      .toContain('look.json: [record] colorScheme stands without a look value the frame reads; record it with the app\'s captured look values, or leave it out');
+    // And the frameFallback entries are shaped: a group of the table, a number or null, a why.
+    expect(check.checkTarget(make(JSON.stringify({ look: FULL, frameFallback: [{ group: 'elsewhere', ratio: 3 }] }))).join('\n'))
+      .toContain('look.json: [record] frameFallback group elsewhere is not a frame-look group');
+  });
+
+  it('is one block, standing right after the frame block, with the id alone', () => {
+    // After the draw block it is misplaced even when its text is the one the record generates.
+    const moved = fillSkeleton('.d-app {}').replace('<style id="app-look">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="app-look">`);
+    expect(blockFindings(moved, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    // Two blocks: at most one.
+    expect(blockFindings(withBlock(FULL_CSS).replace('<style id="draw">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="draw">`), { look: FULL }))
+      .toEqual(['[frame-look] the page carries 2 frame-look blocks; at most one, right after the frame block']);
+    // An attribute beside the id changes how a browser reads the block.
+    expect(blockFindings(withBlock(FULL_CSS, ' media="print"'), { look: FULL })).toEqual([
+      '[frame-look] the frame-look block has the attributes id="frame-look" media="print"; the id alone, as an attribute changes how a browser reads the block',
+    ]);
+  });
+
+  it('lets no style attribute set a frame colour beside the block', () => {
+    const page = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--bg: #ffffff">');
+    expect(blockFindings(page, { look: FULL })).toEqual([
+      '[frame-look] --bg: #ffffff sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    // color-scheme is set by the block too, and the drawing kit's --d-* names are not frame colours.
+    const scheme = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="color-scheme: dark">x</p>');
+    expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
+    const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
+    expect(blockFindings(drawing, { look: FULL })).toEqual([]);
   });
 });
 
@@ -1220,7 +1429,12 @@ describe('the checks of the target, the record against its page, and the transfo
   it('names a revision folder with neither look file', () => {
     const dir = copyOf('team-tasks/r1');
     rmSync(path.join(dir, 'look.json'));
-    expect(check.checkTarget(dir)).toEqual(['look.json: [record] missing']);
+    // The copied page carries the frame-look block its look file generated; with no look record
+    // beside it the block is unwelcome, a finding of its own beside the missing record.
+    expect(check.checkTarget(dir)).toEqual([
+      'look.json: [record] missing',
+      'proposal.html: [frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record',
+    ]);
   });
 
   it('ends the check of a page folder with its entry state, before the summary', () => {
@@ -2242,9 +2456,10 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
     }
   });
 
-  // 300 external links, 5 section findings, 1 options finding and 1 answer finding; the lines that fit in 16 KB, then
+  // 300 external links, 5 section findings, 1 options finding, 1 answer finding and the example's
+  // frame-look block, which without the look file beside it is one finding; the lines that fit in 16 KB, then
   // the line for the rest and the summary.
-  const BOUNDS_TOTAL = '307 finding(s)';
+  const BOUNDS_TOTAL = '308 finding(s)';
   const BOUNDS_LINES = 200;
   it('stops the output before the line that would pass 16 KB, then one line for the rest, and counts them all', () => {
     const dir = path.join(tmp, `dcp-bounds-${Math.random().toString(36).slice(2)}`);
@@ -2271,16 +2486,16 @@ describe('the bounds of a hostile page: uses of uses, echoed values, the number 
     mkdirSync(dir);
     try {
       const file = path.join(dir, 'proposal.html');
-      // 250 elements the page may not hold, a finding of under 60 bytes each, and the page's own 7 findings beside them:
-      // 257 findings in about 13 KB, so the 200 cap stops the output before the byte budget does.
+      // 250 elements the page may not hold, a finding of under 60 bytes each, and the page's own 8 findings beside them:
+      // 258 findings in about 13 KB, so the 200 cap stops the output before the byte budget does.
       writeFileSync(file, base.replace('<main', `<main data-x="1">${'<object></object>'.repeat(250)}</main><main`));
       const lines = [];
       expect(check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(1);
       const shown = lines.slice(0, -2);
       expect(shown).toHaveLength(200);
       for (const l of shown) expect(Buffer.byteLength(l), l).toBeLessThan(60);
-      expect(lines.at(-2)).toBe('... and 57 more finding(s), not shown; fix these and check again');
-      expect(lines.at(-1)).toBe('257 finding(s)');
+      expect(lines.at(-2)).toBe('... and 58 more finding(s), not shown; fix these and check again');
+      expect(lines.at(-1)).toBe('258 finding(s)');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2710,7 +2925,7 @@ describe('the read status of each file, calendar dates, publication over a link,
     expect(lines.at(-2)).toMatch(/^\.\.\. and \d+ more finding\(s\), not shown; fix these and check again$/);
     expect(shown.filter((l) => l.includes('each closed by its own end tag'))).toHaveLength(1);
     expect(shown.filter((l) => l.includes('(the full rule is in the first svg finding above)')).length).toBeGreaterThan(0);
-    expect([shown.length, lines.at(-1)]).toEqual([82, '2000 finding(s)']);
+    expect([shown.length, lines.at(-1)]).toEqual([82, '2001 finding(s)']);
   });
 });
 

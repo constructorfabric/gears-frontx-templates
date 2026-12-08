@@ -23,7 +23,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 - Only the person's own words choose; a recommendation never does.
 - Everything the person sees is in their language.
 - Nothing is uploaded: the page is a local file.
-- The frame keeps its own light palette (violet note marks, blue and red change marks); the drawings take the app's look values (`references/look.md`).
+- The frame owns no colour: its variables default to the browser's system colours, the page's frame-look block fills them from the app's look; the drawings take the look values too (`references/look.md`).
 - The record is the only memory (`references/record.md`, "Entering again").
 
 ## Tasks
@@ -45,7 +45,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 - `references/revise.md` - the next revision after feedback, edited by sections.
 - `references/drawing-kit.md` - every block, the host UI kit component it stands for, the custom properties.
 - `references/record.md` - the record folder and its default, revisions, CHOICE.md, "Entering again", recording the answer.
-- `templates/proposal.html` - the page skeleton: the top bar with no product mark in it, the frame, one light theme on a white page with neutral greys and the frame's own marks (violet notes, blue and red change marks), the drawing kit, the script (pins and leader lines, thumbnails, tips, named scroll boxes, a flow's connectors, the position cue, the rendered layout check), sections, the optional parts commented where they go.
+- `templates/proposal.html` - the page skeleton: the top bar with no product mark in it, the frame on system colours with no palette of its own, the frame-look block generated from the look file, the drawing kit, the script (pins and leader lines, thumbnails, tips, named scroll boxes, a flow's connectors, the position cue, the rendered layout check), sections, the optional parts commented where they go.
 - `templates/draw/draw.css` and `templates/draw/blocks.html` - the drawing kit: drawings are composed only from it, in the app's values from the look file (`references/look.md`); a pattern with no drawing block is sketched from the nearest blocks with its intended kit component named, and it is a kit gap only when the installed kit lacks it.
 - `templates/CHOICE.md` - the record.
 - `scripts/check-proposal.mjs` - checks a page or a revision folder; exit 0 clean, 1 findings, 2 input error.

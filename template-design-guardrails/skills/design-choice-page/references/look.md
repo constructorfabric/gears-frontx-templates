@@ -1,12 +1,12 @@
 # The look file
 
-`look.json` lies beside `proposal.html` in the revision folder and holds what the page was drawn from: the app's own values, the drawing kit classes its parts carry, and the app's logo. `scripts/check-proposal.mjs` reads it on every check and fails a page that disagrees with it; when the folder holds none, the check reads `survey.json`, the name records made before the look file kept. The project's own survey tool writes the look file when the project has one; when there is none, fill it by hand as "Filling it by hand" below shows. Without any look file the page draws in the drawing kit's light defaults of `templates/draw/draw.css`.
+`look.json` lies beside `proposal.html` in the revision folder and holds what the page was drawn from: the app's own values, the drawing kit classes its parts carry, and the app's logo. `scripts/check-proposal.mjs` reads it on every check and fails a page that disagrees with it; when the folder holds none, the check reads `survey.json`, the name records made before the look file kept. The project's own survey tool writes the look file when the project has one; when there is none, fill it by hand as "Filling it by hand" below shows. Without any look file the frame and the drawing kit draw in the browser's system colours (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`), so the page still reads; the frame-look and app-look blocks below fill in the app's own values when the look file gives them.
 
 ## The keys
 
 Four keys the check reads:
 
-- `look`: the drawing kit's `--d-*` values by property name without the leading dashes, as the look file records them: `"bg": "#f1f5f9"` stands for `--d-bg: #f1f5f9;`, `"nav-bg"` for `--d-nav-bg`. Which properties exist and what each draws is in `references/drawing-kit.md`.
+- `look`: the drawing kit's `--d-*` values by property name without the leading dashes, as the look file records them: `"bg": "#f1f5f9"` stands for `--d-bg: #f1f5f9;`, `"nav-bg"` for `--d-nav-bg`. Which properties exist and what each draws is in `references/drawing-kit.md`; the frame of the page reads a subset of the same values into its own block ("The frame colours" below).
 - `variants`: the classes the page's app window (`window`), its navigation (`nav`), its phone header (`phone`) and its brand (`brand`) carry, as `templates/draw/blocks.html` defines them.
 - `brandDefs`: the app's logo as one `<svg class="brand-defs">` holding `<symbol id="brand-mark">`, pasted once right after `<body>`, or `null` when there is none to inline. A `<use>` in it points only at an id defined in that same `svg.brand-defs`, at most 16 of them.
 - `brandMark`: the mark the page's brands carry; the shapes it may take are under "The brandMark shapes" below.
@@ -17,6 +17,16 @@ Two optional helpers the page is assembled from (the check reads neither: withou
 - `brandHtml`: the markup of the app's mark as every drawn brand pastes it, inside its `d-brand` element (`references/drawing-kit.md`, "The brand mark"): the app's own SVG logo when `brandDefs` holds it, `<span class="d-logo"><svg aria-hidden="true"><use href="#brand-mark"/></svg></span>Example App` with the app's name after the mark; the initials variant when there is no logo to inline, `<span class="d-mark">TH</span>Team Hub`; empty `""` when the app has no mark at all. By hand: take the markup from the app's logo component (or write the initials variant), and paste the same string into every drawn brand.
 
 Extra keys of the look file (`screens`, `lookFrom` and the rest) are allowed and are not checked. `lookFrom`, the map of source notes, is the record's evidence of where each value was read; the check does not verify it.
+
+## The frame colours
+
+The frame of the page owns no palette of its own. Its colours are variables whose defaults are the browser's system colours, so the page still draws when the look file gives nothing. When `look` holds the frame keys (`bg`, `surface`, `subtle`, `text`, `muted`, `line`, `accent`, `accent-text`, `ok`, `ok-soft`, `warn`, `warn-soft`, `info`, `info-soft`, `danger`, `danger-soft` - the same values the drawings read), the page carries one `frame-look` style block, right after the frame block, that fills the frame's variables from those values. The block is generated, never written by hand: `scripts/check-proposal.mjs` builds it from the look record by its group table and fails a page whose block differs from that build.
+
+The groups, each taken whole or left whole: base (`bg`, `text`), secondary surfaces (`surface`, `subtle`), secondary text (`muted`, `line`), one group per status pair (`ok` and `ok-soft`, `warn` and `warn-soft`, `info` and `info-soft`, `danger` and `danger-soft`), and the action pair (`accent`, `accent-text`). A group the record does not fill whole, or whose values resolve to no opaque colour, is left out whole: the frame keeps its system default there and nothing is recorded. A group whose colour pairs fall under 4.5:1 contrast (text on background, each status text on its soft background, `accent-text` on `accent`) is left out whole too, and the record says so in `frameFallback`, a list naming the group, its lowest failing ratio and why. A group left out with a group it is read against (a failing base takes the surfaces, the secondary text and the info background with it) is recorded with a `null` ratio. `scripts/check-proposal.mjs` recomputes the list from the same values and refuses a record whose `frameFallback` disagrees with it.
+
+`colorScheme`, optional, at the top level of the record: `light` or `dark`, the one mode of the app's theme the values were captured in. It becomes the block's first line, `color-scheme: light;` or `color-scheme: dark;`, which sets the system colours a left-out group falls back to.
+
+The colours are a snapshot, taken when the page is drawn. A later change of the app's theme does not reach the page: the page needs a redraw, with the look file read again.
 
 ## The brandMark shapes
 

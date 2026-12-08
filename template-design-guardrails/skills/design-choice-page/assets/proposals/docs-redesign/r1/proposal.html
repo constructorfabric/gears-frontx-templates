@@ -7,32 +7,34 @@
 <title>Proposal: Docs</title>
 <style id="frame">
 /*
-  Frame of the proposal page (design-choice-page skill). One light theme:
-  a white page, near-black text, neutral greys for secondary text, lines and
-  the panel behind a drawing (equal red, green and blue, no tint), so the
-  only colour on the page is the app's own in its drawings and the few marks
-  that carry meaning. An app window keeps its border and a soft shadow, so a
-  white window still reads as a window on the panel. Links and the suggested
-  tag are near-black with an underline or an outline. Font stacks, type
-  steps, border widths and the button, badge and card shapes are the
-  proposal page's own, copied as plain values because the page loads no kit
-  CSS. Note marks are violet with a white ring, a colour chosen to stand
-  apart from the drawings, so a mark never reads as part of the drawing;
-  chips and data marks keep green, blue
-  and amber at a text contrast of at least 4.5:1 on their own background;
-  the mapping's change marks use the info blue (moved) and the danger red
-  (removed), both at 4.5:1 or more on white and on their soft background.
-  The answer block picks in the info blue on its soft background; its Copy
-  button is the info blue with --on-info text.
-  The agent fills sections and never restyles this.
+  Frame of the proposal page (design-choice-page skill). The frame owns no
+  colour of its own: every colour below is a variable whose default is a
+  system colour (Canvas, CanvasText, Highlight, HighlightText), a reference
+  to another frame variable, currentColor, transparent, or a fixed
+  color-mix of --text and transparent (the window shadow and the dialog
+  backdrop). The page's frame-look style fills these variables from the
+  app's look when it has one; on the defaults the frame renders in the
+  system scheme set by color-scheme: light dark, deliberately plainer.
+  GrayText is never used for essential text. Actions (selection, radio
+  controls, focus, the Copy button) use --accent with --on-accent text; a
+  picked card takes the neutral --raise-2 background with an accent border.
+  --info and the other status colours carry information only: chips,
+  disclaimers and the mapping's change marks. Note marks are inverse text
+  markers (--note is --text on --note-text, itself --bg), set apart by
+  their number, outline and leader line, never by a hue of their own.
+  Font stacks, type steps, border widths and the button, badge and card
+  shapes are the proposal page's own, copied as plain values because the
+  page loads no kit CSS. The agent fills sections and never restyles this.
 */
 :root {
-  --bg: #ffffff; --raise: #f5f5f5; --raise-2: #ededed; --text: #171717; --muted: #595959;
-  --line: #d4d4d4; --line-strong: #8c8c8c; --link: #171717;
-  --ok: #047857; --ok-soft: #ecfdf5; --warn: #92400e; --warn-soft: #fef3c7; --info: #1d4ed8; --info-soft: #eff6ff;
-  --danger: #b91c1c; --danger-soft: #fef2f2; --on-info: #ffffff;
-  --note: #7c3aed; --note-text: #ffffff; --radius: 10px; --radius-md: 8px;
-  --window-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.08);
+  color-scheme: light dark;
+  --bg: Canvas; --raise: var(--bg); --raise-2: var(--bg); --text: CanvasText; --muted: var(--text);
+  --line: var(--text); --line-strong: var(--text); --link: var(--text);
+  --ok: CanvasText; --ok-soft: Canvas; --warn: CanvasText; --warn-soft: Canvas; --info: CanvasText; --info-soft: Canvas;
+  --danger: CanvasText; --danger-soft: Canvas; --accent: Highlight; --on-accent: HighlightText;
+  --note: var(--text); --note-text: var(--bg); --radius: 10px; --radius-md: 8px;
+  --window-shadow: 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--text) 8%, transparent);
+  --backdrop: color-mix(in srgb, var(--text) 45%, transparent);
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 0.875rem; line-height: 1.25rem; color: var(--text); background: var(--bg);
 }
@@ -92,7 +94,7 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .opt-link, .map-node { display: flex; flex-direction: column; gap: 8px; color: var(--text); text-decoration: none; border-radius: var(--radius); padding: 6px; border: 1px solid var(--line); background: var(--bg); }
 .opt-link > :not(.mini), .map-node > :not(.mini) { padding: 0 6px; }
 .opt-link > :last-child, .map-node > :last-child { padding-bottom: 4px; }
-.opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+.opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .opt-link.recommended { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 .opt-name, .map-name { font-weight: 600; color: var(--text); }
 .mini { display: block; position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--raise); }
@@ -137,7 +139,7 @@ h4.view-name { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; marg
 /* Disclosure: one level, saying what it hides */
 details.more { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 0 12px; margin: 8px 0 20px; }
 details.more > summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--text); }
-details.more:hover { border-color: var(--info); }
+details.more:hover { border-color: var(--accent); }
 details.more[open] { padding-bottom: 4px; }
 
 /* Tables: the paths, the addresses and the mapping of today's page; a wide one scrolls in its own box */
@@ -191,7 +193,7 @@ details.more[open] { padding-bottom: 4px; }
 .flow [data-row="9"] { grid-row: 9; } .flow [data-row="10"] { grid-row: 10; }
 .flow-step, .flow-decision, .flow-end { position: relative; z-index: 1; align-self: center; justify-self: center; width: 100%; max-width: 230px; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 8px 12px; color: var(--text); text-decoration: none; }
 .flow-step { border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--bg); }
-a.flow-step:hover { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+a.flow-step:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .flow-step--outside { border-style: dashed; background: var(--raise); }
 .flow-name { font-weight: 600; }
 .flow-what { color: var(--muted); font-size: 0.75rem; line-height: 1rem; }
@@ -247,20 +249,20 @@ main { padding-top: 28px; }
 .picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .picks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .pick { display: inline-flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; background: var(--bg); }
-.pick:hover { border-color: var(--info); }
-.pick:has(input:checked) { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); background: var(--info-soft); }
-.pick input { margin: 3px 0 0; accent-color: var(--info); flex: none; }
+.pick:hover { border-color: var(--accent); }
+.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--raise-2); }
+.pick input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .pick--card .small { display: block; margin-top: 4px; }
 .ans-note textarea { display: block; width: 100%; font: inherit; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); resize: vertical; }
-.ans-note textarea:focus-visible { outline: 2px solid var(--info); outline-offset: 0; border-color: var(--info); }
+.ans-note textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 .ans-out { border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); padding: 12px 14px; }
 .ans-out pre { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: all; }
 .ans-actions { display: flex; align-items: center; gap: 12px; }
-.btn-primary { font: inherit; font-weight: 500; height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--info); background: var(--info); color: var(--on-info); cursor: pointer; }
+.btn-primary { font: inherit; font-weight: 500; height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .btn-primary:hover { filter: brightness(0.92); }
 /* The enlarge dialog and its button: the kit's outline button, small */
 dialog { border: 1px solid var(--line); padding: 0; max-width: 96vw; max-height: 94vh; background: var(--bg); color: var(--text); border-radius: var(--radius); overflow: auto; }
-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog::backdrop { background: var(--backdrop); }
 dialog form { position: sticky; top: 0; display: flex; justify-content: flex-end; padding: 8px; background: var(--bg); z-index: 3; }
 dialog button { font: inherit; font-size: 0.75rem; line-height: 1rem; font-weight: 500; height: 32px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
 dialog button:hover { background: var(--raise); }
@@ -269,6 +271,18 @@ dialog button:hover { background: var(--raise); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 /* Print: the top bar prints once at the top, scroll boxes print whole */
 @media print { .topbar, .cue { position: static; } .scroll, .map, .tbl-wrap { overflow: visible; } .drawing { cursor: auto; } .tipbox { display: none; } }
+</style>
+<style id="frame-look">
+:root {
+  --bg: #ffffff; --text: #1d2433;
+  --raise: #ffffff; --raise-2: #f1f5f9;
+  --muted: #5b6475; --line: #dfe3ea;
+  --ok: #047857; --ok-soft: #e8f8f1;
+  --warn: #92400e; --warn-soft: #fff7d6;
+  --info: #2563eb; --info-soft: #eaf2ff;
+  --danger: #be123c; --danger-soft: #fff1f2;
+  --accent: #2f6fd6; --on-accent: #ffffff;
+}
 </style>
 <style id="draw">
 /*
@@ -280,23 +294,25 @@ dialog button:hover { background: var(--raise); }
   proposal page sets them in its app-look style. Shapes the app's chrome can
   take (where the header links sit, how the active link is marked, a phone
   header with a second row of links) are block variants: classes the look
-  file names. The defaults below are the kit's light values, so a block
-  renders without them. This file is copied unchanged into
+  file names. The defaults below are system colour fallbacks (Canvas,
+  CanvasText, Highlight, HighlightText), so a block renders without the
+  app's values, and every look key still overrides its default. This file
+  is copied unchanged into
   templates/proposal.html; a drawing uses only these classes and never
   restyles them.
 */
 .d-app {
-  --d-bg: #f1f5f9; --d-surface: #ffffff; --d-text: #0f172a; --d-muted: #334155;
-  --d-subtle: #f1f5f9; --d-line: #e2e8f0; --d-accent: #0065e3; --d-accent-text: #ffffff;
-  --d-ok: #047857; --d-ok-soft: #e8f8f1; --d-warn: #92400e; --d-warn-soft: #fff7d6;
-  --d-danger: #be123c; --d-danger-soft: #fff1f2; --d-info: #2563eb; --d-info-soft: #eaf2ff;
-  --d-nav-bg: #0f172a; --d-nav-text: #b3b9c3; --d-nav-active: #0065e3; --d-nav-active-text: #ffffff;
+  --d-bg: Canvas; --d-surface: Canvas; --d-text: CanvasText; --d-muted: CanvasText;
+  --d-subtle: Canvas; --d-line: CanvasText; --d-accent: Highlight; --d-accent-text: HighlightText;
+  --d-ok: CanvasText; --d-ok-soft: Canvas; --d-warn: CanvasText; --d-warn-soft: Canvas;
+  --d-danger: CanvasText; --d-danger-soft: Canvas; --d-info: CanvasText; --d-info-soft: Canvas;
+  --d-nav-bg: Canvas; --d-nav-text: CanvasText; --d-nav-active: Highlight; --d-nav-active-text: HighlightText;
   --d-radius: 0.625rem; --d-font: ui-sans-serif, system-ui, sans-serif;
   --d-h1: 1.25rem; --d-h2: 1rem; --d-body: 0.875rem; --d-small: 0.75rem;
   --d-h1-weight: 600; --d-h1-track: normal; --d-lead: 0.875rem; --d-stat: 1.75rem; --d-th-case: none;
   --d-gutter: 28px; --d-max: 100%; --d-top: 24px; --d-btn-h: 34px; --d-btn-radius: 8px;
   --d-nav-h: 52px; --d-nav-pad: 20px; --d-nav-gap: 16px; --d-nav-size: 0.875rem;
-  --d-toplink: #334155; --d-toplink-active: #0f172a; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: #0f172a;
+  --d-toplink: CanvasText; --d-toplink-active: CanvasText; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: CanvasText;
   --d-h1-phone: 1.25rem; --d-gutter-phone: 16px; --d-top-phone: 16px; --d-nav-h-phone: 52px; --d-navrow-h-phone: 40px;
   --d-section: calc(var(--d-h1) * 0.8); --d-section-phone: calc(var(--d-h1-phone) * 0.8);
   --d-band-bg: var(--d-accent); --d-band-text: var(--d-accent-text); --d-band-alt-bg: var(--d-text); --d-band-alt-text: var(--d-surface);
