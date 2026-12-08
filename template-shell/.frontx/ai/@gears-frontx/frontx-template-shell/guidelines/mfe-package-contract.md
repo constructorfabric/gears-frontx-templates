@@ -333,6 +333,13 @@ stylesheets are still travelling:
   until the page is reloaded. A fragment should not open a native modal
   before its stylesheets are applied.
 
+A host that loads fragments from other origins must allow their stylesheet
+origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A
+stylesheet the policy blocks never arrives: the gate reads it as failed as
+soon as the browser reports it, keeps the fragment hidden and shows the error
+card in its place. The card does not name the cause; the browser console
+does, with the blocked address and the directive.
+
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands
 after the UI-kit component CSS and its element resets (`button { background:

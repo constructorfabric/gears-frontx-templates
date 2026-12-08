@@ -291,6 +291,15 @@ release, so a long cache on it would keep serving the previous release. Keep
 files of your own out of a `public/assets/` folder, which would land under a
 path cached as hashed.
 
+**Content-Security-Policy.** A host that loads screens from other origins must
+allow their stylesheet origins in `style-src` (or `style-src-elem`), not only
+in `connect-src`. A blocked stylesheet keeps the screen
+hidden: the shell's style gate reads it as failed as soon as the browser
+reports it and shows the error card ("This screen could not be loaded") in the
+screen's place. The card does not name the cause; the browser console does,
+with the blocked address and the directive. The one-folder build above loads
+every screen's stylesheets from the shell's own origin, which `'self'` covers.
+
 ### Publishing a release
 
 **Keep the earlier releases.** Never replace the published folder and never
