@@ -854,6 +854,21 @@ describe('the checks of the target, the record against its page, and the transfo
       .toEqual(['proposal.html: [questions] open question 3 has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page\'s language)']);
   });
 
+  it('names a page note with nothing after its label, and empty brackets in the record', () => {
+    expect(withPageAndChoice('team-tasks/r1', ['<span class="small">Touches: Data it needs</span>', '<span class="small">Touches:</span>'], ['agreed now? (Data it needs)', 'agreed now? ()']))
+      .toEqual([
+        'proposal.html: [questions] open question 3 has a note on the part it touches with nothing after its label; name the part it touches after "Touches:" (the label in the page\'s language)',
+        'CHOICE.md: [choice] Open questions q-3 ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note',
+      ]);
+    expect(withChoice('team-tasks/r1', 'agreed now? (Data it needs)', 'agreed now? ()'))
+      .toEqual(['CHOICE.md: [choice] Open questions q-3 ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note']);
+  });
+
+  it('accepts a suggested answer whose label ends in punctuation, marked with that punctuation kept', () => {
+    expect(['Yes!', 'Not now.'].map((label) => withPageAndChoice('team-tasks/r1', [/Only on request/g, label], ['only on request (suggested), under All', `${label.toLowerCase()} (suggested), under All`])))
+      .toEqual([[], []]);
+  });
+
   it('names a page note on the part a question touches that holds round brackets, which the record cannot carry', () => {
     expect(withPageAndChoice('team-tasks/r1', ['Touches: Data it needs', 'Touches: Data it needs (mock)'], ['agreed now? (Data it needs)', 'agreed now? (Data it needs mock)']))
       .toEqual(['proposal.html: [questions] open question 3 has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them']);

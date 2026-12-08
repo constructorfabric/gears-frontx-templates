@@ -1669,6 +1669,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${n} is not in the answer block (fieldset data-q="${n}")`);
   // CHOICE.md carries the note in round brackets, so a bracket inside it could not be told from the end of the record's.
   for (const li of items) if (touchNote(li) === null) add('questions', `open question ${li.attrs.id.slice(2)} has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page's language)`);
+  for (const li of items) if (touchNote(li) === '') add('questions', `open question ${li.attrs.id.slice(2)} has a note on the part it touches with nothing after its label; name the part it touches after "Touches:" (the label in the page's language)`);
   for (const li of items) if (/[()]/.test(touchNote(li) ?? '')) add('questions', `open question ${li.attrs.id.slice(2)} has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them`);
   for (const g of blockQs) {
     const n = g.attrs['data-q'] ?? '';
@@ -2583,8 +2584,10 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       // A note with brackets in it is a page finding already.
       const touch = record.touches.get(id);
       const bracket = /\(([^()]*)\)$/.exec(norm(said))?.[1];
-      if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
-      if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${id} ends with a note in brackets, but the page gives q-${id} no note on the part it touches`);
+      // Empty brackets name no part, whatever the page's note: a finding of their own instead of a mismatch.
+      if (bracket !== undefined && !norm(bracket) && have.startsWith(want)) add(`Open questions q-${id} ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note`);
+      else if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${id} does not end with the page's note on the part it touches, "(${touch})", word for word`);
+      else if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${id} ends with a note in brackets, but the page gives q-${id} no note on the part it touches`);
     }
     const ready = lists.get('Ready answers');
     if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
@@ -2593,7 +2596,8 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
       if (have.split('(suggested)').length !== 2) { add(`Ready answers q-${id} marks ${have.split('(suggested)').length - 1} answers "(suggested)"; exactly one`); continue; }
       const sug = record.suggested.get(id);
       if (!sug) continue;
-      const mark = `${plain(sug)} (suggested)`;
+      // The label keeps its punctuation ("Yes!"), as in the whole-list comparison below; only case and whitespace are normalised.
+      const mark = `${norm(sug).toLowerCase()} (suggested)`;
       if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) { add(`Ready answers q-${id} does not mark the page's suggested answer "${sug}" as "(suggested)"`); continue; }
       // The whole list as one string: an answer may hold ", " itself, so the list is never split.
       const all = record.answers.get(id);
