@@ -6,26 +6,31 @@ closing report are in `SKILL.md`; this file is the procedure.
 
 ## Before coding
 
-1. Inspect the applied FrontX templates and the existing app structure
+1. Read the proposal record first. When `.frontx/proposals/<page-id>/`
+   exists for the page, apply "Find the record" in
+   `../frontx-design-proposal/references/build.md` before anything else.
+   Never build from an `awaiting selection` record; build from a `selected`
+   one as "Building from a proposal record" below says.
+2. Inspect the applied FrontX templates and the existing app structure
    (`references/frontx-context.md` for where the screen lives). Read
    `DESIGN.md` and, when present, `DESIGN-PATTERNS.md` at the project root
    before any design decision (`references/design-md.md`, "Patterns in
    use").
-2. Read "Kit in use" in `references/components.md`, then the installed
+3. Read "Kit in use" in `references/components.md`, then the installed
    `@gears-frontx/ui-kit/llms.txt` and the docs of the components in use;
    when they are large, read the headings first and pull only the sections
    for those components. The visual reference is the kit only: its installed
    components, `llms.txt` and component docs. Match them; import no look
    from anywhere else. Apply "Pattern choice" in `references/components.md`
    before choosing, drawing or building any page solution.
-3. Name the primary user job, the dominant action, the data dependencies and
+4. Name the primary user job, the dominant action, the data dependencies and
    the failure states.
-4. Apply "Pattern choice" in `references/components.md` to the page frame
+5. Apply "Pattern choice" in `references/components.md` to the page frame
    and every part within it. Reuse the app's established heading structure,
    content column and spacing rhythm where they meet the task and applicable
    gates. When no suitable existing composition remains after that check,
    use `references/patterns.md` or record why a new composition is needed.
-5. Decide where each data field comes from. The project's own design files
+6. Decide where each data field comes from. The project's own design files
    (DESIGN.md and any design contract beside it) decide how a screen gets its
    data: where they say no network calls, sample data in a module of the
    screen or no data service, follow them and remove what the scaffold brings

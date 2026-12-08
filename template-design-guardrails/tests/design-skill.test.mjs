@@ -34,8 +34,9 @@ const skillMd = readText(path.join(skill, 'SKILL.md'));
 
 // Gate ids look like SYS-001 or A11Y-003.
 const GATE_ID = /\b[A-Z][A-Z0-9]{1,4}-\d{3}\b/g;
-// A path into the skill, as the markdown writes it.
-const SKILL_PATH = /\b(?:references|rules|templates|scripts)\/[\w.-]+\.(?:md|json|mjs|ts|tsx|css)\b/g;
+// A path into the skill, as the markdown writes it; a path into the sibling proposal skill keeps its
+// `../frontx-design-proposal/` prefix, so it resolves from this skill's root.
+const SKILL_PATH = /(?:\.\.\/frontx-design-proposal\/)?\b(?:references|rules|templates|scripts)\/[\w.-]+\.(?:md|json|mjs|ts|tsx|css)\b/g;
 
 describe('rules/quality-gates.json', () => {
   const registry = readJson('rules/quality-gates.json');
@@ -384,6 +385,18 @@ describe('the proposal step\'s record states (finding 10)', () => {
       expect(text, name).toContain('A recommendation is not a choice');
     }
     expect(row).toContain('ask for the answer and wait');
+  });
+
+  it('the direct build route reads the record first: generate.md applies build.md "Find the record" before coding', () => {
+    const generateMd = readText(path.join(skill, 'references/generate.md'));
+    const before = generateMd.slice(generateMd.indexOf('## Before coding'), generateMd.indexOf('Then state a short plan:'));
+    const first = before.slice(before.indexOf('1. '), before.indexOf('\n2. '));
+    expect(first).toContain('`.frontx/proposals/<page-id>/`');
+    expect(first).toContain('"Find the record" in\n   `../frontx-design-proposal/references/build.md` before anything else');
+    expect(first).toContain('Never build from an `awaiting selection` record');
+    expect(first).toContain('build from a `selected`\n   one as "Building from a proposal record" below says');
+    expect(buildMd).toContain('## 1. Find the record');
+    expect(generateMd).toContain('## Building from a proposal record');
   });
 
   it('a replaced highest revision is not built: revise.md continues from step 2, or the person is asked, as build.md says', () => {

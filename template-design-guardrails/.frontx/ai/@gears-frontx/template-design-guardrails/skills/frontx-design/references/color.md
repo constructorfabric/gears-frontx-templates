@@ -13,8 +13,8 @@ screens colour sits on data, not chrome (APP-001).
   metadata. Muted text **MUST NOT** hold the only explanation of an error,
   action or state.
 - Adjacent surfaces in one hierarchy differ by at most one step of the kit's
-  surface tokens (for example `background`, then `card`, then `popover`); no
-  patchwork of tinted cards.
+  surface tokens (for example `surface` for page areas, as the shell paints
+  them, then `card`, then `popover`); no patchwork of tinted cards.
 - Borders are quieter than text but meet non-text contrast where they define
   a control or a state.
 - Accent is scarce: one selected item plus one primary action, not five

@@ -620,4 +620,44 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     );
     expect(Number(/the cleaned SVG is (\d+) bytes/.exec(result.brandMark.why)[1])).toBeGreaterThan(65536);
   });
+
+  it.each([
+    ['the base URL plus a quoted name', "src={import.meta.env.BASE_URL + 'frontx-mark.svg'}"],
+    ['BASE_URL alone plus a double-quoted name', 'src={BASE_URL + "frontx-mark.svg"}'],
+    ['the reverse concatenation', "src={'frontx-mark.svg' + import.meta.env.BASE_URL}"],
+  ])('reads %s as the file in public/, like the template form', (what, srcAttr) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+    expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
+  });
+
+  it('reads the concatenated img as the logo, never the next img in the file', () => {
+    const root = headerApp("src={import.meta.env.BASE_URL + 'frontx-mark.svg'}");
+    const header = path.join(root, 'src-app/app/layout/Header.tsx');
+    writeFileSync(header, readFileSync(header, 'utf8').replace('<span className="name">', '<img src="/other.svg" alt="" /><span className="name">'));
+    writeFileSync(path.join(root, 'public/other.svg'), MARK);
+    expect(survey.survey(root).brandMark.file).toBe('public/frontx-mark.svg');
+  });
+
+  it.each([
+    ['an absolute src', 'src="/frontx-mark.svg?v=2"'],
+    ['a template string src', 'src={`${import.meta.env.BASE_URL}frontx-mark.svg?v=2`}'],
+  ])('strips a query string before resolving %s', (what, srcAttr) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+  });
+
+  it('reads a protocol-relative src as an image outside the app, never as a comment', () => {
+    const result = survey.survey(headerApp('src="//cdn.example/frontx-mark.svg"'));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx from //cdn.example/frontx-mark.svg, outside the app: drawn as the accent square');
+  });
+
+  it('refuses an absolute src that climbs out of public/', () => {
+    const root = headerApp('src="/../secret.svg"');
+    writeFileSync(path.join(root, 'secret.svg'), MARK);
+    const result = survey.survey(root);
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (/../secret.svg): drawn as the accent square');
+  });
 });

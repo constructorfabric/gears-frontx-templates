@@ -817,7 +817,8 @@ const readRecord = (file) => {
   return skipped.length > before ? null : text;
 };
 const rel = (root, file) => path.relative(root, file).split(path.sep).join('/');
-const stripComments = (text) => withoutBlocks(text, '/*', '*/').replace(/(^|[^:])\/\/.*$/gm, '$1');
+// A // right after a quote starts a protocol-relative URL (src="//cdn/x.svg"), not a comment.
+const stripComments = (text) => withoutBlocks(text, '/*', '*/').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
 /**
  * Files under dir that keep() accepts. dir itself is walked only when its
@@ -1700,13 +1701,17 @@ const CODE_EXT = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
 /** A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package. */
 function resolveImport(root, from, spec) {
   let base;
-  if (spec.startsWith('.')) base = path.resolve(path.dirname(from), spec);
-  else if (spec.startsWith('@/')) base = path.join(root, 'src-app', spec.slice(2));
-  else if (spec.startsWith('/')) base = path.join(root, 'public', spec.slice(1));
-  else return null;
-  const plain = base.replace(/\?\w+$/, '');
-  if (existsSync(plain) && statSync(plain).isFile()) return plain;
-  return CODE_EXT.map((x) => plain + x).find((f) => existsSync(f)) ?? null;
+  const file = spec.replace(/\?.*$/, ''); // a query (?react, ?v=2) names no file
+  if (file.startsWith('.')) base = path.resolve(path.dirname(from), file);
+  else if (file.startsWith('@/')) base = path.join(root, 'src-app', file.slice(2));
+  else if (file.startsWith('/')) {
+    const pub = path.join(root, 'public');
+    base = path.join(pub, file.slice(1));
+    const inside = path.relative(pub, base);
+    if (inside.startsWith('..') || path.isAbsolute(inside)) return null;
+  } else return null;
+  if (existsSync(base) && statSync(base).isFile()) return base;
+  return CODE_EXT.map((x) => base + x).find((f) => existsSync(f)) ?? null;
 }
 
 /**
@@ -1803,26 +1808,37 @@ function readBrandMark(root, files) {
       if (!target.file) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from ${target.spec}, outside the app: drawn as the accent square` };
       return markFromFile(root, target.file, `${name}, imported by ${rel(root, file)}`);
     }
-    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\})/.exec(code);
+    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{([^{}]*\bBASE_URL\b[^{}]*)\})/.exec(code);
     if (img) {
+      // The base URL joined to a quoted file name with +, in either order
+      // (import.meta.env.BASE_URL + 'frontx-mark.svg'): read as the template form below.
+      const shown = img[4] ?? img[3];
+      let literal = img[3];
+      if (img[4] !== undefined) {
+        const base = String.raw`(?:import\.meta\.env\.)?BASE_URL`;
+        const quoted = String.raw`(['"\x60])([^'"\x60$]*)\1`;
+        const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]) ?? new RegExp(String.raw`^\s*${quoted}\s*\+\s*${base}\s*$`).exec(img[4]);
+        literal = joined ? `\${BASE_URL}${joined[2]}` : img[4];
+      }
       // A template string of the build's base URL and a file name, as a built app's Header writes it
       // (`${import.meta.env.BASE_URL}frontx-mark.svg`, `BASE_URL` alone taken too): the file in the
       // app's public/ folder, where Vite serves it from. An absolute src (`/frontx-mark.svg`) is the
       // same public file, which resolveImport below resolves.
-      const template = img[3] !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\/?(\/?[\w][\w./-]*)$/.exec(img[3]) : null;
-      if (img[3] !== undefined && !template) {
+      const template = literal !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\/?(\/?[\w][\w./-]*)(?:\?[^\s]*)?$/.exec(literal) : null;
+      if (literal !== undefined && !template) {
         // A template literal the survey cannot resolve (dynamic parts, other variables, a name the
         // capture cannot match): the accent square, as before the BASE_URL branch existed.
-        return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${img[3]}): drawn as the accent square` };
+        return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
       }
       if (template) {
         const name = template[1].replace(/^\//, '');
         const inside = !name.split('/').includes('..');
-        if (!inside) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${img[3]}): drawn as the accent square` };
+        if (!inside) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
         const publicFile = path.join(root, 'public', name);
-        if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[3]}): the app's public/ folder holds no ${name}: drawn as the accent square` };
+        if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${shown}): the app's public/ folder holds no ${name}: drawn as the accent square` };
         return markFromFile(root, publicFile, `the image in ${rel(root, file)}`);
       }
+      if (img[2] && /^(?:[a-z][\w+.-]*:|\/\/)/i.test(img[2])) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${img[2]}, outside the app: drawn as the accent square` };
       const target = img[1] ? importOf(root, file, code, img[1]) : { spec: img[2], file: resolveImport(root, file, img[2]) };
       if (!target?.file) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[1] ?? img[2]}): drawn as the accent square` };
       return markFromFile(root, target.file, `the image in ${rel(root, file)}`);

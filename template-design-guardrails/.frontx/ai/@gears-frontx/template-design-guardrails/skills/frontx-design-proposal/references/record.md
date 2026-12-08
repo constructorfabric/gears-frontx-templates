@@ -76,7 +76,7 @@ The proposal page is not changed after the answer: it records what was shown.
 
 An offer, a decline and a skip leave no drawing, so each is recorded as a small mark in the page folder `.frontx/proposals/<page-id>/` (the page id chosen as for a proposal):
 
-- `offered.md`, written when the offer is made: `# Offered`, `- Date: <YYYY-MM-DD>`, `- Offer: "<the offer line as shown>"`, `- Request: "<the pending build request, word for word, line breaks as ` / `>"`.
+- `offered.md`, written when the offer is made, into each page folder the offer line covers, with the same text in each: `# Offered`, `- Date: <YYYY-MM-DD>`, `- Offer: "<the offer line as shown>"`, `- Request: "<the pending build request, word for word, line breaks as ` / `>"`.
 - `declined.md`, written when the person refuses or asks to build at once: `# Declined`, `- Date: <YYYY-MM-DD>`, `- Person's words: "<the reply, word for word, line breaks as ` / `>"`.
 - `skipped.md`, written when the step ends under `references/offer.md`'s "No offer" bullets (the person already gave the design, or the change is small): `# Skipped`, `- Date: <YYYY-MM-DD>`, `- Request: "<the pending request, word for word, line breaks as ` / `>"`, `- Reason: "<which "No offer" case applied>"`. It suppresses a new offer for that same pending request only: a later distinct request is judged by `references/offer.md` again, and an explicit request to see the page drawn always starts a proposal ("Entering again" above).
 
