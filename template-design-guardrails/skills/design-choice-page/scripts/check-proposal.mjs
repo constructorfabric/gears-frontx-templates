@@ -979,7 +979,7 @@ function appLookDeclarations(look) {
 }
 
 const sameValue = (a, b) => norm(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === norm(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
-const enoughWhy = (why) => why !== null && words(why) >= 3;
+const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >= 3;
 
 // The drawing kit's properties and the values each kind takes. The kit defines one list of --d-*
 // properties (references/drawing-kit.md, "Custom properties"; the same keys templates/draw/draw.css
@@ -1136,19 +1136,19 @@ const lookValueFits = (key, value) => {
 };
 
 /** Findings of the app-look block and the drawing kit variants against the look file the page was drawn from. */
-function checkAgainstSurvey({ look, declared, drawings, survey, add }) {
+function checkAgainstSurvey({ look, declared, drawings, survey, spaceless, add }) {
   if (look !== null && survey.look) {
     for (const [key, value] of Object.entries(survey.look)) {
       const name = `--d-${key}`;
       const mine = declared.get(name);
       if (value === 'unresolved') {
         if (!mine) add('app-look', `the look file left ${name} unresolved; fill it from the files it names, with a reason comment (/* why: ... */)`);
-        else if (!enoughWhy(mine.why)) add('app-look', `${name} fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
+        else if (!enoughWhy(mine.why, spaceless)) add('app-look', `${name} fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
       } else if (!mine) add('app-look', `${name} is missing; the look file gives ${value}`);
-      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why)) add('app-look', `${name} is ${mine.value} but the look file gives ${value}; use the look file's value or give the reason in a comment beside it (/* why: ... */)`);
+      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why, spaceless)) add('app-look', `${name} is ${mine.value} but the look file gives ${value}; use the look file's value or give the reason in a comment beside it (/* why: ... */)`);
     }
     for (const [name, mine] of declared) {
-      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why)) add('app-look', `${name} is not in the look file; give the reason in a comment beside it (/* why: ... */)`);
+      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why, spaceless)) add('app-look', `${name} is not in the look file; give the reason in a comment beside it (/* why: ... */)`);
     }
   }
   const variants = survey.variants;
@@ -1502,7 +1502,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const text = norm(body.map((c) => (typeof c === 'string' ? c : textOf(c))).join(' '));
     if (words(text) > 40 || find(built, (n) => n.tag === 'li').length) add('built', 'the "Built from what the app already has" part is one short line; the full list of components goes to CHOICE.md (Reuses)');
   }
-  if (survey) checkAgainstSurvey({ look, declared, drawings, survey, add });
+  if (survey) checkAgainstSurvey({ look, declared, drawings, survey, spaceless: unspaced(root), add });
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
@@ -2623,7 +2623,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   }
   // A finding quotes the page and the record, so a C0 or C1 control character (ESC, BEL) and a bidi control (which reorders
   // what the terminal shows) are escaped before they reach the terminal.
-  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+  for (const f of findings) log(f.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }

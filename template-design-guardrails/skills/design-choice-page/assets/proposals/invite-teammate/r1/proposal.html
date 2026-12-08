@@ -561,7 +561,7 @@ dialog button:hover { background: var(--raise); }
     <a class="flow-step" id="f-team" href="#draw-team" data-row="1" data-col="2" data-start="Start"><span class="flow-name">Team members</span><span class="flow-what">a team lead presses Invite</span></a>
     <a class="flow-step" id="f-invite" href="#draw-invite" data-row="2" data-col="2"><span class="flow-name">Invite a teammate</span><span class="flow-what">types the address, presses Send</span></a>
     <span class="flow-decision" id="f-member" data-row="3" data-col="2">Already in the team?</span>
-    <span class="flow-end" id="f-refused" data-end="stop" data-row="4" data-col="3">Refused, says who it is</span>
+    <span class="flow-end" id="f-refused" data-end="stop" data-row="4" data-col="1">Refused, says who it is</span>
     <span class="flow-decision" id="f-invited" data-row="4" data-col="2">Already invited?</span>
     <span class="flow-end" id="f-waiting" data-end="stop" data-row="5" data-col="3">Refused, says the last day of its link</span>
     <a class="flow-step" id="f-sent" href="#draw-send-3" data-row="5" data-col="2"><span class="flow-name">Invite a teammate</span><span class="flow-what">says the invitation went out, and the link's last day</span></a>
@@ -824,7 +824,7 @@ dialog button:hover { background: var(--raise); }
 <div class="d-card" data-note="2"><div class="d-alert d-alert--danger">The team could not be loaded.</div><span class="d-btn d-btn--outline d-btn--sm">Try again</span></div>
 </div>
 </div></div>
-</div></div><figcaption>The Team members list while loading and when loading fails; the head and Invite stay above.</figcaption></figure>
+</div></div><figcaption>The Team members list while loading and when loading fails, beside the side menu; the list head is not drawn.</figcaption></figure>
 <ol class="notes" data-for="draw-states">
 <li data-n="1"><b>Loading</b> Grey lines where the rows will be.</li>
 <li data-n="2"><b>Error</b> Says loading failed and offers Try again.</li>

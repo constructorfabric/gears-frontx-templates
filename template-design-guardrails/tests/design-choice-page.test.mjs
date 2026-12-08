@@ -48,8 +48,8 @@ const skeleton = readText(path.join(skill, 'templates/proposal.html'));
 /** The skeleton with its head placeholders filled minimally and the given app-look rule. */
 const fillSkeleton = (appLook) => skeleton
   .replaceAll('{{PAGE_TITLE}}', 'Notes')
-  .replace('{{PAGE_ID}}', 'notes')
-  .replace('{{REVISION}}', 'r1')
+  .replaceAll('{{PAGE_ID}}', 'notes')
+  .replaceAll('{{REVISION}}', 'r1')
   .replace('{{DATE}}', '2026-01-01')
   .replace('{{ONE_SENTENCE_TAKEAWAY}}', 'A page that lists the notes of the team.')
   .replace(/\{\{THE_ASK[^}]*\}\}/, 'Build it as drawn, or say what to change: <a href="#answer">your answer</a>.')
@@ -283,14 +283,14 @@ describe('the brand definition and the page link checks', () => {
     mkdirSync(dir, { recursive: true });
     for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(dir, name), readText(path.join(src, name)));
     const choice = readText(path.join(src, 'CHOICE.md'));
-    const crafted = choice.replace('- Status: awaiting selection', '- Status: done\u202egnp.exe');
+    const crafted = choice.replace('- Status: awaiting selection', '- Status: done\u061c\u202egnp.exe');
     expect(crafted, 'the Status line was not replaced').not.toBe(choice);
     writeFileSync(path.join(dir, 'CHOICE.md'), crafted);
     const lines = [];
     check.main([dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
     const out = lines.join('\n');
-    expect(out).toContain('unknown Status "done\\u202egnp.exe"');
-    expect(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(out), 'a raw bidi control reached the output').toBe(false);
+    expect(out).toContain('unknown Status "done\\u061c\\u202egnp.exe"');
+    expect(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(out), 'a raw bidi control reached the output').toBe(false);
   });
 });
 
@@ -632,6 +632,20 @@ describe('the look keys and values of the drawing kit', () => {
       'proposal.html: [app-look] the look file left --d-h1 unresolved; fill it from the files it names, with a reason comment (/* why: ... */)',
     ]);
     expect(about(make('.d-app { --d-line: #123456; --d-h1: 24px; }', record))).toEqual([
+      'proposal.html: [app-look] --d-h1 fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)',
+    ]);
+  });
+
+  it('counts a why reason on a page written without spaces as the other minimums do', () => {
+    const record = JSON.stringify({ look: { line: '#123456', h1: 'unresolved' } });
+    const about = (why) => {
+      const dir = make(`.d-app {\n  --d-line: #123456;\n  --d-h1: 24px; /* why: ${why} */\n}`, record);
+      const file = path.join(dir, 'proposal.html');
+      writeFileSync(file, readText(file).replace('<html lang="en">', '<html lang="ja">'));
+      return check.checkTarget(dir).filter((f) => f.includes('[app-look] --d-h1 '));
+    };
+    expect(about('テーマファイルが見出しを二十四ピクセルに設定する')).toEqual([]);
+    expect(about('テーマ')).toEqual([
       'proposal.html: [app-look] --d-h1 fills a value the look file left unresolved; say where it was read in a comment beside it (/* why: ... */)',
     ]);
   });
