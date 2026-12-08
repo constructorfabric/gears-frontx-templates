@@ -636,6 +636,12 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
   });
 
+  it('takes the base URL plus a name with a leading slash, a protocol-relative address at runtime, as outside the app', () => {
+    const result = survey.survey(headerApp("src={import.meta.env.BASE_URL + '/frontx-mark.svg'}"));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe("an image in src-app/app/layout/Header.tsx from import.meta.env.BASE_URL + '/frontx-mark.svg', outside the app: drawn as the accent square");
+  });
+
   it('cannot read the reverse concatenation, which does not load at runtime, and draws the accent square', () => {
     const result = survey.survey(headerApp("src={'frontx-mark.svg' + import.meta.env.BASE_URL}"));
     expect(result.brandMark.kind).toBe('logo');

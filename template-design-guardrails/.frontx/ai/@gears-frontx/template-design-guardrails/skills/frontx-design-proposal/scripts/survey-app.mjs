@@ -1839,6 +1839,9 @@ function readBrandMark(root, files) {
         const base = String.raw`(?:import\.meta\.env\.)?BASE_URL`;
         const quoted = String.raw`(['"\x60])([^'"\x60$]*)\1`;
         const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]);
+        // The base ends in / (Vite's default is /), so a name that starts with / makes //name at
+        // runtime: an address of another host, not the public file.
+        if (joined?.[2].startsWith('/')) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${shown}, outside the app: drawn as the accent square` };
         literal = joined ? `\${BASE_URL}${joined[2]}` : img[4];
       }
       // A template string of the build's base URL and a file name, as a built app's Header writes it

@@ -880,6 +880,64 @@ describe('the style watch of a shell slot', () => {
     expect(isOpen()).toBe(true);
   });
 
+  // An `href` change on a link already inserted is outside the gate's
+  // guarantee (the package contract says so): the two cases below pin what
+  // the watch does then, since nothing in an event names its request.
+  it('takes a load of the earlier request that arrives with a fresh sheet for the current one, until the current request fails', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    links[0].setAttribute('href', '/assets/dark.css');
+    await flushObservers();
+    expect(isOpen()).toBe(false);
+
+    // The browser has attached a sheet for the new request; a `load` queued
+    // for the earlier request arrives first and opens the gate.
+    giveSheet(links[0]);
+    links[0].dispatchEvent(new Event('load'));
+    expect(isOpen()).toBe(true);
+
+    // The new request then fails.
+    links[0].dispatchEvent(new Event('error'));
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('failed');
+  });
+
+  it('takes an error of the earlier request that arrives after the new sheet loaded, and keeps it until the next address change', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/light.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+
+    links[0].setAttribute('href', '/assets/dark.css');
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+
+    // An `error` queued for the earlier request closes a working fragment.
+    links[0].dispatchEvent(new Event('error'));
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('failed');
+
+    // A later `load` of the new sheet does not undo it.
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(false);
+    expect(lastState()).toBe('failed');
+
+    // The next address change and that request's own `load` do.
+    links[0].setAttribute('href', '/assets/light.css');
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(isOpen()).toBe(true);
+  });
+
   it('leaves the gate closed when the watch stops', async () => {
     const { slot, stop, isOpen } = setup();
     slot.appendChild(fragmentHost([]).host);

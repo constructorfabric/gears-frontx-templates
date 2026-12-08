@@ -347,7 +347,20 @@ event, observed by the shell; a sheet attached to the link proves nothing,
 since a browser can attach one to a link it then blocks. A link appended to
 the shadow root gets its `load` even from the cache. A link that had already
 loaded before the shell saw it, or whose events never come, keeps the
-fragment hidden and turns into the error card after 10 seconds.
+fragment hidden and turns into the error card after 10 seconds. After that
+bound the error card is shown; a stylesheet that still loads later opens the
+screen. A stylesheet that failed keeps the error card.
+
+A fragment that changes `href` or `rel` of a stylesheet link it already
+inserted is outside the gate's guarantee; it inserts a new link instead.
+Nothing in a link's events names the request they belong to, so after such a
+change an event of the earlier request can be taken for the new one: a `load`
+of the earlier request that arrives while the link holds the new request's
+sheet opens the screen until the new request fails, and an `error` of the
+earlier request that arrives after the new sheet loaded turns a working
+screen into the error card. That error card stays: a later `load` does not
+open the screen again, only the next address change and that request's own
+`load` do.
 
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands

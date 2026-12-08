@@ -4,8 +4,9 @@
  * mounted fragment is applied (`mfeStyleWatch.ts` decides, and writes the
  * gate's mark itself). While the stylesheets travel the frame shows a
  * small loader; when one fails, or is still on its way after the bound, it
- * shows the shell's error card, whose Retry loads the page again. If the
- * stylesheets arrive after all, the gate opens and the card goes. The
+ * shows the shell's error card, whose Retry loads the page again. After the
+ * bound the error card is shown; a stylesheet that still loads later opens
+ * the screen and the card goes. A failed one keeps the card. The
  * fragment is never shown without its styles.
  *
  * The state below drives only the loader and the card. The gate is hidden by

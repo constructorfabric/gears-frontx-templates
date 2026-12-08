@@ -34,11 +34,21 @@
  *   reading itself, in the same task. React state only follows (the loader
  *   and the error card): a React render may land a frame later, the mark may
  *   not.
- * - A stylesheet that fails, or one still pending after the bound, never opens
- *   the gate: the state is `failed`, and the shell shows its error card.
- *   An `error` is never undone without a new request (an `href` or `rel`
- *   change): after such a change the watch cannot tell whose `error` it saw,
- *   so a later `load` replacing it could open the gate over a blocked one.
+ * - A stylesheet that fails, or one still pending after the bound, gives the
+ *   state `failed`, and the shell shows its error card. After the bound the
+ *   error card is shown; a stylesheet that still loads later opens the
+ *   screen. An `error` is never undone without a new request (an `href` or
+ *   `rel` change): after such a change the watch cannot tell whose `error` it
+ *   saw, so a later `load` replacing it could open the gate over a blocked
+ *   one.
+ * - A fragment that changes `href` or `rel` of a stylesheet link it already
+ *   inserted is outside this guarantee; it inserts a new link instead. No
+ *   event names its request: a `load` of the earlier request that arrives
+ *   while the link holds a fresh sheet is taken for the current request's
+ *   and opens the gate until that request fails, and an `error` of the
+ *   earlier request that arrives after the new sheet loaded closes the gate
+ *   on a working fragment; a later `load` does not open it again, only the
+ *   next address change and that request's own `load` do.
  *
  * The gate is not made `inert` while closed: what is hidden stays focusable,
  * so focus set during mount survives the reveal. What that costs, and what
