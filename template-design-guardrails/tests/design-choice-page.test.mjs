@@ -21,7 +21,7 @@
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
  */
-import { readdirSync, readFileSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -34,6 +34,8 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 const svgSafe = await import(pathToFileURL(path.join(skill, 'scripts/svg-safe.mjs')).href);
 
 const readText = (p) => readFileSync(p, 'utf8');
+// The check refuses a path through a symbolic link, and the system temp folder may be reached through one (/var on macOS).
+const tmp = realpathSync(os.tmpdir());
 const examples = () => readdirSync(path.join(skill, 'assets/proposals')).flatMap((page) => {
   const dir = path.join(skill, 'assets/proposals', page);
   return readdirSync(dir).filter((name) => /^r\d+$/.test(name) && statSync(path.join(dir, name)).isDirectory())
@@ -131,7 +133,7 @@ describe('the look file loader of checkTarget', () => {
   let root;
   const made = [];
   const make = (files, { link = null } = {}) => {
-    const dir = path.join(os.tmpdir(), `dcp-look-${Math.random().toString(36).slice(2)}`);
+    const dir = path.join(tmp, `dcp-look-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
     mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
     writeFileSync(path.join(dir, 'notes/r1/proposal.html'), page);
@@ -178,7 +180,7 @@ describe('the look file loader of checkTarget', () => {
   });
 
   it('refuses a look.json that is a symbolic link, with no fallback to survey.json', () => {
-    const outside = path.join(os.tmpdir(), `dcp-look-src-${Math.random().toString(36).slice(2)}.json`);
+    const outside = path.join(tmp, `dcp-look-src-${Math.random().toString(36).slice(2)}.json`);
     writeFileSync(outside, LOOK);
     const dir = make({ 'survey.json': LOOK.replace('#123456', '#654321') }, { link: { name: 'look.json', target: outside } });
     const text = check.checkTarget(dir).join('\n');
@@ -189,7 +191,7 @@ describe('the look file loader of checkTarget', () => {
   });
 
   it('refuses a survey.json that is a symbolic link', () => {
-    const outside = path.join(os.tmpdir(), `dcp-survey-src-${Math.random().toString(36).slice(2)}.json`);
+    const outside = path.join(tmp, `dcp-survey-src-${Math.random().toString(36).slice(2)}.json`);
     writeFileSync(outside, LOOK);
     const dir = make({}, { link: { name: 'survey.json', target: outside } });
     const text = check.checkTarget(dir).join('\n');
@@ -250,7 +252,7 @@ describe('the brand definition and the page link checks', () => {
   });
 
   it('refuses a proposal.html that is a symbolic link when the revision folder is checked', () => {
-    const dir = path.join(os.tmpdir(), `dcp-page-link-${Math.random().toString(36).slice(2)}`);
+    const dir = path.join(tmp, `dcp-page-link-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
     mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
     writeFileSync(path.join(dir, 'real-page.html'), example);
@@ -262,7 +264,7 @@ describe('the brand definition and the page link checks', () => {
 
   it('prints a control character of a record escaped, never raw to the terminal', () => {
     const src = path.join(skill, 'assets/proposals/docs-redesign/r1');
-    const dir = path.join(os.tmpdir(), `dcp-ctl-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
+    const dir = path.join(tmp, `dcp-ctl-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
     made.push(path.dirname(path.dirname(dir)));
     mkdirSync(dir, { recursive: true });
     for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(dir, name), readText(path.join(src, name)));
@@ -279,7 +281,7 @@ describe('the brand definition and the page link checks', () => {
 
   it('prints a bidi control of a record escaped, never raw to the terminal', () => {
     const src = path.join(skill, 'assets/proposals/docs-redesign/r1');
-    const dir = path.join(os.tmpdir(), `dcp-bidi-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
+    const dir = path.join(tmp, `dcp-bidi-${Math.random().toString(36).slice(2)}`, 'docs-redesign/r1');
     made.push(path.dirname(path.dirname(dir)));
     mkdirSync(dir, { recursive: true });
     for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(dir, name), readText(path.join(src, name)));
@@ -466,7 +468,7 @@ describe('the restored page styles', () => {
 describe('the look keys and values of the drawing kit', () => {
   const made = [];
   const make = (appLook, record = null, recordName = 'look.json') => {
-    const dir = path.join(os.tmpdir(), `dcp-lookkeys-${Math.random().toString(36).slice(2)}`);
+    const dir = path.join(tmp, `dcp-lookkeys-${Math.random().toString(36).slice(2)}`);
     made.push(dir);
     mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
     writeFileSync(path.join(dir, 'notes/r1/proposal.html'), fillSkeleton(appLook));
@@ -754,7 +756,7 @@ describe('the checks of the target, the record against its page, and the transfo
   });
   /** A copy of an example revision folder under a fresh temporary root, as <root>/<page-id>/<revision>. */
   const copyOf = (rel) => {
-    const root = path.join(os.tmpdir(), `dcp-s8-${Math.random().toString(36).slice(2)}`);
+    const root = path.join(tmp, `dcp-s8-${Math.random().toString(36).slice(2)}`);
     made.push(root);
     const dir = path.join(root, rel);
     cpSync(path.join(proposals, rel), dir, { recursive: true });
@@ -796,11 +798,49 @@ describe('the checks of the target, the record against its page, and the transfo
   });
 
   it('names an Open questions list that differs from the page\'s questions', () => {
-    expect(withChoice('team-tasks/r1', /; should Done tasks show by default \([^)]*\)/, '')).toContain('CHOICE.md: [choice] Open questions lists 2 question(s); the page asks 3 (q-1, q-2, q-3)');
+    expect(withChoice('team-tasks/r1', /^ {2}- q-2: Should Done tasks.*\n/m, '')).toContain('CHOICE.md: [choice] Open questions lists q-1, q-3; the page asks q-1, q-2, q-3');
   });
 
   it('names Ready answers numbered differently from the answer block', () => {
-    expect(withChoice('team-tasks/r1', '; 3. mock data', '; 4. mock data')).toContain('CHOICE.md: [choice] Ready answers are numbered 1, 2, 4; the answer block of the page asks 1, 2, 3');
+    expect(withChoice('team-tasks/r1', '  - q-3: mock data', '  - q-4: mock data')).toContain('CHOICE.md: [choice] Ready answers list q-1, q-2, q-4; the answer block of the page asks q-1, q-2, q-3');
+  });
+
+  it('names an open question whose text differs from the page\'s, and a ready answer that moves the suggested mark', () => {
+    expect(withChoice('team-tasks/r1', 'Should Done tasks show under All, or only on request?', 'Should Done tasks show at all?')).toEqual(['CHOICE.md: [choice] Open questions q-2 is not the page\'s question "Should Done tasks show under All, or only on request?" (with the part it touches in brackets after it)']);
+    expect(withChoice('team-tasks/r1', 'only on request (suggested), under All, with the rest', 'only on request, under All, with the rest (suggested)')).toEqual(['CHOICE.md: [choice] Ready answers q-2 does not mark the page\'s suggested answer "Only on request" as "(suggested)"']);
+  });
+
+  it('reads a question with a ";" in it as one question', () => {
+    const dir = copyOf('team-tasks/r1');
+    for (const name of ['proposal.html', 'CHOICE.md']) {
+      const file = path.join(dir, name);
+      const before = readText(file);
+      const after = before.replaceAll('Should Done tasks show under All, or only on request?', 'Should Done tasks show under All; or only on request?');
+      expect(after, `${name} kept the question`).not.toBe(before);
+      writeFileSync(file, after);
+    }
+    expect(check.checkTarget(dir)).toEqual([]);
+  });
+
+  it('names a q-N that Decisions cite but neither this page nor the replaced one asks', () => {
+    expect(withChoice('team-tasks/r1', 'open q-2', 'open q-9')).toEqual(['CHOICE.md: [choice] Decisions cite q-9, which is no open question of this page']);
+    // r2 replaces r1: a question of r1 may be cited while r1 lies beside it, and not once it is gone.
+    const root = copyOf('team-tasks');
+    const file = path.join(root, 'r2/CHOICE.md');
+    const before = readText(file);
+    writeFileSync(file, before.replace('your answer to q-2 on r1', 'your answer to q-3 on r1'));
+    expect(readText(file)).not.toBe(before);
+    expect(check.checkTarget(path.join(root, 'r2'))).toEqual([]);
+    rmSync(path.join(root, 'r1'), { recursive: true });
+    expect(check.checkTarget(path.join(root, 'r2'))).toEqual(['CHOICE.md: [choice] Decisions cite q-3, which is no open question of this page']);
+  });
+
+  it('refuses a revision folder reached through a symbolic link in a folder above it', () => {
+    const real = copyOf('team-tasks/r1');
+    const linkedPage = path.join(path.dirname(path.dirname(real)), 'alias');
+    symlinkSync(path.dirname(real), linkedPage);
+    expect(check.checkTarget(path.join(linkedPage, 'r1'))).toEqual(['r1: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path']);
+    expect(check.checkTarget(path.join(linkedPage, 'r1/proposal.html'))).toEqual(['proposal.html: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path']);
   });
 
   it('refuses none for Route, Regions, Blocks and States to build once selected, and keeps it for Kit gaps', () => {
@@ -824,6 +864,16 @@ describe('the checks of the target, the record against its page, and the transfo
       expect(svgSafe.safeSvgValue('transform', good), good).toBe(true);
     }
     expect(svgSafe.safeSvgValue('gradienttransform', 'rotate(evil)')).toBe(false);
+  });
+
+  it('reads a transform as a whole list of calls, refusing a stray separator or text around them', () => {
+    for (const bad of ['translate(1,,2)', 'translate(1) junk', 'junk translate(1)', 'translate(1,)', 'translate(1),,scale(2)']) {
+      expect(svgSafe.safeSvgValue('transform', bad), bad).toBe(false);
+    }
+    for (const good of ['translate(1, 2),scale(2)', 'translate(1 , 2)  rotate(3)', 'translate(1)scale(2)', ' rotate(1) ']) {
+      expect(svgSafe.safeSvgValue('transform', good), good).toBe(true);
+    }
+    expect(svgSafe.safeSvgValue('gradienttransform', 'rotate(1) junk')).toBe(false);
   });
 
   it('names a note number listed twice in one drawing\'s notes list', () => {

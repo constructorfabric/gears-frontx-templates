@@ -1539,6 +1539,12 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     recommended: withOptions && recMark ? hrefOf(recMark).slice(-1) : null,
     questions: qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => n.attrs.id.slice(2)) : [],
     answered: answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((n) => n.attrs['data-q']) : [],
+    // Each question's text without its .small notes (Touches, the reason), and each ready answer's suggested one: the label marked with a .tag.
+    texts: new Map(qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => [n.attrs.id.slice(2), norm(proseOf(n, (x) => hasClass(x, 'small')))]) : []),
+    suggested: new Map(answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((g) => {
+      const label = find(g, (n) => n.tag === 'label' && find(n, (t) => hasClass(t, 'tag') && norm(textOf(t))).length > 0)[0];
+      return [g.attrs['data-q'], label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : ''];
+    }) : []),
   };
   return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts, record };
 }
@@ -2458,13 +2464,41 @@ function readFields(text) {
 // The optional parts CHOICE.md accounts for, by the name the field uses, and the key checkPage reports.
 const OPTIONAL_PARTS = [['flow', 'flow'], ['storyboard', 'storyboard'], ['guarantees', 'guarantees'], ['position cue', 'cue']];
 
-function checkChoice(text, { options = [], pageId, revision, parts = null, record = null } = {}) {
+// The fields that list one line per question under them ("  - q-N: <text>"), so a ";" or "," in a question splits nothing.
+const QUESTION_LISTS = ['Open questions', 'Ready answers'];
+
+/** The "  - ..." lines right under a field's own line, without their dash. */
+function linesUnder(text, label) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(`- ${label}:`));
+  const out = [];
+  if (at !== -1) for (let i = at + 1; i < lines.length && /^[ \t]+- /.test(lines[i]); i += 1) out.push(lines[i].trim().slice(2));
+  return out;
+}
+
+// A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count.
+const plain = (s) => norm(s).toLowerCase().replace(/[\s?.!:;,]+$/, '');
+
+function checkChoice(text, { options = [], pageId, revision, parts = null, record = null, previous = null } = {}) {
   const findings = [];
   const add = (message) => findings.push(`[choice] ${message}`);
   const fields = readFields(text);
+  // Each question list: its "  - q-N: <text>" lines, read whatever the page says, as [id, text].
+  const lists = new Map(QUESTION_LISTS.map((label) => {
+    const items = [];
+    for (const line of linesUnder(text, label)) {
+      const m = /^q-(\d+):\s+(\S.*)$/.exec(line);
+      if (m) items.push([m[1], m[2]]);
+      else add(`${label}: the line "${line.slice(0, 60)}" is not "- q-N: <text>"`);
+    }
+    return [label, items];
+  }));
   for (const label of CHOICE_FIELDS) {
+    const listed = QUESTION_LISTS.includes(label) ? linesUnder(text, label).length : 0;
     if (!fields.has(label)) add(`field "${label}" is missing`);
-    else if (fields.get(label) === '') add(`field "${label}" is empty; write "none" when there is nothing`);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) === '' && !listed) add(`field "${label}" is empty; write "none", or one "- q-N: <text>" line per question under it`);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) !== '' && (fields.get(label) !== 'none' || listed)) add(`field "${label}" is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it`);
+    else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field "${label}" is empty; write "none" when there is nothing`);
   }
   // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/docs/<id>); field values may not.
   for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${m} left`);
@@ -2509,15 +2543,33 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
     const rec = fields.get('Recommended');
     if (rec !== undefined && options.length && record.recommended && /^([a-z])\b/i.exec(rec)?.[1].toLowerCase() !== record.recommended) add(`Recommended "${rec.slice(0, 40)}" does not start with the page's recommended option, ${record.recommended}`);
     if (rec !== undefined && !options.length && !/^none\b/.test(rec)) add('Recommended is "none" with one design: the page recommends no option');
-    // Open questions: one per question of the page, in its order, separated by semicolons; Ready answers: "N. ..." per question.
-    const open = fields.get('Open questions');
-    const count = open === undefined || open === '' ? null : open === 'none' ? 0 : open.split(';').filter((s) => s.trim()).length;
-    if (count !== null && count !== record.questions.length) add(`Open questions lists ${count} question(s); the page asks ${record.questions.length}${record.questions.length ? ` (${record.questions.map((q) => `q-${q}`).join(', ')})` : ''}`);
-    const ready = fields.get('Ready answers');
-    if (ready !== undefined && ready !== '') {
-      const ids = ready === 'none' ? [] : [...ready.matchAll(/(?:^|;)\s*(\d+)\.\s/g)].map((m) => m[1]);
-      if (ids.join() !== record.answered.join()) add(`Ready answers are numbered ${ids.join(', ') || 'none'}; the answer block of the page asks ${record.answered.join(', ') || 'none'}`);
+    // Open questions: a line per question of the page, in its order, the page's question with the part it touches in brackets
+    // after it; Ready answers: a line per question of the answer block, its suggested answer marked "(suggested)".
+    const ids = (xs) => xs.map((q) => `q-${q}`).join(', ') || 'none';
+    const open = lists.get('Open questions');
+    if (fields.has('Open questions') && open.map(([id]) => id).join() !== record.questions.join()) add(`Open questions lists ${ids(open.map(([id]) => id))}; the page asks ${ids(record.questions)}`);
+    for (const [id, said] of open) {
+      const asked = record.texts.get(id);
+      if (asked === undefined) continue;
+      const want = plain(asked);
+      const have = norm(said).toLowerCase();
+      if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${id} is not the page's question "${asked}" (with the part it touches in brackets after it)`);
     }
+    const ready = lists.get('Ready answers');
+    if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
+    for (const [id, said] of ready) {
+      const have = norm(said).toLowerCase();
+      if (have.split('(suggested)').length !== 2) { add(`Ready answers q-${id} marks ${have.split('(suggested)').length - 1} answers "(suggested)"; exactly one`); continue; }
+      const sug = record.suggested.get(id);
+      if (!sug) continue;
+      const mark = `${plain(sug)} (suggested)`;
+      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) add(`Ready answers q-${id} does not mark the page's suggested answer "${sug}" as "(suggested)"`);
+    }
+  }
+  // Decisions cite open questions by id: each one a question of this page, or of the revision it replaces when that page is beside it.
+  const known = new Set([...(record ? record.questions : lists.get('Open questions').map(([id]) => id)), ...(previous?.questions ?? [])]);
+  for (const id of new Set([...(fields.get('Decisions') ?? '').matchAll(/\bq-(\d+)\b/g)].map((m) => m[1]))) {
+    if (!known.has(id)) add(`Decisions cite q-${id}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`);
   }
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
@@ -2586,6 +2638,8 @@ export function checkTarget(target) {
   // The target itself, a revision folder or a page given directly, is read as it lies too: a link to a folder or a page
   // elsewhere would have the check read files outside the project. path.resolve drops a trailing slash, which lstat follows.
   if (lstatSync(path.resolve(target)).isSymbolicLink()) return [`${path.basename(path.resolve(target))}: ${LINK}`];
+  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
+  if (realpathSync(target) !== path.resolve(target)) return [`${path.basename(path.resolve(target))}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`];
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
   // A record file, read only when it is a regular file under its cap.
@@ -2644,7 +2698,22 @@ export function checkTarget(target) {
     else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
-      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record }).map((f) => `CHOICE.md: ${f}`));
+      // The page of the revision this one replaces, when it lies beside it, gives the question ids Decisions may cite from it.
+      let previous = null;
+      const replaces = text === null ? undefined : readFields(text).get('Replaces');
+      if (replaces && REVISION.test(replaces) && replaces !== path.basename(abs)) {
+        const before = path.join(path.dirname(abs), replaces);
+        const name = `${replaces}/proposal.html`;
+        const dirStat = linkStat(before);
+        const pageStat = dirStat?.isDirectory() ? linkStat(path.join(before, 'proposal.html')) : null;
+        if (dirStat?.isSymbolicLink()) out.push(`${replaces}: ${LINK}`);
+        else if (pageStat?.isSymbolicLink()) out.push(`${name}: ${LINK}`);
+        else if (pageStat) {
+          const old = load(path.join(before, 'proposal.html'), CAPS['proposal.html'], name);
+          if (old !== null) previous = { revision: replaces, questions: checkPage(old, {}).record.questions };
+        }
+      }
+      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record, previous }).map((f) => `CHOICE.md: ${f}`));
     }
   }
   return out;

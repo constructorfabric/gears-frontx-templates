@@ -61,6 +61,11 @@ const SVG_FUNCTIONS = {
 /** How many numbers each transform function takes (SVG 1.1, the transform attribute). */
 const TRANSFORM_ARGS = { matrix: [6], translate: [1, 2], scale: [1, 2], rotate: [1, 3], skewx: [1], skewy: [1] };
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
+// A transform value as a whole: calls name(numbers) with optional spaces or one comma between them, nothing else around them.
+// Numbers inside a call are separated by spaces and/or one comma; the number pattern has one way to match, so this stays linear.
+const NUM = '[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?';
+const CALL = `[a-zA-Z]+\\s*\\(\\s*${NUM}(?:(?:\\s*,\\s*|\\s+)${NUM})*\\s*\\)`;
+const TRANSFORM_LIST = new RegExp(`^\\s*(?:${CALL}(?:(?:\\s*,\\s*|\\s*)${CALL})*)?\\s*$`);
 const VAR_NAME_ONLY =/\s*--[\w-]{1,100}\s*\)/y;
 const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
 /**
@@ -70,6 +75,7 @@ const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') |
  */
 function callsAllowed(name, value) {
   const allowed = SVG_FUNCTIONS[name] ?? [];
+  if (allowed === TRANSFORM_FUNCTIONS && !TRANSFORM_LIST.test(value)) return false;
   for (let p = value.indexOf('('); p !== -1; p = value.indexOf('(', p + 1)) {
     let e = p;
     while (e > 0 && isWs(value[e - 1])) e -= 1;
