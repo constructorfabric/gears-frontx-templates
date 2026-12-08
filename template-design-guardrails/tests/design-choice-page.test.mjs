@@ -21,12 +21,12 @@
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
  */
-import { readdirSync, readFileSync, realpathSync, statSync, symlinkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync, lstatSync, symlinkSync, linkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync, chmodSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
@@ -1102,45 +1102,135 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkPage(page, { survey: null }).findings).toContain('[pins] #draw-list-phone: note 2 listed twice in its notes list');
   });
 
-  it('redoes a half-made copy of the next revision from a fresh copy, and writes the revision steps for any round', () => {
-    const record = readText(path.join(skill, 'references/record.md'));
-    expect(record).toContain("- The highest revision is a half-made copy, its CHOICE.md's Revision or Replaces not matching its folder (`r2/CHOICE.md` still saying Revision r1, Status replaced: a run that stopped right after the copy): remove that unfinished folder and redo `references/revise.md` from step 2, before reading its Status.");
-    // The half-made check comes before the Status of the highest revision is read.
-    expect(record.indexOf('half-made copy')).toBeLessThan(record.indexOf("- A revision exists: read the highest revision's CHOICE.md."));
-    const revise = readText(path.join(skill, 'references/revise.md'));
-    expect(revise).toContain('cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"');
-    expect(revise).toContain('Write `r<n+1>/CHOICE.md` in one write, never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until that write the copy still names `r<n>` and the half-made-copy rule of `references/record.md` applies.');
-    expect(revise).toContain('Changed since r<n>:');
-    expect(revise).not.toMatch(/"\$R\/<page-id>\/r[12]"|`r2\/(?:proposal\.html|CHOICE\.md)`/);
-    expect(revise).toContain('selected (a request changes the chosen page): the Selection and "Build hand-off" fields stay as they are');
+  /** The text with one field's line set to the value. */
+  const setField = (text, label, value) => text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: ${value}`);
+  /** A copy of the team-tasks page folder (r1 replaced, r2 awaiting) whose r2 holds the selected record with Status replaced, and an r3 written after it. */
+  const replacedAfterChoice = () => {
+    const page = copyOf('team-tasks');
+    writeFileSync(path.join(page, 'r2/CHOICE.md'), setField(readText(path.join(proposals, 'team-tasks/CHOICE.selected.md')), 'Status', 'replaced'));
+    mkdirSync(path.join(page, 'r3'));
+    writeFileSync(path.join(page, 'r3/CHOICE.md'), setField(setField(readText(path.join(proposals, 'team-tasks/r2/CHOICE.md')), 'Revision', 'r3'), 'Replaces', 'r2'));
+    return page;
+  };
+
+  it('keeps the choice and the build hand-off of a selected revision a later request replaced, once the revision that replaces it is written', () => {
+    const page = replacedAfterChoice();
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
+    rmSync(path.join(page, 'r3'), { recursive: true });
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [record] a selected revision becomes replaced only after the revision that replaces it is written; no written r3 beside it replaces r2']);
   });
 
-  it('keeps the choice and the build hand-off of a selected revision a later request replaced', () => {
-    const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
-    const dir = copyOf('team-tasks/r2');
-    const file = path.join(dir, 'CHOICE.md');
-    const replaced = selected.replace('- Status: selected', '- Status: replaced');
-    expect(replaced).not.toBe(selected);
-    writeFileSync(file, replaced);
-    expect(check.checkTarget(dir)).toEqual([]);
-    // Never selected (no date under Selected on): a filled hand-off is still refused on a replaced revision.
-    writeFileSync(file, replaced.replace('- Selected on: 2026-11-21', '- Selected on: none yet'));
-    expect(check.checkTarget(dir)).toEqual(['Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'].map((label) => `CHOICE.md: [choice] "${label}" stays "none yet" in a replaced revision`));
-  });
-
-  it('reads Selected on of a replaced revision: never selected keeps it and every later field "none yet", selected keeps every selection field filled', () => {
-    const replaced = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md')).replace('- Status: selected', '- Status: replaced');
-    const dir = copyOf('team-tasks/r2');
-    const file = path.join(dir, 'CHOICE.md');
-    const late = ['Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
-    writeFileSync(file, replaced.replace('- Selected on: 2026-11-21', '- Selected on: soon'));
-    expect(check.checkTarget(dir)).toEqual(late.map((label) => `CHOICE.md: [choice] "${label}" stays "none yet" in a replaced revision`));
-    for (const label of ['Chosen', 'Route', 'Kit gaps']) {
-      const emptied = replaced.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: none yet`);
-      expect(emptied, label).not.toBe(replaced);
-      writeFileSync(file, emptied);
-      expect(check.checkTarget(dir), label).toEqual([`CHOICE.md: [choice] "${label}" must be filled in a replaced revision that was selected`]);
+  it('holds a selected revision a later request replaced to the rules of a selected one, a damaged date included', () => {
+    const page = replacedAfterChoice();
+    const file = path.join(page, 'r2/CHOICE.md');
+    const replaced = readText(file);
+    const when = 'in a selected revision a later request replaced';
+    for (const [label, value, want] of [
+      ['Selected on', 'soon', `"Selected on" must be a date, YYYY-MM-DD, ${when}`],
+      ['Route', 'none', `"Route" cannot be "none" ${when}: the build of the chosen page needs it`],
+      ['States to build', 'none', `"States to build" cannot be "none" ${when}: the build of the chosen page needs it`],
+      ["Person's words", 'ok', `"Person's words" must be the person's reply quoted word for word, in double quotes, ${when}`],
+      ['Chosen', 'none yet', `"Chosen" must be filled ${when}`],
+      ['Chosen', 'z', 'Chosen "z" is not one of design'],
+      ['Kit gaps', 'none', null],
+      ['Requested changes', 'none', null],
+    ]) {
+      const text = setField(replaced, label, value);
+      writeFileSync(file, text);
+      expect(check.checkTarget(path.join(page, 'r2')), `${label}: ${value}`).toEqual(want ? [`CHOICE.md: [choice] ${want}`] : []);
     }
+    // A date gone from a record that keeps its hand-off is one mixed record, not "never selected" with seven findings.
+    writeFileSync(file, setField(replaced, 'Selected on', 'none yet'));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [choice] Status "replaced" does not fit its Selection and Build hand-off fields: "none yet" in Selected on; filled in Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)']);
+  });
+
+  it('derives the record state from Status and the field groups, a mix of the groups being "mixed"', () => {
+    const selection = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+    const late = selection.slice(4);
+    const all = (text, labels) => labels.reduce((t, l) => setField(t, l, 'none yet'), text);
+    const filled = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
+    const empty = all(filled, selection);
+    // A refusal: the words and the answer date filled, every other selection and hand-off field "none yet".
+    const refusal = setField(setField(empty, "Person's words", '"Forget it."'), 'Selected on', '2026-12-08');
+    const groups = { filled, empty, lateEmpty: all(filled, late), half: setField(filled, 'Route', 'none yet'), refusal };
+    const want = {
+      'awaiting selection': { filled: 'mixed', empty: 'awaiting', lateEmpty: 'mixed', half: 'mixed', refusal: 'mixed' },
+      selected: { filled: 'selected', empty: 'mixed', lateEmpty: 'mixed', half: 'mixed', refusal: 'mixed' },
+      declined: { filled: 'mixed', empty: 'mixed', lateEmpty: 'mixed', half: 'mixed', refusal: 'declined' },
+      replaced: { filled: 'replaced-from-selected', empty: 'replaced-from-feedback', lateEmpty: 'replaced-from-feedback', half: 'mixed', refusal: 'replaced-from-declined' },
+      pending: { filled: 'unknown', empty: 'unknown', lateEmpty: 'unknown', half: 'unknown', refusal: 'unknown' },
+    };
+    for (const [status, byGroup] of Object.entries(want)) {
+      for (const [group, state] of Object.entries(byGroup)) expect(check.recordState(setField(groups[group], 'Status', status)), `${status}, ${group}`).toBe(state);
+    }
+    expect(check.recordState(filled.replace(/^- Status: .*\n/m, ''))).toBe('unknown');
+    // A missing or empty field counts on neither side: it is a finding of its own, never "filled".
+    const awaiting = setField(empty, 'Status', 'awaiting selection');
+    expect(check.recordState(setField(awaiting, 'Route', ''))).toBe('awaiting');
+    expect(check.recordState(awaiting.replace(/^- Route: .*\n/m, ''))).toBe('awaiting');
+    expect(check.recordState(setField(setField(refusal, 'Status', 'declined'), 'Kit gaps', ''))).toBe('declined');
+    expect(check.RECORD_STATES).toEqual(['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined']);
+  });
+
+  it('holds each field to the requirement table of its record state', () => {
+    // selected: r2 with its selected record; replaced after feedback: r2 replaced with the feedback quoted; awaiting: r2 as shipped.
+    const page = copyOf('team-tasks');
+    const file = path.join(page, 'r2/CHOICE.md');
+    const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
+    const awaiting = readText(path.join(proposals, 'team-tasks/r2/CHOICE.md'));
+    const feedback = setField(setField(awaiting, 'Status', 'replaced'), "Person's words", '"Show the cards too."');
+    const rows = [
+      [selected, "Person's words", '"ok"', null],
+      [selected, "Person's words", 'ok', `"Person's words" must be the person's reply quoted word for word, in double quotes, once selected`],
+      [selected, 'Chosen', 'design', null],
+      [selected, 'Chosen', 'b', 'Chosen "b" is not one of design'],
+      [selected, 'Answers', 'none', null],
+      [selected, 'Selected on', '21.11.2026', '"Selected on" must be a date, YYYY-MM-DD, once selected'],
+      [selected, 'Regions', 'none', '"Regions" cannot be "none" once selected: the build of the chosen page needs it'],
+      [selected, 'Blocks', 'none', '"Blocks" cannot be "none" once selected: the build of the chosen page needs it'],
+      [selected, 'Navigation place', 'none', null],
+      [selected, 'Data fields', 'none', null],
+      [feedback, "Person's words", 'none yet', `"Person's words" must be the person's reply quoted word for word, in double quotes, in a revision replaced after feedback`],
+      [feedback, 'Chosen', 'design', null],
+      [feedback, 'Answers', '1 answered', null],
+      [awaiting, 'Chosen', 'design', 'Status "awaiting selection" does not fit its Selection and Build hand-off fields: "none yet" in Person\'s words, Answers, Requested changes, Selected on, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; filled in Chosen; every one stays "none yet" until the person answers'],
+    ];
+    for (const [base, label, value, want] of rows) {
+      const text = setField(base, label, value);
+      writeFileSync(file, text);
+      expect(check.checkTarget(path.join(page, 'r2')), `${label}: ${value}`).toEqual(want ? [`CHOICE.md: [choice] ${want}`] : []);
+    }
+  });
+
+  it('names a revision before this one that is not replaced, except while it is still selected and this one awaits selection', () => {
+    const page = copyOf('team-tasks');
+    const r1 = path.join(page, 'r1/CHOICE.md');
+    const record = readText(r1);
+    const say = (what) => [`CHOICE.md: [record] r1 beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`];
+    writeFileSync(r1, setField(record, 'Status', 'awaiting selection'));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(say('"awaiting selection"'));
+    writeFileSync(r1, setField(record, 'Status', 'selected'));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
+    rmSync(r1);
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(say('no written revision'));
+  });
+
+  it('names a revision folder with neither look file', () => {
+    const dir = copyOf('team-tasks/r1');
+    rmSync(path.join(dir, 'look.json'));
+    expect(check.checkTarget(dir)).toEqual(['look.json: [record] missing']);
+  });
+
+  it('ends the check of a page folder with its entry state, before the summary', () => {
+    const page = copyOf('team-tasks');
+    const run = () => {
+      const lines = [];
+      const code = check.main([page], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+      return { code, lines };
+    };
+    expect(run()).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+    expect(run()).toEqual({ code: 1, lines: ['r3: [record] no CHOICE.md naming r3: an unfinished revision, removed before the record is read again', 'state: uncommitted', '1 finding(s)'] });
   });
 
   it('names an overview thumbnail that shows another option\'s drawing', () => {
@@ -1246,5 +1336,557 @@ describe('the checks of the target, the record against its page, and the transfo
       writeFileSync(file, after);
       expect(check.checkTarget(dir), page).toEqual([]);
     }
+  });
+});
+
+describe('the entry state of a page folder, over every state of the record folder', () => {
+  const example = path.join(skill, 'assets/proposals/team-tasks');
+  const root = path.join(tmp, `dcp-entry-${Math.random().toString(36).slice(2)}`);
+  afterAll(() => rmSync(root, { recursive: true, force: true }), 60_000);
+  const NONE = 'none yet';
+  const SELECTION = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: ${value}`);
+  const donor = readText(path.join(example, 'CHOICE.selected.md'));
+  const fromDonor = (text) => SELECTION.reduce((t, l) => set(t, l, new RegExp(`^- ${l}: (.*)$`, 'm').exec(donor)[1]), text);
+  /** The record of revision rN in a record state, made from the worked example's record of rN. */
+  const recordIn = (n, state) => {
+    const base = SELECTION.reduce((t, l) => set(t, l, NONE), readText(path.join(example, `r${n}/CHOICE.md`)));
+    const chosen = n === 1 ? 'a' : 'design';
+    const full = set(fromDonor(base), 'Chosen', chosen);
+    return {
+      awaiting: set(base, 'Status', 'awaiting selection'),
+      selected: set(full, 'Status', 'selected'),
+      'replaced-from-feedback': set(set(set(base, 'Status', 'replaced'), "Person's words", '"Show me the cards too."'), 'Chosen', chosen),
+      'replaced-from-selected': set(full, 'Status', 'replaced'),
+      declined: refusal(base, 'declined'),
+      'replaced-from-declined': refusal(base, 'replaced'),
+      mixed: set(set(full, 'Status', 'selected'), 'Route', NONE),
+      unknown: set(full, 'Status', 'pending'),
+    }[state];
+  };
+  /** A refusal recorded in a revision: the words and the answer date, every other selection and hand-off field "none yet". */
+  const refusal = (base, status) => set(set(set(base, 'Status', status), "Person's words", '"None of these, just build it."'), 'Selected on', '2026-12-08');
+  // The dimensions of the record folder (the design of "Entering again"): D1 page folder, D2 declined.md, D3 highest
+  // revision, D4 its CHOICE.md, D5 its page, D6 the revision before it and Replaces, D7 its record state, D8 its check.
+  // D2 counts only without a revision (a written revision decides over the mark), so its broken marks are crossed with
+  // no revision, and a whole mark with every state of a single revision r1 (the time of the full product is in the disk).
+  const D2 = ['absent', 'whole', 'empty', 'no-heading', 'bad-date', 'unquoted'];
+  const D4 = ['absent', 'names-it', 'names-another', 'placeholder', 'not-a-file', 'over-cap'];
+  const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unwritten', 'missing'];
+  const D7 = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined', 'mixed', 'unknown'];
+  const D8 = ['clean', 'record', 'page', 'both'];
+  const cases = [{ folder: false }, ...D2.map((declined) => ({ folder: true, top: 0, declined }))];
+  for (const [declined, top] of [['absent', 1], ['whole', 1], ['absent', 2]]) for (const d4 of D4) for (const page of [true, false]) {
+    for (const prev of top === 2 ? D6 : [null]) for (const named of top === 2 ? [true, false] : [true]) for (const d7 of D7) for (const d8 of D8) {
+      cases.push({ folder: true, declined, top, d4, page, prev, named, d7, d8 });
+    }
+  }
+  /** The test's own reference table: the rows of "Entering again" as ordered predicates over the dimensions. */
+  const expected = (c) => {
+    if (!c.folder || (!c.top && c.declined === 'absent')) return 'no-record';
+    if (!c.top) return c.declined === 'whole' ? 'declined' : 'damaged';
+    if (['absent', 'names-another', 'placeholder'].includes(c.d4)) return 'uncommitted';
+    if (c.d4 !== 'names-it') return 'damaged';
+    const pair = c.top === 2 && c.named && ['selected', 'declined', 'selected-invalid', 'declined-invalid'].includes(c.prev) && c.d7 === 'awaiting';
+    if (pair && c.prev.endsWith('-invalid')) return 'damaged';
+    if (!c.page) return 'page-missing';
+    const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7);
+    if (pair) return recordFinding ? 'record-findings' : 'replace-pending';
+    if ((c.top === 2 && (!c.named || c.prev !== 'replaced')) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
+    if (recordFinding) return 'record-findings';
+    if (c.d7 === 'declined') return 'revision-declined';
+    if (c.d8 !== 'clean') return 'page-findings';
+    return { awaiting: 'awaiting', selected: 'selected', 'replaced-from-feedback': 'replaced' }[c.d7];
+  };
+  const MARKS = {
+    whole: '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n',
+    empty: '',
+    'no-heading': '- Date: 2026-12-08\n- Person\'s words: "Forget it."\n',
+    'bad-date': '# Declined\n\n- Date: today\n- Person\'s words: "Forget it."\n',
+    unquoted: '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: Forget it.\n',
+  };
+  // One page folder is changed from each combination to the next, only in the files that differ (the combinations
+  // vary their last dimensions fastest), and every file is written once into a store and hard-linked from there.
+  const DIR = '\u0000folder';
+  const store = new Map();
+  const stored = (text) => {
+    if (!store.has(text)) {
+      const kept = path.join(root, 'store', String(store.size));
+      writeFileSync(kept, text);
+      store.set(text, kept);
+    }
+    return store.get(text);
+  };
+  const memo = new Map();
+  const once = (key, make) => (memo.has(key) ? memo.get(key) : memo.set(key, make()).get(key));
+  const pageOf = (n, bad) => once(`page ${n} ${bad}`, () => {
+    const html = readText(path.join(example, `r${n}/proposal.html`));
+    // A page finding: the answer form names another revision than its folder.
+    return bad ? html.replace(`revision r${n})"`, 'revision r9)"') : html;
+  });
+  const lookOf = (n) => once(`look ${n}`, () => readText(path.join(example, `r${n}/look.json`)));
+  /** The files and folders of the page folder for a combination, by path inside it. */
+  const layout = (c) => {
+    const want = new Map();
+    if (c.declined !== 'absent') want.set('declined.md', MARKS[c.declined]);
+    if (!c.top) return want;
+    if (c.top === 2 && c.prev !== 'missing') {
+      want.set('r1', DIR).set('r1/proposal.html', pageOf(1, false)).set('r1/look.json', lookOf(1));
+      // An invalid predecessor: its record has a field left empty, a finding of its own CHOICE.md.
+      const r1 = () => (c.prev === 'replaced' ? readText(path.join(example, 'r1/CHOICE.md')) : c.prev.endsWith('-invalid') ? set(recordIn(1, c.prev.replace('-invalid', '')), 'Purpose', '') : recordIn(1, c.prev));
+      if (c.prev !== 'unwritten') want.set('r1/CHOICE.md', once(`r1 ${c.prev}`, r1));
+    }
+    const top = `r${c.top}`;
+    want.set(top, DIR).set(`${top}/look.json`, lookOf(c.top));
+    if (c.page) want.set(`${top}/proposal.html`, pageOf(c.top, ['page', 'both'].includes(c.d8)));
+    const text = once(`text ${c.top} ${c.d7} ${c.d8} ${c.named}`, () => {
+      let t = recordIn(c.top, c.d7);
+      if (['record', 'both'].includes(c.d8)) t = set(t, 'Purpose', '');
+      return c.named ? t : set(t, 'Replaces', 'none');
+    });
+    const choice = {
+      'names-it': text,
+      'names-another': once(`another ${text}`, () => set(text, 'Revision', c.top === 2 ? 'r1' : 'r2')),
+      placeholder: once('placeholder', () => readText(path.join(skill, 'templates/CHOICE.md'))),
+      'not-a-file': DIR,
+      'over-cap': once(`over ${text}`, () => `${text}\n${'x'.repeat(256 * 1024)}\n`),
+    }[c.d4];
+    if (choice !== undefined) want.set(`${top}/CHOICE.md`, choice);
+    return want;
+  };
+  const page = path.join(root, 'team-tasks');
+  const onDisk = new Map();
+  const apply = (want) => {
+    for (const rel of [...onDisk.keys()].sort((a, b) => b.length - a.length)) {
+      if (want.get(rel) === onDisk.get(rel)) continue;
+      rmSync(path.join(page, rel), { recursive: true, force: true });
+      for (const k of [...onDisk.keys()]) if (k === rel || k.startsWith(`${rel}/`)) onDisk.delete(k);
+    }
+    for (const [rel, value] of [...want].sort((a, b) => a[0].length - b[0].length)) {
+      if (onDisk.has(rel)) continue;
+      if (value === DIR) mkdirSync(path.join(page, rel));
+      else linkSync(stored(value), path.join(page, rel));
+      onDisk.set(rel, value);
+    }
+  };
+  /** A revision folder holding a regular CHOICE.md under the cap that names it under Revision, read from the disk. */
+  const written = (rev) => {
+    const file = path.join(page, rev, 'CHOICE.md');
+    if (!existsSync(file)) return false;
+    const stat = lstatSync(file);
+    return stat.isFile() && stat.size <= 256 * 1024 && new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
+  };
+  /** A revision folder with no CHOICE.md, or a regular one under the cap that names another revision: the only kind removed. */
+  const unfinished = (rev) => {
+    const file = path.join(page, rev, 'CHOICE.md');
+    if (!existsSync(file)) return true;
+    const stat = lstatSync(file);
+    return stat.isFile() && stat.size <= 256 * 1024 && !new RegExp(`^- Revision: ${rev}$`, 'm').test(readText(file));
+  };
+  let results;
+  beforeAll(() => {
+    mkdirSync(path.join(root, 'store'), { recursive: true });
+    results = cases.map((c) => {
+      if (!c.folder) return { c, state: check.entryState(path.join(root, 'no-such-page')) };
+      if (!existsSync(page)) mkdirSync(page);
+      apply(layout(c));
+      const top = c.top ? `r${c.top}` : null;
+      // What the safety properties need, read from the disk while this combination lies there.
+      const facts = top ? {
+        written: written(top),
+        unfinished: unfinished(top),
+        page: existsSync(path.join(page, top, 'proposal.html')),
+        beforeAnswered: existsSync(path.join(page, 'r1/CHOICE.md')) && lstatSync(path.join(page, 'r1/CHOICE.md')).isFile() && /^- Status: (?:selected|declined)$/m.test(readText(path.join(page, 'r1/CHOICE.md'))),
+      } : null;
+      return { c, facts, state: check.entryState(page) };
+    });
+  }, 120_000);
+
+  it('builds every record state it means to: the variants read as their record state', () => {
+    for (const n of [1, 2]) for (const state of D7) expect(check.recordState(recordIn(n, state)), `r${n} ${state}`).toBe(state);
+  });
+
+  it('names exactly the row its reference table gives, for every combination, and reaches every row', () => {
+    expect(results.length).toBe(cases.length);
+    const wrong = results.filter((r) => r.state !== expected(r.c)).map((r) => `${JSON.stringify(r.c)}: ${r.state}, expected ${expected(r.c)}`);
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(wrong.length).toBe(0);
+    for (const r of results) expect(check.ENTRY_STATES).toContain(r.state);
+    expect([...new Set(results.map((r) => r.state))].sort()).toEqual([...check.ENTRY_STATES].sort());
+  });
+
+  it('keeps its safety properties over every combination', () => {
+    for (const { c, facts, state } of results) {
+      const at = JSON.stringify(c);
+      // The folder is returned (selected, or a selected page with page findings) only from a written revision whose page is there.
+      if (state === 'selected' || state === 'revision-declined' || (state === 'page-findings' && c.d7 === 'selected')) expect(facts.written && facts.page, at).toBe(true);
+      // Only an unfinished highest revision is removed: never a written one, never one whose record cannot be read.
+      if (facts) expect(facts.unfinished, at).toBe(state === 'uncommitted');
+      if (facts?.written) expect(state, at).not.toBe('uncommitted');
+      // The transition is finished only over a revision before it that is still selected or declined, with a record that checks.
+      if (state === 'replace-pending') expect(facts.beforeAnswered && !c.prev.endsWith('-invalid'), at).toBe(true);
+      // A broken refusal mark is never read as a refusal, and never as no record.
+      if (!c.top && c.folder && !['absent', 'whole'].includes(c.declined)) expect(state, at).toBe('damaged');
+    }
+  });
+
+  /** The rows of the table in references/record.md, "Entering again": [number, name, action], continuation lines joined to their row. */
+  const proseRows = () => {
+    const section = readText(path.join(skill, 'references/record.md')).split('\n## Entering again\n')[1].split('\n## ')[0];
+    const rows = [];
+    for (const line of section.split('\n').filter((l) => /^\| *\d* *\| /.test(l))) {
+      const cells = line.split('|').slice(1, -1).map((x) => x.trim());
+      if (cells[0]) rows.push({ number: cells[0], name: /^`([a-z-]+)`$/.exec(cells[1])?.[1], actions: [cells[4]] });
+      else rows.at(-1).actions.push(cells[4]);
+    }
+    return rows;
+  };
+
+  it('has the rows of references/record.md, "Entering again", in order, as its list of entry states', () => {
+    const rows = proseRows();
+    expect(rows.map((r) => r.number)).toEqual(check.ENTRY_STATES.map((_, i) => String(i + 1)));
+    expect(rows.map((r) => r.name)).toEqual(check.ENTRY_STATES);
+  });
+
+  it('removes a folder only in the uncommitted row, and never changes a page in any row', () => {
+    for (const { name, actions } of proseRows()) {
+      for (const action of actions) {
+        // What an action rules out ("never draw it again") is no action.
+        const does = action.replace(/\bnever [^;.]*/gi, '');
+        if (name !== 'uncommitted') expect(does, name).not.toMatch(/\bremove/i);
+        expect(does, name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
+      }
+    }
+    expect(proseRows().find((r) => r.name === 'uncommitted').actions.join(' ')).toMatch(/\bRemove/);
+  });
+});
+
+describe('the publication of a record, a refusal, and a record folder the check cannot read', () => {
+  const proposals = path.join(skill, 'assets/proposals');
+  const example = path.join(proposals, 'team-tasks');
+  const made = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  });
+  /** A copy of the team-tasks page folder (r1 replaced after feedback, r2 awaiting selection), or of a part of it. */
+  const copyOf = (rel = '') => {
+    const root = path.join(tmp, `dcp-s21-${Math.random().toString(36).slice(2)}`);
+    made.push(root);
+    const dir = path.join(root, 'team-tasks', rel);
+    cpSync(path.join(example, rel), dir, { recursive: true });
+    return path.join(root, 'team-tasks');
+  };
+  const NONE = 'none yet';
+  const SELECTION = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Navigation place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: ${value}`);
+  const donor = readText(path.join(example, 'CHOICE.selected.md'));
+  /** The record of the worked example's rN in a record state. */
+  const recordOf = (n, state) => {
+    const base = SELECTION.reduce((t, l) => set(t, l, NONE), readText(path.join(example, `r${n}/CHOICE.md`)));
+    const full = set(SELECTION.reduce((t, l) => set(t, l, new RegExp(`^- ${l}: (.*)$`, 'm').exec(donor)[1]), base), 'Chosen', n === 1 ? 'a' : 'design');
+    const refusal = (status) => set(set(set(base, 'Status', status), "Person's words", '"None of these, just build it."'), 'Selected on', '2026-12-08');
+    return {
+      awaiting: set(base, 'Status', 'awaiting selection'),
+      selected: set(full, 'Status', 'selected'),
+      declined: refusal('declined'),
+      'replaced-from-feedback': readText(path.join(example, 'r1/CHOICE.md')),
+      'replaced-from-selected': set(full, 'Status', 'replaced'),
+      'replaced-from-declined': refusal('replaced'),
+    }[state];
+  };
+  const run = (target) => {
+    const lines = [];
+    const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    return { code, lines };
+  };
+  const choice = (page, rev) => path.join(page, rev, 'CHOICE.md');
+
+  it('ignores a temporary record file on entry and in a folder check, and checks one when it is named', () => {
+    const page = copyOf();
+    const half = (text) => text.slice(0, Math.floor(text.length / 2));
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), half(recordOf(2, 'selected')));
+    writeFileSync(path.join(page, '.declined.md.tmp'), '# Decl');
+    expect(check.entryState(page)).toBe('awaiting');
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
+    // Named, an unfinished record is checked as the folder's CHOICE.md and is not clean; a whole one is.
+    const partial = run(path.join(page, 'r2/.CHOICE.md.tmp'));
+    expect(partial.code).toBe(1);
+    expect(partial.lines.slice(0, -1).every((l) => l.startsWith('CHOICE.md: '))).toBe(true);
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), recordOf(2, 'selected'));
+    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(run(path.join(page, '.declined.md.tmp')).code).toBe(1);
+    writeFileSync(path.join(page, '.declined.md.tmp'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n');
+    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+  });
+
+  it('names a refusal mark that is not whole: its heading, its date, its quoted words', () => {
+    const page = copyOf();
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    const mark = path.join(page, 'declined.md');
+    for (const [text, want] of [
+      ['# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n', []],
+      ['', ['declined.md: [record] does not start with the heading "# Declined"', 'declined.md: [record] "- Date: <YYYY-MM-DD>" is missing or not a date', 'declined.md: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes']],
+      ['# Declined\n\n- Date: 8.12.2026\n- Person\'s words: "Forget it."\n', ['declined.md: [record] "- Date: <YYYY-MM-DD>" is missing or not a date']],
+      ['# Declined\n\n- Date: 2026-12-08\n- Person\'s words: " "\n', ['declined.md: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes']],
+    ]) {
+      writeFileSync(mark, text);
+      expect(run(mark).lines.slice(0, -1), JSON.stringify(text)).toEqual(want);
+      expect(check.entryState(page), JSON.stringify(text)).toBe(want.length ? 'damaged' : 'declined');
+    }
+    // The page folder check: the findings, then the state line, then the summary as the last line.
+    writeFileSync(mark, '# Declined\n');
+    expect(run(page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Date: <YYYY-MM-DD>" is missing or not a date', 'declined.md: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes', 'state: damaged', '2 finding(s)'] });
+    rmSync(mark);
+    mkdirSync(mark);
+    expect(check.entryState(page)).toBe('damaged');
+  });
+
+  it('reads a survey.json finding as a look file finding, and repairs any CHOICE.md finding first', () => {
+    const page = copyOf();
+    rmSync(path.join(page, 'r2/look.json'));
+    writeFileSync(path.join(page, 'r2/survey.json'), '{');
+    expect(check.entryState(page)).toBe('page-findings');
+    writeFileSync(choice(page, 'r2'), set(readText(choice(page, 'r2')), 'Purpose', ''));
+    expect(check.entryState(page)).toBe('record-findings');
+    // A selected record whose look file broke afterwards: its choice is returned with the finding.
+    writeFileSync(choice(page, 'r2'), recordOf(2, 'selected'));
+    expect(check.entryState(page)).toBe('page-findings');
+  });
+
+  it('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
+    const page = copyOf();
+    const file = choice(page, 'r2');
+    chmodSync(file, 0o000);
+    try {
+      expect(check.entryState(page)).toBe('damaged');
+    } finally {
+      chmodSync(file, 0o644);
+    }
+    const html = path.join(page, 'r2/proposal.html');
+    chmodSync(html, 0o000);
+    try {
+      expect(check.entryState(page)).toBe('damaged');
+      expect(run(page).lines.slice(-2)).toEqual(['state: damaged', '1 finding(s)']);
+    } finally {
+      chmodSync(html, 0o644);
+    }
+    renameSync(path.join(page, 'r2/look.json'), path.join(page, 'look.json.away'));
+    mkdirSync(path.join(page, 'r2/look.json'));
+    expect(check.entryState(page)).toBe('damaged');
+    rmSync(path.join(page, 'r2/look.json'), { recursive: true });
+    renameSync(path.join(page, 'look.json.away'), path.join(page, 'r2/look.json'));
+    symlinkSync(path.join(example, 'r2/CHOICE.md'), path.join(page, 'r2/CHOICE.link'));
+    rmSync(file);
+    renameSync(path.join(page, 'r2/CHOICE.link'), file);
+    expect(check.entryState(page)).toBe('damaged');
+    expect(existsSync(path.join(page, 'r2'))).toBe(true);
+    // A page folder that is a file is no record folder: damaged, never "no-record".
+    const plain = path.join(path.dirname(page), 'plain-file');
+    writeFileSync(plain, 'x');
+    expect(check.entryState(plain)).toBe('damaged');
+  });
+
+  it('repairs a missing or empty field before anything else, a pair a stopped revise left included', () => {
+    const page = copyOf();
+    const file = choice(page, 'r2');
+    const awaiting = readText(file);
+    writeFileSync(file, awaiting.replace(/^- Purpose: .*\n/m, ''));
+    expect(check.entryState(page)).toBe('record-findings');
+    // An empty hand-off field of a record awaiting selection is its own finding, not a mixed record.
+    writeFileSync(file, set(awaiting, 'Route', ''));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [choice] field "Route" is empty; write "none" when there is nothing']);
+    // r1 still selected, r2 written and awaiting selection with its Request gone: r2 is repaired, r1 is not touched.
+    writeFileSync(choice(page, 'r1'), recordOf(1, 'selected'));
+    writeFileSync(file, awaiting.replace(/^- Request: .*\n/m, ''));
+    expect(check.entryState(page)).toBe('record-findings');
+    expect(readText(choice(page, 'r1'))).toBe(recordOf(1, 'selected'));
+    writeFileSync(file, awaiting);
+    expect(check.entryState(page)).toBe('replace-pending');
+  });
+
+  it('finishes a stopped revise only over two records that check, and calls every other lineage broken', () => {
+    const page = copyOf();
+    const r1 = choice(page, 'r1');
+    const r2 = choice(page, 'r2');
+    const awaiting = readText(r2);
+    for (const [first, second, want] of [
+      [recordOf(1, 'selected'), awaiting, 'replace-pending'],
+      [recordOf(1, 'declined'), awaiting, 'replace-pending'],
+      // The revision before it is damaged: reported, never changed.
+      [set(recordOf(1, 'selected'), 'Route', NONE), awaiting, 'damaged'],
+      [set(recordOf(1, 'declined'), 'Chosen', 'a'), awaiting, 'damaged'],
+      // Two selected in a row, a declined one before a selected one, a selected one before a declined one.
+      [recordOf(1, 'selected'), recordOf(2, 'selected'), 'lineage-broken'],
+      [recordOf(1, 'declined'), recordOf(2, 'selected'), 'lineage-broken'],
+      [recordOf(1, 'selected'), recordOf(2, 'declined'), 'lineage-broken'],
+      [recordOf(1, 'replaced-from-feedback'), recordOf(2, 'declined'), 'revision-declined'],
+      [recordOf(1, 'replaced-from-feedback'), recordOf(2, 'replaced-from-declined'), 'lineage-broken'],
+    ]) {
+      writeFileSync(r1, first);
+      writeFileSync(r2, second);
+      expect(check.entryState(page), `${/Status: (.*)/.exec(first)[1]} then ${/Status: (.*)/.exec(second)[1]}`).toBe(want);
+      expect(readText(r1)).toBe(first);
+    }
+  });
+
+  it('holds a refusal in a revision to its exact fields, and keeps it once a later revision replaces it', () => {
+    const page = copyOf();
+    const r2 = choice(page, 'r2');
+    const declined = recordOf(2, 'declined');
+    const when = 'in a declined revision';
+    for (const [label, value, want] of [
+      [null, null, null],
+      ['Selected on', 'soon', `"Selected on" must be a date, YYYY-MM-DD, ${when}`],
+      ["Person's words", 'no', `"Person's words" must be the person's reply quoted word for word, in double quotes, ${when}`],
+      ["Person's words", '""', `"Person's words" must be the person's reply quoted word for word, in double quotes, ${when}`],
+      ['Chosen', 'design', 'Status "declined" does not fit its Selection and Build hand-off fields: "none yet" in Answers, Requested changes, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; filled in Person\'s words, Chosen, Selected on; a refusal fills Person\'s words and Selected on at once and leaves every other one "none yet"'],
+      ['Route', '/tasks', 'Status "declined" does not fit its Selection and Build hand-off fields: "none yet" in Chosen, Answers, Requested changes, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; filled in Person\'s words, Selected on, Route; a refusal fills Person\'s words and Selected on at once and leaves every other one "none yet"'],
+    ]) {
+      writeFileSync(r2, label ? set(declined, label, value) : declined);
+      expect(check.checkTarget(path.join(page, 'r2')), `${label}: ${value}`).toEqual(want ? [`CHOICE.md: [choice] ${want}`] : []);
+    }
+    writeFileSync(r2, declined);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: revision-declined', 'clean: 0 findings'] });
+    // A refusal stands with a finding of its frozen page beside it, which is named with it.
+    const html = path.join(page, 'r2/proposal.html');
+    writeFileSync(html, readText(html).replace('revision r2)"', 'revision r9)"'));
+    const out = run(page);
+    expect(out.code).toBe(1);
+    expect(out.lines.slice(-2)).toEqual(['state: revision-declined', `${out.lines.length - 2} finding(s)`]);
+    expect(out.lines.slice(0, -2).every((l) => l.startsWith('r2/proposal.html: '))).toBe(true);
+    // A declined revision a later request replaced keeps its words and date, and needs the revision that replaces it.
+    writeFileSync(html, readText(path.join(example, 'r2/proposal.html')));
+    writeFileSync(r2, recordOf(2, 'replaced-from-declined'));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual(['CHOICE.md: [record] a declined revision becomes replaced only after the revision that replaces it is written; no written r3 beside it replaces r2']);
+    expect(check.recordState(readText(r2))).toBe('replaced-from-declined');
+  });
+
+  /**
+   * The transitions of the record, each stopped at every publication boundary: nothing written yet, half a temporary
+   * file, a whole temporary file, the file renamed. Recovery is what the rows do on their own: temporary files are
+   * removed on entry, an uncommitted folder is removed, a pending pair is finished. It must end, and end where it should.
+   */
+  const BOUNDARIES = ['partial', 'temp', 'renamed'];
+  const publish = (file, text, at) => {
+    const temp = path.join(path.dirname(file), `.${path.basename(file)}.tmp`);
+    writeFileSync(temp, at === 'partial' ? text.slice(0, Math.floor(text.length / 2)) : text);
+    if (at === 'renamed') renameSync(temp, file);
+  };
+  const recover = (page) => {
+    for (let steps = 0; steps < 6; steps += 1) {
+      for (const dir of [page, ...readdirSync(page).filter((n) => /^r\d+$/.test(n)).map((n) => path.join(page, n))]) {
+        if (lstatSync(dir).isDirectory()) for (const n of readdirSync(dir)) if (/^\..+\.tmp$/.test(n)) rmSync(path.join(dir, n));
+      }
+      const state = check.entryState(page);
+      const revisions = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+      const top = revisions.at(-1);
+      if (state === 'uncommitted') rmSync(path.join(page, top), { recursive: true });
+      else if (state === 'replace-pending') {
+        const before = choice(page, `r${Number(top.slice(1)) - 1}`);
+        publish(before, set(readText(before), 'Status', 'replaced'), 'renamed');
+      } else return { state, steps };
+    }
+    return { state: 'no end', steps: 6 };
+  };
+  /** A page folder with r1 in a record state, and r2 copied from r1 then given the worked example's r2 page, when asked. */
+  const stage = ({ r1, r2 = 'none' }) => {
+    const page = copyOf();
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    if (r1 === 'unwritten') rmSync(choice(page, 'r1'));
+    else if (r1 === 'none') rmSync(path.join(page, 'r1'), { recursive: true });
+    else writeFileSync(choice(page, 'r1'), recordOf(1, r1));
+    if (r2 !== 'none') {
+      cpSync(path.join(page, 'r1'), path.join(page, 'r2'), { recursive: true });
+      if (r2 === 'edited') for (const f of ['proposal.html', 'look.json']) writeFileSync(path.join(page, 'r2', f), readText(path.join(example, 'r2', f)));
+    }
+    return page;
+  };
+
+  it('reaches the expected row at every publication boundary of every transition, and its recovery ends', () => {
+    const r2Record = readText(path.join(example, 'r2/CHOICE.md'));
+    const traces = [
+      // [name, staged folder, the file published, its text, the row at each boundary, the row recovery ends in]
+      ['make r1', { r1: 'unwritten' }, 'r1', () => recordOf(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['no-record', 'no-record', 'awaiting']],
+      ['answer r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'selected'), ['awaiting', 'awaiting', 'selected'], ['awaiting', 'awaiting', 'selected']],
+      ['refuse after r1 was shown', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'declined'), ['awaiting', 'awaiting', 'revision-declined'], ['awaiting', 'awaiting', 'revision-declined']],
+      ['feedback on r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'replaced-from-feedback'), ['awaiting', 'awaiting', 'replaced'], ['awaiting', 'awaiting', 'replaced']],
+      ['make r2 after feedback', { r1: 'replaced-from-feedback', r2: 'edited' }, 'r2', () => r2Record, ['uncommitted', 'uncommitted', 'awaiting'], ['replaced', 'replaced', 'awaiting']],
+      ['make r2 over a selected r1', { r1: 'selected', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show the list as cards."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['selected', 'selected', 'awaiting']],
+      ['make r2 over a declined r1', { r1: 'declined', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show me a design after all."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['revision-declined', 'revision-declined', 'awaiting']],
+    ];
+    for (const [name, staged, rev, text, rows, ends] of traces) {
+      BOUNDARIES.forEach((at, i) => {
+        const page = stage(staged);
+        publish(choice(page, rev), text(), at);
+        expect(check.entryState(page), `${name}, ${at}`).toBe(rows[i]);
+        const first = recover(page);
+        expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
+        expect(first.steps, `${name}, ${at}, steps`).toBeLessThanOrEqual(2);
+        // Recovery again changes nothing: it has ended.
+        expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
+      });
+    }
+    // The second half of a revise over an answered revision: r1 retired, stopped at each boundary.
+    for (const answer of ['selected', 'declined']) {
+      BOUNDARIES.forEach((at) => {
+        const page = stage({ r1: answer, r2: 'edited' });
+        writeFileSync(choice(page, 'r2'), r2Record);
+        publish(choice(page, 'r1'), set(recordOf(1, answer), 'Status', 'replaced'), at);
+        expect(check.entryState(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
+        expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
+        // The retired revision keeps its answer: the choice and hand-off, or the refusal and its date.
+        expect(readText(choice(page, 'r1'))).toBe(set(recordOf(1, answer), 'Status', 'replaced'));
+      });
+    }
+    // A refusal before any revision, and a revision started after it.
+    BOUNDARIES.forEach((at) => {
+      const page = stage({ r1: 'none' });
+      publish(path.join(page, 'declined.md'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n', at);
+      expect(check.entryState(page), `decline, ${at}`).toBe(at === 'renamed' ? 'declined' : 'no-record');
+      expect(recover(page).state).toBe(at === 'renamed' ? 'declined' : 'no-record');
+    });
+    const later = stage({ r1: 'unwritten' });
+    writeFileSync(path.join(later, 'declined.md'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n');
+    expect(check.entryState(later)).toBe('uncommitted');
+    expect(recover(later)).toEqual({ state: 'declined', steps: 1 });
+    cpSync(path.join(example, 'r1'), path.join(later, 'r1'), { recursive: true });
+    writeFileSync(choice(later, 'r1'), recordOf(1, 'awaiting'));
+    expect(check.entryState(later)).toBe('awaiting');
+  });
+
+  /** The rows of the table in references/record.md, "Entering again", with each row's request cells. */
+  const requestsByRow = () => {
+    const section = readText(path.join(skill, 'references/record.md')).split('\n## Entering again\n')[1].split('\n## ')[0];
+    const rows = new Map();
+    let name = null;
+    for (const line of section.split('\n').filter((l) => /^\| *\d* *\| /.test(l))) {
+      const cells = line.split('|').slice(1, -1).map((x) => x.trim());
+      if (cells[0]) name = /^`([a-z-]+)`$/.exec(cells[1])?.[1];
+      rows.set(name, [...(rows.get(name) ?? []), cells[3]]);
+    }
+    return rows;
+  };
+
+  it('names one action for every reply at hand (D9) in each row it matters to, and "any" elsewhere', () => {
+    const D9 = ['none, or the same pending request', 'a reply that carries a choice', 'an explicit refusal', 'a reply that is not a choice, or none', 'a request to see changes before choosing', 'a request that changes the chosen page', 'the person asks to see the page drawn', 'a request to see a design again', 'keep this page'];
+    const want = {
+      'no-record': ['an explicit refusal', 'anything else'],
+      declined: ['the person asks to see the page drawn', 'anything else'],
+      'revision-declined': ['a request to see a design again', 'anything else'],
+      'page-findings': ['Status selected: none, or the same pending request', 'Status selected: a request that changes the chosen page', 'Status replaced: any', 'a reply that carries a choice', 'an explicit refusal', 'keep this page', 'a request to see changes before choosing', 'a reply that is not a choice, or none'],
+      selected: ['none, or the same pending request', 'a request that changes the chosen page'],
+      awaiting: ['a reply that carries a choice', 'an explicit refusal', 'a request to see changes before choosing', 'a reply that is not a choice, or none'],
+    };
+    const rows = requestsByRow();
+    expect([...rows.keys()]).toEqual(check.ENTRY_STATES);
+    for (const [name, cells] of rows) {
+      expect(cells, name).toEqual(want[name] ?? ['any']);
+      // Every cell is a reply of D9, "any" or "anything else", for one record Status or for all.
+      for (const cell of cells) expect(['any', 'anything else', ...D9], `${name}: ${cell}`).toContain(cell.replace(/^Status [a-z ]+: /, ''));
+    }
+    // Each reply of D9 has its row: refusal before a page and after one, choice, keep, both kinds of new revision.
+    const all = [...rows.values()].flat().map((c) => c.replace(/^Status [a-z ]+: /, ''));
+    for (const reply of D9) expect(all, reply).toContain(reply);
   });
 });

@@ -264,15 +264,19 @@
  * Exit 0 clean, 1 findings, 2 input error (bad flag, no such file).
  * The CLI runs only when this file is the entry point.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './svg-safe.mjs';
 
-const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir>
+const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
   <proposal.html>   A proposal page
   <revision-dir>    The record folder's <page-id>/<revision>/ with proposal.html, look.json (or an older survey.json) and CHOICE.md
+  <page-dir>        The record folder's <page-id>/: checks its highest revision and ends with "state: <name>",
+                    the row of references/record.md, "Entering again", that applies
+  <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
+                    <page-dir>/declined.md or <page-dir>/.declined.md.tmp: checks the refusal before any revision
   --help            Print this message
 
 Exit 0 clean, 1 findings, 2 input error.`;
@@ -2487,7 +2491,93 @@ const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested chan
 const NONE_YET = 'none yet';
 /** The Request line of templates/CHOICE.md as the template writes it, the one quoted value that is a placeholder. */
 const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
-const STATUSES = ['awaiting selection', 'selected', 'replaced'];
+const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
+
+// The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
+const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
+// A refusal fills the person's words and the answer date, and leaves every other selection and hand-off field "none yet".
+const REFUSAL_FILLED = ["Person's words", 'Selected on'];
+const REFUSAL_EMPTY = SELECTION_FIELDS.filter((l) => !REFUSAL_FILLED.includes(l));
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A quote of the person's words: double quotes around at least one character that is not a space. */
+const QUOTED = /^".*\S.*"$/;
+
+/** The record states CHOICE.md can be in by its fields (references/record.md, "Entering again"). */
+export const RECORD_STATES = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined'];
+const STATE_WORDS = {
+  awaiting: 'while awaiting selection',
+  selected: 'once selected',
+  declined: 'in a declined revision',
+  'replaced-from-feedback': 'in a revision replaced after feedback',
+  'replaced-from-selected': 'in a selected revision a later request replaced',
+  'replaced-from-declined': 'in a declined revision a later request replaced',
+};
+/** What a field may hold, and the finding when it does not. */
+const REQUIREMENTS = {
+  'none yet': { fits: (v) => v === NONE_YET, say: (l, v, when) => `"${l}" must be "${NONE_YET}" ${when}` },
+  quoted: { fits: (v) => QUOTED.test(v), say: (l, v, when) => `"${l}" must be the person's reply quoted word for word, in double quotes, ${when}` },
+  filled: { fits: (v) => v !== NONE_YET, say: (l, v, when) => `"${l}" must be filled ${when}` },
+  built: {
+    fits: (v) => v !== NONE_YET && !/^none\b/i.test(v),
+    say: (l, v, when) => (v === NONE_YET ? `"${l}" must be filled ${when}` : `"${l}" cannot be "none" ${when}: the build of the chosen page needs it`),
+  },
+  date: { fits: (v) => DATE.test(v), say: (l, v, when) => `"${l}" must be a date, YYYY-MM-DD, ${when}` },
+  any: { fits: () => true },
+};
+/**
+ * The requirement table: per group of fields, what each record state needs, in the order of RECORD_STATES.
+ * "filled" for Chosen also takes the letter check that runs whenever Chosen is given; "built" is filled and never "none".
+ */
+const FIELD_RULES = [
+  [["Person's words"], 'none yet', 'quoted', 'quoted', 'quoted', 'quoted', 'quoted'],
+  [['Chosen', 'Answers', 'Requested changes'], 'none yet', 'filled', 'none yet', 'any', 'filled', 'none yet'],
+  [['Selected on'], 'none yet', 'date', 'date', 'none yet', 'date', 'date'],
+  [['Route', 'Regions', 'Blocks', 'States to build'], 'none yet', 'built', 'none yet', 'none yet', 'built', 'none yet'],
+  [['Navigation place', 'Data fields', 'Kit gaps'], 'none yet', 'filled', 'none yet', 'none yet', 'filled', 'none yet'],
+];
+
+/** The fields of the group a Status decides by: every selection and hand-off field, or for replaced Selected on and the hand-off. */
+const groupOf = (status) => (status === 'replaced' ? LATE_FIELDS : SELECTION_FIELDS);
+
+/**
+ * The record state of a CHOICE.md, from its Status and its field groups: awaiting with every selection and hand-off
+ * field "none yet", selected with every one filled, declined with the person's words and the answer date filled and
+ * every other one "none yet"; replaced after feedback with Selected on and the hand-off "none yet", a selected revision a
+ * later request replaced with them all filled, a declined one with the refusal's fields. Any other mix is "mixed", any
+ * other Status "unknown". A missing or empty field counts on neither side: it is a finding of its own, so a record
+ * with one is never clean, whatever shape the rest has.
+ */
+export function recordState(fieldsOrText) {
+  const fields = typeof fieldsOrText === 'string' ? readFields(fieldsOrText) : fieldsOrText;
+  const status = fields.get('Status');
+  if (!STATUSES.includes(status)) return 'unknown';
+  const given = (labels) => labels.filter((l) => fields.has(l) && fields.get(l) !== '').map((l) => fields.get(l));
+  const empty = (labels) => given(labels).every((v) => v === NONE_YET);
+  const full = (labels) => given(labels).every((v) => v !== NONE_YET);
+  const refusal = full(REFUSAL_FILLED) && empty(REFUSAL_EMPTY);
+  if (status === 'awaiting selection') return empty(SELECTION_FIELDS) ? 'awaiting' : 'mixed';
+  if (status === 'selected') return full(SELECTION_FIELDS) ? 'selected' : 'mixed';
+  if (status === 'declined') return refusal ? 'declined' : 'mixed';
+  if (empty(LATE_FIELDS)) return 'replaced-from-feedback';
+  if (full(LATE_FIELDS)) return 'replaced-from-selected';
+  return refusal ? 'replaced-from-declined' : 'mixed';
+}
+
+/** The one finding of a mixed record: the fields on each side. */
+function mixedFinding(fields) {
+  const status = fields.get('Status');
+  const labels = groupOf(status).filter((l) => fields.has(l) && fields.get(l) !== '');
+  const list = (xs) => xs.join(', ') || 'none';
+  const yet = list(labels.filter((l) => fields.get(l) === NONE_YET));
+  const filled = list(labels.filter((l) => fields.get(l) !== NONE_YET));
+  const want = {
+    'awaiting selection': 'every one stays "none yet" until the person answers',
+    selected: 'a choice fills every one at once',
+    declined: 'a refusal fills Person\'s words and Selected on at once and leaves every other one "none yet"',
+    replaced: 'Selected on and the build hand-off are all "none yet" (replaced after feedback), all filled (a selected revision a later request replaced), or Selected on alone filled with Chosen, Answers and Requested changes "none yet" (a declined revision a later request replaced)',
+  }[status];
+  return `Status "${status}" does not fit its Selection and Build hand-off fields: "none yet" in ${yet}; filled in ${filled}; ${want}`;
+}
 
 function readFields(text) {
   const fields = new Map();
@@ -2633,34 +2723,28 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
   if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen "${fields.get('Chosen')}" is not one of ${valid.join(', ')}`);
-  if (status === 'awaiting selection') {
-    for (const label of SELECTION_FIELDS) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" must be "${NONE_YET}" while awaiting selection`);
-  }
-  if (status === 'replaced') {
-    // A revision that was selected before a request changed it keeps its choice and its build hand-off (references/revise.md, step 1).
-    const wasSelected = /^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on') ?? '');
-    // Never selected: Selected on and every field after it stay empty; selected: every selection field stays filled.
-    if (!wasSelected) {
-      for (const label of SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'))) if (fields.has(label) && fields.get(label) !== NONE_YET) add(`"${label}" stays "${NONE_YET}" in a replaced revision`);
-    } else {
-      for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled in a replaced revision that was selected`);
+  const state = recordState(fields);
+  if (state === 'mixed') add(mixedFinding(fields));
+  if (RECORD_STATES.includes(state)) {
+    for (const [labels, ...kinds] of FIELD_RULES) {
+      const kind = kinds[RECORD_STATES.indexOf(state)];
+      for (const label of labels) {
+        const value = fields.get(label);
+        if (value === undefined || value === '' || REQUIREMENTS[kind].fits(value)) continue;
+        add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]));
+      }
     }
-    if (!/^".+"$/.test(fields.get("Person's words") ?? '')) add("Person's words of a replaced revision quote the feedback word for word");
-  }
-  if (status === 'selected') {
-    for (const label of SELECTION_FIELDS) if (fields.get(label) === NONE_YET) add(`"${label}" must be filled once selected`);
-    // "none" is an answer where nothing is a real outcome (Kit gaps, Requested changes, Data fields of a page with no
-    // data, Navigation place of a screen with no menu entry); a built page always has a route, regions, blocks and states.
-    for (const label of ['Route', 'Regions', 'Blocks', 'States to build']) if (fields.get(label) !== NONE_YET && /^none\b/i.test(fields.get(label) ?? '')) add(`"${label}" cannot be "none" once selected: the build of the chosen page needs it`);
-    if (fields.has('Selected on') && !/^\d{4}-\d{2}-\d{2}$/.test(fields.get('Selected on'))) add('Selected on must be a date, YYYY-MM-DD');
-    const words = fields.get("Person's words") ?? '';
-    if (words !== NONE_YET && !/^".+"$/.test(words)) add("Person's words must be the reply quoted word for word");
   }
   return findings;
 }
 
 /** The largest file the check reads: a proposal page, its look file, its CHOICE.md. */
-const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024 };
+const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024, 'declined.md': 256 * 1024 };
+/**
+ * A record file is published whole: written to ".<name>.tmp" in the same folder, checked, then renamed over <name>
+ * (references/record.md, "Entering again"). A folder check and the entry state ignore these files; the agent removes them.
+ */
+const TEMP_OF = { 'CHOICE.md': '.CHOICE.md.tmp', 'declined.md': '.declined.md.tmp' };
 const PAGE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
 
@@ -2696,16 +2780,186 @@ function surveyShape(survey) {
   return wrong;
 }
 
-/** Checks a page file or a revision folder; returns findings as `file: message`. */
-export function checkTarget(target) {
+const lstatOrNull = (file) => { try { return lstatSync(file); } catch { return null; } };
+const revisionNumber = (name) => Number(name.slice(1));
+
+/**
+ * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
+ * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with a readable one
+ * whose Revision names another folder: an unfinished copy), `damaged` (a CHOICE.md that is not a regular file, is over
+ * the cap or cannot be read, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
+ */
+function recordAt(pageFolder, revision) {
+  const dir = path.join(pageFolder, revision);
+  const dirStat = lstatOrNull(dir);
+  if (!dirStat) return { kind: 'missing' };
+  if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${revision}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
+  const file = path.join(dir, 'CHOICE.md');
+  const stat = lstatOrNull(file);
+  if (!stat) return { kind: 'uncommitted' };
+  if (!stat.isFile()) return { kind: 'damaged', why: `${revision}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
+  if (stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${revision}/CHOICE.md: [record] ${stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (err) { return { kind: 'damaged', why: `${revision}/CHOICE.md: [record] cannot be read (${err.code ?? 'error'})` }; }
+  const fields = readFields(text);
+  return fields.get('Revision') === revision ? { kind: 'written', fields } : { kind: 'uncommitted' };
+}
+
+/** The fields of a written revision, or null. */
+const writtenRecord = (pageFolder, revision) => {
+  const rec = recordAt(pageFolder, revision);
+  return rec.kind === 'written' ? rec.fields : null;
+};
+
+// A revision's answer that a later revision replaces: the one before it is still selected or declined while this one,
+// written and awaiting selection, replaces it (references/record.md, "Entering again", replace-pending).
+const ANSWERED = ['selected', 'declined'];
+// A replaced revision whose choice or refusal is kept: it needs the revision that replaces it.
+const REPLACED_ANSWER = { 'replaced-from-selected': 'a selected revision', 'replaced-from-declined': 'a declined revision' };
+
+/**
+ * The record against the revisions beside it: the one before it is replaced (or still selected or declined while this
+ * one, awaiting selection, replaces it), and a selected or declined revision a later request replaced has the revision
+ * that replaces it.
+ */
+function lineageFindings(pageFolder, revision, fields) {
+  const out = [];
+  const n = revisionNumber(revision);
+  const before = `r${n - 1}`;
+  if (n > 1 && lstatOrNull(path.join(pageFolder, before))) {
+    const prev = recordAt(pageFolder, before);
+    const status = prev.fields?.get('Status');
+    const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
+    const what = prev.kind === 'written' ? `"${status}"` : prev.kind === 'damaged' ? 'a record that cannot be read' : 'no written revision';
+    if (status !== 'replaced' && !pending) out.push(`[record] ${before} beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`);
+  }
+  const answer = REPLACED_ANSWER[recordState(fields)];
+  if (answer) {
+    const after = `r${n + 1}`;
+    if (writtenRecord(pageFolder, after)?.get('Replaces') !== revision) out.push(`[record] ${answer} becomes replaced only after the revision that replaces it is written; no written ${after} beside it replaces ${revision}`);
+  }
+  return out;
+}
+
+/** The rows of references/record.md, "Entering again", in order: the first that matches the record folder applies. */
+export const ENTRY_STATES = ['no-record', 'declined', 'uncommitted', 'damaged', 'page-missing', 'replace-pending', 'lineage-broken', 'record-findings', 'revision-declined', 'page-findings', 'selected', 'awaiting', 'replaced'];
+
+// A finding of a file the check could not read (not a regular file, over its cap, a link): the folder is damaged.
+const UNREAD = /: \[record\] (?:not a regular file|\d+ bytes, over the \d+ byte cap|a symbolic link|the path to it passes through a symbolic link)/;
+
+/** What is wrong with a refusal before any revision (declined.md): its heading, its date and the person's words. */
+function declinedFindings(text) {
+  const out = [];
+  const first = text.split('\n').find((l) => l.trim() !== '');
+  if (first?.trim() !== '# Declined') out.push('[record] does not start with the heading "# Declined"');
+  const field = (label) => new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
+  if (!DATE.test(field('Date') ?? '')) out.push('[record] "- Date: <YYYY-MM-DD>" is missing or not a date');
+  if (!QUOTED.test(field("Person's words") ?? '')) out.push('[record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes');
+  return out;
+}
+
+/** The findings of a refusal mark file (declined.md, or its temporary file before it is published), as `name: message`. */
+function markFindings(file) {
+  const name = path.basename(file);
+  const stat = lstatOrNull(file);
+  if (!stat) return [`${name}: [record] missing`];
+  if (stat.isSymbolicLink()) return [`${name}: ${LINK_REFUSAL}`];
+  if (!stat.isFile()) return [`${name}: [record] not a regular file`];
+  if (stat.size > CAPS['declined.md']) return [`${name}: [record] ${stat.size} bytes, over the ${CAPS['declined.md']} byte cap; it is not read`];
+  return declinedFindings(readFileSync(file, 'utf8')).map((f) => `${name}: ${f}`);
+}
+
+const damaged = (findings) => ({ state: 'damaged', findings });
+
+/** The entry state of a page folder and the findings behind it: the row of references/record.md that applies. */
+function entryOf(at) {
+  const folder = lstatOrNull(at);
+  if (!folder) return { state: 'no-record', findings: [] };
+  if (!folder.isDirectory()) return damaged([`${path.basename(at)}: [record] not a page folder`]);
+  // Only rN entries are revisions: a temporary file (.CHOICE.md.tmp, .declined.md.tmp) is never one.
+  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => revisionNumber(a) - revisionNumber(b));
+  if (!revisions.length) {
+    if (!lstatOrNull(path.join(at, 'declined.md'))) return { state: 'no-record', findings: [] };
+    // A refusal counts only when it is whole; anything else is a mark the person may have meant, kept and reported.
+    const wrong = markFindings(path.join(at, 'declined.md'));
+    return wrong.length ? damaged(wrong) : { state: 'declined', findings: [] };
+  }
+  const top = revisions.at(-1);
+  const rec = recordAt(at, top);
+  if (rec.kind === 'uncommitted') return { state: 'uncommitted', findings: [`${top}: [record] no CHOICE.md naming ${top}: an unfinished revision, removed before the record is read again`] };
+  if (rec.kind === 'damaged') return damaged([rec.why]);
+  const { fields } = rec;
+  const state = recordState(fields);
+  const n = revisionNumber(top);
+  const before = `r${n - 1}`;
+  const prev = n > 1 ? recordAt(at, before) : null;
+  // The pair a stopped revise leaves: this revision written and awaiting selection, naming the one before it, which is
+  // still selected or declined. Only a pair whose two records check clean is finished automatically.
+  const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
+  if (pair) {
+    const old = checkTarget(path.join(at, before)).map((f) => `${before}/${f}`);
+    const bad = old.filter((f) => UNREAD.test(f) || f.startsWith(`${before}/CHOICE.md: `));
+    // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
+    if (bad.length) return damaged(bad);
+  }
+  if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${top}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
+  const now = checkTarget(path.join(at, top)).map((f) => `${top}/${f}`);
+  if (now.some((f) => UNREAD.test(f))) return damaged(now.filter((f) => UNREAD.test(f)));
+  const isRecord = (f) => f.startsWith(`${top}/CHOICE.md: `);
+  if (pair) {
+    // The new record is repaired before the change it would finish.
+    if (now.some(isRecord)) return { state: 'record-findings', findings: now };
+    return { state: 'replace-pending', findings: [`${before}/CHOICE.md: [record] still ${prev.fields.get('Status')} while ${top} replaces it; its Status becomes replaced`] };
+  }
+  if (n > 1 && (fields.get('Replaces') !== before || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+    const what = prev.kind === 'written' ? `"${prev.fields.get('Status')}" (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a record that cannot be read' : 'no written revision';
+    return { state: 'lineage-broken', findings: [`${top}/CHOICE.md: [record] Replaces "${fields.get('Replaces')}", and ${before} beside it is ${what}: ${top} does not follow from ${before}`] };
+  }
+  if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${top}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
+  // Any finding in CHOICE.md is repaired first, whatever the page or the look file show beside it.
+  if (now.some(isRecord)) return { state: 'record-findings', findings: now };
+  // A valid refusal is the answer, whatever the frozen page shows: its findings are reported with it.
+  if (state === 'declined') return { state: 'revision-declined', findings: now };
+  if (now.length) return { state: 'page-findings', findings: now };
+  const clean = { selected: 'selected', awaiting: 'awaiting', 'replaced-from-feedback': 'replaced' }[state];
+  if (!clean) throw new Error(`no row of "Entering again" matches ${top} in record state ${state}`);
+  return { state: clean, findings: now };
+}
+
+/** The entry state and its findings; a check that cannot finish names the folder damaged, never clean or without a record. */
+function entry(pageFolder) {
+  try {
+    return entryOf(path.resolve(pageFolder));
+  } catch (err) {
+    return damaged([`${path.basename(path.resolve(pageFolder))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
+  }
+}
+
+/** The row of references/record.md, "Entering again", that applies to a page folder (one of ENTRY_STATES). */
+export const entryState = (pageFolder) => entry(pageFolder).state;
+
+const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+/** The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. */
+function linkRefusal(target) {
+  const name = path.basename(path.resolve(target));
+  if (lstatSync(path.resolve(target)).isSymbolicLink()) return `${name}: ${LINK_REFUSAL}`;
+  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
+  if (realpathSync(target) !== path.resolve(target)) return `${name}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`;
+  return null;
+}
+
+/**
+ * Checks a page file or a revision folder; returns findings as `file: message`. `choice` names the record file read as
+ * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
+ */
+export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   const out = [];
   // The record files are read as they lie in the folder: a symbolic link is named, never followed.
-  const LINK = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+  const LINK = LINK_REFUSAL;
   // The target itself, a revision folder or a page given directly, is read as it lies too: a link to a folder or a page
   // elsewhere would have the check read files outside the project. path.resolve drops a trailing slash, which lstat follows.
-  if (lstatSync(path.resolve(target)).isSymbolicLink()) return [`${path.basename(path.resolve(target))}: ${LINK}`];
-  // A link in a folder above the target leads there as well, so any link on the way refuses the target before a read.
-  if (realpathSync(target) !== path.resolve(target)) return [`${path.basename(path.resolve(target))}: [record] the path to it passes through a symbolic link, which the check does not follow; give its real path`];
+  const refused = linkRefusal(target);
+  if (refused) return [refused];
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
   // A record file, read only when it is a regular file under its cap.
@@ -2751,14 +3005,16 @@ export function checkTarget(target) {
   const lookStat = linkStat(path.join(dir, 'look.json'));
   if (lookStat?.isSymbolicLink()) out.push(`look.json: ${LINK}`);
   else if (lookStat) survey = recordOf('look.json');
-  else survey = recordOf('survey.json');
+  else if (linkStat(path.join(dir, 'survey.json'))) survey = recordOf('survey.json');
+  // A revision folder keeps the look its page was drawn from; with neither file the folder is not complete.
+  else if (isDir) out.push('look.json: [record] missing');
   const html = load(page, CAPS['proposal.html'], path.basename(page));
   if (html === null) return out;
   const folder = isDir && PAGE_ID.test(path.basename(path.dirname(abs))) && REVISION.test(path.basename(abs)) ? { pageId: path.basename(path.dirname(abs)), revision: path.basename(abs) } : null;
   const { findings, options, parts, record } = checkPage(html, { survey, folder });
   out.push(...findings.map((f) => `${path.basename(page)}: ${f}`));
   if (isDir) {
-    const choice = path.join(target, 'CHOICE.md');
+    const choice = path.join(target, choiceName);
     const choiceStat = linkStat(choice);
     if (!choiceStat) out.push('CHOICE.md: [record] missing');
     else if (choiceStat.isSymbolicLink()) out.push(`CHOICE.md: ${LINK}`);
@@ -2780,6 +3036,7 @@ export function checkTarget(target) {
         }
       }
       if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record, previous }).map((f) => `CHOICE.md: ${f}`));
+      if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }
   return out;
@@ -2795,13 +3052,29 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(unknown[0])}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   if (!existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(argv[0])}`); return 2; }
   let findings;
+  let state = null;
   try {
-    findings = checkTarget(argv[0]);
+    // A page folder (not a revision folder, no page in it) is read as a record folder and ends with its entry state.
+    const target = path.resolve(argv[0]);
+    const name = path.basename(target);
+    const pageFolder = lstatSync(target).isDirectory() && !REVISION.test(name) && !existsSync(path.join(target, 'proposal.html'));
+    // A record file names its folder: a record not yet published is checked in its revision folder as CHOICE.md, and a
+    // refusal before any revision on its own.
+    const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
+    const pending = name === TEMP_OF['CHOICE.md'];
+    const refused = pageFolder || mark || pending ? linkRefusal(argv[0]) : null;
+    if (refused) findings = [refused];
+    else if (pageFolder) ({ state, findings } = entry(argv[0]));
+    else if (mark) findings = markFindings(target);
+    else if (pending) findings = checkTarget(path.dirname(target), { choice: name });
+    else findings = checkTarget(argv[0]);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${path.basename(argv[0])}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the page is not clean`];
+    state = null;
   }
   for (const f of findings) log(forTerminal(f));
+  if (state) log(`state: ${state}`);
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
 }

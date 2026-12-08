@@ -4,12 +4,14 @@ The person asked to see changes before choosing ("the table, due date first, and
 
 A reply that chooses and asks only for small changes ("A, but due date first") needs no new revision: record it as `references/record.md` says, with the changes under "Requested changes".
 
+Which state of the record leads here, and where a stopped round picks up, is the table of `references/record.md`, "Entering again".
+
 ## 1. Record the feedback on the old revision
 
-In `r<n>/CHOICE.md`, Status becomes `replaced`, and the rest depends on what that revision was:
+What happens to `r<n>/CHOICE.md` depends on what that revision was:
 
-- awaiting selection: "Person's words" the reply quoted word for word; Chosen, Answers and Requested changes as far as the reply settles them; Selected on and every "Build hand-off" field stay `none yet`;
-- selected (a request changes the chosen page): the Selection and "Build hand-off" fields stay as they are, the person's earlier choice and the hand-off filled from it, so the record keeps what was chosen; the new request is quoted in `r<n+1>` (step 2).
+- awaiting selection: the feedback is recorded first, in one publication of the whole file (`references/record.md`, "Entering again", invariant 1): Status `replaced`, "Person's words" the reply quoted word for word, Chosen, Answers and Requested changes as far as the reply settles them; Selected on and every "Build hand-off" field stay `none yet`;
+- selected (a request changes the chosen page) or declined (the person who refused asks to see a design): nothing is written in `r<n>` yet. Its Selection and "Build hand-off" fields keep the person's earlier choice and the hand-off filled from it, or the refusal and its date, and its Status becomes `replaced` only after `r<n+1>` is published (step 3); the new request is quoted in `r<n+1>`.
 
 The old page is not changed: it records what was shown.
 
@@ -18,6 +20,8 @@ The old page is not changed: it records what was shown.
 ```bash
 cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"
 ```
+
+`r<n+1>` must not exist before the copy: `cp -R` into an existing folder nests the copy inside it.
 
 Edit `r<n+1>/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 
@@ -41,7 +45,9 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
-Write `r<n+1>/CHOICE.md` in one write, never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until that write the copy still names `r<n>` and the half-made-copy rule of `references/record.md` applies. Its content: Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
+Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a chosen page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
+
+When `r<n>` was selected or declined, `r<n>/CHOICE.md` now gets Status `replaced`, its Status alone, published the same way; its Selection and "Build hand-off" fields stay as they are.
 
 ## 4. Check, open and ask
 

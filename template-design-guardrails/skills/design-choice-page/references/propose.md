@@ -32,7 +32,7 @@ What keeps it fast: blocks are composed, not invented (`templates/draw/blocks.ht
 ls "$R" 2>/dev/null
 ```
 
-When a folder for the same page exists, read its highest revision's CHOICE.md first (the highest number after `r`); what the entry for a page returns is decided by `references/record.md`, "Entering again". Awaiting selection: ask the person whether this request changes that proposal (a new revision, `references/revise.md`) or starts a new one. Selected: the new request is a change to a chosen design; say so and ask the same question. Replaced: a feedback round stopped before its next revision was made; continue with `references/revise.md` from its step 2, or ask the person, and never run the `r1` commands below over it. Those commands are only for a page with no revision yet. Never start a second page id for the same page without the person's word.
+When a folder for the same page exists, check it and act on the row it names in the table of `references/record.md`, "Entering again"; the `r1` commands below are only for the rows that start `r1`. Never start a second page id for the same page without the person's word.
 
 ## 1. Get the look
 
@@ -166,7 +166,7 @@ On a page of several screens, and on a revision that adds, moves or merges a sec
 
 ## 7. Record
 
-Copy `templates/CHOICE.md` into the revision folder and fill it as `references/record.md` says (status `awaiting selection`). Check the whole folder; the last line must read `clean: 0 findings`:
+Check the whole folder first: its only finding must be `CHOICE.md: [record] missing`. Then publish CHOICE.md, `templates/CHOICE.md` filled as `references/record.md` says (status `awaiting selection`): written whole to `.CHOICE.md.tmp`, checked, renamed (`references/record.md`, "Entering again", invariant 1). Check the whole folder again; the last line must read `clean: 0 findings`:
 
 ```bash
 node "$S/scripts/check-proposal.mjs" "$R/<page-id>/r1"
