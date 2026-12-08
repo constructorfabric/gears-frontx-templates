@@ -70,14 +70,14 @@ export const MFE_STYLES_APPLIED = 'applied';
  * gate is closed: the closed-gate CSS (`MfeStyleGate.module.css`) reads it to
  * take the host's pointer away, and the reveal takes the attribute back off.
  */
-export const MFE_GATE_HOST_ATTRIBUTE = 'data-mfe-style-gate-host';
+const MFE_GATE_HOST_ATTRIBUTE = 'data-mfe-style-gate-host';
 
 /**
  * The attribute that marks the sheet the watch keeps in every shadow root it
  * observes while the gate is closed, so the readiness check never counts it
  * as a fragment stylesheet and its own arrival never wakes the reading.
  */
-export const MFE_GATE_SHEET_ATTRIBUTE = 'data-mfe-style-gate-sheet';
+const MFE_GATE_SHEET_ATTRIBUTE = 'data-mfe-style-gate-sheet';
 
 /**
  * The rules of the sheet the watch keeps in every observed shadow root while

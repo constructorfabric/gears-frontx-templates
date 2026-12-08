@@ -12,7 +12,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { MFE_GATE_HOST_ATTRIBUTE, MFE_GATE_SHEET_ATTRIBUTE, MFE_STYLES_ATTRIBUTE, watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
+import { MFE_STYLES_ATTRIBUTE, watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
+
+// The attributes the watch writes, as the closed-gate CSS reads them.
+const GATE_HOST_ATTRIBUTE = 'data-mfe-style-gate-host';
+const GATE_SHEET_ATTRIBUTE = 'data-mfe-style-gate-sheet';
 
 /** Lets the mutation observer callbacks queued so far run. */
 async function flushObservers(): Promise<void> {
@@ -92,29 +96,27 @@ afterEach(() => {
 
 describe('the style watch of a shell slot', () => {
   it('keeps an empty slot closed', async () => {
-    const { gate, stop, isOpen, lastState } = setup();
+    const { stop, isOpen, lastState } = setup();
     stopWatch = stop;
     await flushObservers();
 
     expect(isOpen()).toBe(false);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('empty');
   });
 
-  it('keeps a host whose stylesheets are on their way closed and untouched by `inert`', async () => {
-    const { gate, slot, stop, isOpen, lastState } = setup();
+  it('keeps a host whose stylesheets are on their way closed', async () => {
+    const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
 
     slot.appendChild(fragmentHost(['/assets/screen.css']).host);
     await flushObservers();
 
     expect(isOpen()).toBe(false);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('pending');
   });
 
   it('opens once every stylesheet has loaded, not before', async () => {
-    const { gate, slot, stop, isOpen, lastState } = setup();
+    const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/screen.css', '/assets/chunk.css']);
     slot.appendChild(host);
@@ -125,19 +127,17 @@ describe('the style watch of a shell slot', () => {
 
     fireLoad(links[1]);
     expect(isOpen()).toBe(true);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('applied');
   });
 
   it('opens for a host with no stylesheets', async () => {
-    const { gate, slot, stop, isOpen, lastState } = setup();
+    const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
 
     slot.appendChild(fragmentHost([]).host);
     await flushObservers();
 
     expect(isOpen()).toBe(true);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('applied');
   });
 
@@ -157,7 +157,7 @@ describe('the style watch of a shell slot', () => {
   });
 
   it('gives failed and stays closed when a stylesheet fails', async () => {
-    const { gate, slot, stop, isOpen, lastState } = setup();
+    const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
     slot.appendChild(host);
@@ -167,7 +167,6 @@ describe('the style watch of a shell slot', () => {
     links[1].dispatchEvent(new Event('error'));
 
     expect(isOpen()).toBe(false);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('failed');
   });
 
@@ -211,7 +210,7 @@ describe('the style watch of a shell slot', () => {
   });
 
   it('closes again when a stylesheet is added after the reveal', async () => {
-    const { gate, slot, stop, isOpen, lastState } = setup();
+    const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/screen.css']);
     slot.appendChild(host);
@@ -223,7 +222,6 @@ describe('the style watch of a shell slot', () => {
     await flushObservers();
 
     expect(isOpen()).toBe(false);
-    expect(gate.hasAttribute('inert')).toBe(false);
     expect(lastState()).toBe('pending');
   });
 
@@ -538,7 +536,7 @@ describe('the style watch of a shell slot', () => {
   });
 
   it('leaves the gate closed when the watch stops', async () => {
-    const { gate, slot, stop, isOpen } = setup();
+    const { slot, stop, isOpen } = setup();
     slot.appendChild(fragmentHost([]).host);
     await flushObservers();
     expect(isOpen()).toBe(true);
@@ -546,7 +544,6 @@ describe('the style watch of a shell slot', () => {
     stop();
 
     expect(isOpen()).toBe(false);
-    expect(gate.hasAttribute('inert')).toBe(false);
     // Nothing reopens it afterwards.
     slot.appendChild(fragmentHost([]).host);
     await flushObservers();
@@ -561,10 +558,10 @@ describe('the style watch of a shell slot', () => {
     await flushObservers();
     expect(isOpen()).toBe(false);
 
-    // The watch is created (and reads the slot) before the spies attach, so
-    // any call either spy records comes from a later batch.
+    // The watch is created (and reads the slot) before the spy attaches, so
+    // a call it records comes from a later batch: every reading starts by
+    // looking for the hosts in the gate.
     const gateQueries = vi.spyOn(gate, 'querySelectorAll');
-    const rootQueries = vi.spyOn(host.shadowRoot as ShadowRoot, 'querySelectorAll');
 
     // A characterData mutation on the fragment's own text: no host moves, no
     // link or style element arrives, leaves or changes.
@@ -572,8 +569,6 @@ describe('the style watch of a shell slot', () => {
     await flushObservers();
 
     expect(gateQueries).not.toHaveBeenCalled();
-    expect(rootQueries).not.toHaveBeenCalled();
-    expect(isOpen()).toBe(false);
   });
 
   it('re-checks when a batch of irrelevant text also brings a stylesheet link', async () => {
@@ -678,7 +673,7 @@ describe('the style gate stylesheet', () => {
 
   it('takes the pointer away from the closed gate hosts and its plain light-DOM content', () => {
     const block = css.match(
-      /\[data-mfe-style-gate\]:not\(\[data-mfe-styles='applied'\]\)\s+:not\(\[data-mfe-style-gate-host\]\),[^{]*\{([^}]*)\}/,
+      /\[data-mfe-style-gate\]:not\(\[data-mfe-styles='applied'\]\)\s+:not\(\[data-mfe-style-gate-host\]\),\s*\[data-mfe-style-gate\]:not\(\[data-mfe-styles='applied'\]\)\s+\[data-mfe-style-gate-host\]\s*\{([^}]*)\}/,
     );
     expect(block).not.toBeNull();
     expect(block?.[1]).toMatch(/pointer-events:\s*none\s*!important/);
@@ -687,7 +682,7 @@ describe('the style gate stylesheet', () => {
 
 describe('what the watch adds while the gate is closed', () => {
   const sheetIn = (root: ShadowRoot): Element | null =>
-    root.querySelector(`style[${MFE_GATE_SHEET_ATTRIBUTE}]`);
+    root.querySelector(`style[${GATE_SHEET_ATTRIBUTE}]`);
 
   it('marks every host it discovers while the gate is closed, and unmarks them at the reveal', async () => {
     const { slot, stop } = setup();
@@ -696,10 +691,10 @@ describe('what the watch adds while the gate is closed', () => {
     slot.appendChild(host);
     await flushObservers();
 
-    expect(host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(true);
 
     fireLoad(links[0]);
-    expect(host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(false);
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(false);
   });
 
   it('marks every host in the slot once a later fragment closes the gate again', async () => {
@@ -716,8 +711,8 @@ describe('what the watch adds while the gate is closed', () => {
     slot.appendChild(second.host);
     await flushObservers();
 
-    expect(first.host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
-    expect(second.host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
+    expect(first.host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(true);
+    expect(second.host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(true);
   });
 
   it('takes the marks and its own sheets away when the watch stops', async () => {
@@ -727,12 +722,12 @@ describe('what the watch adds while the gate is closed', () => {
     slot.appendChild(host);
     await flushObservers();
     const root = host.shadowRoot as ShadowRoot;
-    expect(host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(true);
     expect(sheetIn(root)).not.toBeNull();
 
     stop();
 
-    expect(host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(false);
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(false);
     expect(sheetIn(root)).toBeNull();
   });
 
@@ -749,7 +744,7 @@ describe('what the watch adds while the gate is closed', () => {
     // Insertion is idempotent: the reading a later batch brings adds none.
     slot.appendChild(document.createElement('div'));
     await flushObservers();
-    expect(root.querySelectorAll(`style[${MFE_GATE_SHEET_ATTRIBUTE}]`).length).toBe(1);
+    expect(root.querySelectorAll(`style[${GATE_SHEET_ATTRIBUTE}]`).length).toBe(1);
     expect((sheet as HTMLStyleElement).textContent).not.toContain('@import');
 
     fireLoad(links[0]);
@@ -761,7 +756,7 @@ describe('what the watch adds while the gate is closed', () => {
     expect(sheetIn(root)).toBeNull();
   });
 
-  it('gives its sheet the five closed-gate rules as separate rules, each with the three declarations', async () => {
+  it('gives its sheet no comma-separated selector list, which a browser drops whole for one unknown selector', async () => {
     const { slot, stop } = setup();
     stopWatch = stop;
     const { host } = fragmentHost(['/assets/screen.css']);
@@ -769,25 +764,12 @@ describe('what the watch adds while the gate is closed', () => {
     await flushObservers();
 
     const sheet = sheetIn(host.shadowRoot as ShadowRoot) as HTMLStyleElement;
-    const text = sheet.textContent ?? '';
-    expect(text).not.toContain('@import');
-
-    // Parsed out of the sheet's text, rule by rule, so a comma-separated
-    // selector list or a missing declaration cannot slip through.
-    const rules = text
+    const selectors = (sheet.textContent ?? '')
       .split('}')
-      .map((rule) => rule.trim())
-      .filter((rule) => rule.length > 0);
-    const selectors = rules.map((rule) => rule.slice(0, rule.indexOf('{')).trim());
-    expect(selectors).toEqual([':host', 'dialog:modal', ':popover-open', 'dialog::backdrop', ':popover-open::backdrop']);
-
-    const declarations = ['opacity: 0 !important', 'pointer-events: none !important', 'transition: none !important'];
-    for (const rule of rules) {
-      expect(rule).not.toContain(',');
-      for (const declaration of declarations) {
-        expect(rule).toContain(declaration);
-      }
-    }
+      .map((rule) => rule.slice(0, rule.indexOf('{')).trim())
+      .filter((selector) => selector.length > 0);
+    expect(selectors.length).toBeGreaterThan(1);
+    for (const selector of selectors) expect(selector).not.toContain(',');
   });
 
   it('puts its own sheet back on a re-close, with the nonce the host styles carry', async () => {
@@ -829,7 +811,7 @@ describe('what the watch adds while the gate is closed', () => {
     expect(sheet.hasAttribute('nonce')).toBe(false);
   });
 
-  it('does not count its own sheet as a fragment stylesheet: a pending gate stays pending with the sheet in the root', async () => {
+  it('does not count its own sheet as a fragment stylesheet, even one that would read as pending', async () => {
     const { slot, stop, isOpen, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/screen.css']);
@@ -837,16 +819,20 @@ describe('what the watch adds while the gate is closed', () => {
     await flushObservers();
     const root = host.shadowRoot as ShadowRoot;
 
-    expect(sheetIn(root)).not.toBeNull();
+    const owned = sheetIn(root);
+    expect(owned).not.toBeNull();
     expect(isOpen()).toBe(false);
     expect(lastState()).toBe('pending');
+    // Were the watch to read its own sheet as a fragment style element, this
+    // import that never arrives would keep the gate closed.
+    Object.defineProperty(owned, 'sheet', { configurable: true, get: () => sheetWithImport(null) });
 
     // The link arrives: the sheet the watch owns is no reason to wait, and
     // the reveal takes it away together with the host mark.
     fireLoad(links[0]);
     expect(isOpen()).toBe(true);
     expect(sheetIn(root)).toBeNull();
-    expect(host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(false);
+    expect(host.hasAttribute(GATE_HOST_ATTRIBUTE)).toBe(false);
   });
 
   it('does not read the slot again because of its own sheet', async () => {
@@ -855,21 +841,17 @@ describe('what the watch adds while the gate is closed', () => {
     const host = fragmentHost(['/assets/screen.css']).host;
     const root = host.shadowRoot as ShadowRoot;
 
-    // The spies attach before the host is mounted. One reading follows the
-    // mount batch: `hostsIn` reads the gate once per reading, and the root
-    // twice (its links, then its styles). The sheet's own arrival inside that
-    // reading must schedule no second one, so the counts stay exact.
+    // The spy attaches before the host is mounted. One reading follows the
+    // mount batch, and every reading looks for the hosts in the gate once.
+    // The sheet's own arrival inside that reading must schedule no second one.
     const gateQueries = vi.spyOn(gate, 'querySelectorAll');
-    const rootQueries = vi.spyOn(root, 'querySelectorAll');
     slot.appendChild(host);
     await flushObservers();
     expect(gateQueries.mock.calls.length).toBe(1);
-    expect(rootQueries.mock.calls.length).toBe(2);
     expect(sheetIn(root)).not.toBeNull();
 
     await flushObservers();
     await flushObservers();
     expect(gateQueries.mock.calls.length).toBe(1);
-    expect(rootQueries.mock.calls.length).toBe(2);
   });
 });

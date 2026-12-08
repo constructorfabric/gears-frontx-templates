@@ -918,26 +918,38 @@ describe('LoadMatrixRunner - reveal verdicts (load-to-reveal judged like mount; 
     expect(status).toBe('pass');
   });
 
-  it('the observational reveal never fails a report-only or a judged run', async () => {
-    const dir = makeTmpResultsDir();
-    const readFile = (file) => {
-      const tree = path.basename(path.dirname(file));
-      const table = { ...same, ...(tree === 'head' ? {} : { [MFE]: mfeNoGate(1000) }) };
-      return JSON.stringify(table[nameOf(file)]);
-    };
-    const r = new LoadMatrixRunner({
-      mode: 'gate-cells',
-      stepRunner: fakeStepRunner(),
-      resultsDir: dir,
-      readFile,
-      writeFile: vi.fn(),
+  it('fails closed when the merge base claims a reveal measurement but carries no usable median', async () => {
+    const noMedian = mfeRevealed(1000, 1400, 400);
+    delete noMedian.medianMfeReveal;
+    const { json, status } = await run({
+      base: { [MFE]: noMedian, [H2('shell+1')]: cellRevealed(2000, [500], ['n/a']) },
     });
-    try {
-      const out = await r.run({ runs: 1, trees: TREES, reportOnly: true });
-      expect(out.status).toBe('pass');
-      expect(out.json.verdicts.some((v) => v.observational)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+    for (const [step, guard] of [
+      [MFE_STEP, 'MFE load-to-reveal'],
+      [H2('shell+1'), 'session reveal shell+1'],
+    ]) {
+      const v = verdict(json, step, guard);
+      expect(v.observational, guard).toBeUndefined();
+      expect(v.pass, guard).toBe(false);
+      expect(v.finding, guard).toMatch(/merge base records revealMeasured: true but no usable reveal median/);
     }
+    expect(status).toBe('fail');
+  });
+
+  it('fails closed when the tree under test claims a reveal measurement but carries no usable median', async () => {
+    const { json, status } = await run({
+      base: { [MFE]: mfeNoGate(1000), [H2('shell+1')]: cellNoGate(2000, [500]) },
+      head: { [MFE]: mfeRevealed(1000, Number.NaN, 400), [H2('shell+1')]: cellRevealed(2000, [500], []) },
+    });
+    for (const [step, guard] of [
+      [MFE_STEP, 'MFE load-to-reveal'],
+      [H2('shell+1'), 'session reveal shell+1'],
+    ]) {
+      const v = verdict(json, step, guard);
+      expect(v.observational, guard).toBeUndefined();
+      expect(v.pass, guard).toBe(false);
+      expect(v.finding, guard).toMatch(/tree under test records revealMeasured: true but no usable reveal median/);
+    }
+    expect(status).toBe('fail');
   });
 });

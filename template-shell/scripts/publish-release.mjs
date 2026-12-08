@@ -61,7 +61,9 @@
  * script never removes the lock by itself. When the lock cannot be removed
  * after a run that succeeded, the CLI still prints the run's summary line,
  * then reports the lock file that is left and exits non-zero: the next
- * publish or prune is blocked until the file is removed. A dry run takes
+ * publish or prune is blocked until the file is removed. When the lock is
+ * already gone at removal, the CLI reports that it vanished during the run
+ * and that the release folder needs checking, and exits non-zero. A dry run takes
  * no lock and writes nothing. The publish step creates the state file's
  * folder when it is missing before it takes the lock; a prune whose state
  * file's folder is missing is refused as a prune without a state file, and
@@ -144,7 +146,9 @@ class PublishError extends Error {}
  * A run that landed but whose lock file could not be removed afterwards:
  * the operation's result is carried in `result`, so the CLI can still print
  * the operation's summary before it reports the lock that is still there and
- * exits non-zero. `removalError` is the error the removal threw.
+ * exits non-zero. `removalError` is the error the removal threw;
+ * `lockVanished` is true when it was ENOENT, a lock that another process
+ * removed during the run, which the message reports instead of a block.
  */
 export class LockRemovalError extends Error {
   /**
@@ -154,11 +158,19 @@ export class LockRemovalError extends Error {
    */
   constructor(lockPath, removalError, result) {
     const removalMessage = removalError instanceof Error ? removalError.message : String(removalError);
+    // ENOENT: the lock was gone before the removal, so nothing blocks the
+    // next run, but something else removed it while this run held it.
+    const lockVanished = /** @type {{ code?: unknown } | null} */ (removalError)?.code === 'ENOENT';
     super(
-      `The lock file ${lockPath} could not be removed: ${removalMessage}. ` +
-        'The next publish or prune is blocked until it is removed.',
+      lockVanished
+        ? `The lock file ${lockPath} vanished during the run: ${removalMessage}. ` +
+            'Another process removed it while this run held it, so another publish or prune may have ' +
+            'run over the same folder: check the release folder and its state file before the next run.'
+        : `The lock file ${lockPath} could not be removed: ${removalMessage}. ` +
+            'The next publish or prune is blocked until it is removed.',
     );
     this.name = 'LockRemovalError';
+    this.lockVanished = lockVanished;
     this.lockPath = lockPath;
     this.removalError = removalError;
     this.result = result;

@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import styles from './MfeScreenContainer.module.css';
 import gateStyles from './MfeStyleGate.module.css';
-import { MFE_GATE_HOST_ATTRIBUTE } from './mfeStyleWatch';
 
 const mockBootstrapMFE = vi.fn();
 const mockUseFrontX = vi.fn();
@@ -316,7 +315,7 @@ describe('MfeScreenContainer', () => {
       // The watch marks the host it discovered while the gate is closed: the
       // closed-gate CSS reads the mark to take the pointer away.
       const host = slot.querySelector('[data-extension-id]');
-      expect(host?.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(true);
+      expect(host?.hasAttribute('data-mfe-style-gate-host')).toBe(true);
       expect(screen.getByRole('status').textContent).toBe('Loading');
 
       await act(async () => {
@@ -325,7 +324,7 @@ describe('MfeScreenContainer', () => {
 
       expect(gate?.getAttribute('data-mfe-styles')).toBe('applied');
       expect(gate?.hasAttribute('inert')).toBe(false);
-      expect(host?.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)).toBe(false);
+      expect(host?.hasAttribute('data-mfe-style-gate-host')).toBe(false);
       expect(screen.queryByRole('status')).toBeNull();
     });
 
@@ -344,32 +343,14 @@ describe('MfeScreenContainer', () => {
       });
 
       expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The failed class on the frame hides the slot under the card, so the
+      // hidden fragment keeps no room.
+      expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);
       const alert = screen.getByRole('alert');
       expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
 
       fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
       expect(mockReloadPage).toHaveBeenCalledTimes(1);
-    });
-
-    it('keeps the failed class on the frame when a stylesheet fails, so the hidden slot keeps no room', async () => {
-      const { MfeScreenContainer } = await import('./MfeScreenContainer');
-      render(<MfeScreenContainer />);
-      await settleBootstrap();
-      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
-
-      let links: HTMLLinkElement[] = [];
-      await act(async () => {
-        links = mountFragment(slot, ['/assets/missing.css']);
-      });
-      await act(async () => {
-        links[0].dispatchEvent(new Event('error'));
-      });
-
-      const gate = gateOf(slot);
-      expect(gate?.parentElement?.className).toContain(gateStyles.frameFailed);
-      // The failed gate itself is not display:none here; the frame rule hides
-      // the slot under the card through the class above.
-      expect(gate?.hasAttribute('inert')).toBe(false);
     });
 
     it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
@@ -1181,7 +1162,7 @@ describe('MfeScreenContainer', () => {
       expect(document.activeElement).toBe(retry);
     });
 
-    it('a focus event inside the closed gate moves no focus, so mount focus stays', async () => {
+    it('focus that leaves the layer while the gate is closed returns to the panel', async () => {
       stubRegistry({
         id: MODAL_EXTENSION_ID,
         presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
@@ -1193,21 +1174,15 @@ describe('MfeScreenContainer', () => {
       slot.innerHTML = '<input name="hidden-field" />';
       await act(async () => {});
 
-      // The focus a fragment set inside the closed gate at its mount: no
-      // focus event may move it, here or anywhere else in the layer.
-      const hiddenField = slot.querySelector('input') as HTMLInputElement;
-      hiddenField.focus();
-      expect(document.activeElement).toBe(hiddenField);
+      const panel = screen.getByRole('dialog').querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      (slot.querySelector('input') as HTMLInputElement).focus();
 
-      fireEvent.focusIn(hiddenField);
-      expect(document.activeElement).toBe(hiddenField);
-
-      // Focus that genuinely leaves the layer is still brought back to the
-      // panel: the closed gate changes no focus handling, only Tab.
+      // The closed gate changes no focus handling, only Tab: focus that
+      // leaves the layer is brought back to the panel.
       const outside = document.createElement('button');
       document.body.appendChild(outside);
       outside.focus();
-      expect(document.activeElement).not.toBe(outside);
+      expect(document.activeElement).toBe(panel);
       outside.remove();
     });
 

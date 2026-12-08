@@ -64,6 +64,7 @@ interface PublishReleaseModule {
 
 /** The structured error the steps throw when only the lock removal failed. */
 interface LockRemovalFailure extends Error {
+  lockVanished: boolean;
   lockPath: string;
   removalError: unknown;
   result: PublishResult | PruneResult;
@@ -204,6 +205,17 @@ function facadeFailingOnLockRemoval(): Record<string, unknown> {
       if (path.endsWith('.lock')) {
         throw new Error('injected: the lock removal failed');
       }
+      nodeFs.removeFile(path);
+    },
+  };
+}
+
+/** The real facade whose lock is gone at removal: another process took it down during the run. */
+function facadeWhoseLockVanishes(): Record<string, unknown> {
+  return {
+    ...nodeFs,
+    removeFile(path: string) {
+      if (path.endsWith('.lock')) nodeFs.removeFile(path);
       nodeFs.removeFile(path);
     },
   };
@@ -1048,6 +1060,21 @@ describe('the release lock', () => {
     // And the prune itself landed: A's own files are gone.
     expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
   });
+
+  it('reports a lock that vanished during the run as a folder to check, not as a block', () => {
+    distA(join(root, 'dist-a'));
+
+    const failure = catchLockRemovalError(() =>
+      publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs: facadeWhoseLockVanishes() }),
+    );
+    expect(failure.lockVanished).toBe(true);
+    expect((failure.removalError as NodeJS.ErrnoException).code).toBe('ENOENT');
+    expect(failure.message).toContain('vanished during the run');
+    expect(failure.message).toContain('check the release folder and its state file');
+    expect(failure.message).not.toContain('blocked');
+    expect((failure.result as PublishResult).written).toBe(8);
+    expect(existsSync(lockFile())).toBe(false);
+  });
 });
 
 describe('publishRelease with --adopt-existing', () => {
@@ -1301,6 +1328,18 @@ describe('command line', () => {
    * warning.
    */
   function runWithFailingLockRemoval(...args: string[]): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
+    return runWithLockRemoval("    throw new Error('injected: the lock removal failed');", args);
+  }
+
+  /** The CLI run whose lock is gone at removal: the preload removes it once before the real removal. */
+  function runWithVanishingLock(...args: string[]): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
+    return runWithLockRemoval('    unlink(path);', args);
+  }
+
+  function runWithLockRemoval(
+    onLock: string,
+    args: string[],
+  ): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
     const preload = join(root, 'fail-lock-removal.preload.cjs');
     const printedOrder = join(root, 'print-order.log');
     writeFileSync(
@@ -1315,7 +1354,7 @@ describe('command line', () => {
         'const unlink = fs.unlinkSync;',
         'fs.unlinkSync = (path, ...rest) => {',
         '  if (String(path).endsWith(".lock")) {',
-        "    throw new Error('injected: the lock removal failed');",
+        onLock,
         '  }',
         '  return unlink(path, ...rest);',
         '};',
@@ -1353,6 +1392,20 @@ describe('command line', () => {
     // The release itself landed, and the lock that could not be removed is still there.
     expect(read(INDEX_FILE)).toContain('release B');
     expect(existsSync(`${stateFile}.lock`)).toBe(true);
+  });
+
+  it('prints the summary, then says the lock vanished and the folder needs checking, and exits non-zero', () => {
+    distA(join(root, 'dist-a'));
+
+    const result = runWithVanishingLock('--from', join(root, 'dist-a'), '--to', site, '--now', T1);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('published release');
+    expect(result.printedOrder).toBe('log\nerror\n');
+    expect(result.stderr).toContain('vanished during the run');
+    expect(result.stderr).toContain('check the release folder and its state file');
+    expect(result.stderr).not.toContain('blocked');
+    expect(existsSync(`${stateFile}.lock`)).toBe(false);
   });
 
   it('prints the prune summary, then the lock warning, and exits non-zero when only the lock removal fails', () => {

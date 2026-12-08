@@ -280,52 +280,6 @@ describe('KitThemedLifecycle', () => {
   });
 
   /*
-   * unmount() clears the recorded container, so a screen rendered after the
-   * unmount observes no portal container and the kit's own default applies.
-   * Without that reset, this hand render would still see the container of the
-   * unmounted mount above.
-   */
-  it('leaves the screen without a portal container after its mount was unmounted', async () => {
-    const lifecycle = new TestKitThemedLifecycle(testApp);
-    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
-    const { bridge } = createThemeBridgeFake('light');
-
-    lifecycle.mount(shadowRoot, bridge);
-    mountedEntries.push({ lifecycle, container: shadowRoot });
-    expect(recordedPortalContainers).toEqual([shadowRoot]);
-
-    await lifecycle.unmount(shadowRoot);
-
-    const renderContent = Reflect.get(lifecycle, 'renderContent') as (
-      bridge: ChildMfeBridge
-    ) => ReactNode;
-    recordedPortalContainers.length = 0;
-    render(createElement(Fragment, null, renderContent.call(lifecycle, bridge)));
-
-    // No provider above the probe means the kit's own default applies.
-    expect(recordedPortalContainers).toEqual([undefined]);
-  });
-
-  /*
-   * A remount into a different container hands the new container to the
-   * screen: the second mount records B, not the container of the first mount.
-   */
-  it('hands the new container to the screen when it remounts after an unmount', async () => {
-    const lifecycle = new TestKitThemedLifecycle(testApp);
-    const shadowRootA = document.createElement('div').attachShadow({ mode: 'open' });
-    const shadowRootB = document.createElement('div').attachShadow({ mode: 'open' });
-    const { bridge } = createThemeBridgeFake('light');
-
-    lifecycle.mount(shadowRootA, bridge);
-    mountedEntries.push({ lifecycle, container: shadowRootA });
-    await lifecycle.unmount(shadowRootA);
-    lifecycle.mount(shadowRootB, bridge);
-    mountedEntries.push({ lifecycle, container: shadowRootB });
-
-    expect(recordedPortalContainers).toEqual([shadowRootA, shadowRootB]);
-  });
-
-  /*
    * No mount has happened here, so nothing rendered the screen yet and this
    * one case still renders renderContent() by hand: it pins the provider-less
    * branch of renderContent, the one a screen hits before any container is

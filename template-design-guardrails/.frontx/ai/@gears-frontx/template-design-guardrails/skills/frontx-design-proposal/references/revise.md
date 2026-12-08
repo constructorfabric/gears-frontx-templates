@@ -4,7 +4,7 @@ The person asked to see changes before choosing ("the table, due date first, and
 
 A reply that chooses and asks only for small changes ("A, but due date first") needs no new revision: record it as `references/record.md` says, with the changes under "Requested changes".
 
-An interrupted round is resumed, not restarted (`references/record.md`, "Entering again"): when the newest revision holds part of the work of this procedure - no `proposal.html`, or `proposal.html` without `CHOICE.md`, or a missing or unreadable `survey.json` - continue in that same folder at the earliest step whose output it lacks (no `proposal.html`: step 2; `proposal.html` without `CHOICE.md`: run `check-proposal.mjs` on the folder: a page with findings of its own resumes at step 2, and a page whose only finding is `CHOICE.md: [record] missing` resumes at step 3), from the feedback the replaced revision's CHOICE.md records. Never re-copy the old revision over the work the new folder already holds, and never redraw the replaced page from scratch. A revision whose CHOICE.md says its page was shown while its `proposal.html` is gone is a damaged record: report it and ask the person, never redraw it silently.
+An interrupted round is resumed, not restarted (`references/record.md`, "Entering again"): when the newest revision holds part of the work of this procedure - no `proposal.html`, or `proposal.html` without `CHOICE.md`, or a missing or unreadable `survey.json` - continue in that same folder at the earliest step whose output it lacks (no `proposal.html`: step 2; `proposal.html` without `CHOICE.md`: run `check-proposal.mjs` on the folder: a page with findings of its own resumes at step 2, and a page whose only finding is `CHOICE.md: [record] missing` resumes at step 3), from the feedback the replaced revision's CHOICE.md records. A CHOICE.md in the new folder whose Revision names the replaced folder is that folder's copy, left by an interrupted step 2: delete it, and the new folder counts as one without CHOICE.md. Never re-copy the old revision over the work the new folder already holds, and never redraw the replaced page from scratch. A revision whose CHOICE.md says its page was shown while its `proposal.html` is gone is a damaged record: report it and ask the person, never redraw it silently.
 
 ## 1. Record the feedback on the old revision
 
@@ -14,7 +14,10 @@ In the old revision's CHOICE.md: Status `replaced`; "Person's words" the reply q
 
 ```bash
 cp -R ".frontx/proposals/<page-id>/r1" ".frontx/proposals/<page-id>/r2"
+rm ".frontx/proposals/<page-id>/r2/CHOICE.md"
 ```
+
+The copy leaves r1's CHOICE.md behind: `r2` writes its own at step 3, and until then the missing record is what marks the round as unfinished.
 
 Edit `r2/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 

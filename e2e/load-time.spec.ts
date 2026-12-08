@@ -213,7 +213,8 @@ async function measureMfeLoad(page: Page): Promise<{ mount: number; reveal: numb
   // after boot; the timer starts only once it has, so the sample covers the
   // clicked MFE's load alone. The default screen's stylesheets are waited for
   // too, by the settle point both trees share (with or without the style
-  // gate): a sample must not start while they are still travelling.
+  // gate): every stylesheet link of its shadow root holds its sheet and all
+  // the sheet's imports, so a sample does not start while they travel.
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, MOUNT_TIMEOUT);
   await waitForSettledStylesheets(page, HELLO_WORLD_EXTENSION_ID, MOUNT_TIMEOUT);
   // A tree without the style gate (the merge base predates it) cannot

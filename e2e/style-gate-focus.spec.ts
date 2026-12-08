@@ -313,19 +313,22 @@ test('(c) real clicks on hidden content do nothing; the pointer-events auto desc
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
 
-  // What sits at the click point: the hidden button is untouchable, the hit
-  // goes to whatever the shell paints behind the closed gate.
   // What the hit point answers once the click has gone out: the hidden
-  // button is untouchable, so the element behind the closed gate takes it.
+  // button is untouchable, so the hit goes to the element the shell paints
+  // behind the closed gate, never to the fragment host or anything in it.
   await page.mouse.click(x, y);
   const hit = await page.evaluate(
     ({ x, y }) => {
       const element = document.elementFromPoint(x, y);
-      if (element === null) return 'nothing';
-      return `${element.tagName.toLowerCase()}${element.hasAttribute('data-mfe-style-gate') ? '(gate)' : ''}`;
+      if (element === null) return { name: 'nothing', inFragment: false };
+      return {
+        name: `${element.tagName.toLowerCase()}${element.hasAttribute('data-mfe-style-gate') ? '(gate)' : ''}`,
+        inFragment: element.closest('[data-extension-id]') !== null,
+      };
     },
     { x, y },
   );
+  expect(hit.inFragment).toBe(false);
 
   await page.mouse.click(x, y);
   await page.mouse.click(x, y);
@@ -343,8 +346,18 @@ test('(c) real clicks on hidden content do nothing; the pointer-events auto desc
   // The hit record for the report: the elementFromPoint answer at the hidden
   // button's coordinates, after the clicks - what the shell paints behind the
   // closed gate takes the click the hidden button cannot.
-  const evidence = { hiddenButtonHit: hit, clickPoint: { x, y } };
+  const evidence = { hiddenButtonHit: hit.name, clickPoint: { x, y } };
   writeFileSync(join(SCREENSHOT_DIR, 'c-click-evidence.json'), JSON.stringify(evidence, null, 2));
+
+  // The positive control: once the gate is open the same button takes a real
+  // click. The stylesheet the reveal applies moves it, so it is measured
+  // again; the count it shows proves the three clicks above did not land.
+  css.release(PROBE_CSS_PATH);
+  await waitGate(page, 'screen', true);
+  const openBox = await counter.boundingBox();
+  if (openBox === null) throw new Error('the revealed counter button has no box');
+  await page.mouse.click(openBox.x + openBox.width / 2, openBox.y + openBox.height / 2);
+  expect(await page.locator('[data-probe-count]').textContent()).toBe('1');
 });
 
 test('(d) in a shell modal, Tab and Shift+Tab from the panel, the close button and a preserved hidden focus never land on hidden controls', async ({ page }) => {

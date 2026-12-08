@@ -429,10 +429,13 @@ export class LoadMatrixRunner {
    * boot plus the session's load-to-reveal times for a cell with real
    * mounts). Each timing is `undefined` when the file cannot be read, the
    * tree records no reveal (no style gate) or carries no usable number.
+   * `revealMalformed` is true when the file claims `revealMeasured: true`
+   * but its reveal median is unusable (missing, 0, NaN): a broken
+   * measurement, not a tree without a reveal.
    *
    * @param {string} label
    * @param {PlannedStep} p
-   * @returns {{ boot?: number, session?: number, mfe?: number, mfeReveal?: number, mfeMountToReveal?: number, revealSession?: number, revealMeasured?: boolean, revealNotMeasuredReason?: string }}
+   * @returns {{ boot?: number, session?: number, mfe?: number, mfeReveal?: number, mfeMountToReveal?: number, revealSession?: number, revealMeasured?: boolean, revealMalformed?: boolean, revealNotMeasuredReason?: string }}
    * @private
    */
   #medians(label, p) {
@@ -449,6 +452,7 @@ export class LoadMatrixRunner {
           mfeReveal,
           mfeMountToReveal: wantsReveal ? positive(Number(m.medianMfeMountToReveal)) : undefined,
           revealMeasured: mfeReveal !== undefined,
+          revealMalformed: wantsReveal && mfeReveal === undefined,
           revealNotMeasuredReason: mfeReveal !== undefined ? undefined : notMeasuredReason,
         };
       }
@@ -468,6 +472,7 @@ export class LoadMatrixRunner {
         session,
         revealSession,
         revealMeasured: revealSession !== undefined,
+        revealMalformed: wantsReveal && revealSession === undefined,
         revealNotMeasuredReason: revealSession !== undefined ? undefined : notMeasuredReason,
       };
     } catch {
@@ -541,12 +546,27 @@ export class LoadMatrixRunner {
       /** @type {Array<ReturnType<LoadMatrixRunner['#revealObservational']>>} */
       const observational = [];
       const common = { profile: cell.profile, protocol: cell.protocol, compression: cell.compression };
+      // A tree that claims a reveal measurement but carries no usable median
+      // fails closed: it must not pass for a tree without a style gate.
+      const malformedReveal = (guard) => {
+        const trees = [base.revealMalformed && 'merge base', head.revealMalformed && 'tree under test'].filter(Boolean);
+        if (trees.length === 0) return false;
+        judgments.push([
+          guard,
+          () => {
+            throw new Error(`the ${trees.join(' and the ')} records revealMeasured: true but no usable reveal median`);
+          },
+        ]);
+        return true;
+      };
       if (p.kind === 'mfe-load-to-mount') {
         judgments.push(['MFE load-to-mount', () => guards.judgeMfeLoadToMount({ ...common, headMs: head.mfe, baseMs: base.mfe })]);
         // Observational only when the base lacks the reveal: a base that has it
         // and a head that does not is a missing measurement, and the guard
         // fails closed on it.
-        if (base.mfeReveal !== undefined) {
+        if (malformedReveal('MFE load-to-reveal')) {
+          // judged above: failed closed
+        } else if (base.mfeReveal !== undefined) {
           judgments.push([
             'MFE load-to-reveal',
             () => guards.judgeMfeLoadToReveal({ ...common, headMs: head.mfeReveal, baseMs: base.mfeReveal }),
@@ -580,6 +600,8 @@ export class LoadMatrixRunner {
           observational.push(
             this.#revealObservational(p, `session reveal ${cell.session}`, undefined, base),
           );
+        } else if (malformedReveal(`session reveal ${cell.session}`)) {
+          // judged above: failed closed
         } else if (base.revealSession !== undefined) {
           judgments.push([
             `session reveal ${cell.session}`,

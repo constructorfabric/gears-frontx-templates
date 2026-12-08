@@ -10,7 +10,7 @@
  * keep its drawing kit and page skeleton in step.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -430,6 +430,27 @@ describe('the proposal step\'s record states (finding 10)', () => {
     }
   });
 
+  it('revise.md step 2 copies r1 into r2 without r1\'s CHOICE.md, so an interrupted round has no record of its own', () => {
+    const start = reviseMd.indexOf('## 2. Copy and edit by sections');
+    const open = reviseMd.indexOf('```bash\n', start) + '```bash\n'.length;
+    const script = reviseMd.slice(open, reviseMd.indexOf('```', open)).replaceAll('<page-id>', 'some-page');
+    const root = mkdtempSync(path.join(tmpdir(), 'revise-copy-'));
+    try {
+      const r1 = path.join(root, '.frontx/proposals/some-page/r1');
+      mkdirSync(r1, { recursive: true });
+      for (const name of ['proposal.html', 'CHOICE.md', 'survey.json']) writeFileSync(path.join(r1, name), name);
+      execFileSync('bash', ['-e', '-c', script], { cwd: root });
+      const r2 = path.join(root, '.frontx/proposals/some-page/r2');
+      expect(readdirSync(r2).sort()).toEqual(['proposal.html', 'survey.json']);
+      expect(existsSync(path.join(r1, 'CHOICE.md'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    for (const [name, text] of [['record.md', rowBy('unfinished feedback round over a replaced one')], ['revise.md', reviseMd]]) {
+      expect(text, name).toMatch(/CHOICE\.md in (the new folder|`r2`) whose Revision (names the replaced folder|is `r1`)[^.]*: delete it/);
+    }
+  });
+
   it('a shown or selected record whose proposal.html is gone is a damaged record, reported and never redrawn', () => {
     const row = rowBy('while its `proposal.html` is gone or unreadable');
     expect(row).toContain('A damaged record: report it and ask the person');
@@ -553,28 +574,5 @@ describe('the proposal step\'s record states (finding 10)', () => {
       rev(page, 'r2');
     })).toBe('r2\n');
     expect(runNew((page) => rev(page, 'r01'))).toBe('');
-
-    // The old one-liner this replaced fed every name into the sort: on a marks-only
-    // folder it prints the mark, and a file or a symlinked directory named r<n> wins.
-    const runOld = (setup) => {
-      const root = mkdtempSync(path.join(tmpdir(), 'highest-rev-old-'));
-      try {
-        const page = path.join(root, '.frontx/proposals/some-page');
-        mkdirSync(page, { recursive: true });
-        setup(page);
-        const old = 'ls ".frontx/proposals/some-page/" | sort -t r -k 2 -n | tail -n 1';
-        try {
-          return execSync(old, { cwd: root, encoding: 'utf8' });
-        } catch {
-          return '<the old one-liner does not run here>';
-        }
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    };
-    const marksOnly = runOld((page) => file(page, 'offered.md'));
-    expect(marksOnly.trim()).not.toBe('');
-    expect(marksOnly.trim()).not.toBe('r10');
-    expect(runOld((page) => file(page, 'r3')).trim()).not.toBe('');
   });
 });
