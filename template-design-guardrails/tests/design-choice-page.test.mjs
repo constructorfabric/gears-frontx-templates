@@ -1109,7 +1109,7 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(record.indexOf('half-made copy')).toBeLessThan(record.indexOf("- A revision exists: read the highest revision's CHOICE.md."));
     const revise = readText(path.join(skill, 'references/revise.md'));
     expect(revise).toContain('cp -R "$R/<page-id>/r<n>" "$R/<page-id>/r<n+1>"');
-    expect(revise).toContain('In `r<n+1>/CHOICE.md`: Revision `r<n+1>`, Replaces `r<n>`');
+    expect(revise).toContain('Write `r<n+1>/CHOICE.md` in one write, never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until that write the copy still names `r<n>` and the half-made-copy rule of `references/record.md` applies.');
     expect(revise).toContain('Changed since r<n>:');
     expect(revise).not.toMatch(/"\$R\/<page-id>\/r[12]"|`r2\/(?:proposal\.html|CHOICE\.md)`/);
     expect(revise).toContain('selected (a request changes the chosen page): the Selection and "Build hand-off" fields stay as they are');

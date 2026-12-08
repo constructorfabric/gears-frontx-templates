@@ -41,7 +41,7 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
-In `r<n+1>/CHOICE.md`: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
+Write `r<n+1>/CHOICE.md` in one write, never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until that write the copy still names `r<n>` and the half-made-copy rule of `references/record.md` applies. Its content: Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
 
 ## 4. Check, open and ask
 
