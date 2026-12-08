@@ -149,7 +149,8 @@
  * - thumbnail: a .mini anywhere that does not point at a full drawing (a
  *   zoom, a missing id, or a drawing inside a disclosure);
  * - map: with more than one screen no map; a map node without its thumbnail
- *   or name, or pointing at no screen; a screen with no map node, or more
+ *   or name, or pointing at no screen, or a thumbnail (data-mini-of) showing
+ *   a drawing outside the screen the node links; a screen with no map node, or more
  *   than one; no line saying what the arrows mean;
  * - chips: a state other than accepted, proposed or open; a chip whose text
  *   is not its state; a chip repeating the state its head or section heading
@@ -2800,6 +2801,9 @@ const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
 // The Revision line of templates/CHOICE.md before it is filled.
 const TEMPLATE_REVISION = '<r1, r2, ...>';
+// templates/CHOICE.md as the skill ships it, read once: a CHOICE.md equal to it byte for byte is an unfinished record.
+let choiceTemplateBytes = null;
+const choiceTemplate = () => (choiceTemplateBytes ??= readFileSync(path.join(here, '../templates/CHOICE.md')));
 
 /** What is wrong with the shape of a parsed look file (look.json, or an older survey.json) where the check reads it; an empty list when nothing is. */
 function surveyShape(survey) {
@@ -2867,7 +2871,7 @@ function readCapped(file, cap) {
     let got = 0;
     for (let n = 1; n > 0 && got <= cap; got += n) n = readSync(fd, buf, got, cap + 1 - got, null);
     if (got > cap) return { why: 'over', size: got };
-    return { text: buf.toString('utf8', 0, got) };
+    return { text: buf.toString('utf8', 0, got), bytes: buf.subarray(0, got) };
   } catch (err) {
     return { why: 'error', code: err?.code ?? 'error' };
   } finally {
@@ -2877,10 +2881,11 @@ function readCapped(file, cap) {
 
 /**
  * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
- * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with a readable one
- * that keeps the template's placeholder Revision: unfinished), `damaged` (a CHOICE.md that is not a regular file, is
- * over the cap or cannot be read or looked up, one whose Revision is missing, empty, names another revision or no
- * revision name, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
+ * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with one that is
+ * templates/CHOICE.md unchanged, byte for byte: unfinished, with `what` naming which), `damaged` (a CHOICE.md that is
+ * not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing, empty, names
+ * another revision or no revision name, one that keeps the template's placeholder Revision but differs from the
+ * template, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
@@ -2895,7 +2900,7 @@ function recordAt(pageFolder, revision) {
   }
   if (!dirStat) return { kind: 'missing' };
   if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
-  if (!stat) return { kind: 'uncommitted' };
+  if (!stat) return { kind: 'uncommitted', what: 'no CHOICE.md' };
   if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
   // Read through one descriptor: the file read is the file whose kind and size are checked.
   const read = readCapped(file, CAPS['CHOICE.md']);
@@ -2906,9 +2911,12 @@ function recordAt(pageFolder, revision) {
   const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only the template's placeholder is an unfinished record: revise.md never copies CHOICE.md, so a Revision naming
-  // another revision is a hand edit or damage, and any other Revision a record gone wrong. Both are kept and reported.
-  if (named === TEMPLATE_REVISION) return { kind: 'uncommitted' };
+  // Only the template itself, byte for byte, is an unfinished record. Any other readable CHOICE.md was written by
+  // someone, whatever its Revision says, and removing it could destroy a record: it is kept and reported.
+  if (named === TEMPLATE_REVISION) {
+    if (read.bytes.equals(choiceTemplate())) return { kind: 'uncommitted', what: 'a CHOICE.md that is templates/CHOICE.md unchanged' };
+    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] keeps the template's placeholder Revision but differs from templates/CHOICE.md; the record is kept and reported, never removed` };
+  }
   const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
   return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
 }
@@ -3006,7 +3014,15 @@ function entryOf(at) {
   }
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
-  if (rec.kind === 'uncommitted') return { state: 'uncommitted', findings: [`${clip(top)}: [record] no CHOICE.md naming ${clip(top)}: an unfinished revision, removed before the record is read again`] };
+  if (rec.kind === 'uncommitted') {
+    // Only the highest revision is ever removed: an unfinished one above a revision that exists unwritten is damage,
+    // since removing it would leave that one the highest, unfinished in its turn.
+    const n = revisionNumber(top);
+    const below = n > 1 ? recordAt(at, `r${n - 1}`) : null;
+    if (below?.kind === 'damaged') return damaged([below.why]);
+    if (below && below.kind !== 'missing' && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above r${n - 1}, which is not written either; both are kept and reported, never removed`]);
+    return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.what}: an unfinished revision, removed before the record is read again`] };
+  }
   if (rec.kind === 'damaged') return damaged([rec.why]);
   // Once a revision exists declined.md decides nothing, but one that is a symbolic link or no regular file is still
   // damage: the next publication of a refusal (mv -f onto it) would write where the link leads.
@@ -3129,7 +3145,9 @@ function linkRefusal(target, { pageFolder = false } = {}) {
  * Whether a file could be read is taken from it, never from the text of a finding. The record is checked even when the
  * page or the look file cannot be read.
  */
-export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
+export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
+  // What is read is what linkRefusal walks: the resolved path, never a ".." the system would take through a link.
+  const target = path.resolve(given);
   const out = [];
   const fileStatus = {};
   const done = () => Object.defineProperty(out, 'fileStatus', { value: fileStatus });
@@ -3283,13 +3301,34 @@ function isRecordFolder(dir) {
   try { return !readdirSync(dir).some((n) => REVISION.test(n) || n === 'declined.md' || n === 'proposal.html'); } catch { return false; }
 }
 
+/** Where a path leads as the system takes it: the real path of its longest part that exists, then the rest of it. */
+function realOf(file) {
+  const rest = [];
+  for (let head = file; ; head = path.dirname(head)) {
+    // realpathSync.native asks the system, which takes ".." after a link; realpathSync drops ".." first, as path.resolve does.
+    try { return path.resolve(realpathSync.native(head), ...rest); } catch { /* not there: one segment up */ }
+    if (path.dirname(head) === head) return path.resolve(head, ...rest);
+    rest.unshift(path.basename(head));
+  }
+}
+/**
+ * Whether a path with a ".." segment leads, as the system takes it, elsewhere than its resolved form: a ".." after a
+ * symbolic link goes up from where the link leads. A plain "..", and a link above the working folder (/tmp on macOS),
+ * lead to the same place both ways.
+ */
+function upThroughLink(given) {
+  if (!given.split(/[\\/]/).includes('..')) return false;
+  const raw = path.isAbsolute(given) ? given : `${process.cwd()}${path.sep}${given}`;
+  return realOf(raw) !== realOf(path.resolve(given));
+}
+
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(unknown[0])}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${forTerminal(clip(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   const target = path.resolve(argv[0]);
   const kind = folderKind(target);
-  if (kind === null && !existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(argv[0])}`); return 2; }
+  if (kind === null && !existsSync(argv[0])) { error(`no such file or folder: ${forTerminal(clip(argv[0]))}`); return 2; }
   // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
   const pageFolder = kind === 'page';
   let findings;
@@ -3303,6 +3342,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // Every target is read as it lies: a link on its way (up to the record folder) refuses it before a read, and a page
     // folder that does not exist yet is reached through the part of its path that does.
     let refused = linkRefusal(target, { pageFolder });
+    // The check reads the resolved path, but mv -f renames the argument as given, and the system takes a ".." in it
+    // after the link before it: a temporary file reached that way would be checked in one folder and published in another.
+    if (!refused && (pending || name === TEMP_OF['declined.md']) && upThroughLink(argv[0])) refused = `${clip(name)}: [record] the path to it goes up ("..") from a symbolic link, so mv -f would publish another file than the one checked; give its real path`;
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
@@ -3313,7 +3355,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     else if (pageFolder) ({ state, findings } = entry(target));
     else if (mark) findings = markFindings(target);
     else if (pending) findings = checkTarget(path.dirname(target), { choice: name });
-    else findings = checkTarget(argv[0]);
+    else findings = checkTarget(target);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
