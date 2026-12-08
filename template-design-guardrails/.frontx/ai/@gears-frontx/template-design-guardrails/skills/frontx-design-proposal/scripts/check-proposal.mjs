@@ -141,8 +141,9 @@
  * - thumbnail: a .mini anywhere that does not point at a full drawing (a
  *   zoom, a missing id, or a drawing inside a disclosure);
  * - map: with more than one screen no map; a map node without its thumbnail
- *   or name, or pointing at no screen; a screen with no map node, or more
- *   than one; no line saying what the arrows mean;
+ *   or name, or pointing at no screen, or a thumbnail (data-mini-of) showing a
+ *   drawing outside the screen the node links; a screen with no map node, or
+ *   more than one; no line saying what the arrows mean;
  * - chips: a state other than accepted, proposed or open; a chip whose text
  *   is not its state; a chip repeating the state its head or section heading
  *   already gives; an open chip that does not link to an open question;
@@ -256,7 +257,9 @@
  * and is not used; the rest of the page and CHOICE.md are still checked. A
  * survey.json, CHOICE.md or, in a revision folder, the page itself that is a
  * symbolic link is a record finding and is not read: the record is the files in
- * the revision folder itself. Only a path that is not there is missing: a lookup
+ * the revision folder itself. A target given with a ".." that the system
+ * resolves through a symbolic link is refused, never read. Only a path that is
+ * not there is missing: a lookup
  * the system refuses (a folder without search permission) names the record
  * damaged, never unfinished.
  * Every pattern applied to the whole page or a whole record runs in time
@@ -437,6 +440,9 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+// An argument the command echoes (a path, an option): the same bound, its first 20 and its last 20 characters, so the
+// missing name at the end of a long path stays in view.
+const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
 // A list of page values a finding echoes, joined by ", " (or `sep`): its first LISTED entries, then how many more there are.
@@ -2803,6 +2809,26 @@ function linkRefusal(target) {
 }
 
 /**
+ * The refusal of an argument holding a ".." segment that the kernel resolves through a symbolic link: the lexical
+ * path (which the check walks and reads) and the path as given (which a shell command, mv -f on a record file, follows)
+ * then name different places. Compared by the real path of the part of each that exists, so a plain "..", and a link
+ * above the project (/tmp to /private/tmp), are never refused. Null when the argument is read as it lies.
+ */
+function upThroughLink(raw, resolved) {
+  if (!String(raw).split(/[\\/]/).includes('..')) return null;
+  // The real path of a path's existing part, with the rest of it joined lexically. realpathSync.native asks the
+  // system, which follows a link before a ".." after it; plain realpathSync drops the ".." first, as path.resolve does.
+  const real = (p) => {
+    const rest = [];
+    let at = p;
+    while (!existsSync(at) && path.dirname(at) !== at) { rest.unshift(path.basename(at)); at = path.dirname(at); }
+    return path.resolve(realpathSync.native(at), ...rest);
+  };
+  if (real(raw) === real(resolved)) return null;
+  return `${clip(path.basename(resolved))}: [record] the path to it goes up (..) through a symbolic link, which the check does not follow; give its real path`;
+}
+
+/**
  * Checks a page file or a revision folder; returns findings as `file: message`. `choice` names the record file read as
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
  *
@@ -2813,6 +2839,8 @@ function linkRefusal(target) {
  * survey cannot be read.
  */
 export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
+  // What is read is what the link walk looked at: the resolved path, never a ".." the kernel resolves through a link.
+  target = path.resolve(target);
   const out = [];
   const fileStatus = {};
   const done = () => Object.defineProperty(out, 'fileStatus', { value: fileStatus });
@@ -2939,10 +2967,12 @@ function isRecordFolder(dir) {
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clip(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   const target = path.resolve(argv[0]);
   const kind = folderKind(target);
-  if (kind === null && !existsSync(argv[0])) { error(`no such file or folder: ${clip(forTerminal(argv[0]))}`); return 2; }
+  // The target is looked up, walked and read as resolved: a ".." is dropped before the kernel could follow a link
+  // under it (upThroughLink refuses that case).
+  if (kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
   const pageFolder = kind === 'page';
   let findings;
@@ -2955,7 +2985,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     const pending = name === TEMP_OF['CHOICE.md'];
     // Every target is read as it lies: a link on its way (from .frontx down) refuses it before a read, and a page
     // folder that does not exist yet is reached through the part of its path that does.
-    let refused = linkRefusal(target);
+    let refused = upThroughLink(argv[0], target) ?? linkRefusal(target);
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || (mark && name.startsWith('.')) ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
@@ -2966,7 +2996,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     else if (pageFolder) ({ state, findings } = entry(target));
     else if (mark) findings = markFindings(target);
     else if (pending) findings = checkTarget(path.dirname(target), { choice: name });
-    else findings = checkTarget(argv[0]);
+    else findings = checkTarget(target);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];

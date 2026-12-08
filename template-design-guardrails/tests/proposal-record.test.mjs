@@ -911,7 +911,7 @@ describe('the bounds of the output and the target of a page folder check', () =>
     return root;
   };
 
-  it('prints at most 200 findings in 16 KB, then one line for the rest, and counts them all', () => {
+  it('stops long findings at 16 KB, before 200 are shown, then one line for the rest, and counts them all', () => {
     const dir = fresh('bounds');
     const file = path.join(dir, 'proposal.html');
     const base = readText(path.join(example, 'r2/proposal.html'));
@@ -971,22 +971,24 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(path.join(root, 'offered-page')).lines).not.toContain('state: offered');
   });
 
-  it('echoes a long argument of an input error cut to the bound of every other echo', () => {
-    const long = 'x'.repeat(3000);
+  it('echoes a long argument of an input error cut to the bound of every other echo, its start and its end kept', () => {
+    const long = `${'x'.repeat(3000)}-next-page`;
     for (const [args, head] of [[[`--${long}`], 'unknown argument: '], [[path.join(tmp, long)], 'no such file or folder: ']]) {
       const lines = [];
       expect(check.main(args, { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(2);
       const first = lines.join('\n').split('\n')[0];
       expect(first.startsWith(head), first.slice(0, 60)).toBe(true);
       expect(first.length).toBe(head.length + 43);
+      expect(first).toBe(`${head}${args[0].slice(0, 20)}...${args[0].slice(-20)}`);
     }
   });
 
   it('prints state no-record for a page id with no folder yet in .frontx/proposals, and an input error for any other missing path', () => {
     const root = recordFolder();
     expect(run(path.join(root, 'next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
-    // The echo is cut as every other echo is: its first 40 characters.
-    const missing = (rel) => ({ code: 2, lines: [`no such file or folder: ${rel.length > 40 ? `${rel.slice(0, 40)}...` : rel}`] });
+    // The echo is bounded as every other echo is, 40 characters, but keeps its first 20 and its last 20: the missing
+    // name stays in view.
+    const missing = (rel) => ({ code: 2, lines: [`no such file or folder: ${rel.length > 40 ? `${rel.slice(0, 20)}...${rel.slice(-20)}` : rel}`] });
     for (const rel of ['no-such-folder/next-page', 'team-tasks/r9', 'team-tasks/r2/proposal', 'team-tasks/proposal', 'team-tasks/next-page']) expect(run(path.join(root, rel)), rel).toEqual(missing(path.join(root, rel)));
     // A mistyped path outside .frontx/proposals (docs/team-tasks, or a folder named proposals elsewhere) is no page folder.
     const project = path.dirname(path.dirname(root));
@@ -1294,5 +1296,72 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     } finally {
       chmodSync(r2, 0o755);
     }
+  });
+});
+
+describe('the target read is the target walked: ".." through a link, and the cap of 200 findings', () => {
+  const project = () => {
+    const root = fresh('p8');
+    const proposals = path.join(root, '.frontx/proposals');
+    const page = path.join(proposals, 'team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return { root, proposals, page };
+  };
+  // proposals/alias leads to outside/x, so the kernel reads proposals/alias/.. as outside, while the lexical path stays in
+  // the project.
+  const aliased = () => {
+    const { root, proposals, page } = project();
+    const outside = fresh('p8-outside');
+    mkdirSync(path.join(outside, 'x'));
+    mkdirSync(path.join(outside, 'team-tasks/r2'), { recursive: true });
+    writeFileSync(path.join(outside, 'team-tasks/r2/proposal.html'), '<html>outside</html>');
+    symlinkSync(path.join(outside, 'x'), path.join(proposals, 'alias'));
+    // Not path.join: it would drop the ".." before the kernel sees it.
+    return { root, proposals, page, outside, via: `${proposals}/alias/../team-tasks` };
+  };
+  const upThrough = (name) => `${name}: [record] the path to it goes up (..) through a symbolic link, which the check does not follow; give its real path`;
+
+  it.skipIf(!canLink)('refuses a page given with ".." through a link, and never reads the file it leads to', () => {
+    const { via } = aliased();
+    expect(run(`${via}/r2/proposal.html`)).toEqual({ code: 1, lines: [upThrough('proposal.html'), '1 finding(s)'] });
+  });
+
+  it.skipIf(!canLink)('refuses a record not yet published given with ".." through a link', () => {
+    const { page, outside, via } = aliased();
+    for (const dir of [path.join(page, 'r2'), path.join(outside, 'team-tasks/r2')]) writeFileSync(path.join(dir, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));
+    expect(run(`${via}/r2/.CHOICE.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.CHOICE.md.tmp'), '1 finding(s)'] });
+  });
+
+  it.skipIf(!canLink)('refuses a mark not yet published given with ".." through a link', () => {
+    const { page, outside, via } = aliased();
+    for (const dir of [page, path.join(outside, 'team-tasks')]) writeFileSync(path.join(dir, '.skipped.md.tmp'), MARK['skipped.md']);
+    expect(run(`${via}/.skipped.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.skipped.md.tmp'), '1 finding(s)'] });
+  });
+
+  it.skipIf(!canLink)('reads a plain "..", and ".." under a link above the project, as it lies', () => {
+    const { root, page } = project();
+    expect(run(`${page}/r1/../r2/proposal.html`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
+    expect(run(`${page}/r1/../r2/.CHOICE.md.tmp`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    const above = `${root}-above`;
+    symlinkSync(root, above);
+    made.push(above);
+    expect(run(`${above}/.frontx/proposals/team-tasks/r1/../r2/proposal.html`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+  });
+
+  it('prints at most 200 findings when all of them fit in 16 KB, then one line for the rest', () => {
+    const dir = fresh('cap');
+    const file = path.join(dir, 'proposal.html');
+    const base = readText(path.join(example, 'r2/proposal.html'));
+    // 260 short findings of about 65 bytes each: 200 of them take about 13 KB, so the cap stops the output, not the budget.
+    writeFileSync(file, base.replace('<main', `<main data-x="1">${Array.from({ length: 260 }, (_, i) => `<a href="//a/${i}">a</a>`).join('')}</main><main`));
+    const { code, lines } = run(file);
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toBe('267 finding(s)');
+    expect(lines).toHaveLength(202);
+    expect(lines.at(-3)).toBe('proposal.html: [external] <a href="//a/199"> points outside the page');
+    expect(lines.at(-2)).toBe('... and 67 more finding(s), not shown; fix these and check again');
+    expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThan(16 * 1024);
   });
 });
