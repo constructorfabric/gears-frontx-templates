@@ -1084,9 +1084,10 @@ const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
 /**
  * The one rule for a font family list (--d-font): names split by commas, each unquoted or in single quotes, of
  * letters, digits, spaces, "-" and "_", and a "." inside quotes only; no empty name and no name of spaces alone.
- * Combining marks are no letters here, so a name that needs one is refused.
+ * Combining marks are no letters here, so a name that needs one is refused. An unquoted name must start as a CSS
+ * identifier does: not with a digit, a hyphen and a digit, or a lone hyphen (a browser drops such a list); quoted, it may.
  */
-const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
+const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|(?!-?\p{Nd}|-(?![\p{L}\p{Nd}_-]))[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
 const LOOK_SHAPES = {
   'font family list': fontFamilyList,
   weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
@@ -1909,7 +1910,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     const key = name.slice(4);
     const kind = LOOK_KINDS.get(key);
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
-    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}`);
+    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}${kind === 'font family list' ? " (a name that starts with a digit or a hyphen goes in single quotes: '2Font')" : ''}`);
   }
   // The generated frame-look block, reconstructed from the look record beside the page (or from nothing when
   // there is none): at most one, right after the frame block, equal to what the record generates. Placement is
