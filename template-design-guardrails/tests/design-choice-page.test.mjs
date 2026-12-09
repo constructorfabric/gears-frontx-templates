@@ -3685,13 +3685,13 @@ describe('the read status of each file, calendar dates, publication over a link,
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(path.join(page, 'r2/CHOICE.md')));
     rmSync(path.join(page, 'r2/CHOICE.md'));
     symlinkSync(elsewhere, path.join(page, 'r2/CHOICE.md'));
-    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
     writeFileSync(path.join(page, '.declined.md.tmp'), whole('2026-12-08'));
     symlinkSync(elsewhere, path.join(page, 'declined.md'));
-    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 1, lines: ['declined.md: [record] a symbolic link; renaming .declined.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 1, lines: ['declined.md: [record] a symbolic link; renaming .declined.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
     rmSync(path.join(page, 'declined.md'));
     mkdirSync(path.join(page, 'declined.md'));
-    expect(run(path.join(page, '.declined.md.tmp')).lines[0]).toBe('declined.md: [record] not a regular file; renaming .declined.md.tmp over it would write through it, so the file is not published');
+    expect(run(path.join(page, '.declined.md.tmp')).lines[0]).toBe('declined.md: [record] not a regular file; renaming .declined.md.tmp over it would not put the file in its place, so the file is not published');
     // Beside a written revision a declined.md decides nothing, but a link or a folder there is still damage.
     rmSync(path.join(page, 'r2/CHOICE.md'));
     renameSync(path.join(page, 'r2/.CHOICE.md.tmp'), path.join(page, 'r2/CHOICE.md'));
