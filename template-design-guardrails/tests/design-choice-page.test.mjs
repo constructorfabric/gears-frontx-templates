@@ -917,21 +917,22 @@ describe('the look keys and values of the drawing kit', () => {
   });
 });
 
+// A look whose every frame-look group is complete and whose every pair reaches 4.5:1 (the ratios are read
+// with the same WCAG 2.2 formula the checker uses; each is far over the minimum).
+const FULL = { bg: '#ffffff', surface: '#f5f5f5', subtle: '#ededed', text: '#171717', muted: '#595959', line: '#d4d4d4', ok: '#047857', 'ok-soft': '#ecfdf5', warn: '#92400e', 'warn-soft': '#fef3c7', info: '#1d4ed8', 'info-soft': '#eff6ff', danger: '#b91c1c', 'danger-soft': '#fef2f2', accent: '#7c3aed', 'accent-text': '#ffffff' };
+const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
+/** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
+const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
+  .replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look"${attrs}>\n${css}\n</style>`);
+// The frame findings of a page: the frame-look findings, and the frame findings that cover the block set, so
+// a page whose block is not welcome is not read as clean through a hole in the filter.
+const blockFindings = (page, survey = null) => check.checkPage(page, { survey, html: page }).findings.filter((f) => /^\[(?:frame-look|frame)\] /.test(f));
+
 describe('the generated frame-look block', () => {
-  // A look whose every frame-look group is complete and whose every pair reaches 4.5:1 (the ratios are read
-  // with the same WCAG 2.2 formula the checker uses; each is far over the minimum).
-  const FULL = { bg: '#ffffff', surface: '#f5f5f5', subtle: '#ededed', text: '#171717', muted: '#595959', line: '#d4d4d4', ok: '#047857', 'ok-soft': '#ecfdf5', warn: '#92400e', 'warn-soft': '#fef3c7', info: '#1d4ed8', 'info-soft': '#eff6ff', danger: '#b91c1c', 'danger-soft': '#fef2f2', accent: '#7c3aed', 'accent-text': '#ffffff' };
-  const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
   // The differs finding never prints the block (every printed finding escapes its newlines); it names the
   // --frame-look flag, which prints the block alone.
   const PRINT_BLOCK = 'print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look "$R/<page-id>/<revision>" and copy its output into the page as it stands';
   const DIFFERS = () => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`;
-  /** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
-  const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
-    .replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look"${attrs}>\n${css}\n</style>`);
-  // The frame findings of a page: the frame-look findings, and the frame findings that cover the block set, so
-  // a page whose block is not welcome is not read as clean through a hole in the filter.
-  const blockFindings = (page, survey = null) => check.checkPage(page, { survey, html: page }).findings.filter((f) => /^\[(?:frame-look|frame)\] /.test(f));
 
   let root;
   const made = [];
@@ -1707,6 +1708,25 @@ describe('the generated frame-look block', () => {
       }
     });
 
+    it('reads the whole --d-font value as one font family list: names split by commas, unquoted or in single quotes', () => {
+      // One rule for the value (fontFamilyList): each name unquoted or in single quotes, of letters, digits, spaces,
+      // "-" and "_", and a "." inside quotes only; no empty name, no name of spaces alone, no two commas in a row.
+      // The quote scan above guards the block as written; this rule guards the value, in the [frame] declaration
+      // check and in the font list kind alike. Combining marks are no letters here, so a name that needs one is a finding.
+      const fontFindings = (value) => findings(fillSkeleton(`.d-app {\n  --d-font: ${value};\n}`)).filter((f) => f.startsWith('[frame]') || f.startsWith('[app-look] --d-font'));
+      const NOT_A_LIST = '[app-look] --d-font is not a font family list';
+      for (const value of ["'Inter', ui-sans-serif, system-ui, sans-serif", "'メイリオ', sans-serif", "'Font_2.1-x', sans-serif", "'Segoe UI', 'SF Pro Text', sans-serif", "'JetBrains Mono', 'SF Mono', monospace", "'Kitlinksecret', 'Fitting Font'", 'Segoe UI, sans-serif', 'Inter']) {
+        expect(fontFindings(value), value).toEqual([]);
+      }
+      for (const value of ["'', sans-serif", "'Inter', , sans-serif", 'Inter,, sans-serif', "'   ', sans-serif", '   , sans-serif', 'Font.1, sans-serif', "'Cafe\u0301', sans-serif", 'Inter,']) {
+        expect(fontFindings(value), JSON.stringify(value)).toContain(NOT_A_LIST);
+      }
+      // With a quote in the value the [frame] declaration check reads the same rule.
+      for (const value of ["'', sans-serif", "'Inter', , sans-serif", "'   ', sans-serif", "'Cafe\u0301', sans-serif", "'Inter', Font.1"]) {
+        expect(fontFindings(value).some((f) => f.startsWith('[frame] app-look declares ')), JSON.stringify(value)).toBe(true);
+      }
+    });
+
     it('writes --surface-edge on its own last line of the block', () => {
       const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
       const plan = check.frameLookPlan({ look, colorScheme: 'light' });
@@ -1756,6 +1776,36 @@ describe('the placement check on a hostile page', () => {
     expect(found).toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The page (about 1.7 MB, a hundred thousand openers) checks in seconds; the quadratic reading took minutes.
     expect(taken, `${taken} ms for ${hostile.length} bytes of page`).toBeLessThan(10_000);
+  });
+
+  it('is not fooled by a decoy frame block inside an attribute value', () => {
+    // The decoy satisfies an indexOf of the opening tag and an indexOf of the closing tag, so the old
+    // read placed the block right after a frame block that is not there; the real frame-look block sits
+    // at the end of the body, and the placement finding must name it. The page is built by replacing the
+    // real block with its own full text, never by a lazy regex over the whole page: the lazy
+    // `/<style id="frame-look">[\s\S]*?<\/style>/` started its match at the decoy inside the attribute
+    // value and ran to the real block's closing tag, deleting the real block and leaving the page
+    // malformed, so the finding came from the mangled page and not from the decoy (item 11 of
+    // ocr-palette-149-r2).
+    const decoy = `<html lang="en" data-x='<style id="frame"></style><style id="frame-look">'>`;
+    const realBlock = `<style id="frame-look">\n${FULL_CSS}\n</style>`;
+    // A correctly placed block beside the decoy: the decoy changes nothing, no finding (the case the old
+    // test never had).
+    expect(blockFindings(withBlock(FULL_CSS).replace('<html lang="en">', decoy), { look: FULL })).toEqual([]);
+    // The real block moved to the end of the body: the placement finding, with the decoy and without it.
+    const moveBlockToEnd = (page) => page.replace(realBlock, '').replace('</body>', `${realBlock}\n</body>`);
+    const withDecoy = moveBlockToEnd(withBlock(FULL_CSS).replace('<html lang="en">', decoy));
+    expect(blockFindings(withDecoy, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    const plain = moveBlockToEnd(withBlock(FULL_CSS));
+    expect(blockFindings(plain, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    // Both pages are whole: each still carries exactly one frame-look block, and the moved block is
+    // found by its full text where the move put it.
+    expect((withDecoy.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
+    expect((plain.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
   });
 });
 

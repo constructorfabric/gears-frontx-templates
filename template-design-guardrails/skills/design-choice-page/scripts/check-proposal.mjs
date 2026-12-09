@@ -1081,8 +1081,14 @@ const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weig
 /** A length with its unit, 0 included. Sizes and spacings never go below zero. */
 const LOOK_LENGTH = /^(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
 const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
+/**
+ * The one rule for a font family list (--d-font): names split by commas, each unquoted or in single quotes, of
+ * letters, digits, spaces, "-" and "_", and a "." inside quotes only; no empty name and no name of spaces alone.
+ * Combining marks are no letters here, so a name that needs one is refused.
+ */
+const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
 const LOOK_SHAPES = {
-  'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
+  'font family list': fontFamilyList,
   weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
   'text case': (v) => /^(?:uppercase|none)$/.test(v),
 };
@@ -1886,7 +1892,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
         const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
-        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\p{L}\p{Nd}\s,'._-]*$/u.test(value) || decl.split("'").length % 2 === 0))) {
+        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !fontFamilyList(asciiTrim(value))))) {
           add('frame', `app-look declares ${snippet(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
         let depth = 0;

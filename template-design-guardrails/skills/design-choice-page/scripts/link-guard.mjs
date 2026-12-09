@@ -32,16 +32,18 @@ const sameFolder = (a, b) => { try { const x = statSync(a, { bigint: true }); co
  * Whether the folder `at` is the working folder `home` or a folder above it: the same root (the drive, or the server
  * and share; a Windows root is read in either case and with either slash) and then, component by component, the first
  * components of `home`. Both paths are absolute; `p` is the path module of the platform, path.win32 or path.posix in a
- * test, so the comparison is read on the strings alone.
+ * test, so the comparison is read on the strings alone. A Windows path with no drive or share ("\work") stands on the
+ * drive of `home`, as it stands on the working folder's drive for the walk.
  */
 export function withinHome(home, at, p = path) {
   const win = p.sep === '\\';
   const seps = win ? /[\\/]/ : /\//;
   const rootOf = (x) => { const r = p.parse(x).root.split(seps).join(p.sep); return win ? r.toLowerCase() : r; };
   const parts = (x) => x.slice(p.parse(x).root.length).split(seps).filter((c) => c !== '' && c !== '.');
-  if (rootOf(home) !== rootOf(at)) return false;
+  const full = win && /^[\\/]$/.test(p.parse(at).root) ? p.resolve(home, at) : at;
+  if (rootOf(home) !== rootOf(full)) return false;
   const h = parts(home);
-  const a = parts(at);
+  const a = parts(full);
   return a.length <= h.length && a.every((c, i) => c === h[i]);
 }
 
@@ -73,9 +75,12 @@ export function guardPath(given, { cwd, file = false } = {}) {
   const homes = cwd === undefined ? workingFolders() : [path.resolve(cwd)];
   const base = cwd === undefined ? process.cwd() : path.resolve(cwd);
   const absolute = path.isAbsolute(raw);
-  const root = absolute ? path.parse(raw).root : path.parse(base).root;
+  // The root as the argument spells it, and the root the walk starts at: on Windows an absolute path with no drive or
+  // share ("\work\r2", root "\") stands on the working folder's drive, so the walk takes the root of the resolved path.
+  const spelledRoot = absolute ? path.parse(raw).root : '';
+  const root = path.parse(path.resolve(base, raw)).root;
   // The walk starts at the root: a relative argument is first walked through the working folder's components.
-  const tokens = [...(absolute ? [] : componentsOf(base).map((c) => ({ c, mine: false }))), ...raw.slice(absolute ? root.length : 0).split(SEPARATORS).map((c) => ({ c, mine: true }))];
+  const tokens = [...(absolute ? [] : componentsOf(base).map((c) => ({ c, mine: false }))), ...raw.slice(spelledRoot.length).split(SEPARATORS).map((c) => ({ c, mine: true }))];
   const stack = []; // { name, link, dir, missing }
   let spelled = '';
   let gone = false;
@@ -87,7 +92,7 @@ export function guardPath(given, { cwd, file = false } = {}) {
     const top = stack.at(-1);
     if (c === '..' && top && (top.link || top.missing || !top.dir)) return refuse('up', here());
     // As the argument spells it: nothing joined lexically, so a ".." in it stays.
-    if (mine) spelled = spelled === '' ? (absolute ? root + c : c) : `${spelled}${path.sep}${c}`;
+    if (mine) spelled = spelled === '' ? (absolute ? spelledRoot + c : c) : `${spelled}${path.sep}${c}`;
     if (c === '' || c === '.') continue;
     if (c === '..') { stack.pop(); continue; }
     const level = { name: c, link: false, dir: false, missing: gone };
