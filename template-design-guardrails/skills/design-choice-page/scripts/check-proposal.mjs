@@ -3740,11 +3740,19 @@ function entryOf(at) {
 /** The entry state and its findings; a check that cannot finish names the folder damaged, never clean or without a record. */
 function entry(pageFolder) {
   try {
-    return entryOf(path.resolve(pageFolder));
+    const at = path.resolve(pageFolder);
+    const found = entryOf(at);
+    // A page in the page folder itself, outside any revision folder, is a copy mistake: named beside the row it is in.
+    let stray = false;
+    try { stray = lstatOrNull(path.join(at, 'proposal.html')) !== null; } catch { /* a folder entryOf could not read */ }
+    if (stray) found.findings = [...found.findings, `proposal.html: ${STRAY_PAGE}`];
+    return found;
   } catch (err) {
     return damaged([`${clip(path.basename(path.resolve(pageFolder)))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
   }
 }
+
+const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
 
 /** The row of references/record.md, "Entering again", that applies to a page folder (one of ENTRY_STATES). */
 export const entryState = (pageFolder) => entry(pageFolder).state;
@@ -3911,13 +3919,18 @@ function folderKind(target) {
   try { stat = lstatOrNull(target); } catch { /* not missing: read below as a page folder entry() names damaged */ }
   // A link on the way to the target is refused before the entry state is read (main, guardPath).
   if (!stat) return PAGE_ID.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
-  // A link named as a page id that leads to a folder is a page folder the check refuses, without reading through it.
-  if (stat.isSymbolicLink()) { let to = null; try { to = statSync(target); } catch { /* a broken link */ } return PAGE_ID.test(name) && to?.isDirectory() ? 'page' : null; }
-  if (!stat.isDirectory() || REVISION.test(name) || existsSync(path.join(target, 'proposal.html'))) return null;
-  if (!PAGE_ID.test(name)) return 'other';
+  // A link named as a page id, wherever it leads (a folder, a file, nowhere), is a page folder the check refuses,
+  // without reading through it.
+  if (stat.isSymbolicLink()) return PAGE_ID.test(name) ? 'page' : null;
+  if (!stat.isDirectory() || REVISION.test(name)) return null;
+  // A folder holding a page is a revision folder (a misnamed one too), unless its page id name and a revision or
+  // declined.md in it make it a page folder: a page lying there is then a copy mistake, which entry() names.
+  const page = existsSync(path.join(target, 'proposal.html'));
+  if (!PAGE_ID.test(name)) return page ? null : 'other';
   let names;
-  try { names = readdirSync(target); } catch { return 'page'; } // entry() names a folder it cannot read damaged
-  return names.every((n) => n.startsWith('.')) || names.some((n) => REVISION.test(n) || n === 'declined.md') ? 'page' : 'other';
+  try { names = readdirSync(target); } catch { return page ? null : 'page'; } // entry() names a folder it cannot read damaged
+  if (names.some((n) => REVISION.test(n) || n === 'declined.md')) return 'page';
+  return page ? null : names.every((n) => n.startsWith('.')) ? 'page' : 'other';
 }
 
 /**
