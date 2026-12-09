@@ -658,15 +658,21 @@ function frameCallColour(fn, args) {
   if (!(alpha === 1)) return null;
   const chans = comma ? args.slice(0, 3).map((a) => a[0]) : [tokens[0], tokens[1], tokens[2]];
   if (fn === 'rgb' || fn === 'rgba') {
-    // Numbers 0..255, percentages against 100% = 255, clamped at parse time (CSS Color 4, 5.1).
-    return chans.map((t) => Math.max(0, Math.min(255, frameChannel(t, 255))));
+    // Numbers 0..255, percentages against 100% = 255, clamped at parse time (CSS Color 4, 5.1), then
+    // rounded to the byte the browser paints: the canvas probe paints rgb(100% 50% 0%) as #ff8000 and
+    // rgb(10.5 0 0) as #0b0000, half values rounding up (0.5, 1.5, 2.5 and 3.5 all round away from the
+    // even byte), and an unrounded channel would write a broken #rrggbb (#ff7f.800).
+    return chans.map((t) => Math.round(Math.max(0, Math.min(255, frameChannel(t, 255)))));
   }
   if (fn === 'hsl' || fn === 'hsla') {
     const h = chans[0].kind === 'word' ? 0 : frameHueOf(chans[0]);
     if (h === null || !Number.isFinite(frameChannel(chans[1], 100)) || !Number.isFinite(frameChannel(chans[2], 100))) return null;
-    // The saturation is clamped to 0% at parse time (CSS Color 4, 7); lightness lands where the final
-    // clip takes it either way.
-    const sat = Math.max(0, frameChannel(chans[1], 100)) / 100;
+    // The saturation is clamped to 0% at parse time (CSS Color 4, 7); a saturation percentage is
+    // clamped to 100% too, as the browser parses it: the canvas probe paints hsl(15 150% 50%) and
+    // hsl(15, 150%, 50%) as #ff4000, the 100% colour, while a bare number keeps its over-100 value
+    // (hsl(15 150 50) paints #ff2000 unclamped). Lightness lands where the final clip takes it either way.
+    const satRaw = frameChannel(chans[1], 100);
+    const sat = Math.max(0, chans[1].unit === '%' ? Math.min(100, satRaw) : satRaw) / 100;
     const light = Math.max(0, Math.min(100, frameChannel(chans[2], 100))) / 100;
     return frameHslRgb(h, sat, light).map((c) => Math.max(0, Math.min(255, Math.round(c))));
   }

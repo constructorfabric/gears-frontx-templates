@@ -471,6 +471,32 @@ describe('the generated frame-look block', () => {
       expect(bgOf('hsl(120, 75%, 85%)', '#171717')).toBe('--bg: #bcf5bc; --text: #171717;');
     });
 
+    it('rounds the rgb channels to the bytes the browser paints, so the hex stays whole', () => {
+      // 5.1 leaves the parsed channels real numbers; the frame writes #rrggbb, so each channel rounds
+      // to the byte Chrome paints (canvas probe, .golem/s2/b6-probe.log): rgb(100% 50% 0%) paints
+      // #ff8000 (50% of 255 is 127.5, half up) and rgb(10.5 0 0) paints #0b0000; the probe's half
+      // detectors rgb(0.5 0 0), rgb(1.5 0 0), rgb(2.5 0 0) and rgb(3.5 0 0) paint 1, 2, 3 and 4, all
+      // away from the even byte, so Math.round is the rounding the browser uses. Unrounded, the block
+      // would carry #ff7f.800, a declaration the browser drops.
+      expect(bgOf('rgb(100% 50% 0%)', '#000000')).toBe('--bg: #ff8000; --text: #000000;');
+      expect(bgOf('rgb(10.5 0 0)', '#ffffff')).toBe('--bg: #0b0000; --text: #ffffff;');
+      // The clamp stands before the round, as the browser paints it: rgb(254.5 0 0) is #ff0000 and
+      // rgb(-0.5 0 0) is #000000, never an over- or under-range byte.
+      expect(bgOf('rgb(254.5 0 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+    });
+
+    it('clamps a saturation percentage to 100% where the browser parses it, a bare number not', () => {
+      // 7: the parsed saturation is clamped to 0% and 100% (canvas probe, .golem/s2/b6-probe2.log):
+      // Chrome paints hsl(15 150% 50%) and hsl(15, 150%, 50%) as #ff4000, the colour of 100%, the same
+      // at 120% and 300%; a bare number is not clamped at parse time, so hsl(15 150 50) keeps its
+      // over-100 value and paints #ff2000. The lower clamp holds in both forms: hsl(15 -30% 50%) is the
+      // grey #808080 of saturation 0.
+      expect(bgOf('hsl(15 150% 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
+      expect(bgOf('hsl(15, 150%, 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
+      expect(bgOf('hsl(15 150 50)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
+      expect(bgOf('hsl(15 -30% 50%)', '#000000')).toBe('--bg: #808080; --text: #000000;');
+    });
+
     it('reads an oklch value with its hue where a hue belongs, the third channel', () => {
       // 9.4: oklch() takes L, C and the hue angle H, in that order; 9.6: a polar form converts to the
       // rectangular one with a = C cos(H) and b = C sin(H). The spec's own example
@@ -498,6 +524,12 @@ describe('the generated frame-look block', () => {
       // 10.1: out-of-gamut components are retained for the computation; the frame clips each channel to
       // 0..1 with no gamut mapping, so display-p3 red lands on the sRGB corner it is nearest to.
       expect(bgOf('color(display-p3 1 0 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      // 10.2 over the extended range: a negative component keeps its sign through the transfer
+      // function (lin_sRGB of the spec's section 19 decodes -0.5 to -0.214, its sign kept), so
+      // color(display-p3 -0.5 0.2 0.1) is the clipped corner Chrome paints too (canvas probe,
+      // .golem/s2/b6-probe.log: #003b1d); read with the sign dropped the decode would take -0.5
+      // through the small branch (-0.5/12.92) and land on a different corner.
+      expect(bgOf('color(display-p3 -0.5 0.2 0.1)', '#ffffff')).toBe('--bg: #003b1d; --text: #ffffff;');
       // 10.1: the rec2020 lime of the spec's example is out of sRGB as well; read in the lch() the spec
       // gives for it (85.9017% 166.116 138.207), its clipped corner is pure green.
       expect(bgOf('lch(85.9017% 166.116 138.207)', '#000000')).toBe('--bg: #00ff00; --text: #000000;');
