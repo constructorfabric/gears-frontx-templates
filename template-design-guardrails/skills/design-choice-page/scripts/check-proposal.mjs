@@ -1137,7 +1137,7 @@ const fitsHslComma = (args) => (args.length === 3 || args.length === 4)
 const colourMixPart = (t) => {
   const head = t[0];
   const colour = head !== undefined && (head.kind === 'hex' || head.kind === 'fn' || (head.kind === 'word' && (head.value === 'none' || NAMED_COLOURS.has(head.value))));
-  return colour && (t.length === 1 || (t.length === 2 && isColourNumber(t[1])));
+  return colour && (t.length === 1 || (t.length === 2 && t[1].kind === 'num' && t[1].value.endsWith('%')));
 };
 /** The channel positions an angle unit may stand in: the hue of hsl and hsla, of oklch and of lch, and
  * nowhere else (rgb(10deg 0 0) names no colour a browser paints, and neither does lab(50% 10deg 20)). */
@@ -3452,8 +3452,8 @@ function surveyShape(survey) {
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {
-    // The mark shapes are the ones references/look.md documents under "The brandMark shapes";
-    // an unknown kind is refused here, before any page comparison reads it.
+    // The mark shapes are the ones this skill's references document for brandMark; an unknown kind is refused
+    // here, before any page comparison reads it.
     if (typeof mark !== 'object' || Array.isArray(mark) || typeof mark.kind !== 'string') wrong.push('brandMark is not an object with a kind');
     else if (!['svg', 'raster', 'initials'].includes(mark.kind)) wrong.push(`brandMark kind ${snippet(mark.kind)} is not a mark shape of "The brandMark shapes"`);
     else if (mark.kind === 'svg' && typeof mark.svg !== 'string') wrong.push('brandMark of kind svg holds no svg text');
