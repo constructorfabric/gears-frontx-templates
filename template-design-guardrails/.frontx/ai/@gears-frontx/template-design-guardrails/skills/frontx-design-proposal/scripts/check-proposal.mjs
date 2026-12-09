@@ -1128,11 +1128,12 @@ function checkFrameLook({ root, html, survey, add }) {
   // insensitively; custom property names are case-sensitive, so --Bg is another variable and no finding), so
   // style="--b&#103;: red" and style="--b\67: blue" set --bg as surely as --bg: red does. All three are resolved
   // here before the names are matched; the comments are stripped first, or `/**/--bg: red` would hide the
-  // declaration from the guard.
+  // declaration from the guard. The strip reads as a browser does: a backslash and the character after it are
+  // one escape and never open a comment, so `--x:\/*; --bg: red; */` keeps --bg: red.
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS].sort((a, b) => b.length - a.length).join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const style = decodeCss(decodeHtml(n.attrs.style).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' '));
+    const style = decodeCss(decodeHtml(n.attrs.style).replace(/\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === '\\' ? m : ' ')));
     const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
     else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
@@ -3319,9 +3320,9 @@ function publishFindings(folder, name) {
   const cell = cellOf(row, column);
   const instead = INSTEAD[row] ?? INSTEAD[now.state];
   if (isChoice && !highest && !cell?.statusOnly) return refuse(`${said}; ${clip(rev)} is below the highest revision ${clip(top)}, which takes no publication but its Status alone when the highest one replaces it (replace-pending)`);
-  // The repair rule: a record whose Status is unknown, missing or mixed takes no publication; a filled decision field
-  // never changes, and a field of the shown revision changes only where it has a finding. The Status-only replacement is
-  // compared by bytes instead, below.
+  // The repair rule: a record whose Status is unknown, missing or mixed takes no publication but the same-bytes retry
+  // above; a filled decision field never changes, and a field of the shown revision changes only where it has a finding.
+  // The Status-only replacement is compared by bytes instead, below.
   const written = isChoice ? recordAt(pageFolder, rev) : null;
   if (written?.kind === 'written') {
     const kind = recordState(written.fields);

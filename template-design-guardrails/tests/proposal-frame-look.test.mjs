@@ -998,6 +998,12 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(commented, { look: FULL })).toEqual([
       '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
+    // A backslash escapes the next character, so \/ is a slash that opens no comment: a browser applies
+    // --bg: red here, and the strip must not take it for the inside of a comment.
+    const escaped = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x:\\/*; --bg: red; */">');
+    expect(blockFindings(escaped, { look: FULL })).toEqual([
+      '[frame-look] --x:\\/*; --bg: red; */ sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
     const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
   });

@@ -72,7 +72,7 @@ Choose the region the options differ in: the list, the table, the board, the str
 
 For a feature of more than one screen (checked), section `map`, before the overview:
 
-- one `map-col` per main screen in click order; in it a `map-node` link to the screen's `.screen` section holding the thumbnail of a drawing in that screen and the screen's name (`map-name`), one node per screen (checked);
+- one `map-col` per main screen in click order; in it a `map-node` link to the screen's `.screen` section holding the thumbnail and the screen's name (`map-name`), one node per screen (checked);
 - between two columns a `map-arrow` labelled with the main click that leads on ("Row click");
 - a secondary screen (a dialog, an edit form) as a `map-node map-sub` under the node of the screen that opens it;
 - one line under the map (`map-key`) saying what the arrows mean (checked).

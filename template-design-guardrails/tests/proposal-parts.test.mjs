@@ -168,6 +168,16 @@ describe('the page checks both design skills share', () => {
     for (const good of ['rotate(90)', 'rotate(45 5 5)', 'translate(1 2) scale(0.5) skewX(3)', 'matrix(1,0,0,1,-2.5,1e1)', 'translate(-.5,.5)', 'translate(1, 2),scale(2)', 'translate(1 , 2)  rotate(3)', 'translate(1)scale(2)', ' rotate(1) ']) {
       expect(found(withTransform(good), 'mark'), good).toEqual([]);
     }
+    // The SVG grammar lets a sign or a second "." start the next number with no separator, as minified logos
+    // write them. The count of numbers still holds, and a long value is read in linear time: a number pattern that
+    // could also read 1.5 as 1 and .5 takes seconds on the refused one at the end.
+    for (const good of ['translate(10-5)', 'scale(.5.5)', 'matrix(1 0 0 1-5-5)', 'rotate(1e-5-2-3)']) {
+      expect(found(withTransform(good), 'mark'), good).toEqual([]);
+    }
+    for (const bad of ['translate(1-2-3)', 'scale(.5.5.5)']) {
+      expect(found(withTransform(bad), 'mark'), bad).toEqual([`[mark] the logo definition (svg.brand-defs) carries transform=${JSON.stringify(bad)}, which points outside the page or runs code`]);
+    }
+    expect(found(withTransform(`translate(${'1.5 '.repeat(40)}x)`), 'mark')).toHaveLength(1);
   });
 
   it('lets a use draw only the logo: #brand-mark inside a .d-logo, or an id of the logo definition inside it', () => {

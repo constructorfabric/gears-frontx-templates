@@ -1145,7 +1145,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     }
   });
 
-  it('refuses --out when it is a folder, and leaves no temporary file', () => {
+  it('refuses --out when it is a folder before it writes anything, with exit 2 and the reason', () => {
     const root = writeProposalApp(tempDir());
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(file, { recursive: true });
