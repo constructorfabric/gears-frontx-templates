@@ -531,6 +531,10 @@ describe('the restored page styles', () => {
     // No halo rule and no halo drawing remain in the frame block or the page script.
     expect(frame).not.toMatch(/\.halo/);
     const js = page.match(/<script id="frame-js">([\s\S]*?)<\/script>/)?.[1] ?? '';
+    // The negative read below must run over real script text: if the extraction above ever
+    // misses, `js` falls back to '' and `not.toMatch(/halo/i)` would pass vacuously.
+    expect(js, 'the frame-js block of the page was found').toContain('function placePins');
+    expect(js, 'the frame-js block holds the hot drawing script').toContain('function hot');
     expect(js).not.toMatch(/halo/i);
   });
 
