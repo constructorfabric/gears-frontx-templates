@@ -286,7 +286,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
 export { frameLookPlan };
@@ -1262,7 +1262,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
         const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
-        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\p{L}\p{Nd}\s,'._-]*$/u.test(value) || decl.split("'").length % 2 === 0))) {
+        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !fontFamilyList(asciiTrim(value))))) {
           add('frame', `app-look declares ${snippet(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
         let depth = 0;

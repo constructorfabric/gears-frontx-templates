@@ -449,6 +449,12 @@ export const colourFunction = (v) => {
 };
 /** The longest value each look kind takes, applied before its shape is read. Exported for the checker (O1-r2). */
 export const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
+/**
+ * The one rule for a font family list (--d-font): names split by commas, each unquoted or in single quotes, of
+ * letters, digits, spaces, "-" and "_", and a "." inside quotes only; no empty name and no name of spaces alone.
+ * Combining marks are no letters here, so a name that needs one is refused.
+ */
+export const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
 const SHAPES = {
   // #hex, a CSS named colour, or a colour function of the one grammar's shapes (colourFunction). CSS reads
   // names in any ASCII case (the kit writes currentColor), so the value is read in ASCII lower case; no other letter
@@ -457,7 +463,7 @@ const SHAPES = {
   // Keyless (the kit value filter reads it with no key): any length a length key may take, signed or
   // "normal" included. The keyed check below (fitsLength) holds each key to its own range.
   length: (v) => LOOK_SIGNED_LENGTH.test(v) || v === 'normal',
-  'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
+  'font family list': fontFamilyList,
   weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
   'text case': (v) => /^(?:uppercase|none)$/.test(v),
 };

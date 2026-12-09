@@ -1204,6 +1204,25 @@ describe('the generated frame-look block', () => {
       }
     });
 
+    it('reads the whole --d-font value as one font family list: names split by commas, unquoted or in single quotes', () => {
+      // One rule for the value (fontFamilyList): each name unquoted or in single quotes, of letters, digits, spaces,
+      // "-" and "_", and a "." inside quotes only; no empty name, no name of spaces alone, no two commas in a row.
+      // The quote scan above guards the block as written; this rule guards the value, in the [frame] declaration
+      // check and in the font list kind alike. Combining marks are no letters here, so a name that needs one is a finding.
+      const fontFindings = (value) => findings(fillSkeleton(`.d-app {\n  --d-font: ${value};\n}`)).filter((f) => f.startsWith('[frame]') || f.startsWith('[app-look] --d-font'));
+      const NOT_A_LIST = '[app-look] --d-font is not a font family list';
+      for (const value of ["'Inter', ui-sans-serif, system-ui, sans-serif", "'メイリオ', sans-serif", "'Font_2.1-x', sans-serif", "'Segoe UI', 'SF Pro Text', sans-serif", "'JetBrains Mono', 'SF Mono', monospace", "'Kitlinksecret', 'Fitting Font'", 'Segoe UI, sans-serif', 'Inter']) {
+        expect(fontFindings(value), value).toEqual([]);
+      }
+      for (const value of ["'', sans-serif", "'Inter', , sans-serif", 'Inter,, sans-serif', "'   ', sans-serif", '   , sans-serif', 'Font.1, sans-serif', "'Cafe\u0301', sans-serif", 'Inter,']) {
+        expect(fontFindings(value), JSON.stringify(value)).toContain(NOT_A_LIST);
+      }
+      // With a quote in the value the [frame] declaration check reads the same rule.
+      for (const value of ["'', sans-serif", "'Inter', , sans-serif", "'   ', sans-serif", "'Cafe\u0301', sans-serif", "'Inter', Font.1"]) {
+        expect(fontFindings(value).some((f) => f.startsWith('[frame] app-look declares ')), JSON.stringify(value)).toBe(true);
+      }
+    });
+
     it('writes --surface-edge on its own last line of the block', () => {
       const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
       const plan = check.frameLookPlan({ look, colorScheme: 'light' });
@@ -1290,8 +1309,10 @@ describe('the app-look values compared with the record', () => {
   it('folds only ASCII white space around a comma: a no-break space there is a different value', () => {
     const findings = (value) => check.checkPage(fillSkeleton(`.d-app { --d-font: ${value}; }`), { survey: { look: { font: 'Inter, sans-serif' } } }).findings.filter((f) => f.startsWith('[app-look]'));
     for (const value of ['Inter, sans-serif', 'Inter , sans-serif', 'Inter,sans-serif', 'Inter ,\tsans-serif']) expect(findings(value), JSON.stringify(value)).toEqual([]);
+    // A no-break or an ideographic space is no space of the font list rule either (fontFamilyList), so such a
+    // value is also no font family list.
     for (const value of ['Inter\u00a0, sans-serif', 'Inter,\u00a0sans-serif', 'Inter\u3000,sans-serif']) {
-      expect(findings(value), JSON.stringify(value)).toEqual([`[app-look] --d-font is ${JSON.stringify(value)} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
+      expect(findings(value), JSON.stringify(value)).toEqual(['[app-look] --d-font is not a font family list', `[app-look] --d-font is ${JSON.stringify(value)} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
     }
   });
 });

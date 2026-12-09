@@ -330,8 +330,8 @@ dialog button:hover { background: var(--raise); }
   Highlight, HighlightText) for the base pair and the accent, so a block
   renders without the app's values, and every key the survey writes still
   overrides its default; the rest of the colours derive from the base pair
-  (--d-bg, --d-surface, --d-text), so a partial look never mixes app and
-  system colours. This file is copied unchanged into templates/proposal.html;
+  (--d-bg, --d-text; --d-surface follows --d-bg), so a partial look never
+  mixes app and system colours. This file is copied unchanged into templates/proposal.html;
   a drawing uses only these classes and never restyles them.
 */
 .d-app {

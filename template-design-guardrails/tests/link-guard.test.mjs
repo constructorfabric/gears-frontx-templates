@@ -197,6 +197,9 @@ describe('the root of the working folder in the exemption', () => {
     ['C:\\work', '\\\\srv\\share\\work', false],
     ['C:\\work', 'C:\\work\\sub', false],
     ['C:\\work', 'C:\\work2', false],
+    // A path with no drive or share stands on the working folder's drive.
+    ['C:\\work', '\\work', true],
+    ['C:\\work', '\\work2', false],
     ['\\\\srv\\share\\work', '\\\\srv\\share\\work', true],
     ['\\\\srv\\share\\work', '\\\\srv\\other\\work', false],
   ])('win32: home %s, walked %s: %s', (home, at, want) => {
