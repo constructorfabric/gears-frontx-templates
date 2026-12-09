@@ -1002,7 +1002,8 @@ describe('the generated frame-look block', () => {
     // --bg past a guard that parsed it. A backslash or "/*" anywhere in the attribute is a finding on its own.
     const banned = (style) => `[frame-look] ${style} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`;
     const styled = (style) => withBlock(FULL_CSS).replace('<div class="topbar">', style.includes('"') ? `<div class="topbar" style='${style}'>` : `<div class="topbar" style="${style}">`);
-    for (const style of ['/**/--bg: red', '--x:\\/*; --bg: red; */', '--x: "/*"; --bg: red; --y: "*/"', '--x: "\\/*"; --bg: red; --y: "*/"', '--bg: red; /* never closed', '--x: 1; /* --bg: red']) {
+    // The ban reads the decoded value: a character reference that spells a backslash or "/*" is a finding too.
+    for (const style of ['/**/--bg: red', '--x:\\/*; --bg: red; */', '--x: "/*"; --bg: red; --y: "*/"', '--x: "\\/*"; --bg: red; --y: "*/"', '--bg: red; /* never closed', '--x: 1; /* --bg: red', '--b&#92;67: red', '&#47;&#42;*/--bg: red', '--b&bsol;67: red']) {
       expect(blockFindings(styled(style), { look: FULL }), style).toEqual([banned(style)]);
     }
     // An ordinary value, with no backslash and no "/*", is read as before: a slash or "*/" alone is no comment.

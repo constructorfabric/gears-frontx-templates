@@ -133,7 +133,7 @@ In the table, "refused" is exit 1 with a finding that names the physical destina
 | 14 | `awaiting` | the same bytes only | H: allowed -> selected, page-findings | H: allowed -> revision-declined, page-findings | H: allowed -> replaced, page-findings | refused | refused | refused | refused |
 | 15 | `replaced` | refused (make the next revision first) | refused | refused | refused | refused | refused | refused | refused |
 
-Every CHOICE.md into L is refused, except `replaced-st` in `replace-pending`; a CHOICE.md outside a revision folder is refused too (a record goes into its revision folder, made first: rows 1 to 4 reach a record only through `uncommitted`). A record with an unknown, missing or mixed Status is refused in every column.
+Every CHOICE.md into L is refused, except `replaced-st` in `replace-pending`; a CHOICE.md outside a revision folder is refused too (a record goes into its revision folder, made first: rows 1 to 4 reach a record only through `uncommitted`). A record with an unknown, missing or mixed Status is refused in every column, except a retry of the same bytes.
 
 Routing: once a revision decides the page state (rows 5 to 15), no offer is outstanding: an `offered.md` or `declined.md` in the page folder is history of the offer before the first revision and decides nothing. After a choice no offer or decline mark is written: row 13 refuses `mark-offered` and `mark-declined` and takes only `mark-skipped`, the skip or the refusal of a later request (`references/offer.md`, "After a choice"); `page-findings` with Status selected takes the same cells.
 
