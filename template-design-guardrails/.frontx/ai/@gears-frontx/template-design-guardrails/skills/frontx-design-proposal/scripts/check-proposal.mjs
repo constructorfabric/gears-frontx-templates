@@ -2967,24 +2967,51 @@ const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow;
 // The folder every page folder sits in: .frontx/proposals.
 const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';
 /**
- * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
- * is resolved and its part that exists is looked at: inside a project, every entry from .frontx down (a link there
- * leads the record, and a publication onto it, out of the project); outside one, the target alone. A link above the
- * project (/tmp to /private/tmp on macOS) is never refused.
+ * The page folder a target lies in, read from the shape of its path: the target itself for a page folder check; the
+ * parent of a revision folder (an rN entry), whatever its name; the folder of a mark (or its temporary file) when it is
+ * named as a page id. null for any other target (a page given on its own, outside a revision folder).
  */
-function linkRefusal(target) {
+function pageFolderOf(abs, pageFolder) {
+  if (pageFolder) return abs;
+  for (const rev of [abs, path.dirname(abs)]) if (REVISION.test(path.basename(rev))) return path.dirname(rev);
+  if (markKind(path.basename(abs)) !== null && PAGE_ID.test(path.basename(path.dirname(abs)))) return path.dirname(abs);
+  return null;
+}
+/**
+ * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
+ * is resolved and its part that exists is looked at, with one rule for how far up the walk goes:
+ * - inside a project, every entry from .frontx down (a link there leads the record, and a publication onto it, out of
+ *   the project);
+ * - outside one, the target and its parents up to the page folder, included, and on to the folder that holds it when
+ *   the page folder is named as a page id (the path then reads as a record, and a link there leads the record, and a
+ *   publication onto it, elsewhere);
+ * - outside one with no page folder in the path, the parents up to the working folder when the target lies under it,
+ *   else the target alone;
+ * - never anything above where the walk stops: a link above .frontx, above the folder holding a page folder, above a
+ *   page folder named as no page id or above the working folder (/tmp to /private/tmp on macOS) is never refused. The
+ *   working folder is a real path, so its parents hold no link; a page folder outside it is still walked up to.
+ */
+function linkRefusal(target, { pageFolder = false } = {}) {
   const abs = path.resolve(target);
   const name = path.basename(abs);
   let at = abs;
   while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
-  const parts = [];
-  let inProject = false;
+  const within = (top) => at === top || at.startsWith(`${top}${path.sep}`);
+  let top = null;
   for (let p = at; ; p = path.dirname(p)) {
-    parts.push(p);
-    if (isProposalsPath(p)) { parts.push(path.dirname(p)); inProject = true; break; }
+    if (isProposalsPath(p)) { top = path.dirname(p); break; }
     if (path.dirname(p) === p) break;
   }
-  for (const p of inProject ? parts : parts.slice(0, 1)) {
+  if (!top) {
+    const folder = pageFolderOf(abs, pageFolder);
+    top = folder
+      ? (PAGE_ID.test(path.basename(folder)) ? path.dirname(folder) : folder)
+      : (within(process.cwd()) ? process.cwd() : null);
+  }
+  const parts = [];
+  if (!top || !within(top)) parts.push(at);
+  else for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === top) break; }
+  for (const p of parts) {
     if (lstatSync(p).isSymbolicLink()) return p === abs ? `${name}: ${LINK_REFUSAL}` : `${name}: [record] the path to it passes through a symbolic link (${clip(path.basename(p))}), which the check does not follow; give its real path`;
   }
   return null;
@@ -3196,9 +3223,10 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // mark on its own.
     const mark = markKind(name) !== null;
     const pending = name === TEMP_OF['CHOICE.md'];
-    // Every target is read as it lies: a link on its way (from .frontx down) refuses it before a read, and a page
+    // Every target is read as it lies: a link on its way (from .frontx down, or outside a project up to the
+    // page folder, linkRefusal) refuses it before a read, and a page
     // folder that does not exist yet is reached through the part of its path that does.
-    let refused = upThroughLink(argv[0], target) ?? linkRefusal(target);
+    let refused = upThroughLink(argv[0], target) ?? linkRefusal(target, { pageFolder });
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || (mark && name.startsWith('.')) ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;

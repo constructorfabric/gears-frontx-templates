@@ -562,6 +562,46 @@ describe('the publication of a record and a mark, and a record folder the check 
     for (const m of MARK_FILES) expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
   });
 
+  it.skipIf(!canLink)('outside a project too, never publishes through a linked revision or page folder', () => {
+    // A page folder with no .frontx/proposals above it, outside the working folder: the link check walks up to the page
+    // folder, and on to the folder that holds it, as the design-choice-page skill does.
+    const publish = (tmpFile) => {
+      const result = run(tmpFile);
+      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
+      return result;
+    };
+    const page = path.join(fresh('p-outside'), 'team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    const kept = readFileSync(choice(page, 'r2'));
+    symlinkSync('r2', path.join(page, 'r3'));
+    writeFileSync(path.join(page, 'r3/.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Revision', 'r3'));
+    expect(publish(path.join(page, 'r3/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (r3), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(readFileSync(choice(page, 'r2')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+    rmSync(path.join(page, 'r3'));
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    const linked = path.join(path.dirname(page), 'tasks-link');
+    symlinkSync('team-tasks', linked);
+    writeFileSync(path.join(linked, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
+    expect(publish(path.join(linked, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(readFileSync(choice(page, 'r2')).equals(kept)).toBe(true);
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    for (const m of MARK_FILES) {
+      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m]);
+      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path`, '1 finding(s)'] });
+      expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
+      rmSync(path.join(page, `.${m}.tmp`));
+    }
+    // --frame-look takes the same walk: a revision folder reached through the linked page folder is refused.
+    const lines = [];
+    expect(check.main(['--frame-look', path.join(linked, 'r2')], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(2);
+    expect(lines).toEqual(['--frame-look: the revision folder is reached through a symbolic link']);
+    rmSync(linked);
+    // The real paths stay clean.
+    expect(run(page).code).toBe(0);
+    expect(run(path.join(page, 'r2')).lines).toEqual(['clean: 0 findings']);
+  });
+
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
     const page = copyOf();
     rmSync(path.join(page, 'r1'), { recursive: true });
