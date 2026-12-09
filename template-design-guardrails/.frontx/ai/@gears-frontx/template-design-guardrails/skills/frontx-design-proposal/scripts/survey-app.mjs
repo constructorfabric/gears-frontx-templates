@@ -2034,7 +2034,125 @@ function toPx(value) {
   // A number is read from its first digit only (the look-behind), so a long run of digits is scanned once, not once per digit.
   const expr = calc[1].replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => String(Number(n) * 16)).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1');
   if (!/^[\d.+\-*/()\s]+$/.test(expr)) return null;
-  try { const n = Function(`"use strict"; return (${expr});`)(); return Number.isFinite(n) ? n : null; } catch { return null; }
+  return calcValue(expr);
+}
+
+/** The deepest nesting of parentheses a calc() body may hold (a nested calc( counts as one); deeper is unknown. */
+export const CALC_DEPTH_CAP = 32;
+const CALC_SPACE = /\s+/y;
+const CALC_NUMBER = /(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+/y;
+const CALC_LINE_END = /[\n\r\u2028\u2029]/g;
+const CALC_REFUSED = Symbol('calc refused');
+
+/**
+ * The value of a calc() body after toPx's unit pass (digits, ".", "+ - * /", parentheses, white space), or
+ * null. It reads the body as the strict-mode JavaScript expression "(body)" read when toPx ran it through the
+ * Function constructor, with the same number or the same null, and runs no code: decimal numbers (a leading
+ * zero only alone: "08" and "00" are null), unary + and -, ** (right to left; a unary operand before it is
+ * null, as "-2 ** 2" is), * and /, + and -, parentheses, block comments and "//" line comments (which can
+ * swallow the closing parenthesis). ++, --, a "/" where a number should stand (a regular expression to
+ * JavaScript, never a finite number), a call like "(1)(2)" and a result that is not finite (a division by
+ * zero) are null. Two differences: parentheses deeper than CALC_DEPTH_CAP are null, and a chain of unary
+ * signs or of ** too long for the old parser's stack now has its value. One pass over the text: the only
+ * recursion is the parentheses, held by that cap.
+ */
+export function calcValue(body) {
+  const s = `(${body})`;
+  let i = 0;
+  let depth = 0;
+  let cur;
+  const refuse = () => { throw CALC_REFUSED; };
+  const advance = () => {
+    for (;;) {
+      CALC_SPACE.lastIndex = i;
+      if (CALC_SPACE.test(s)) i = CALC_SPACE.lastIndex;
+      if (s.startsWith('//', i)) {
+        CALC_LINE_END.lastIndex = i;
+        i = CALC_LINE_END.test(s) ? CALC_LINE_END.lastIndex : s.length;
+      } else if (s.startsWith('/*', i)) {
+        const end = s.indexOf('*/', i + 2);
+        if (end < 0) refuse();
+        i = end + 2;
+      } else break;
+    }
+    if (i >= s.length) { cur = { t: 'end' }; return; }
+    CALC_NUMBER.lastIndex = i;
+    const num = CALC_NUMBER.exec(s);
+    if (num) {
+      i = CALC_NUMBER.lastIndex;
+      if (s[i] >= '0' && s[i] <= '9') refuse(); // "08", "00": strict mode refuses a leading zero
+      cur = { t: 'num', v: Number(num[0]) };
+      return;
+    }
+    const two = s.slice(i, i + 2);
+    if (two === '++' || two === '--') refuse(); // never a valid target here
+    if (two === '**') { i += 2; cur = { t: '**' }; return; }
+    if ('+-*/()'.includes(s[i])) { cur = { t: s[i] }; i += 1; return; }
+    refuse(); // a lone "."
+  };
+  const primary = () => {
+    if (cur.t === 'num') { const v = cur.v; advance(); return v; }
+    if (cur.t !== '(') refuse();
+    depth += 1;
+    if (depth > CALC_DEPTH_CAP + 1) refuse(); // + 1: the parentheses around the body
+    advance();
+    const v = additive();
+    if (cur.t !== ')') refuse();
+    depth -= 1;
+    advance();
+    return v;
+  };
+  const unary = () => {
+    const signs = [];
+    while (cur.t === '+' || cur.t === '-') { signs.push(cur.t); advance(); }
+    let v = primary();
+    for (let k = signs.length - 1; k >= 0; k -= 1) v = signs[k] === '-' ? -v : +v;
+    return v;
+  };
+  const power = () => {
+    const operands = [];
+    for (;;) {
+      if (cur.t === '+' || cur.t === '-') {
+        operands.push(unary());
+        if (cur.t === '**') refuse();
+        break;
+      }
+      operands.push(primary());
+      if (cur.t !== '**') break;
+      advance();
+    }
+    let v = operands.pop();
+    while (operands.length) v = operands.pop() ** v;
+    return v;
+  };
+  const multiplicative = () => {
+    let v = power();
+    while (cur.t === '*' || cur.t === '/') {
+      const op = cur.t;
+      advance();
+      const r = power();
+      v = op === '*' ? v * r : v / r;
+    }
+    return v;
+  };
+  function additive() {
+    let v = multiplicative();
+    while (cur.t === '+' || cur.t === '-') {
+      const op = cur.t;
+      advance();
+      const r = multiplicative();
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  }
+  try {
+    advance();
+    const v = additive();
+    return cur.t === 'end' && Number.isFinite(v) ? v : null;
+  } catch (e) {
+    if (e === CALC_REFUSED) return null;
+    throw e;
+  }
 }
 
 /** The parts of a shorthand value, split at white space outside parentheses; one pass. */
