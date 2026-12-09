@@ -1135,6 +1135,29 @@ describe('the bounds of the output and the target of a page folder check', () =>
       chmodSync(root, 0o755);
     }
   });
+
+  it.skipIf(!canLink)('refuses a page id under a linked parent with the same output whatever lies behind the link, and touches nothing there', () => {
+    // Behind the link: a page folder holding r1, and a page-id folder holding only another file. Read through the link,
+    // the first is a page folder and the second is none; refused, both are named as page folders by their name alone.
+    const real = fresh('behind');
+    mkdirSync(path.join(real, 'with-revision/r1'), { recursive: true });
+    mkdirSync(path.join(real, 'other-file'));
+    writeFileSync(path.join(real, 'other-file/notes.txt'), 'notes');
+    const ids = ['with-revision', 'other-file'];
+    const listing = () => ids.map((id) => readdirSync(path.join(real, id)).sort().join(','));
+    const before = listing();
+    const lnk = `${real}-lnk`;
+    symlinkSync(real, lnk);
+    try {
+      for (const id of ids) {
+        const through = `${id}: [record] the path to it passes through a symbolic link (${ends(lnk)}), which the check does not follow; give its real path`;
+        expect(run(path.join(lnk, id)), id).toEqual({ code: 1, lines: [through, 'state: damaged', '1 finding(s)'] });
+      }
+    } finally {
+      unlinkSync(lnk);
+    }
+    expect(listing()).toEqual(before);
+  });
 });
 
 describe('the read status of each file, calendar dates, bounded echoes and map thumbnails', () => {
