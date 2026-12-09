@@ -3939,15 +3939,19 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // there: the file itself must be a regular file (mv -f of a folder would put it in the record's place), and the
   // name beside it missing or a regular file.
   const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
-  const kind = folderKind(target);
-  // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
-  const pageFolder = kind === 'page';
   let refused = null;
   let failed = null;
   try {
     const walked = guardPath(argv[0], { file: published !== null });
     if (walked.refusal) refused = linkRefusalText(name, walked.refusal, target);
-    const over = published && !refused ? guardPath(published, { file: true }).refusal : null;
+  } catch (err) { failed = err; }
+  // A refused path is never read: whether it is a page folder comes from its name alone, so the output is the same
+  // whatever lies behind the link.
+  const kind = refused ? (PAGE_ID.test(name) ? 'page' : null) : folderKind(target);
+  // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
+  const pageFolder = kind === 'page';
+  try {
+    const over = published && !refused && !failed ? guardPath(published, { file: true }).refusal : null;
     if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
   } catch (err) { failed = err; }
   if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
