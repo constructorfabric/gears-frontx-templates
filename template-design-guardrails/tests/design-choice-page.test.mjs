@@ -371,9 +371,9 @@ describe('the restored page styles', () => {
   // alone does not carry the "no colour of its own" rule. They moved again when the status
   // colours and the drawing kit's dependents were set to derive from the base pair, and the
   // kept line, the note halo and the decision rim took their fixed color-mix and --bg forms.
-  // They moved once more when the note halo left the element's box-shadow for a band the page
-  // script draws in the pins layer, and --d-nav-active and --d-nav-active-text began to
-  // derive from the accent pair.
+  // They moved once more when the note halo came out altogether (the note keeps its own
+  // outline ring, the pin and the leader line keep their --bg box-shadows), and
+  // --d-nav-active and --d-nav-active-text began to derive from the accent pair.
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
@@ -385,7 +385,7 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = 'f849e9eeecd38505691bceb5afd69d08eef7e75139f80bfdd0f96f91a35b1772';
+  const FRAME_PIN = '9193efe31899f9723abfd6378e9fb982246ee20001cb7bb3454c74855cff77f6';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -492,23 +492,24 @@ describe('the restored page styles', () => {
     // idle link's, and the weight is what still marks it.
     const active = /\.d-top \.d-navlink--active \{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(active).toMatch(/font-weight: 600/);
-    // The note ring keeps a --bg halo, and the decision hexagon a rim in --line-strong: each read where
-    // the note colour or --raise-2 fills the surface behind it and would otherwise vanish. The halo is
-    // the page script's band in the pins layer (.halo below), never a box-shadow of the noted element.
+    // The note keeps its own outline ring with no halo around it, and the decision hexagon a rim
+    // in --line-strong: each read where the note colour or --raise-2 fills the surface behind it.
+    // The pin and the leader line keep their --bg box-shadows, the only set-off the note
+    // furniture still draws.
     const frame = blockCss(page, 'frame', 'the skeleton frame block');
-    expect(frame).toMatch(/\.halo \{[^}]*border: 2px solid var\(--bg\);[^}]*outline: 1px solid var\(--bg\);/);
-    expect(frame).toMatch(/\.halo\.is-hot \{ outline-offset: 2px; \}/);
+    expect(frame).toMatch(/\[data-note\] \{ outline: 1px dashed var\(--note\); outline-offset: 2px; \}/);
+    expect(frame).toMatch(/\[data-note\]\.is-hot \{ outline: 2px solid var\(--note\); \}/);
+    expect(frame).toMatch(/\.pin \{[^}]*box-shadow: 0 0 0 2px var\(--bg\);/);
     expect(frame).toMatch(/\.lead \{[^}]*box-shadow: 0 0 0 1px var\(--bg\);/);
     expect(frame).toMatch(/\.flow-decision::before \{ inset: 0; background: var\(--line-strong\); \}/);
     expect(frame).toMatch(/\.flow-decision::after \{ inset: 1px; background: var\(--raise-2\); \}/);
   });
 
-  it('keeps the drawing kit\'s box-shadow marks on a noted element, and draws the note halo without box-shadow', () => {
-    // The halo once was a box-shadow of the noted element itself at a specificity of 0,2,0, so a noted
-    // selected or new element lost its mark to it, and the .mini and .strip-clip resets had to declare
-    // box-shadow: none, which dropped the marks there too. The halo is now a band the frame script draws
-    // in the pins layer around the element's border box: the element's box-shadow stays the drawing
-    // kit's, and the halo reads by border and outline alone. Read from the computed rule set of the
+  it('keeps the drawing kit\'s box-shadow marks on a noted element, and draws no halo around it', () => {
+    // The halo began as a box-shadow of the noted element itself at a specificity of 0,2,0, so a
+    // noted selected or new element lost its mark to it, moved on to a band the page script drew
+    // in the pins layer, and then came out altogether: the note keeps its own outline ring, and
+    // the element's box-shadow stays the drawing kit's. Read from the computed rule set of the
     // skeleton's own blocks, as the tests around here do.
     const frame = blockCss(page, 'frame', 'the skeleton frame block');
     const draw = blockCss(page, 'draw', 'the skeleton draw block');
@@ -527,16 +528,10 @@ describe('the restored page styles', () => {
     }
     expect(rule(frame, '.mini [data-note]')).toBe('outline: none;');
     expect(rule(frame, '.strip-clip [data-note]')).toBe('outline: none;');
-    // The halo draws with a --bg border and a --bg outline, and never a box-shadow of its own.
-    const halo = rule(frame, '.halo');
-    expect(halo).toContain('border: 2px solid var(--bg)');
-    expect(halo).toContain('outline: 1px solid var(--bg)');
-    expect(halo).not.toContain('box-shadow');
-    expect(rule(frame, '.halo.is-hot')).toBe('outline-offset: 2px;');
-    // The page script draws one halo per noted element into the pins layer, and lights it with the rest.
+    // No halo rule and no halo drawing remain in the frame block or the page script.
+    expect(frame).not.toMatch(/\.halo/);
     const js = page.match(/<script id="frame-js">([\s\S]*?)<\/script>/)?.[1] ?? '';
-    expect(js).toMatch(/halo\.className = 'halo'/);
-    expect(js).toMatch(/\.halo\[data-n=/);
+    expect(js).not.toMatch(/halo/i);
   });
 
   it('wraps a long unbroken answer in the answer preview of the skeleton and every example', () => {

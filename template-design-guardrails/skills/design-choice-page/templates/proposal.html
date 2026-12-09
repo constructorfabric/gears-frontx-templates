@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5rkRn0O9a3x+92pkFXhWfga2K13GnmKXoDAF2HpYJKk=' 'sha256-fFQakq4lSfXsoHktvrJaLCm6YqEkps0gWqeWj+mk5Qw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y5VAolzeAHqGJn9oU1US1wlezHshtT/OhQNqjS22BVg=' 'sha256-fFQakq4lSfXsoHktvrJaLCm6YqEkps0gWqeWj+mk5Qw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proposal: {{PAGE_TITLE}}</title>
 <style id="frame">
@@ -116,15 +116,11 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .lead { position: absolute; z-index: 1; background: var(--note); opacity: 0.8; box-shadow: 0 0 0 1px var(--bg); }
 .pin.is-hot { box-shadow: 0 0 0 2px var(--text); }
 .lead.is-hot { opacity: 1; }
-/* The note ring is set off from the surface behind it by a --bg halo: where the note colour fills that
-   surface, a dark side menu for one, the ring alone would vanish into it. The page script draws the halo
-   in the pins layer around each noted element's border box, a band beside the ring and a keyline just
-   outside it, so the ring keeps its own outline and the drawing kit keeps the element's box-shadow for
-   its state marks; on the hot ring the keyline steps one pixel further out. */
+/* The note marks its element with its own dashed ring (a solid one on the hot ring); the numbered pin
+   and its leader line are the page script's, drawn in the pins layer. The ring carries no set-off of
+   its own, so the look's contrast rule is what keeps a note colour readable on the surface behind it. */
 [data-note] { outline: 1px dashed var(--note); outline-offset: 2px; }
 [data-note].is-hot { outline: 2px solid var(--note); }
-.halo { position: absolute; box-sizing: border-box; border: 2px solid var(--bg); outline: 1px solid var(--bg); outline-offset: 1px; pointer-events: none; }
-.halo.is-hot { outline-offset: 2px; }
 .mini [data-note] { outline: none; }
 /* Side-by-side strip: the same rows cut from every option's drawing, one row of the page, at one height */
 .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 12px; margin: 0 0 8px; align-items: start; }
@@ -829,16 +825,6 @@ dialog button:hover { background: var(--raise); }
       layer.append(line);
     };
     const items = noted.map((x) => ({ el: x.el, n: x.el.dataset.note, l: x.left, r: x.right, t: x.top, b: x.bottom })).filter((i) => i.r > i.l).sort((a, b) => a.t - b.t || a.l - b.l);
-    // The halo of each noted element: a --bg band around its border box, beside the ring the element
-    // draws itself, with a keyline one pixel outside the ring (two pixels out on the hot ring, which is
-    // one pixel wider). Drawn here so the element's own box-shadow stays the drawing kit's to use.
-    for (const i of items) {
-      const halo = document.createElement('span');
-      halo.className = 'halo';
-      halo.dataset.n = i.n;
-      Object.assign(halo.style, { left: `${i.l - 2}px`, top: `${i.t - 2}px`, width: `${i.r - i.l + 4}px`, height: `${i.b - i.t + 4}px`, borderRadius: `${(parseFloat(getComputedStyle(i.el).borderTopLeftRadius) || 0) + 2}px` });
-      layer.append(halo);
-    }
     const margin = [];
     for (const i of items) {
       const spots = [[i.r - PIN / 2, i.t - PIN / 2], [i.r + 4, i.t - 2], [i.r - PIN, i.t - PIN - 4], [i.l - PIN - 4, i.t - 2], [i.r - PIN, i.b + 4]];
@@ -864,7 +850,7 @@ dialog button:hover { background: var(--raise); }
     const id = CSS.escape(figure.id);
     const k = CSS.escape(n);
     const list = document.querySelector(`.notes[data-for="${id}"]`);
-    for (const el of [...figure.querySelectorAll(`[data-note="${k}"], .pin[data-n="${k}"], .lead[data-n="${k}"], .halo[data-n="${k}"]`), ...(list ? list.querySelectorAll(`li[data-n="${k}"]`) : [])]) el.classList.toggle('is-hot', on);
+    for (const el of [...figure.querySelectorAll(`[data-note="${k}"], .pin[data-n="${k}"], .lead[data-n="${k}"]`), ...(list ? list.querySelectorAll(`li[data-n="${k}"]`) : [])]) el.classList.toggle('is-hot', on);
   }
   // A thumbnail is a scaled copy of the first app window of a full drawing,
   // so the map and the overview cannot drift from the sections.
