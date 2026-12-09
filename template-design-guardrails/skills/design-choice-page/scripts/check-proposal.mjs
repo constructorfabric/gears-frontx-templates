@@ -1747,17 +1747,21 @@ function checkFrameLook({ root, html, survey, add }) {
       : `the look record's frameFallback ${clip(JSON.stringify(given ?? null))} names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`);
   }
   // No other route sets a frame colour: the frame-look block is the only writer of the frame's colour variables.
-  // A browser reads the attribute with comments gone, with the character references decoded and the CSS escapes
-  // resolved (a browser reads the attribute as CSS: for a standard property such as color-scheme the name case-
-  // insensitively; custom property names are case-sensitive, so --Bg is another variable and no finding), so
-  // style="--b&#103;: red" and style="--b\67: blue" set --bg as surely as --bg: red does. All three are resolved
-  // here before the names are matched; the comments are stripped first, or `/**/--bg: red` would hide the
-  // declaration from the guard. The strip reads as a browser does: a backslash and the character after it are
-  // one escape and never open a comment, so `--x:\/*; --bg: red; */` keeps --bg: red.
+  // A browser reads the attribute with the character references decoded, so style="--b&#103;: red" sets --bg as
+  // surely as --bg: red does; the guard reads the value decoded the same way. A browser then reads it as CSS, with
+  // comments gone and CSS escapes resolved, so `--b\67: blue` or `/**/--bg: red` would set --bg too. A style
+  // attribute needs neither, so a backslash or "/*" anywhere in the decoded value is a finding on its own, with no
+  // parsing, and the names are matched only in a value that holds neither. A standard property such as
+  // color-scheme is matched case-insensitively; custom property names are case-sensitive, so --Bg is another
+  // variable and no finding.
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${FRAME_COLOUR_VARS.join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const style = decodeCss(decodeHtml(n.attrs.style).replace(/\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === '\\' ? m : ' ')));
+    const style = decodeHtml(n.attrs.style);
+    if (style.includes('\\') || style.includes('/*')) {
+      add('frame-look', `${clip(n.attrs.style)} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`);
+      continue;
+    }
     const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
     else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
@@ -4207,9 +4211,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   const pageFolder = kind === 'page';
   try {
     const over = published && !refused && !failed ? guardPath(published, { file: true }).refusal : null;
-    // A link there would be replaced by the rename, so the name would stop being the file it was; a folder there would
-    // take the file inside it (references/record.md, "Why links are refused").
-    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would ${over.why === 'link' ? 'replace the link itself, so the name would stop being the file it was' : 'not put the file in its place'}, so the file is not published`;
+    // A link to a file there would be replaced by the rename itself, a link to a folder there would take the file inside
+    // it on mv -f, and so would a folder there (references/record.md, "Why links are refused").
+    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; ${over.why === 'link' ? `renaming ${clip(name)} over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published` : `renaming ${clip(name)} over it would not put the file in its place, so the file is not published`}`;
   } catch (err) { failed = err; }
   if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   let findings;

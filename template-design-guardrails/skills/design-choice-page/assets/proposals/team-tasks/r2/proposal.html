@@ -13,36 +13,38 @@
   to another frame variable, currentColor, transparent, or a fixed
   color-mix of --text with --bg or transparent (the window shadow, the
   dialog backdrop, the line the kept rows carry and the derived surfaces).
-  The surfaces derive from the base pair too (4% and 8% of the text mixed
-  into the background), so on a page with no look or a complete look they
-  stay distinct from the background and the path steps, changed marks and
+  The page's frame-look style fills these variables from the app's look
+  in look.json when it has one; on the defaults the frame renders in the
+  system scheme set by color-scheme: light dark, deliberately plainer. The
+  status colours and the surfaces derive from the base pair (--bg, --text),
+  so a page with no look still reads as one scheme and a partial look never
+  mixes app and system colours. The surfaces mix 4% and 8% of the text into
+  the background, so on a page with no look or a complete look they stay
+  distinct from the background and the path steps, changed marks and
   thumbnails painted on them stay visible: a group the look record's
   contrast leaves out is painted by the frame-look block itself, with the
   background the passed base pair wrote, so no default ever re-derives the
   failing mix. Painting the surfaces with the background merges them with
   the page, so the same fallback also writes --surface-edge, the colour the
   block draws their 1px separating edge with (the look's line, or the text
-  colour when the record gives no line): the path steps, change marks,
-  thumbnails, strip cells and the picked card carry an inset shadow or an
-  outline in var(--surface-edge, transparent), which paints nothing on a
-  page whose surfaces keep their own colours. The page's frame-look
-  style fills these variables from the app's look when it has one; on the
-  defaults the frame renders in the system scheme set by color-scheme: light
-  dark, deliberately plainer. The status colours and the surfaces derive
-  from the base pair (--bg, --text), so a page with no look still reads as
-  one scheme and a partial look never mixes app and system colours. GrayText
-  is never used for essential text. Actions (selection, radio
-  controls, focus, the Copy button) use --accent with --on-accent text; a
-  picked card takes the neutral --raise-2 background with an accent border
-  and a 2px inset accent ring, a cue that does not lean on the fill: where
-  --raise-2 equals --bg the fill alone shows nothing. --info and the other
-  status colours carry information only: chips,
-  disclaimers and the mapping's change marks. Note marks are inverse text
-  markers (--note is --text on --note-text, itself --bg), set apart by
-  their number, outline and leader line, never by a hue of their own.
-  Font stacks, type steps, border widths and the button, badge and card
-  shapes are the proposal page's own, copied as plain values because the
-  page loads no kit CSS. The agent fills sections and never restyles this.
+  colour): the path steps, change marks, thumbnails, strip cells and the
+  picked card carry an inset shadow or an outline in var(--surface-edge,
+  transparent), which paints nothing on a page whose surfaces keep their
+  own colours. Every status foreground is painted on the soft fill its pair
+  is scored on (.mark--new on --warn-soft, the removed row's heading on
+  --danger-soft), so what the page paints is what the look's contrast
+  checked. GrayText is never used for essential text. Actions (selection,
+  radio controls, focus, the Copy button) use --accent with --on-accent
+  text; a picked card takes the neutral --raise-2 background with an accent
+  border and a 2px inset accent ring, a cue that does not lean on the fill:
+  where --raise-2 equals --bg the fill alone shows nothing. --info and the
+  other status colours carry information only: chips, disclaimers and the
+  mapping's change marks. Note marks are inverse text markers (--note is
+  --text on --note-text, itself --bg), set apart by their number, outline
+  and leader line, never by a hue of their own. Font stacks, type steps,
+  border widths and the button, badge and card shapes are the proposal page's own,
+  copied as plain values because the page loads no kit CSS. The agent fills
+  sections and never restyles this.
 */
 :root {
   color-scheme: light dark;

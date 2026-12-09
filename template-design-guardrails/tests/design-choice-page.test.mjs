@@ -1112,37 +1112,26 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
     const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
     expect(blockFindings(drawing, { look: FULL })).toEqual([]);
-    // A browser reads the attribute as CSS: the property name case-insensitively, the comments gone.
-    // Custom property names are the exception: --Bg names another variable, so it is no finding.
+    // A browser reads the property name of a standard property case-insensitively. Custom property names are
+    // the exception: --Bg names another variable, so it is no finding.
     const upper = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="COLOR-SCHEME:dark">x</p>');
     expect(blockFindings(upper, { look: FULL })).toEqual([
       '[frame-look] COLOR-SCHEME:dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
-    const commented = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="/**/--bg: red">');
-    expect(blockFindings(commented, { look: FULL })).toEqual([
-      '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // A backslash escapes the next character, so \/ is a slash that opens no comment: a browser applies
-    // --bg: red here, and the strip must not take it for the inside of a comment.
-    const escaped = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x:\\/*; --bg: red; */">');
-    expect(blockFindings(escaped, { look: FULL })).toEqual([
-      '[frame-look] --x:\\/*; --bg: red; */ sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // The same escape inside a quoted string: "\/*" is a string holding /*, no comment, and --bg: red after it applies.
-    const quoted = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style=\'--x: "\\/*"; --bg: red; --y: "*/"\'>');
-    expect(blockFindings(quoted, { look: FULL })).toEqual([
-      '[frame-look] --x: "\\/*"; --bg: red; --y: "*/" sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // A comment never closed runs to the end of the attribute: what comes before it still applies, what follows it does not.
-    const unclosed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--bg: red; /* never closed">');
-    expect(blockFindings(unclosed, { look: FULL })).toEqual([
-      '[frame-look] --bg: red; /* never closed sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    const swallowed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x: 1; /* --bg: red">');
-    expect(blockFindings(swallowed, { look: FULL })).toEqual([]);
-    const other =withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
+    const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
-    // A browser reads the attribute with the character references decoded and the CSS escapes resolved, so
+    // A browser reads the attribute as CSS, with comments gone and escapes resolved, and each value below once set
+    // --bg past a guard that parsed it. A backslash or "/*" anywhere in the attribute is a finding on its own.
+    const banned = (style) => `[frame-look] ${style} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`;
+    const styled = (style) => withBlock(FULL_CSS).replace('<div class="topbar">', style.includes('"') ? `<div class="topbar" style='${style}'>` : `<div class="topbar" style="${style}">`);
+    for (const style of ['/**/--bg: red', '--x:\\/*; --bg: red; */', '--x: "/*"; --bg: red; --y: "*/"', '--x: "\\/*"; --bg: red; --y: "*/"', '--bg: red; /* never closed', '--x: 1; /* --bg: red']) {
+      expect(blockFindings(styled(style), { look: FULL }), style).toEqual([banned(style)]);
+    }
+    // An ordinary value, with no backslash and no "/*", is read as before: a slash or "*/" alone is no comment.
+    for (const style of ['font: 12px/1.5 serif; --d-bg: #ffffff', '--x: "*/"; width: calc(10px / 2)']) {
+      expect(blockFindings(styled(style), { look: FULL }), style).toEqual([]);
+    }
+    // A browser reads the attribute with the character references decoded (a CSS escape is refused outright), so
     // every derived alias of the frame block is protected too: the numbered pins read --note and --note-text
     // directly, so an override there paints white on white while the block still reads as the inverse base pair.
     for (const name of ['--note', '--note-text', '--line-strong', '--link', '--backdrop', '--window-shadow', '--surface-edge']) {
@@ -1154,7 +1143,6 @@ describe('the generated frame-look block', () => {
     for (const [style, name] of [
       ['--b&#103;: red', '--bg'],
       ['--bg&#58; red', '--bg'],
-      ['--b\\67: blue', '--bg'],
       ['color-sch&#101;me: dark', 'color-scheme'],
     ]) {
       const page = withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`);
@@ -1654,15 +1642,13 @@ describe('the generated frame-look block', () => {
       }
     });
 
-    it('resolves a CSS escape in a style attribute and checks what it spells', () => {
-      // A browser resolves the escape before it reads the declaration: one that spells a frame colour or
-      // color-scheme is named by what it sets, and one that spells neither is no finding.
+    it('refuses a CSS escape in a style attribute, whatever it spells', () => {
+      // A browser resolves the escape before it reads the declaration, so the guard does not decode it: a
+      // backslash anywhere in the attribute is the finding, in a property name or a value alike.
       const styled = (style) => blockFindings(withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`), { look: FULL });
-      expect(styled('--b\\67: red')).toEqual(['[frame-look] --b\\67: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('--note-te\\78t: red')).toEqual(['[frame-look] --note-te\\78t: red sets --note-text in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('color-sch\\65me: dark')).toEqual(['[frame-look] color-sch\\65me: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('font-family: a\\62 c')).toEqual([]);
-      expect(styled('--d-b\\67: red')).toEqual([]);
+      for (const style of ['--b\\67: blue', '--note-te\\78t: red', 'color-sch\\65me: dark', 'font-family: a\\62 c', '--d-b\\67: red']) {
+        expect(styled(style), style).toEqual([`[frame-look] ${style} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`]);
+      }
     });
 
     it('counts a why reason on a page written without spaces as the other minimums do', () => {
@@ -3704,10 +3690,10 @@ describe('the read status of each file, calendar dates, publication over a link,
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(path.join(page, 'r2/CHOICE.md')));
     rmSync(path.join(page, 'r2/CHOICE.md'));
     symlinkSync(elsewhere, path.join(page, 'r2/CHOICE.md'));
-    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published', '1 finding(s)'] });
     writeFileSync(path.join(page, '.declined.md.tmp'), whole('2026-12-08'));
     symlinkSync(elsewhere, path.join(page, 'declined.md'));
-    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 1, lines: ['declined.md: [record] a symbolic link; renaming .declined.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 1, lines: ['declined.md: [record] a symbolic link; renaming .declined.md.tmp over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published', '1 finding(s)'] });
     rmSync(path.join(page, 'declined.md'));
     mkdirSync(path.join(page, 'declined.md'));
     expect(run(path.join(page, '.declined.md.tmp')).lines[0]).toBe('declined.md: [record] not a regular file; renaming .declined.md.tmp over it would not put the file in its place, so the file is not published');
@@ -4108,6 +4094,14 @@ describe('the page checks both design skills share', () => {
       expect(found(withTransform(bad), 'mark'), bad).toEqual([`[mark] the logo definition (svg.brand-defs) carries transform=${JSON.stringify(bad)}, which points outside the page or runs code`]);
     }
     expect(found(withTransform(`translate(${'1.5 '.repeat(40)}x)`), 'mark')).toHaveLength(1);
+    // A long value that is certainly bad is refused fast as well: 8000 numbers in every separator form, then a broken
+    // separator at the end. An ambiguous number pattern would not finish it in practice; the linear one takes milliseconds.
+    const long = `matrix(${'1.5, -.5 .5-1e-5 '.repeat(2000)}1.5,,1)`;
+    const start = performance.now();
+    const refused = found(withTransform(long), 'mark');
+    expect(performance.now() - start, 'milliseconds to refuse the long value').toBeLessThan(1000);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatch(/^\[mark\] the logo definition \(svg\.brand-defs\) carries transform="matrix\(1\.5, -\.5 /);
   });
 
   it('lets a use draw only the logo: #brand-mark inside a .d-logo, or an id of the logo definition inside it', () => {
