@@ -260,8 +260,8 @@
  * the revision folder itself. A target given with a ".." that the system
  * resolves through a symbolic link is refused, never read. Only a path that is
  * not there is missing: a lookup
- * the system refuses (a folder without search permission) is a record error of its own (record-findings),
- * never unfinished, and the record is kept.
+ * the system refuses (a folder without search permission) names the record
+ * damaged, never unfinished.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
  *
@@ -274,7 +274,7 @@ import { fileURLToPath } from 'node:url';
 import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
-export { frameLookPlan, trustedCss };
+export { frameLookPlan };
 
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
@@ -285,11 +285,17 @@ const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | pa
                     yet is "state: no-record", and a folder with neither a revision nor a mark is no page-dir
   <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
                     <page-dir>/offered.md, declined.md or skipped.md, or its .<name>.tmp: checks the mark
+  --frame-look <revision-dir>
+                    Print only the frame-look block the revision folder's survey.json generates, with its real
+                    newlines, to copy into the page as it stands; exit 2 when survey.json is missing or invalid
   --help            Print this message
 
 Exit 0 clean, 1 findings, 2 input error.`;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// A frame-look finding never prints the block: every printed finding escapes its control characters, newlines too, so
+// no page text can print a line of its own. The block is printed alone by the flag below, from the record only.
+const PRINT_BLOCK = 'print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands';
 const TEMPLATE = path.join(here, '../templates/proposal.html');
 const DRAW_CSS = path.join(here, '../templates/draw/draw.css');
 const TEMPLATE_CHOICE = path.join(here, '../templates/CHOICE.md');
@@ -1027,7 +1033,8 @@ function appLookDeclarations(look) {
 // fold is the CSS one (U+0009, U+000A, U+000C, U+000D, U+0020), never the wider prose fold, and the
 // ends are trimmed of ASCII white space alone, so a value closed by a no-break space stays a different
 // value, the one a browser reads in the declaration.
-const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
+// The fold around a comma is the same ASCII white space: \s would also fold a no-break space there.
+const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ');
 const enoughWhy = (why) => why !== null && words(why) >= 3;
 
 // The kinds, the caps and the per-kind value check are the survey's own (O1-r2): the table, the caps
@@ -1057,7 +1064,7 @@ function checkFrameLook({ root, html, survey, add }) {
   if (plan.css === '') {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${[...plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars), ...(plan.surfaceEdge === null ? [] : ['--surface-edge'])].join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries. The one the record generates:${trustedCss(plan.css)}`);
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${[...plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars), ...(plan.surfaceEdge === null ? [] : ['--surface-edge'])].join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries; ${PRINT_BLOCK}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
@@ -1077,7 +1084,7 @@ function checkFrameLook({ root, html, survey, add }) {
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The comparison folds ASCII white space only, so a character a browser does not read as white space in
     // CSS (a no-break space, say) is a difference, never folded away.
-    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:${trustedCss(plan.css)}`);
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own; ${PRINT_BLOCK}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -2726,12 +2733,10 @@ function readCapped(file, cap) {
 /**
  * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap
  * whose Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or
- * with one byte for byte templates/CHOICE.md: unfinished, with `why`), `damaged` (a written record whose
- * Revision is missing, empty, keeps the template's placeholder, names another revision or no revision
- * name: kept and reported, never removed), `unreadable` (a CHOICE.md that is not a regular file, is over
- * the cap or cannot be read or looked up, or a revision entry that is no real folder: a record error,
- * named like any finding of CHOICE.md and kept, never removed and never read as unfinished), or
- * `missing`.
+ * with one byte for byte templates/CHOICE.md: unfinished, with `why`), `damaged` (a CHOICE.md that is
+ * not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing,
+ * empty, keeps the template's placeholder, names another revision or no revision name, or a revision
+ * entry that is no real folder: kept and reported, never removed), or `missing`.
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
@@ -2742,18 +2747,18 @@ function recordAt(pageFolder, revision) {
     dirStat = lstatOrNull(dir);
     stat = dirStat?.isDirectory() ? lstatOrNull(file) : null;
   } catch (err) {
-    return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
+    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
   }
   if (!dirStat) return { kind: 'missing' };
-  if (!dirStat.isDirectory()) return { kind: 'unreadable', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
+  if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
   if (!stat) return { kind: 'uncommitted', why: 'no CHOICE.md' };
-  if (!stat.isFile()) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
+  if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
   // Read through one descriptor: the file read is the file whose kind and size are checked.
   const read = readCapped(file, CAPS['CHOICE.md']);
-  if (read.why === 'link') return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
-  if (read.why === 'not a file') return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
-  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
-  if (read.why) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
+  if (read.why === 'link') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
+  if (read.why === 'not a file') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
+  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  if (read.why) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
   const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
@@ -2791,7 +2796,7 @@ function lineageFindings(pageFolder, revision, fields) {
     const prev = recordAt(pageFolder, before);
     const status = prev.fields?.get('Status');
     const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
-    const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : prev.kind === 'unreadable' ? 'a record the check cannot read' : 'no written revision';
+    const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
     if (status !== 'replaced' && !pending) out.push(`[record] ${clip(before)} beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`);
   }
   const answer = REPLACED_ANSWER[recordState(fields)];
@@ -2878,16 +2883,17 @@ function entryOf(at) {
     if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.why}): neither folder is removed, as the page of ${clip(below)} may have been shown`]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
-  if (rec.kind === 'damaged') return damaged([rec.why]);
-  // A record the check cannot read is a record error, not damage: row 10 names it, the record is kept and
-  // the folder is never read as unfinished.
-  if (rec.kind === 'unreadable') return { state: 'record-findings', findings: [rec.why] };
   // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
-  // the next publication of that mark (mv -f onto it) would write where the link leads.
+  // the next publication of that mark (mv -f onto it) would write where the link leads. Read before any other return
+  // of a written-or-damaged highest revision, so a damaged record never hides a linked mark beside it.
   const badMarks = MARK_NAMES.flatMap((m) => {
     const s = lstatOrNull(path.join(at, m));
     return s && !s.isFile() ? [`${m}: ${s.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
   });
+  // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
+  // that is no real folder) is damaged like a wrong Revision: kept and reported, never published again, since a
+  // publication (mv -f) onto a linked entry would write into the record it leads to.
+  if (rec.kind === 'damaged') return damaged([rec.why, ...badMarks]);
   if (badMarks.length) return damaged(badMarks);
   const { fields } = rec;
   const state = recordState(fields);
@@ -2906,11 +2912,9 @@ function entryOf(at) {
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
-  // The revision before it holds a wrong or placeholder Revision: it is kept and reported as damaged,
-  // never read as an unwritten revision. A record of it the check cannot read is a record error instead,
-  // named and kept the same way.
+  // The revision before it cannot be read (a denied folder, a record that is no regular file, a malformed Revision): it is
+  // kept and reported as damaged, never read as an unwritten revision.
   if (prev?.kind === 'damaged') return damaged([prev.why]);
-  if (prev?.kind === 'unreadable') return { state: 'record-findings', findings: [prev.why] };
   if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
   const found = checkTarget(path.join(at, top));
   const unread = unreadFindings(found);
@@ -2926,7 +2930,7 @@ function entryOf(at) {
   // of CHOICE.md itself (row 10), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
   if (n > 1n && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
-    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : prev.kind === 'unreadable' ? 'a record the check cannot read' : 'no written revision';
+    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
   if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
@@ -3101,36 +3105,7 @@ const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
 const SVG_ONLY_AGAIN = 'an svg holds only drawing elements (the full rule is in the first svg finding above)';
-// The expected frame-look block is the check's own generated CSS, not quoted page or record text, and
-// references/propose.md tells the reader to copy it from the finding into the page. It is wrapped in the
-// two markers below and printed with its real newlines, the line break before it inside the span, so the
-// copy is the CSS as it stands; every other part of a finding is untrusted page or record text and stays
-// escaped. A marker pair is honoured only when the text between them is what frameLookPlan writes (a
-// :root rule of variables, hex values and a color-scheme line, nothing else): page text that echoed a
-// marker can never carry a control character out raw, since any control character fails the shape and is
-// escaped like the rest.
-const CSS_MARK_OPEN = '\u0002';
-const CSS_MARK_CLOSE = '\u0003';
-const trustedCss = (css) => `${CSS_MARK_OPEN}\n${css}${CSS_MARK_CLOSE}`;
-const GENERATED_CSS = /^[ \t\n\r\f:#%;{}a-z0-9-]*$/i;
-const escapeControls = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-const forTerminal = (s) => {
-  let out = '';
-  for (let i = 0; i < s.length;) {
-    const open = s.indexOf(CSS_MARK_OPEN, i);
-    if (open === -1) { out += escapeControls(s.slice(i)); break; }
-    const close = s.indexOf(CSS_MARK_CLOSE, open + 1);
-    const inner = close === -1 ? null : s.slice(open + 1, close);
-    if (inner !== null && GENERATED_CSS.test(inner)) {
-      out += escapeControls(s.slice(i, open)) + inner;
-      i = close + 1;
-    } else {
-      out += escapeControls(s.slice(i, open + 1));
-      i = open + 1;
-    }
-  }
-  return out;
-};
+const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
@@ -3171,8 +3146,39 @@ function isRecordFolder(dir) {
   return !stat || stat.isDirectory() || stat.isSymbolicLink();
 }
 
+/**
+ * The --frame-look mode: the frame-look block the revision folder's survey.json generates, built by frameLookPlan from
+ * the record only after the check's own shape check passes. The output is that CSS alone (computed #rrggbb values and a
+ * color-scheme line, never record text), so it prints with its real newlines. A record that is missing, a link, over
+ * the cap, unreadable, not JSON or of the wrong shape, or one that generates no block, is an input error.
+ */
+function frameLookOutput(raw) {
+  const dir = path.resolve(raw);
+  const fail = (why) => ({ code: 2, text: `--frame-look: ${why}` });
+  if (upThroughLink(raw, dir) ?? linkRefusal(dir)) return fail('the revision folder is reached through a symbolic link');
+  const dirStat = lstatOrNull(dir);
+  if (!dirStat?.isDirectory()) return fail('a revision folder holding survey.json expected');
+  const file = path.join(dir, 'survey.json');
+  if (!lstatOrNull(file)) return fail('survey.json is missing');
+  const read = readCapped(file, CAPS['survey.json']);
+  if (read.why) return fail(`survey.json cannot be read (${read.why === 'link' ? 'a symbolic link' : read.why === 'over' ? 'over the cap' : read.why === 'not a file' ? 'not a regular file' : clip(read.code)})`);
+  let survey;
+  try { survey = JSON.parse(read.text); } catch { return fail('survey.json is not valid JSON'); }
+  if (surveyShape(survey).length) return fail('survey.json is not a valid look record; check the revision folder for its findings');
+  const { css } = frameLookPlan(survey);
+  if (css === '') return fail('the look record generates no frame-look block; the page carries none');
+  return { code: 0, text: css };
+}
+
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
+  if (argv[0] === '--frame-look') {
+    if (argv.length !== 2 || argv[1].startsWith('--')) { error(`--frame-look takes one revision folder\n\n${USAGE}`); return 2; }
+    let code, text;
+    try { ({ code, text } = frameLookOutput(argv[1])); } catch (err) { code = 2; text = `--frame-look: the revision folder cannot be read (${clip(err?.code ?? 'error')})`; }
+    if (code) error(text); else log(text);
+    return code;
+  }
   const unknown = argv.filter((a) => a.startsWith('--'));
   if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   const target = path.resolve(argv[0]);
@@ -3196,6 +3202,10 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || (mark && name.startsWith('.')) ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
+    // The file to publish is itself a regular file: mv -f of a folder or another kind of entry would put that entry in
+    // the record's place.
+    const self = published && !refused ? lstatOrNull(target) : null;
+    if (self && !self.isFile()) refused = `${clip(name)}: [record] not a regular file, so it is not published`;
     const over = published && !refused ? lstatOrNull(published) : null;
     if (over && !over.isFile()) refused = `${path.basename(published)}: ${over.isSymbolicLink() ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }

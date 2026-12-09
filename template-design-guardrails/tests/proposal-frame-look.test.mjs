@@ -354,10 +354,8 @@ describe('the restored page styles', () => {
 });
 
 describe('the generated frame-look block', () => {
-  // The differs finding prints the block the record generates (bounded: the record's validated look values,
-  // each capped), so the finding carries it and the test reads it whole. The generated CSS is trusted and
-  // wrapped for the terminal with its real newlines kept, so the expectation wraps it the same way.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:${check.trustedCss(planCss)}`;
+  // The differs finding never prints the block: it names the --frame-look flag, which prints the block alone.
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`;
   // The record findings of a revision folder whose survey.json holds the given record.
   const made = [];
   const make = (record) => {
@@ -379,7 +377,7 @@ describe('the generated frame-look block', () => {
 
   it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
-      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the computed #rrggbb of what the record carries. The one the record generates:${check.trustedCss(FULL_CSS)}`,
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the computed #rrggbb of what the record carries; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`,
     ]);
     // With no look values at all the page has no frame-look block.
     expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
@@ -660,13 +658,11 @@ describe('the generated frame-look block', () => {
   it('trims ASCII white space alone at the boundary: a no-break space after the opening tag or before the closing tag is a difference', () => {
     // trim() strips a no-break space too, so a block that opened or closed with one compared equal and
     // passed with no finding; a browser reads the character as part of the selector and drops the rule.
-    const DIFFERS_PLAIN = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:\n${planCss}`;
-    const plain = (fs) => fs.map((f) => f.replaceAll('\u0002', '').replaceAll('\u0003', ''));
     const boundary = (css, before = '\u00a0', after = '\u00a0') => fillSkeleton('.d-app {}').replace(
       /(<style id="frame">[\s\S]*?<\/style>)/,
       `$1\n<style id="frame-look">${before}\n${css}\n${after}</style>`);
-    expect(plain(blockFindings(boundary(FULL_CSS), { look: FULL }))).toEqual([DIFFERS_PLAIN(FULL_CSS)]);
-    expect(plain(blockFindings(boundary(FULL_CSS, '', '\u00a0'), { look: FULL }))).toEqual([DIFFERS_PLAIN(FULL_CSS)]);
+    expect(blockFindings(boundary(FULL_CSS), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(boundary(FULL_CSS, '', '\u00a0'), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
     // ASCII white space at the boundary still folds away.
     expect(blockFindings(boundary(FULL_CSS, ' ', ' '), { look: FULL })).toEqual([]);
   });
@@ -685,29 +681,74 @@ describe('the generated frame-look block', () => {
     ]);
   });
 
-  it('prints the expected block with the real newlines the copy-and-recheck workflow through main needs, untrusted text still escaped', () => {
+  it('prints the expected block alone through --frame-look, and the block copied from that output checks clean through main', () => {
     const dir = tempDir('copyrecheck');
     const revision = path.join(dir, 'notes/r1');
     mkdirSync(revision, { recursive: true });
-    // A style attribute whose echoed text carries a raw newline: the untrusted echo stays escaped.
+    // A style attribute whose echoed text carries a raw newline: the echo stays escaped.
     const page = fillSkeleton('.d-app {}').replace('<div class="topbar">', '<div class="topbar" style="--note: #ffffff\nstill white">');
     writeFileSync(path.join(revision, 'proposal.html'), page);
-    writeFileSync(path.join(revision, 'survey.json'), `${JSON.stringify({ look: FULL }, null, 2)}\n`);
+    const surveyFile = path.join(revision, 'survey.json');
+    writeFileSync(surveyFile, `${JSON.stringify({ look: FULL }, null, 2)}\n`);
     const lines = [];
-    check.main([revision], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
-    const marker = 'The one the record generates:';
-    const finding = lines.find((l) => l.includes(marker));
-    expect(finding, 'the missing-block finding is printed').toBeTruthy();
-    const block = finding.slice(finding.indexOf(marker) + marker.length);
-    expect(block).toBe(`\n${FULL_CSS}`);
-    const note = lines.find((l) => l.includes('--note: #ffffff'));
-    expect(note).toContain('--note: #ffffff\\u000astill white');
-    // The block copied from the finding into the page, as references/propose.md says: the recheck through
+    expect(check.main([revision], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(1);
+    // Every printed finding is one line: the missing-block finding names the flag and carries no block.
+    expect(lines.every((l) => !/[\n\r]/.test(l))).toBe(true);
+    const missing = lines.find((l) => l.includes('the frame-look block is missing'));
+    expect(missing).toContain('node scripts/check-proposal.mjs --frame-look <revision folder>');
+    expect(missing).not.toMatch(/:root \{|#171717/);
+    expect(lines.find((l) => l.includes('--note: #ffffff'))).toContain('--note: #ffffff\\u000astill white');
+    // The flag prints the block the record generates and nothing else, with its real newlines, and exits 0.
+    const out = [];
+    const err = [];
+    expect(check.main(['--frame-look', revision], { log: (l) => out.push(l), error: (l) => err.push(l) })).toBe(0);
+    expect(err).toEqual([]);
+    expect(out).toEqual([FULL_CSS]);
+    expect(out[0]).toBe(check.frameLookPlan({ look: FULL }).css);
+    // The block copied from that output into the page, as references/propose.md says: the recheck through
     // main has no frame-look finding left.
-    writeFileSync(path.join(revision, 'proposal.html'), page.replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1<style id="frame-look">${block}\n</style>`));
+    writeFileSync(path.join(revision, 'proposal.html'), page.replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look">\n${out[0]}\n</style>`));
     const again = [];
     check.main([revision], { log: (l) => again.push(l), error: (l) => again.push(l) });
-    expect(again.some((l) => l.includes('frame-look block is missing') || l.includes('frame-look block differs'))).toBe(false);
+    // Only the style attribute's own finding is left of the frame-look findings: the block itself is clean.
+    const left = again.filter((l) => l.startsWith('proposal.html: [frame-look]'));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain('sets --note in a style attribute');
+    // A record that is missing or invalid, or no single folder, is an input error: exit 2, a short message, no block.
+    const flag = (args) => { const o = []; const e = []; const code = check.main(args, { log: (l) => o.push(l), error: (l) => e.push(l) }); return { code, o, e }; };
+    for (const [text, why] of [['{', 'survey.json is not valid JSON'], [JSON.stringify({ look: FULL, frameFallback: 'none' }), 'survey.json is not a valid look record; check the revision folder for its findings'], [JSON.stringify({ look: {} }), 'the look record generates no frame-look block; the page carries none']]) {
+      writeFileSync(surveyFile, text);
+      expect(flag(['--frame-look', revision]), why).toEqual({ code: 2, o: [], e: [`--frame-look: ${why}`] });
+    }
+    rmSync(surveyFile);
+    expect(flag(['--frame-look', revision])).toEqual({ code: 2, o: [], e: ['--frame-look: survey.json is missing'] });
+    expect(flag(['--frame-look']).code).toBe(2);
+    expect(flag(['--frame-look', revision, revision]).code).toBe(2);
+    expect(flag(['--frame-look']).o).toEqual([]);
+  });
+
+  it('prints no forged state or clean line: page text with newlines and the former marker characters stays one escaped line', () => {
+    const dir = tempDir('forge');
+    const page = path.join(dir, '.frontx/proposals/notes');
+    const revision = path.join(page, 'r1');
+    mkdirSync(revision, { recursive: true });
+    const forged = ['\u0002\nstate: awaiting\n\u0003', '\nclean: 0 findings\n', '\u0002\nclean: 0 findings\n\u0003', '\r\nstate: selected\r\n'];
+    // Each forged text sits where a finding quotes the page: in the app-look block and in a style attribute.
+    const html = fillSkeleton(forged.map((f, i) => `.d-app { --d-x${i}: a${f}b; }`).join('\n'))
+      .replace('<div class="topbar">', `<div class="topbar" style="--note: #ffffff${forged.join('')}">`);
+    writeFileSync(path.join(revision, 'proposal.html'), html);
+    writeFileSync(path.join(revision, 'survey.json'), `${JSON.stringify({ look: FULL }, null, 2)}\n`);
+    // A record naming its revision, so the page folder's check reaches the page (row 10, with the page's findings).
+    writeFileSync(path.join(revision, 'CHOICE.md'), '- Revision: r1\n');
+    for (const target of [revision, path.join(revision, 'proposal.html'), page]) {
+      const lines = [];
+      expect(check.main([target], { log: (l) => lines.push(...l.split(/\r\n|\n|\r/)), error: (l) => lines.push(...l.split(/\r\n|\n|\r/)) }), target).toBe(1);
+      // Split on every line break the terminal would show: only the check's own last lines may start so.
+      const own = target === page ? 2 : 1;
+      expect(lines.slice(0, -own).filter((l) => /^(?:state|clean):/.test(l)), target).toEqual([]);
+      expect(lines.at(-1), target).toMatch(/^\d+ finding\(s\)$/);
+      expect(lines.join('\n'), target).toContain('\\u0002\\u000astate: awaiting\\u000a\\u0003');
+    }
   });
 
   it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
@@ -768,19 +809,53 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(withBlock(plan.css), { look })).toHaveLength(1);
   });
 
+  it('scores the frame\'s default surface mixes when the look leaves the surfaces incomplete beside a written base, and falls them back the same way', () => {
+    // bg white, text #767676, no surface and no subtle: the frame's defaults would paint the text 4% and
+    // 8% into the background (4.3:1 and 4.1:1 under the text), so the group is scored on those mixes and
+    // falls back like a filled group that fails: written as the background, recorded, with an edge.
+    for (const look of [{ bg: '#ffffff', text: '#767676' }, { bg: '#ffffff', text: '#767676', surface: '#f0f0f0' }, { bg: '#ffffff', text: '#767676', subtle: 'unresolved' }]) {
+      const plan = check.frameLookPlan({ look });
+      const name = JSON.stringify(look);
+      expect(plan.included, name).toEqual(['base', 'secondary-surfaces']);
+      expect(plan.fallback, name).toEqual([{ group: 'secondary-surfaces', ratio: 4.1, why: 'text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met' }]);
+      expect(plan.surfaceEdge, name).toBe('#767676');
+      expect(plan.css, name).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}');
+      expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback }), name).toEqual([]);
+      // The record that leaves the fallback out is a finding: the page would paint the failing mixes.
+      expect(blockFindings(withBlock(plan.css), { look }), name).toHaveLength(1);
+    }
+    // Default mixes that pass leave the group out with nothing recorded, as before; with no base there is
+    // nothing the defaults derive from the look, so nothing is scored.
+    const passing = check.frameLookPlan({ look: { bg: '#ffffff', text: '#171717' } });
+    expect(passing).toMatchObject({ included: ['base'], fallback: [], surfaceEdge: null });
+    expect(check.frameLookPlan({ look: { text: '#767676' } })).toMatchObject({ included: [], fallback: [], surfaceEdge: null });
+  });
+
   it('sets --surface-edge to the look\'s line in the surfaces fallback, and writes it nowhere else', () => {
-    // bg white, text #767676, surface and subtle white, line #8c8c8c: the surfaces fall back and are
-    // painted with the background, so the frame separates them from the page by an edge in the look's
-    // line colour; the block writes it in the fallback alone, and a page whose look fills the surfaces
-    // (or no look at all) carries none.
-    const look = { bg: '#ffffff', text: '#767676', surface: '#ffffff', subtle: '#ffffff', line: '#8c8c8c' };
+    // bg white, text #767676, surface and subtle white, muted black, line #8c8c8c: the surfaces fall back
+    // and are painted with the background, so the frame separates them from the page by an edge in the
+    // look's line colour (3.3:1 on the background); the block writes it in the fallback alone, and a page
+    // whose look fills the surfaces (or no look at all) carries none.
+    const look = { bg: '#ffffff', text: '#767676', surface: '#ffffff', subtle: '#ffffff', muted: '#000000', line: '#8c8c8c' };
     const plan = check.frameLookPlan({ look });
-    expect(plan.included).toEqual(['base', 'secondary-surfaces']);
+    expect(plan.included).toEqual(['base', 'secondary-surfaces', 'secondary-text']);
     expect(plan.fallback).toEqual([{ group: 'secondary-surfaces', ratio: 4.1, why: 'text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met' }]);
     expect(plan.surfaceEdge).toBe('#8c8c8c');
-    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #8c8c8c;\n}');
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #000000; --line: #8c8c8c;\n  --surface-edge: #8c8c8c;\n}');
     expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback })).toEqual([]);
-    // A line the record leaves unresolved, or one that resolves to no finite colour, reads as the text.
+    // A line the block does not write (its group left out: no muted, or the line unresolved or with no
+    // opaque colour), or one under 3:1 on the background (the line equal to the background, a line just
+    // under 3:1), never draws the edge: it is the text colour the base pair passed.
+    const noMuted = { ...look };
+    delete noMuted.muted;
+    for (const [name, value] of [['no muted', noMuted], ['line equal to bg', { ...look, line: '#ffffff' }], ['line under 3:1', { ...look, line: '#959595' }]]) {
+      const edge = check.frameLookPlan({ look: value });
+      expect(edge.surfaceEdge, name).toBe('#767676');
+      expect(edge.css, name).toContain('--surface-edge: #767676;');
+      expect(blockFindings(withBlock(edge.css), { look: value, frameFallback: edge.fallback }), name).toEqual([]);
+    }
+    // At exactly the edge of 3:1 the line still shows: #949494 on white is 3.03:1.
+    expect(check.frameLookPlan({ look: { ...look, line: '#949494' } }).surfaceEdge).toBe('#949494');
     for (const value of ['unresolved', 'rgb(140 140 140 / 0.5)']) {
       const noLine = check.frameLookPlan({ look: { ...look, line: value } });
       expect(noLine.surfaceEdge, value).toBe('#767676');
@@ -971,5 +1046,15 @@ describe('the placement check on a hostile page', () => {
     // found by its full text where the move put it.
     expect((withDecoy.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
     expect((plain.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
+  });
+});
+
+describe('the app-look values compared with the record', () => {
+  it('folds only ASCII white space around a comma: a no-break space there is a different value', () => {
+    const findings = (value) => check.checkPage(fillSkeleton(`.d-app { --d-font: ${value}; }`), { survey: { look: { font: 'Inter, sans-serif' } } }).findings.filter((f) => f.startsWith('[app-look]'));
+    for (const value of ['Inter, sans-serif', 'Inter , sans-serif', 'Inter,sans-serif', 'Inter ,\tsans-serif']) expect(findings(value), JSON.stringify(value)).toEqual([]);
+    for (const value of ['Inter\u00a0, sans-serif', 'Inter,\u00a0sans-serif', 'Inter\u3000,sans-serif']) {
+      expect(findings(value), JSON.stringify(value)).toEqual([`[app-look] --d-font is ${value} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
+    }
   });
 });

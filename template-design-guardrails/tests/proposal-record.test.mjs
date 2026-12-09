@@ -158,16 +158,13 @@ describe('the entry state of a page folder, over every state of its marks and it
     // Row 5: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 6.
     const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
     if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
-    // Row 6: a wrong or placeholder Revision in a readable record; nothing else is damage.
-    if (['names-another', 'placeholder'].includes(c.d4)) return 'damaged';
-    // Row 10: a record error of the highest revision (unreadable, not a regular file, over the cap).
-    if (['not-a-file', 'over-cap'].includes(c.d4)) return 'record-findings';
+    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
+    if (c.d4 !== 'names-it') return 'damaged';
     // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
     const pair = c.top === 2 && c.rep === 'r1' && ANSWERED.includes(c.prev) && c.d7 === 'awaiting';
     if (pair && c.prev.endsWith('-invalid')) return 'damaged';
-    // Row 6: the revision before the highest holds a wrong or placeholder Revision; row 10 a record error.
-    if (c.top === 2 && ['malformed', 'names-another'].includes(c.prev)) return 'damaged';
-    if (c.top === 2 && ['not-a-file', 'over-cap'].includes(c.prev)) return 'record-findings';
+    // Row 6: the revision before the highest is damaged.
+    if (c.top === 2 && ['not-a-file', 'over-cap', 'malformed', 'names-another'].includes(c.prev)) return 'damaged';
     if (!c.page) return 'page-missing';
     // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 10), not a broken lineage.
     const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7) || (c.top === 2 && ['none', 'R1'].includes(c.rep));
@@ -524,6 +521,47 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(stateOf(page)).toBe('no-record');
   });
 
+  it.skipIf(!canLink)('never publishes through a linked revision or page folder, nor a temporary entry that is no file', () => {
+    // The documented publication: check .<name>.tmp, and only when the check passes, mv -f it over its name.
+    const publish = (tmpFile) => {
+      const result = run(tmpFile);
+      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
+      return result;
+    };
+    const page = copyOf();
+    const kept = readFileSync(choice(page, 'r2'));
+    const same = () => readFileSync(choice(page, 'r2')).equals(kept);
+    // r3 is a symbolic link to r2: r3/.CHOICE.md.tmp lands in r2, and mv -f onto r3/CHOICE.md would overwrite r2's record.
+    symlinkSync('r2', path.join(page, 'r3'));
+    writeFileSync(path.join(page, 'r3/.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Revision', 'r3'));
+    expect(publish(path.join(page, 'r3/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (r3), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(same(), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+    rmSync(path.join(page, 'r3'));
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    // A page folder reached through a link is refused the same way, for a record and for every mark.
+    const linked = path.join(path.dirname(page), 'tasks-link');
+    symlinkSync('team-tasks', linked);
+    writeFileSync(path.join(linked, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
+    expect(publish(path.join(linked, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(same()).toBe(true);
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    for (const m of MARK_FILES) {
+      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m]);
+      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path`, '1 finding(s)'] });
+      expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
+      rmSync(path.join(page, `.${m}.tmp`));
+    }
+    rmSync(linked);
+    // A temporary entry that is no regular file is never published: mv -f would put a folder in the record's place.
+    for (const temp of [path.join(page, 'r2/.CHOICE.md.tmp'), ...MARK_FILES.map((m) => path.join(page, `.${m}.tmp`))]) {
+      mkdirSync(temp);
+      expect(publish(temp), temp).toEqual({ code: 1, lines: [`${path.basename(temp)}: [record] not a regular file, so it is not published`, '1 finding(s)'] });
+      expect(lstatSync(temp).isDirectory(), temp).toBe(true);
+    }
+    expect(same()).toBe(true);
+    for (const m of MARK_FILES) expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
+  });
+
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
     const page = copyOf();
     rmSync(path.join(page, 'r1'), { recursive: true });
@@ -562,14 +600,14 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(stateOf(page)).toBe('page-findings');
   });
 
-  it.skipIf(!canDenyRead)('names the row its record error or its unreadable file gives when a file of its highest revision has no read permission', () => {
+  it.skipIf(!canDenyRead)('names the folder damaged when a file of its highest revision has no read permission', () => {
     const page = copyOf();
-    for (const [rel, want] of [['r2/CHOICE.md', 'record-findings'], ['r2/proposal.html', 'damaged'], ['r2/survey.json', 'damaged']]) {
+    for (const rel of ['r2/CHOICE.md', 'r2/proposal.html', 'r2/survey.json']) {
       const file = path.join(page, rel);
       chmodSync(file, 0o000);
       try {
-        expect(stateOf(page), rel).toBe(want);
-        expect(run(page).lines.slice(-2), rel).toEqual([`state: ${want}`, '1 finding(s)']);
+        expect(stateOf(page), rel).toBe('damaged');
+        expect(run(page).lines.slice(-2), rel).toEqual(['state: damaged', '1 finding(s)']);
       } finally {
         chmodSync(file, 0o644);
       }
@@ -577,13 +615,13 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(stateOf(page)).toBe('awaiting');
   });
 
-  it.skipIf(!canDenyRead)('names the row its unreadable record gives when a revision folder cannot be searched, and never reads it unfinished', () => {
+  it.skipIf(!canDenyRead)('names the folder damaged when a revision folder cannot be searched, and never reads it unfinished', () => {
     const page = copyOf();
     const r2 = path.join(page, 'r2');
     chmodSync(r2, 0o000);
     try {
-      expect(stateOf(page)).toBe('record-findings');
-      expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: record-findings', '1 finding(s)'] });
+      expect(stateOf(page)).toBe('damaged');
+      expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
     } finally {
       chmodSync(r2, 0o755);
     }
@@ -591,7 +629,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     const r1 = path.join(page, 'r1');
     chmodSync(r1, 0o000);
     try {
-      expect(stateOf(page)).toBe('record-findings');
+      expect(stateOf(page)).toBe('damaged');
     } finally {
       chmodSync(r1, 0o755);
     }
@@ -604,7 +642,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     }
   });
 
-  it.skipIf(!canLink)('names the row its unreadable page gives when a file of its highest revision cannot be read, and never removes it', () => {
+  it.skipIf(!canLink)('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     renameSync(path.join(page, 'r2/survey.json'), path.join(page, 'survey.away'));
@@ -615,8 +653,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     symlinkSync(path.join(example, 'r2/CHOICE.md'), path.join(page, 'r2/CHOICE.link'));
     rmSync(file);
     renameSync(path.join(page, 'r2/CHOICE.link'), file);
-    // A CHOICE.md that is a link is a record error of its own: row 10, kept, never removed.
-    expect(stateOf(page)).toBe('record-findings');
+    expect(stateOf(page)).toBe('damaged');
     expect(existsSync(path.join(page, 'r2'))).toBe(true);
   });
 
@@ -670,7 +707,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(check.checkTarget(top).filter((f) => f.startsWith('CHOICE.md: [record] Replaces'))).toEqual([]);
   });
 
-  it('keeps a readable record that is not a byte copy of the template in its normal state, and names only a wrong or placeholder Revision damaged', () => {
+  it('keeps a readable record that is not a byte copy of the template in its normal state, and names a wrong or placeholder Revision or a record it cannot read damaged', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     // A written record with every field whole keeps its row: awaiting, not damaged.
@@ -682,9 +719,9 @@ describe('the publication of a record and a mark, and a record folder the check 
     writeFileSync(file, set(readText(file), 'Revision', /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1]));
     expect(stateOf(page)).toBe('damaged');
     expect(existsSync(file)).toBe(true);
-    // A record error (unreadable, over the cap) is a record finding instead, also kept.
+    // A record the check cannot read (over the cap) is damaged too, also kept: never published again.
     writeFileSync(file, `${readText(file)}\n${'x'.repeat(256 * 1024)}\n`);
-    expect(stateOf(page)).toBe('record-findings');
+    expect(stateOf(page)).toBe('damaged');
     expect(existsSync(file)).toBe(true);
   });
 
@@ -694,12 +731,12 @@ describe('the publication of a record and a mark, and a record folder the check 
     // r01 is no revision name: ignored.
     mkdirSync(path.join(page, 'r01'));
     expect(stateOf(page)).toBe('awaiting');
-    // A file r3 is a record error of the highest entry, never removed; so is a link r3 to a revision folder.
+    // A file r3 is damaged, never removed; so is a link r3 to a revision folder.
     writeFileSync(path.join(page, 'r3'), 'x');
-    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: record-findings', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: damaged', '1 finding(s)']);
     rmSync(path.join(page, 'r3'));
     symlinkSync(path.join(page, 'r2'), path.join(page, 'r3'));
-    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: record-findings', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: damaged', '1 finding(s)']);
   });
 
   it('removes no unfinished revision above another unwritten one: r1 written, r2 and r3 without CHOICE.md are damaged and kept', () => {
@@ -1308,6 +1345,15 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     mkdirSync(path.join(page, 'declined.md'));
     expect(run(page)).toEqual({ code: 1, lines: ['declined.md: [record] not a regular file', 'state: damaged', '1 finding(s)'] });
     rmSync(path.join(page, 'declined.md'), { recursive: true });
+    // A damaged highest entry never hides a linked mark: a link r3 to r2 (whose republication would write into r2's
+    // kept record) and a linked mark are both reported, and nothing is changed.
+    const kept = readFileSync(choice(page, 'r2'));
+    symlinkSync(path.join(page, 'r2'), path.join(page, 'r3'));
+    symlinkSync(path.join(root, 'outside.md'), path.join(page, 'skipped.md'));
+    expect(run(page)).toEqual({ code: 1, lines: ['r3: [record] a symbolic link, not a revision folder', 'skipped.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '2 finding(s)'] });
+    expect(readFileSync(choice(page, 'r2')).equals(kept)).toBe(true);
+    rmSync(path.join(page, 'r3'));
+    rmSync(path.join(page, 'skipped.md'));
     // A whole mark beside a revision decides nothing.
     writeFileSync(path.join(page, 'skipped.md'), MARK['skipped.md']);
     expect(run(page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });

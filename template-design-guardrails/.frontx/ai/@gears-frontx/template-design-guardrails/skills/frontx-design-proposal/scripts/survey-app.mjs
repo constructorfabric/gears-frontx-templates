@@ -505,8 +505,9 @@ export const FRAME_DERIVED_VARS = ['--line-strong', '--link', '--note', '--note-
  * taken whole or left whole. `pairs` are the look key combinations the frame really paints against, and
  * are read only when every group they need is included; the note number on its marker is the base pair
  * itself (--note is --text on --bg). A group the look fills only partly is left out whole without a
- * record; a group whose contrast falls under 4.5:1, or that is left out with a group it is read against,
- * is recorded in the survey record's frameFallback.
+ * record, except the secondary surfaces beside an included base: the template's default mixes of the
+ * base pair are scored in their place. A group whose contrast falls under 4.5:1, or that is left out
+ * with a group it is read against, is recorded in the survey record's frameFallback.
  */
 export const FRAME_LOOK_GROUPS = [
   { name: 'base', keys: ['bg', 'text'], vars: ['--bg', '--text'], pairs: [['text', 'bg']] },
@@ -750,11 +751,13 @@ const finiteTriple = (t) => t !== null && t.every((c) => Number.isFinite(c));
  * entries the left-out groups are recorded by, and the color-scheme value the record's colorScheme carries.
  * The block never carries the record's text: every value it writes is the computed colour, the opaque
  * #rrggbb the one resolver reads out of the record's value (A), and every pair is scored on exactly the
- * colour the block writes (C). The secondary surfaces are the one fallen-back group the block still
+ * colour the block writes (C). A surfaces group the record leaves incomplete beside an included base is
+ * scored on the template's default mixes (the text 4% and 8% into the background), the colours the page
+ * then paints. The secondary surfaces are the one fallen-back group the block still
  * writes: the base pair passed, so the block paints --raise and --raise-2 with the background #rrggbb it
  * computed to, and the record still names the group in frameFallback. That fallback alone also sets one
- * more frame variable, --surface-edge, to the computed line colour (the look's line, or the text colour
- * when the record carries no line that resolves): with the surfaces written equal to the background, the
+ * more frame variable, --surface-edge: the look's line when the block writes it and it reaches 3:1 on the
+ * background, else the computed text colour. With the surfaces written equal to the background, the
  * frame separates them from the page by a 1px edge in that colour instead of a fill. surfaceEdge carries
  * the #rrggbb when the block writes it, null when it does not (a page outside the fallback carries none).
  */
@@ -770,13 +773,20 @@ export function frameLookPlan(survey) {
   for (const group of FRAME_LOOK_GROUPS) {
     // An incomplete group is left out whole: a value the record does not hold, left unresolved, or one
     // that resolves to no colour at all (no entry, as before). The template's system default applies.
-    if (!group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null)) continue;
+    // The surfaces are the one exception while the base is included: the template's defaults then derive
+    // them from the written base pair (the text 4% and 8% into the background), so those mixes are what
+    // the page paints and what is scored. A pair that fails sends the group to the same fallback as a
+    // complete group that fails; mixes that pass leave the group out with no record, as before.
+    const complete = group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null);
+    const defaultSurfaces = !complete && group.name === 'secondary-surfaces' && included.has('base');
+    if (!complete && !defaultSurfaces) continue;
     const unmet = (group.needs ?? []).filter((name) => !included.has(name));
     if (unmet.length) {
       fallback.push({ group: group.name, ratio: null, why: `left out with the ${unmet.join(' and ')} group, whose colour it is read against` });
       continue;
     }
     const written = group.keys.map((key) => {
+      if (defaultSurfaces) return frameMix(writtenBy.get('text'), writtenBy.get('bg'), key === 'surface' ? 0.04 : 0.08);
       const triple = colourOf.get(key);
       if (group.name === 'secondary-surfaces' && frameSameTriple(triple, colourOf.get('bg'))) {
         return frameMix(colourOf.get('text'), colourOf.get('bg'), key === 'surface' ? 0.04 : 0.08);
@@ -821,18 +831,22 @@ export function frameLookPlan(survey) {
       });
       continue;
     }
+    if (defaultSurfaces) continue;
     included.add(group.name);
     group.keys.forEach((key, i) => writtenBy.set(key, written[i]));
   }
   const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
   // The one edge the fallback draws: the surfaces stand written with the background (the group recorded
-  // above), so the frame separates them from the page by a 1px edge instead of a fill, in the look's
-  // line colour, or in the text colour when the record's line is absent, left unresolved, or resolves to
-  // no finite colour. The base pair passed for this fallback to stand, so the text colour is written.
-  // Only this fallback sets the variable: a page outside it carries none.
+  // above), so the frame separates them from the page by a 1px edge instead of a fill. The edge is the
+  // look's line only when the block writes it (its group, the secondary text, was included) and it stands
+  // at least 3:1 against the background, the contrast a boundary needs to be seen; otherwise it is the
+  // computed text colour, which the base pair passed at 4.5:1 for this fallback to stand. Only this
+  // fallback sets the variable: a page outside it carries none.
   const surfaceFellBack = included.has('secondary-surfaces') && fallback.some((f) => f.group === 'secondary-surfaces');
-  const lineTriple = colourOf.get('line') != null && finiteTriple(colourOf.get('line')) ? colourOf.get('line') : null;
-  const surfaceEdge = surfaceFellBack ? frameHex(lineTriple ?? writtenBy.get('text') ?? colourOf.get('text')) : null;
+  const pageBg = writtenBy.get('bg');
+  const line = included.has('secondary-text') ? writtenBy.get('line') : undefined;
+  const lineShows = line !== undefined && line !== null && pageBg !== undefined && pageBg !== null && frameContrast(line, pageBg) >= 3;
+  const surfaceEdge = surfaceFellBack ? frameHex(lineShows ? line : writtenBy.get('text')) : null;
   const lines = [];
   if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
   for (const group of FRAME_LOOK_GROUPS) {
