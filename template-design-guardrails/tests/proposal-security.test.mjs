@@ -107,9 +107,13 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it.each([
-    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'color(display-p3 1 0 0 / 0.5)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
-      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`]],
-    ['length', 'h1', ['37px', '1.25rem', '-0.02em', '0', 'normal'], ['37px;', 'calc(1px)', '10vw', '1e3px', `${'1'.repeat(500)}.5`]],
+    // The colour forms are the typed check's own: rgb, rgba, hsl, hsla, oklch, oklab and color-mix.
+    // color() and the other functions it refuses never reach survey.json: the survey drops them
+    // (tests/proposal-frame-look.test.mjs), so the shape here refuses them with it.
+    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
+      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`, 'color(display-p3 1 0 0 / 0.5)', 'hwb(210 20% 90%)', 'lab(50% 20 10)', 'lch(50% 20 180)']],
+    // A length has its unit, 0 included, and never goes below zero; "normal" only h1-track may take.
+    ['length', 'h1', ['37px', '1.25rem'], ['37px;', 'calc(1px)', '10vw', '1e3px', `${'1'.repeat(500)}.5`, '-0.02em', '0', 'normal', 'none']],
     ['font family list', 'font', ["'Inter', ui-sans-serif, sans-serif", `${'a,'.repeat(149)}ab`], ["'Inter", 'a; b', 'url(x)', `${'a,'.repeat(150)}a`]],
     ['weight', 'h1-weight', ['600', 'bold'], ['650', '600 !important']],
     ['text case', 'th-case', ['uppercase', 'none'], ['upper']],
@@ -649,8 +653,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     survey.main(['--project', root], out.io);
     expect(`${out.out.join('\n')}\n${JSON.stringify(survey.survey(root))}`).not.toContain('KITSECRET');
-    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)']) expect(survey.kitValueFits(v), v).toBe(false);
-    for (const v of ['color(display-p3 1 0 0 / 0.5)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)']) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'color(display-p3 1 0 0 / 0.5)']) expect(survey.kitValueFits(v), v).toBe(false);
+    for (const v of ['rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)']) expect(survey.kitValueFits(v), v).toBe(true);
   });
 
   // The project chooses where node_modules/@gears-frontx/ui-kit leads: a kit link to the project root must not make the
@@ -1231,9 +1235,12 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
 describe('check-proposal.mjs refuses what would load or run anything', () => {
   const page = readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/proposal.html'), 'utf8');
+  // The record the page was drawn from: a revision folder check reads it beside the page, so a page-only
+  // check here carries it too (the page's frame-look block is read against it).
+  const record = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/survey.json'), 'utf8'));
   const swap = (from, to) => { expect(page.includes(from), from).toBe(true); return page.replaceOrFail(from, to); };
   const atEnd = (html) => swap('</main>', `${html}</main>`);
-  const findings = (html) => check.checkPage(html).findings;
+  const findings = (html) => check.checkPage(html, { survey: record }).findings;
 
   it.each([
     ['frame', 'an extra <script> block', swap('  --d-bg: #f1f5f9;', '  --d-bg: #f1f5f9; </STYLE><script>alert(document.domain)</script><style>')],
@@ -1494,19 +1501,28 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
   ])('judges the id of the logo definition %s: %s', (_, id) => {
     const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
     const html = logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<path id="${id}" d="M10 10h12v12H10z"/></symbol>`);
-    expect(findings(html)).toEqual([`[mark] the logo definition (svg.brand-defs) carries id="${id}", which points outside the page or runs code`]);
+    // The docs-redesign page with its own record: the frame-look block it carries is read against it. The edited
+    // definition no longer matches the record's brandDefs, so that mark finding stands beside the id one.
+    const docsRecord = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/survey.json'), 'utf8'));
+    expect(check.checkPage(html, { survey: docsRecord }).findings).toEqual([
+      `[mark] the logo definition (svg.brand-defs) carries id="${id}", which points outside the page or runs code`,
+      '[mark] the logo definition differs from survey.json brandDefs; paste it as it is',
+    ]);
   });
 
   // Each <use> a browser expands into its target's subtree, so uses of uses across nested levels draw a number of shapes
   // that grows as a power of the depth. The survey refuses a logo of more than 16; the check holds the same cap itself,
-  // also with no survey.json beside the page.
+  // also with no survey.json beside the page. Read without the record, the page carries its frame-look block with
+  // nothing to read it against: that finding stands beside the mark one, and the mark rule is what this test holds.
   it('refuses a logo definition of more than 16 <use> elements across nested levels, with no survey.json', () => {
     const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
     // Eight levels of symbols, each drawing the next twice: 16 uses, and one more in the last row.
     const levels = (extra) => Array.from({ length: 8 }, (_, k) => `<symbol id="s${k}">${`<use href="#s${k + 1}"/>`.repeat(k === 7 ? 2 + extra : 2)}</symbol>`).join('');
     const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/></symbol>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol>`);
-    expect(findings(defs(-1))).toEqual([]);
-    expect(findings(defs(0))).toEqual(['[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound']);
+    const noRecord = (html) => check.checkPage(html).findings;
+    const NO_RECORD = '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
+    expect(noRecord(defs(-1))).toEqual([NO_RECORD]);
+    expect(noRecord(defs(0))).toEqual([NO_RECORD, '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound']);
   });
 
   it('accepts an https link to the tracker issue in the top bar\'s page facts only', () => {
@@ -1598,14 +1614,17 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
     expect(check.checkTarget(copy(pageId, revision))).toContain(finding);
   });
 
+  // A record the check cannot read is no record to read the page's frame-look block against, so the page
+  // check adds its frame-look finding beside the record one, and the page and CHOICE.md are still checked.
+  const NO_RECORD = 'proposal.html: [frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
   it.each([
-    ['42', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out']],
-    ['{"brandDefs":5}', ['survey.json: [record] brandDefs is neither text nor null; write it with survey-app.mjs --out']],
-    ['{"look":{"bg":1}}', ['survey.json: [record] look is not an object of text values; write it with survey-app.mjs --out']],
-    ['{"brandMark":{"kind":"svg"}}', ['survey.json: [record] brandMark of kind svg holds no svg text; write it with survey-app.mjs --out']],
-    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no src text; write it with survey-app.mjs --out']],
-    ['{"variants":{"a":1}}', ['survey.json: [record] variants is not an object of text values; write it with survey-app.mjs --out']],
-    ['null', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out']],
+    ['42', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandDefs":5}', ['survey.json: [record] brandDefs is neither text nor null; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"look":{"bg":1}}', ['survey.json: [record] look is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandMark":{"kind":"svg"}}', ['survey.json: [record] brandMark of kind svg holds no svg text; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no src text; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"variants":{"a":1}}', ['survey.json: [record] variants is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
+    ['null', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out', NO_RECORD]],
   ])('reports a survey.json of the wrong shape (%s) as a record finding and still checks the page and CHOICE.md', (text, want) => {
     const dir = copy('team-tasks', 'r1');
     writeFileSync(path.join(dir, 'survey.json'), text);
@@ -1630,13 +1649,16 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
   });
 
   // A link would let the record name a file elsewhere; the check names it and reads nothing through it.
+  // With the record unreadable the page's frame-look block is read against nothing, so its finding stands too.
   it.skipIf(process.platform === 'win32').each(['survey.json', 'CHOICE.md'])('refuses %s as a symbolic link, even one to an identical file', (name) => {
     const dir = copy('team-tasks', 'r1');
     const real = path.join(tempDir(), name);
     cpSync(path.join(dir, name), real);
     rmSync(path.join(dir, name));
     symlinkSync(real, path.join(dir, name));
-    expect(check.checkTarget(dir)).toEqual([`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`]);
+    const want = [`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`];
+    if (name === 'survey.json') want.push(NO_RECORD);
+    expect(check.checkTarget(dir)).toEqual(want);
   });
 
   it('checks Chosen against the options in a replaced revision too', () => {

@@ -19,8 +19,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
 const examples = ['account-settings/r1', 'docs-redesign/r1', 'invite-teammate/r1', 'team-tasks/r1', 'team-tasks/r2'];
-const read = (rev) => readFileSync(path.join(skill, 'assets/proposals', rev, 'proposal.html'), 'utf8');
-const findings = (html) => check.checkPage(html).findings;
+// The page's own record: a revision folder check reads survey.json beside the page, and the frame-look block the
+// page carries is read against it, so a page-only check here carries the record of the page it was read from.
+// read remembers the revision it read last; findings uses its record unless the call names another one.
+const surveyOf = (rev) => JSON.parse(readFileSync(path.join(skill, 'assets/proposals', rev, 'survey.json'), 'utf8'));
+let lastRev = null;
+const read = (rev) => { lastRev = rev; return readFileSync(path.join(skill, 'assets/proposals', rev, 'proposal.html'), 'utf8'); };
+const findings = (html, rev = lastRev) => check.checkPage(html, { survey: rev ? surveyOf(rev) : null }).findings;
 
 const CHIPS = { accepted: 'angenommen', proposed: 'vorgeschlagen', open: 'offen' };
 const COLUMNS = { Part: 'Teil', Today: 'Heute', Proposed: 'Vorschlag', Screen: 'Bildschirm', Address: 'Adresse', 'Today the same link opens': 'Heute öffnet derselbe Link' };

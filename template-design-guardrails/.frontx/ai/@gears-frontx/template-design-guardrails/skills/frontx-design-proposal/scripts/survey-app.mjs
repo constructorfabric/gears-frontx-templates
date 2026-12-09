@@ -228,7 +228,7 @@ const LOOK_KINDS = Object.fromEntries([
   ...COLOUR_KEYS.map((k) => [k, 'colour']), ...LENGTH_KEYS.map((k) => [k, 'length']),
   ['font', 'font family list'], ['h1-weight', 'weight'], ['band-title-weight', 'weight'], ['th-case', 'text case'],
 ]);
-const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix']);
+const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'color-mix']);
 /** The CSS named colours, with transparent and currentcolor: the only single words a colour may be. */
 const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
 cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
@@ -241,7 +241,7 @@ mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldla
 paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
 seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
 whitesmoke yellow yellowgreen transparent currentcolor`.split(/\s+/));
-/** The words color() and color-mix() take: in, the colour spaces, the hue interpolation words. */
+/** The words color-mix() takes: in, the colour spaces, the hue interpolation words. */
 const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
 const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?/iy;
 /** A hex colour has 3, 4, 6 or 8 digits. */
@@ -299,10 +299,24 @@ const SHAPES = {
   // names in any ASCII case (the kit writes currentColor), so the value is read in ASCII lower case; no other letter
   // is folded, so a letter outside ASCII never turns into a name.
   colour: (v) => { const l = asciiLower(v); return COLOUR_HEX_ONLY.test(l) || NAMED_COLOURS.has(l) || colourFunction(l); },
-  length: (v) => /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)?$/.test(v) || /^(?:normal|none)$/.test(v),
+  // Keyless (the kit value filter reads it with no key): any length a length key may take, signed or
+  // "normal" included. The keyed check below (fitsLength) holds each key to its own range.
+  length: (v) => LOOK_SIGNED_LENGTH.test(v) || v === 'normal',
   'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
   weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
-  'text case': (v) => /^(?:uppercase|lowercase|capitalize|none)$/.test(v),
+  'text case': (v) => /^(?:uppercase|none)$/.test(v),
+};
+/** A length with its unit, 0 included. Sizes and spacings never go below zero. */
+const LOOK_LENGTH = /^(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
+const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
+/**
+ * A length the drawing can take: a size or a spacing needs its unit and never goes below zero; the letter
+ * spacing (h1-track) may go below zero or read "normal". The content column's width (max) is a length like
+ * the others. draw.css reads these lengths inside calc() and max(), where "none" and a unitless 0 are invalid.
+ */
+const fitsLength = (key, v) => {
+  if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
+  return LOOK_LENGTH.test(v);
 };
 const COLOUR_HEX_ONLY = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const asciiLower = (v) => v.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -312,7 +326,192 @@ const colourFunction = (v) => {
 };
 const FITS = Object.fromEntries(Object.entries(SHAPES).map(([kind, shape]) => [kind, (v) => v.length <= LOOK_VALUE_CAPS[kind] && shape(v)]));
 /** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
-export const lookValueFits = (key, value) => !!LOOK_KINDS[key] && FITS[LOOK_KINDS[key]](String(value).trim());
+export const lookValueFits = (key, value) => {
+  const kind = LOOK_KINDS[key];
+  if (!kind) return false;
+  const v = String(value).trim();
+  if (v.length > LOOK_VALUE_CAPS[kind]) return false;
+  if (kind === 'length') return fitsLength(key, v);
+  return SHAPES[kind](v);
+};
+
+// ---- The frame-look block: the frame variables the app's look fills ----
+// The plan lives here, beside the look keys and the colour grammar it reads, because the survey
+// writes the record it plans: colorScheme and frameFallback come out of survey-app.mjs, and the
+// checker imports the same code, so what the record carries is what the check reconstructs.
+
+/** The frame colour custom properties the frame-look block may set, and the scheme line beside them. */
+export const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent'];
+/**
+ * The frame-look groups: each takes its look keys whole, fills the frame variables beside them, and is
+ * taken whole or left whole. `pairs` are the look key combinations the frame really paints against, and
+ * are read only when every group they need is included; the note number on its marker is the base pair
+ * itself (--note is --text on --bg). A group the look fills only partly is left out whole without a
+ * record; a group whose contrast falls under 4.5:1, or that is left out with a group it is read against,
+ * is recorded in the survey record's frameFallback.
+ */
+export const FRAME_LOOK_GROUPS = [
+  { name: 'base', keys: ['bg', 'text'], vars: ['--bg', '--text'], pairs: [['text', 'bg']] },
+  { name: 'secondary-surfaces', keys: ['surface', 'subtle'], vars: ['--raise', '--raise-2'], pairs: [['text', 'surface'], ['text', 'subtle']], needs: ['base'] },
+  // muted is read on every panel: beside the base background, on the supplied surfaces when they are included.
+  { name: 'secondary-text', keys: ['muted', 'line'], vars: ['--muted', '--line'], pairs: [['muted', 'bg']], needs: ['base'] },
+  { name: 'status-ok', keys: ['ok', 'ok-soft'], vars: ['--ok', '--ok-soft'], pairs: [['ok', 'ok-soft']] },
+  { name: 'status-warn', keys: ['warn', 'warn-soft'], vars: ['--warn', '--warn-soft'], pairs: [['warn', 'warn-soft']] },
+  // The information background carries the base text too (.disclaimer, .request), so it is read with the base text.
+  { name: 'status-info', keys: ['info', 'info-soft'], vars: ['--info', '--info-soft'], pairs: [['info', 'info-soft'], ['text', 'info-soft']], needs: ['base'] },
+  { name: 'status-danger', keys: ['danger', 'danger-soft'], vars: ['--danger', '--danger-soft'], pairs: [['danger', 'danger-soft']] },
+  { name: 'action', keys: ['accent', 'accent-text'], vars: ['--accent', '--on-accent'], pairs: [['accent-text', 'accent']] },
+];
+
+// The sRGB triple of every CSS named colour (the single words a look colour may take, NAMED_COLOURS above,
+// minus transparent and currentcolor), read name and hex side by side.
+const FRAME_NAMED_RGB = new Map(('aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc\n' +
+  'bisque ffe4c4 black 000000 blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a\n' +
+  'burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed\n' +
+  'cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b\n' +
+  'darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f\n' +
+  'darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b\n' +
+  'darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493\n' +
+  'deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0\n' +
+  'forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520\n' +
+  'gray 808080 green 008000 greenyellow adff2f grey 808080 honeydew f0fff0 hotpink ff69b4 indianred cd5c5c\n' +
+  'indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00\n' +
+  'lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff lightgoldenrodyellow fafad2\n' +
+  'lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa\n' +
+  'lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0\n' +
+  'lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa\n' +
+  'mediumblue 0000cd mediumorchid ba55d3 mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee\n' +
+  'mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 mintcream f5fffa\n' +
+  'mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23\n' +
+  'orange ffa500 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee\n' +
+  'palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd\n' +
+  'powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f royalblue 4169e1\n' +
+  'saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0\n' +
+  'skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f\n' +
+  'steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee\n' +
+  'wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32')
+  .split(/\s+/)
+  .reduce((pairs, word, i, all) => (i % 2 === 0 ? [...pairs, [word, all[i + 1]]] : pairs), [])
+  .map(([name, hex]) => [name, [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16))]));
+
+/** The WCAG 2.2 relative luminance of an sRGB triple. */
+const frameLuminance = ([r, g, b]) => {
+  const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+};
+/** The WCAG 2.2 contrast ratio of two sRGB triples. */
+const frameContrast = (a, b) => {
+  const [light, dark] = [frameLuminance(a), frameLuminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+};
+/** A hue in degrees to an sRGB triple; saturation and lightness are proportions. */
+const frameHslRgb = (h, s, l) => {
+  const a = s * Math.min(l, 1 - l);
+  const part = (n) => {
+    const k = (n + h / 30) % 12;
+    return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return [part(0), part(8), part(4)];
+};
+const FRAME_ANGLE = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+const frameChannel = (token, scale) => token.endsWith('%') ? parseFloat(token) / 100 * scale : parseFloat(token);
+/**
+ * One look colour as an opaque [r, g, b] triple, or null when it cannot be resolved to one: a colour
+ * with alpha (which the frame would paint over nothing), currentcolor, transparent, a color-mix, an oklab or
+ * oklch value, or anything else the look validation accepts but contrast cannot be read from. A group with a
+ * value like that is left out whole.
+ */
+function frameOpaqueColour(value) {
+  const v = asciiLower(String(value).trim());
+  let m = /^#([0-9a-f]{3,8})$/.exec(v);
+  if (m) {
+    const full = m[1].length < 6 ? [...m[1]].map((c) => c + c).join('') : m[1];
+    // 4 and 8 digit hex hold alpha; only a fully opaque one is a colour the frame paints with.
+    if (full.length === 6 || (full.length === 8 && full.endsWith('ff'))) return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+    return null;
+  }
+  if (FRAME_NAMED_RGB.has(v)) return FRAME_NAMED_RGB.get(v);
+  m = /^(rgba?|hsla?)\(([^()]*)\)$/.exec(v);
+  if (!m) return null;
+  const hue = m[1].startsWith('hsl');
+  const parts = m[2].replace(/\bnone\b/g, '0').split(/[\s,/]+/).filter(Boolean);
+  if (parts.length !== 3 && parts.length !== 4) return null;
+  // The alpha first, for rgb and hsl alike: a colour with any alpha below 1 is one the frame paints
+  // over nothing, so it resolves to no opaque colour whatever its channels.
+  if (parts.length === 4) {
+    const alpha = parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
+    if (alpha !== 1) return null;
+  }
+  const numbers = parts.slice(0, 3).map((t) => (/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|grad|rad|turn)?$/.test(t) ? frameChannel(t, hue ? 1 : 255) : NaN));
+  if (numbers.some((n) => !Number.isFinite(n))) return null;
+  // A percentage channel of hsl is a proportion; a hue takes a bare degree or an angle unit, each read
+  // by its own unit (0.5turn is 180 degrees, not 0.5).
+  if (hue) {
+    const [h, s, l] = parts;
+    if (s.endsWith('%') && l.endsWith('%')) {
+      const unit = h.match(/[a-z]+$/)?.[0];
+      const degrees = unit ? parseFloat(h) * FRAME_ANGLE[unit] : parseFloat(h);
+      if (!Number.isFinite(degrees)) return null;
+      // Saturation and lightness are clamped to the 0..1 window the browser paints: past it the colour
+      // on the page is not the one the contrast would be read from.
+      const sat = Math.max(0, Math.min(1, parseFloat(s) / 100));
+      const light = Math.max(0, Math.min(1, parseFloat(l) / 100));
+      return frameHslRgb(((degrees % 360) + 360) % 360, sat, light).map((c) => Math.round(c));
+    }
+    return null;
+  }
+  return numbers.map((n) => Math.max(0, Math.min(255, n)));
+}
+// Rounded down to one decimal: a ratio that rounds up to 4.5 while the pair is under the minimum would
+// read "4.5:1" beside "the minimum is not met".
+const frameRatio = (ratio) => Math.floor(ratio * 10) / 10;
+
+/**
+ * The frame-look a look record generates: the groups it fills and in what order, the CSS of the page's one
+ * frame-look block (empty when no group survives and the record carries no colorScheme), the frameFallback
+ * entries the left-out groups are recorded by, and the color-scheme value the record's colorScheme carries.
+ * Values are copied from the record as it holds them; nothing is repaired or replaced.
+ */
+export function frameLookPlan(survey) {
+  const look = survey !== null && typeof survey === 'object' && survey.look !== null && typeof survey.look === 'object' && !Array.isArray(survey.look) ? survey.look : {};
+  const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : frameOpaqueColour(value)]));
+  const included = new Set();
+  const fallback = [];
+  for (const group of FRAME_LOOK_GROUPS) {
+    // An incomplete group is left out whole: a value the record does not hold, left unresolved, or one that
+    // resolves to no opaque colour. The template's system default applies, so there is no swap to record.
+    if (!group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null)) continue;
+    const unmet = (group.needs ?? []).filter((name) => !included.has(name));
+    if (unmet.length) {
+      fallback.push({ group: group.name, ratio: null, why: `left out with the ${unmet.join(' and ')} group, whose colour it is read against` });
+      continue;
+    }
+    const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
+    const failing = pairs
+      .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(colourOf.get(fg), colourOf.get(bg)) }))
+      .filter((p) => p.ratio < 4.5);
+    if (failing.length) {
+      // The whole group falls back to the system colours, and the record says so: the lowest ratio of the
+      // failing pairs, each pair named with its own.
+      const worst = failing.reduce((a, b) => (b.ratio < a.ratio ? b : a));
+      fallback.push({
+        group: group.name,
+        ratio: frameRatio(worst.ratio),
+        why: `${failing.map((p) => `${p.fg} on ${p.bg} is ${frameRatio(p.ratio).toFixed(1)}:1`).join(', ')}; the 4.5:1 minimum is not met`,
+      });
+      continue;
+    }
+    included.add(group.name);
+  }
+  const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
+  const lines = [];
+  if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
+  for (const group of FRAME_LOOK_GROUPS) {
+    if (!included.has(group.name)) continue;
+    lines.push(`  ${group.vars.map((v, i) => `${v}: ${String(look[group.keys[i]]).trim()};`).join(' ')}`);
+  }
+  return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
+}
 
 /** Per screen: the section heading of a long page, and the coloured bands (a hero, a closing band). */
 const SECTION_ROLE = { sel: [/sectionTitle/i, /sectionHeading/i, /sectionHead\b/i], prop: ['font-size'], at: 'desktop' };
@@ -2388,6 +2587,7 @@ export function survey(root) {
   const { screens, notShown, registry } = readScreens(root);
   const { services, mocks } = readServices(root, new Set(screens.map((s) => s.package)));
   const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup));
+  const plan = frameLookPlan({ look });
   chrome.initials = chrome.mark === 'initials' ? initialsOf(appName) : null;
   const variants = variantsOf(chrome);
   const wasRead = (f) => !skipped.some((s) => s.file === path.join(root, f));
@@ -2416,6 +2616,10 @@ export function survey(root) {
     lookReal: real,
     appOverKit: disagree,
     dropped,
+    // The theme mode the captured look was read in, one value, and the groups the look's contrast leaves
+    // to the frame's system defaults (frameLookPlan, the list the check reconstructs and holds the record to).
+    colorScheme: lookSources.appearance,
+    frameFallback: plan.fallback.length ? plan.fallback : null,
   };
   result.appLookCss = appLookCss(look);
   result.unresolved = [
@@ -2495,6 +2699,8 @@ export function readable(result) {
   }
   for (const d of result.dropped) out.push(`Dropped, not written to the page: ${d.key} "${d.value}" (${d.source}): ${d.why}`);
   for (const s of result.skipped) out.push(`Skipped: ${s.file}, ${s.why}`);
+  // The frame-look block is built from these two record keys beside the look (references/drawing-kit.md, "The frame colours").
+  out.push(`Frame colours: captured in the ${result.colorScheme} theme; the groups the contrast leaves to the system colours (frameFallback): ${result.frameFallback ? result.frameFallback.map((f) => `${f.group}, ${f.why}`).join('; ') : 'none'}`);
   out.push('App-look CSS for the proposal page:');
   out.push(result.appLookCss);
   out.push(result.unresolved.length ? `Unresolved: ${result.unresolved.join(', ')}; read the files named above (a skipped one only as references/propose.md step 1 allows) and fill each with a "why" comment` : 'Unresolved: none');

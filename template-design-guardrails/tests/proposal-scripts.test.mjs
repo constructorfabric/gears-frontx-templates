@@ -173,7 +173,10 @@ describe('check-proposal.mjs on the worked examples', () => {
 describe('check-proposal.mjs on broken copies', () => {
   const page = readFileSync(path.join(example, 'r1/proposal.html'), 'utf8');
   const choice = readFileSync(path.join(example, 'r1/CHOICE.md'), 'utf8');
-  const kinds = (html) => check.checkPage(html).findings;
+  // The record the page was drawn from: the frame-look block the page carries is read against it, as a
+  // revision folder check reads the record beside the page.
+  const record = JSON.parse(readFileSync(path.join(example, 'r1/survey.json'), 'utf8'));
+  const kinds = (html) => check.checkPage(html, { survey: record }).findings;
   const swap = (from, to) => {
     expect(page.includes(from), from).toBe(true);
     return page.replaceOrFail(from, to);
@@ -235,7 +238,9 @@ describe('check-proposal.mjs on broken copies', () => {
   it.each([
     ['without its page', (dir) => rmSync(path.join(dir, 'proposal.html')), ['proposal.html: [record] missing']],
     ['without its record', (dir) => rmSync(path.join(dir, 'CHOICE.md')), ['CHOICE.md: [record] missing']],
-    ['with a broken survey.json', (dir) => writeFileSync(path.join(dir, 'survey.json'), '{'), ['survey.json: [record] not valid JSON']],
+    // A record the check cannot read is no record to read the page's frame-look block against, so the page
+    // check adds its frame-look finding beside the record one.
+    ['with a broken survey.json', (dir) => writeFileSync(path.join(dir, 'survey.json'), '{'), ['survey.json: [record] not valid JSON', 'proposal.html: [frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record']],
   ])('reports a revision folder %s', (_, breakIt, want) => {
     const dir = path.join(tempDir(), 'team-tasks', 'r1');
     cpSync(path.join(example, 'r1'), dir, { recursive: true });

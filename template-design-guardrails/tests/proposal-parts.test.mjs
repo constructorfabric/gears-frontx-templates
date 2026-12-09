@@ -16,6 +16,9 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 
 const r1 = readFileSync(path.join(example, 'r1/proposal.html'), 'utf8');
 const r2 = readFileSync(path.join(example, 'r2/proposal.html'), 'utf8');
+// The record the page was drawn from: the frame-look block the page carries is read against it, as a
+// revision folder check reads the record beside the page.
+const record = JSON.parse(readFileSync(path.join(example, 'r1/survey.json'), 'utf8'));
 const edit = (page, from, to) => {
   expect(page.includes(from), from).toBe(true);
   return page.replaceOrFail(from, to);
@@ -81,8 +84,8 @@ describe('check-proposal.mjs on broken copies of the page parts', () => {
   });
 
   it('keeps a zoom on a full drawing and a named disclosure clean', () => {
-    expect(check.checkPage(withZoom('d-app d-app--zoom')).findings).toEqual([]);
-    expect(check.checkPage(disclosure('The older activity, full')).findings).toEqual([]);
+    expect(check.checkPage(withZoom('d-app d-app--zoom'), { survey: record }).findings).toEqual([]);
+    expect(check.checkPage(disclosure('The older activity, full'), { survey: record }).findings).toEqual([]);
   });
 });
 
@@ -128,15 +131,13 @@ describe('the revision fields of CHOICE.md', () => {
 
 describe('the frame of templates/proposal.html', () => {
   const frame = readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8').match(/<style id="frame">([\s\S]*?)<\/style>/)[1];
-  const value = (name) => frame.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`))?.[1];
-  const neutral = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return Math.max(r, g, b) - Math.min(r, g, b) <= 4; };
-
-  it('is one light theme on a white page with no dark scheme', () => {
-    expect(value('--bg')).toBe('#ffffff');
-    expect(frame).not.toMatch(/color-scheme|prefers-color-scheme/);
-  });
-
-  it('keeps every frame surface, text and line neutral grey, with no blue tint', () => {
-    for (const name of ['--bg', '--raise', '--raise-2', '--text', '--muted', '--line', '--line-strong', '--link']) expect(neutral(value(name)), name).toBe(true);
+  // The frame owns no colour of its own: the defaults are system colours and references to the base pair,
+  // read in the system scheme the color-scheme line sets. The palette-free rule and the derivations are
+  // held by the no-literal and derivation tests of proposal-frame-look.test.mjs; this pins the two lines
+  // the old light palette stood on.
+  it('renders in the system scheme on defaults that derive from the base pair', () => {
+    expect(frame).toMatch(/color-scheme: light dark;/);
+    expect(frame).toMatch(/--bg: Canvas; --raise: var\(--bg\); --raise-2: var\(--bg\); --text: CanvasText; --muted: var\(--text\);/);
+    expect(frame).not.toMatch(/#[0-9a-f]{3,8}\b/);
   });
 });

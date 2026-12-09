@@ -17,11 +17,14 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 const docsDir = path.join(skill, 'assets/proposals/docs-redesign/r1');
 const docs = readFileSync(path.join(docsDir, 'proposal.html'), 'utf8');
 const tasks = readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/proposal.html'), 'utf8');
+// The record the docs page was drawn from: the frame-look block the page carries is read against it, as a
+// revision folder check reads the record beside the page.
+const docsRecord = JSON.parse(readFileSync(path.join(docsDir, 'survey.json'), 'utf8'));
 const edit = (page, from, to) => {
   expect(page.includes(from), from).toBe(true);
   return page.replaceOrFail(from, to);
 };
-const findings = (html) => check.checkPage(html).findings;
+const findings = (html, surveyJson = docsRecord) => check.checkPage(html, { survey: surveyJson }).findings;
 const one = (html, kind, message) => {
   const found = findings(html);
   expect(found.filter((f) => f.startsWith(`[${kind}]`) && f.includes(message)), found.join('\n')).toHaveLength(1);
@@ -167,12 +170,6 @@ describe('the frame for the rendered check and the hover notes', () => {
   const tpl = readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8');
   const js = tpl.match(/<script id="frame-js">([\s\S]*?)<\/script>/)[1];
   const frame = tpl.match(/<style id="frame">([\s\S]*?)<\/style>/)[1];
-  const hex = (name) => frame.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`))[1];
-  const lum = (h) => {
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
 
   /**
    * checkProposalLayout from the skeleton's frame script, run on a stand-in of
@@ -317,15 +314,20 @@ describe('the frame for the rendered check and the hover notes', () => {
     expect(frame).toMatch(/\.flow \[data-start=""\]::before \{ content: "Start"; \}/);
   });
 
-  it('has a motion guard and a danger pair, and its mapping colours read at 4.5:1 on white', () => {
+  it('has a motion guard, and its status colours carry no colour of their own', () => {
     expect(frame).toMatch(/prefers-reduced-motion: reduce/);
-    for (const name of ['--danger', '--info', '--ok', '--warn']) expect(contrast(hex(name), '#ffffff'), name).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(hex('--danger'), hex('--danger-soft'))).toBeGreaterThanOrEqual(4.5);
+    // The status colours derive from the base pair (var(--text) on var(--bg)); a look pair under 4.5:1
+    // is not repaired but left to the system colours, recorded in survey.json frameFallback. The old
+    // literal-palette contrast read (each status hex at 4.5:1 on white) has no literals left to read.
+    for (const name of ['--ok', '--warn', '--info', '--danger']) expect(frame).toMatch(new RegExp(`\\${name}: var\\(--text\\);`));
+    for (const name of ['--ok-soft', '--warn-soft', '--info-soft', '--danger-soft']) expect(frame).toMatch(new RegExp(`\\${name}: var\\(--bg\\);`));
   });
 });
 
 describe('the invite-teammate example agrees with itself', () => {
-  const invite = readFileSync(path.join(skill, 'assets/proposals/invite-teammate/r1/proposal.html'), 'utf8');
+  const inviteDir = path.join(skill, 'assets/proposals/invite-teammate/r1');
+  const invite = readFileSync(path.join(inviteDir, 'proposal.html'), 'utf8');
+  const inviteRecord = JSON.parse(readFileSync(path.join(inviteDir, 'survey.json'), 'utf8'));
   const figure = (id) => new RegExp(`<figure class="drawing" id="${id}">([\\s\\S]*?)</figure>`).exec(invite)?.[1] ?? '';
   const row = /<tr><th scope="row">A team lead: invite a teammate<\/th>(.*?)<\/tr>/.exec(invite)?.[1] ?? '';
   const steps = [...row.matchAll(/<a class="pinref" href="#([\w-]+)" data-n="(\d+)">\d+<\/a><span class="step-what">([^<]*)<\/span>/g)];

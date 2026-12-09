@@ -46,11 +46,14 @@ const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guard
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
 const survey = await import(pathToFileURL(path.join(skill, 'scripts/survey-app.mjs')).href);
 const page = readFileSync(path.join(skill, 'assets/proposals/invite-teammate/r1/proposal.html'), 'utf8');
+// The page was drawn from the survey record beside it: the check of a revision folder reads the record with the
+// page, and the frame-look block the page carries is read against it, so a page-only check here carries it too.
+const record = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/invite-teammate/r1/survey.json'), 'utf8'));
 const swapOnce = (html, from, to) => { expect(html.split(from).length, from).toBe(2); return html.replaceOrFail(from, () => to); };
 const atEnd = (html) => swapOnce(page, '</main>', `${html}</main>`);
 const LOOK = /<style id="app-look">[\s\S]*?<\/style>/;
 const inLook = (html) => { expect(page).toMatch(LOOK); return page.replaceOrFail(LOOK, (m) => m.replaceOrFail('</style>', () => html)); };
-const findings = (html) => check.checkPage(html).findings;
+const findings = (html) => check.checkPage(html, { survey: record }).findings;
 const R = 'https://attacker.example/';
 const REFRESH = `<meta http-equiv="refresh" content="0;url=${R}">`;
 const IMG = `<img src=${R}x>`;

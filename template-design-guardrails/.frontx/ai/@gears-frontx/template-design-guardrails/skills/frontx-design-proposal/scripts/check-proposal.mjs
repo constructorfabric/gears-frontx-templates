@@ -271,7 +271,10 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { BRAND_USE, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+// The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
+// to what it generates, so the checker carries the same function under its own name.
+export { frameLookPlan };
 
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
@@ -882,6 +885,13 @@ const countBy = (nodes, key) => {
   return map;
 };
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
+/**
+ * ASCII white space folded (U+0009, U+000A, U+000C, U+000D, U+0020): the characters a browser treats as
+ * white space in CSS. Used for the frame-look block comparison, where a wider fold would let a block that
+ * puts another character there (a no-break space between the selector and the brace, say) pass, while the
+ * browser drops the rule it stands in. norm itself stays the wider fold for prose comparisons.
+ */
+const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').trim();
 
 /** Elements a browser shows as blocks of their own; every other element sits inside a line of text. */
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'plaintext', 'pre', 'search', 'section', 'summary', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp']);
@@ -1157,6 +1167,79 @@ const lookValueFits = (key, value) => {
   return LOOK_SHAPES[kind](v);
 };
 
+// ---- The frame-look block: the frame variables the app's look fills ----
+// FRAME_LOOK_VARS, FRAME_LOOK_GROUPS and frameLookPlan are the survey's own (scripts/survey-app.mjs):
+// the survey writes the record the plan reads, so the check reconstructs the block from exactly the
+// code the record was written by. The page rules below are the checker's own.
+
+/** White space, then the frame-look block's opening tag: matched sticky, anchored where the frame block closes. */
+const placementRe = /[ \t\r\n]*<style id="frame-look"[^>]*>/y;
+/**
+ * The generated frame-look block: at most one, right after the frame block, with the id alone, equal to the one
+ * the look record generates with ASCII white space folded. A "why:" comment waives nothing here: the block is
+ * read whole, comments included, as the app-look waiver (checkAgainstSurvey) reads the app-look block only. A
+ * frame colour custom property set in a style attribute is a finding of its own.
+ */
+function checkFrameLook({ root, html, survey, add }) {
+  const plan = frameLookPlan(survey);
+  const blocks = find(root, (n) => n.tag === 'style' && n.attrs.id === 'frame-look');
+  if (blocks.length > 1) add('frame-look', `the page carries ${blocks.length} frame-look blocks; at most one, right after the frame block`);
+  const mine = blocks.length ? textOf(blocks[0]) : null;
+  if (plan.css === '') {
+    if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
+  } else if (mine === null) {
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value as the look record carries it. The one the record generates:\n${plan.css}`);
+  } else {
+    const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
+    if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
+    // The frame's own closing tag first: the match must not reach over the draw block's to a later block. The
+    // opening tag is read loosely, the attribute check above holds it to the id alone. Read in one pass with
+    // indexOf and a sticky match anchored at the frame block's closing tag: an unanchored regex over a page
+    // that repeats the opening tag (in a comment, say) backtracks over every repeat of it, and the work grows
+    // with the square of the page's size.
+    const opener = html.indexOf('<style id="frame">');
+    let placed = false;
+    if (opener !== -1) {
+      const closed = html.indexOf('</style>', opener);
+      if (closed !== -1) {
+        placementRe.lastIndex = closed + '</style>'.length;
+        placed = placementRe.exec(html) !== null;
+      }
+    }
+    if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
+    // The comparison folds ASCII white space only, so a character a browser does not read as white space in
+    // CSS (a no-break space, say) is a difference, never folded away.
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${plan.css}`);
+  }
+  // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
+  // their ratios and reasons, never a list of its own.
+  const want = plan.fallback;
+  const given = survey?.frameFallback;
+  const agrees = want.length === 0
+    ? given === undefined || given === null || (Array.isArray(given) && given.length === 0)
+    : Array.isArray(given) && given.length === want.length && want.every((e, i) => {
+      const x = given[i];
+      return x !== null && typeof x === 'object' && !Array.isArray(x) && x.group === e.group && x.ratio === e.ratio && x.why === e.why;
+    });
+  if (!agrees) {
+    add('frame-look', want.length
+      ? `the look record's frameFallback must name the groups the look's contrast leaves out: ${JSON.stringify(want)}`
+      : `the look record's frameFallback ${clip(JSON.stringify(given ?? null))} names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`);
+  }
+  // No other route sets a frame colour: the frame-look block is the only writer of the frame's colour variables.
+  // A browser reads the attribute with comments gone and, for a standard property such as color-scheme, with
+  // the name case-insensitive; custom property names are case-sensitive, so --Bg is another variable and no
+  // finding. The comments are stripped first, or `/**/--bg: red` would hide the declaration from the guard.
+  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS].join('|')})\\s*:`);
+  const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
+  for (const n of find(root, (x) => x.attrs.style !== undefined)) {
+    const style = n.attrs.style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+    const m = frameVarRe.exec(style);
+    if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
+    else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
+  }
+}
+
 /** Findings of the app-look block and the drawing kit variants against the survey the page was drawn from. */
 function checkAgainstSurvey({ look, drawings, survey, add }) {
   if (look !== null && survey.look) {
@@ -1281,12 +1364,17 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
     else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}`);
   }
+  // The generated frame-look block, reconstructed from the survey.json beside the page (or from nothing when
+  // there is none): at most one, right after the frame block, equal to what the record generates. Placement is
+  // read on the page text: a block after the draw block differs from one between the frame and the draw block
+  // only there.
+  checkFrameLook({ root, html, survey, add });
   // The zoom dialog the frame script enlarges a drawing into; the agent edits it to translate Close.
   const zoom = find(root, (n) => n.tag === 'dialog' && n.attrs.id === 'zoom')[0];
   if (!zoom) add('frame', 'no zoom dialog (dialog#zoom) with its #zoom-body: the frame script enlarges a drawing into it; keep it as templates/proposal.html has it, only Close in the page\'s language');
   else if (!find(zoom, (n) => n.attrs.id === 'zoom-body').length) add('frame', 'the zoom dialog (dialog#zoom) holds no #zoom-body, where the frame script puts the enlarged drawing; keep it as templates/proposal.html has it');
   for (const n of find(root, (x) => x.tag === 'style' || x.tag === 'script')) {
-    if (!['frame','draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) add('frame', `an extra <${clip(n.tag)}> block${n.attrs.id ? ` (#${clip(n.attrs.id)})` : ''}`);
+    if (!['frame', 'frame-look', 'draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) add('frame', `an extra <${clip(n.tag)}> block${n.attrs.id ? ` (#${clip(n.attrs.id)})` : ''}`);
   }
 
   // placeholders
@@ -2672,6 +2760,24 @@ function surveyShape(survey) {
     }
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
+  // The theme mode of the captured look: one value, and one the frame's frame-look block can set, so it
+  // stands only beside look values the frame reads.
+  const scheme = survey.colorScheme;
+  if (scheme !== undefined && scheme !== null && !['light', 'dark'].includes(scheme)) wrong.push('colorScheme is neither "light" nor "dark"');
+  if (['light', 'dark'].includes(scheme) && !FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => survey.look?.[k] !== undefined))) {
+    wrong.push('colorScheme stands without a look value the frame reads; record it with the app\'s captured look values, or leave it out');
+  }
+  // The groups the look's contrast leaves to the system colours, as the frame-look check reconstructs them:
+  // group, the lowest failing ratio (null when the group falls back with another), and the reason.
+  if (survey.frameFallback !== undefined && survey.frameFallback !== null) {
+    if (!Array.isArray(survey.frameFallback)) wrong.push('frameFallback is not a list of the groups the look\'s contrast leaves to the system colours');
+    else for (const entry of survey.frameFallback) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) wrong.push('frameFallback holds an entry that is not an object');
+      else if (typeof entry.group !== 'string' || !FRAME_LOOK_GROUPS.some((g) => g.name === entry.group)) wrong.push(`frameFallback group ${clip(entry.group)} is not a frame-look group`);
+      else if (entry.ratio !== null && typeof entry.ratio !== 'number') wrong.push(`frameFallback ratio of ${clip(entry.group)} is neither a number nor null`);
+      else if (typeof entry.why !== 'string' || entry.why === '') wrong.push(`frameFallback entry of ${clip(entry.group)} holds no why text`);
+    }
+  }
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {

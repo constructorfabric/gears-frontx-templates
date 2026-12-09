@@ -268,15 +268,18 @@ describe('check-proposal.mjs on broken copies of the answer block', () => {
   });
 
   it('reads "Skip" alone as not decided, and a ready answer that starts with Skip as a real one', () => {
-    const as = (label) => check.checkPage(edit(r1, Q2_WRONG, Q2_WRONG.replaceAllOrFail('Under All, with the rest', label))).findings;
+    // The record the page was drawn from: the frame-look block the page carries is read against it.
+    const record = JSON.parse(readFileSync(path.join(proposals, 'team-tasks/r1/survey.json'), 'utf8'));
+    const as = (label) => check.checkPage(edit(r1, Q2_WRONG, Q2_WRONG.replaceAllOrFail('Under All, with the rest', label)), { survey: record }).findings;
     expect(as('Skip the Done tab entirely')).toEqual([]);
     expect(as('Skip')).toContain('[answer] the answer "Skip" of question 2 is a "not decided" placeholder; offer real answers and pick the suggested one');
   });
 
   it('keeps four ready answers and a full sentence with "not" in it clean', () => {
+    const record = JSON.parse(readFileSync(path.join(proposals, 'team-tasks/r1/survey.json'), 'utf8'));
     const four = edit(r1, Q2_WRONG, Q2_WRONG + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Under a Done tab').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under their own Done tab only.')
       + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Hidden after a week').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under All for a week, then are not shown.'));
-    expect(check.checkPage(four).findings).toEqual([]);
+    expect(check.checkPage(four, { survey: record }).findings).toEqual([]);
   });
 });
 

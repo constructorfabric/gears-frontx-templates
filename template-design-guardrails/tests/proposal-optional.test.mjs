@@ -17,7 +17,10 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 const dir = path.join(skill, 'assets/proposals/invite-teammate/r1');
 const page = readFileSync(path.join(dir, 'proposal.html'), 'utf8');
 const choice = readFileSync(path.join(dir, 'CHOICE.md'), 'utf8');
-const findingsOf = (html) => check.checkPage(html).findings;
+// The record the page was drawn from: the frame-look block the page carries is read against it, as a
+// revision folder check reads the record beside the page.
+const record = JSON.parse(readFileSync(path.join(dir, 'survey.json'), 'utf8'));
+const findingsOf = (html) => check.checkPage(html, { survey: record }).findings;
 const edit = (from, to, html = page) => {
   expect(html.includes(from), from).toBe(true);
   return html.replaceOrFail(from, to);

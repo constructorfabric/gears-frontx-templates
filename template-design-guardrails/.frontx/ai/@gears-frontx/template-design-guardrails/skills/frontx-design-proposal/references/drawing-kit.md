@@ -4,7 +4,7 @@ Blocks that mirror the FrontX UI Kit's components and the app's chrome, in plain
 
 ## Custom properties
 
-Every colour, size and spacing of a block comes from a `--d-*` property on `.d-app`. The survey prints each value with the file it was read from, and per screen what it uses beyond the shared values (its own heading, section heading and bands, `screenLooks`), in the order the app uses them: the CSS Modules of the screens the app shows (and the kit tokens their root re-declares), the shell's header and menu styles, the active theme's own variables, and only then the installed kit. The defaults in `draw.css` are the kit's light values.
+Every colour, size and spacing of a block comes from a `--d-*` property on `.d-app`. The survey prints each value with the file it was read from, and per screen what it uses beyond the shared values (its own heading, section heading and bands, `screenLooks`), in the order the app uses them: the CSS Modules of the screens the app shows (and the kit tokens their root re-declares), the shell's header and menu styles, the active theme's own variables, and only then the installed kit. The defaults in `draw.css` are the browser's system colours (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`), so a block keeps drawing when the app gives nothing; every value of the app's look overrides its default. The frame of the page reads a subset of the same values into its own block ("The frame colours" below).
 
 | Property | Read from (app first, kit last) | Used for |
 |---|---|---|
@@ -39,13 +39,23 @@ The drawing window is 1120 px wide and stands for a 1440 px desktop screen, so a
 
 The app-look block holds the survey's values as printed. Values are written without double quotes or backslashes; single quotes stand only in `--d-font`, in pairs around a font name, as in `--d-font: 'Inter', sans-serif;`, a `(` closes within its own declaration, and no value holds a `[` or a `{` (checked). When a value is wrong or `unresolved`, the agent reads the file the survey names and writes the value with its reason on the same line. A desktop size read by hand is drawn by the scale rule like the survey's, and the reason names the app's own value: `--d-h1: 36px; /* why: DESIGN.md sets the page heading at 46 px, drawn at round(46 * 1120 / 1440) */`. With `survey.json` beside the page, `scripts/check-proposal.mjs` fails a value that differs from the survey, is missing, or is not in it, unless such a comment (three words or more) stands beside it. A comment does not name url() or @import: the check reads comments as CSS.
 
+## The frame colours
+
+The frame of the page owns no palette of its own. Its colours are variables whose defaults are the browser's system colours, so the page still draws when the app gives nothing. When `survey.json` holds the frame keys (`bg`, `surface`, `subtle`, `text`, `muted`, `line`, `accent`, `accent-text`, `ok`, `ok-soft`, `warn`, `warn-soft`, `info`, `info-soft`, `danger`, `danger-soft`, the same values the drawings read), the page carries one `frame-look` style block, right after the frame block, that fills the frame's variables from those values. The block is generated, never written by hand: `scripts/check-proposal.mjs` builds it from the look record by its group table and fails a page whose block differs from that build; the finding for a missing or a differing block prints the block the record generates, so it is copied from the finding, never composed.
+
+The groups, each taken whole or left whole: base (`bg`, `text`), secondary surfaces (`surface`, `subtle`), secondary text (`muted`, `line`), one group per status pair (`ok` and `ok-soft`, `warn` and `warn-soft`, `info` and `info-soft`, `danger` and `danger-soft`), and the action pair (`accent`, `accent-text`). A group the record does not fill whole, or whose values resolve to no opaque colour, is left out whole: the frame keeps its system default there and nothing is recorded. A group whose colour pairs fall under 4.5:1 contrast is left out whole too, and the record says so in `frameFallback`, a list naming the group, its lowest failing ratio and why. The pairs, group by group: `text` on `bg`; `text` on `surface` and `text` on `subtle`; `muted` on `bg`, and `muted` on `surface` and `muted` on `subtle` when the surfaces are in; `ok` on `ok-soft`; `warn` on `warn-soft`; `info` on `info-soft` and `text` on `info-soft` (the info background carries the base text too); `danger` on `danger-soft`; `accent-text` on `accent`. A group left out with a group it is read against (a failing base takes the surfaces, the secondary text and the info background with it) is recorded with a `null` ratio. `scripts/check-proposal.mjs` recomputes the list from the same values and refuses a record whose `frameFallback` disagrees with it.
+
+`colorScheme`, at the top level of `survey.json`: `light` or `dark`, the one mode of the app's theme the values were captured in. It becomes the block's first line, `color-scheme: light;` or `color-scheme: dark;`, which sets the system colours a left-out group falls back to.
+
+The colours are a snapshot, taken when the page is drawn. A later change of the app's theme does not reach the page: the page needs a redraw, with the look read again.
+
 ## Variants
 
 The survey names the classes under `variants` in `survey.json`; the check fails an app window, navigation, phone header or brand without them, unless the element says why in `data-why`. The window's classes are checked on the desktop window only: a phone window takes `d-app d-app--phone` and the phone header's classes.
 
 | Variant | Classes | Shape |
 |---|---|---|
-| Active link | `d-active--underline`, `d-active--pill`, `d-active--filled` on `d-side` or `d-top` | the active link underlined in the accent, on a grey pill, or filled |
+| Active link | `d-active--underline`, `d-active--pill`, `d-active--filled` on `d-side` or `d-top` | the active link underlined in the accent, on a pill in a quiet surface colour, or filled |
 | Header links | `d-top--end` on `d-top` (else right after the brand) | links pushed to the far end |
 | Phone header, two rows | `d-top d-top--rows` with `d-toplinks` | the brand row, then a row of links that scrolls sideways inside itself; no menu button |
 | Phone header, menu button | `d-top` with `d-burger` | the menu folded into a button |

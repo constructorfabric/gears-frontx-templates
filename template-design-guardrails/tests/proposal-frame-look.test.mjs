@@ -1,0 +1,549 @@
+/**
+ * The palette port, step 2, from the standalone design-choice-page skill:
+ * - the survey writes only values the typed look check accepts: a length is a
+ *   unit-carrying size or spacing that never goes below zero (h1-track may go
+ *   below zero or read normal), a text case is uppercase or none, and a colour
+ *   function is one of rgb/rgba/hsl/hsla/oklch/oklab/color-mix; everything else
+ *   the survey reads becomes unresolved under dropped, with its own reason;
+ * - the survey fills the frame groups from the shared app look, never from a
+ *   screen band or a navigation colour;
+ * - the frame and the drawing kit of templates/proposal.html and
+ *   templates/draw/draw.css carry no colour literal of their own: system
+ *   colour defaults, references to the base pair, and the fixed color-mix
+ *   recipes;
+ * - the generated frame-look block: at most one, right after the frame block,
+ *   equal to what survey.json generates (frameLookPlan), by the group table,
+ *   with colorScheme and frameFallback cross-checked against the record.
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import './replace-or-fail.mjs';
+import { FILES, writeProposalApp, writeTopApp } from './proposal-fixture.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
+const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
+const surveyApp = await import(pathToFileURL(path.join(skill, 'scripts/survey-app.mjs')).href);
+
+const temps = [];
+const tempDir = (name) => {
+  const dir = mkdtempSync(path.join(tmpdir(), `fx-proposal-framelook-${name}-`));
+  temps.push(dir);
+  return dir;
+};
+afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+
+const skeleton = readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8');
+const APP_LOOK = '{{APP_LOOK: paste the CSS block that scripts/survey-app.mjs prints}}';
+expect(skeleton.includes(APP_LOOK), 'the app-look placeholder of the skeleton').toBe(true);
+/** The skeleton with its head placeholders filled minimally; the placeholder stands inside the app-look style block. */
+const fillSkeleton = (appLook) => skeleton
+  .replaceAll('{{PAGE_TITLE}}', 'Notes')
+  .replaceAll('{{PAGE_ID}}', 'notes')
+  .replaceAll('{{REVISION}}', 'r1')
+  .replace('{{DATE}}', '2026-01-01')
+  .replace(APP_LOOK, appLook);
+/** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
+const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
+  .replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look"${attrs}>\n${css}\n</style>`);
+// The frame findings of a page: the frame-look findings, and the frame findings that cover the block set, so
+// a page whose block is not welcome is not read as clean through a hole in the filter.
+const blockFindings = (page, survey = null) => check.checkPage(page, { survey }).findings.filter((f) => /^\[(?:frame-look|frame)\] /.test(f));
+
+// A look whose every frame-look group is complete and whose every pair reaches 4.5:1 (the ratios are read
+// with the same WCAG 2.2 formula the checker uses; each is far over the minimum).
+const FULL = { bg: '#ffffff', surface: '#f5f5f5', subtle: '#ededed', text: '#171717', muted: '#595959', line: '#d4d4d4', ok: '#047857', 'ok-soft': '#ecfdf5', warn: '#92400e', 'warn-soft': '#fef3c7', info: '#1d4ed8', 'info-soft': '#eff6ff', danger: '#b91c1c', 'danger-soft': '#fef2f2', accent: '#7c3aed', 'accent-text': '#ffffff' };
+const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
+
+describe('the survey writes only values the typed check accepts', () => {
+  /** The survey result of a fixture app, optionally with one file edited. */
+  const surveyOf = (write, edit = {}) => {
+    const root = write(tempDir('app'));
+    for (const [rel, change] of Object.entries(edit)) {
+      const file = path.join(root, rel);
+      writeFileSync(file, typeof change === 'function' ? change(readFileSync(file, 'utf8')) : change);
+    }
+    return surveyApp.survey(root);
+  };
+  /** The record findings the check reads from the survey output, written beside a filled skeleton page. */
+  const recordFindings = (result) => {
+    const dir = tempDir('record');
+    const revision = path.join(dir, 'notes/r1');
+    mkdirSync(revision, { recursive: true });
+    writeFileSync(path.join(revision, 'proposal.html'), fillSkeleton('.d-app {}'));
+    writeFileSync(path.join(revision, 'survey.json'), `${JSON.stringify({ ...result, project: '.' }, null, 2)}\n`);
+    return check.checkTarget(revision).filter((f) => f.startsWith('survey.json: [record]'));
+  };
+
+  it('writes look values the check accepts, on both fixture apps, with nothing dropped', () => {
+    for (const write of [writeProposalApp, writeTopApp]) {
+      const result = surveyOf(write);
+      expect(result.dropped, write.name).toEqual([]);
+      expect(Object.keys(result.look).length).toBeGreaterThan(0);
+      expect(recordFindings(result), write.name).toEqual([]);
+    }
+  });
+
+  it('leaves a colour function the check refuses unresolved, with the survey\'s own reason', () => {
+    // color(), hwb(), lab() and lch() fit the survey's colour words no more: the typed check takes
+    // rgb, rgba, hsl, hsla, oklch, oklab and color-mix only, so the survey must never write one.
+    const result = surveyOf(writeProposalApp, {
+      'node_modules/@gears-frontx/ui-kit/dist/theme.css': (t) => t.replaceOrFail('--background: #f1f5f9;', '--background: hwb(210 20% 90%);'),
+    });
+    expect(result.look.bg).toBeUndefined();
+    expect(result.unresolved).toContain('look.bg');
+    expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.bg', why: 'not a colour the drawing can take' }));
+  });
+
+  it('leaves a text case the check refuses unresolved, with the survey\'s own reason', () => {
+    // The typed check takes uppercase and none: lowercase and capitalize are unresolved, never written.
+    const DOCS = 'src-app/mfe_packages/docs-mfe/src/screens/docs/DocsScreen.module.css';
+    const result = surveyOf(writeTopApp, { [DOCS]: (t) => `${t}\n.tablehead { text-transform: lowercase; }\n` });
+    expect(result.look['th-case']).toBeUndefined();
+    expect(result.unresolved).toContain('look.th-case');
+    expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.th-case', why: 'not a text case the drawing can take' }));
+  });
+
+  it('leaves a length the check refuses unresolved, with the survey\'s own reason', () => {
+    // A length needs its unit and never goes below zero, and "none" is no length the drawing can take
+    // (draw.css reads lengths inside calc() and max()); only h1-track may go below zero or read normal.
+    const KIT = 'node_modules/@gears-frontx/ui-kit/dist/theme.css';
+    for (const value of ['-5px', 'none', 'normal']) {
+      const result = surveyOf(writeProposalApp, { [KIT]: (t) => t.replaceOrFail('--radius: 0.625rem;', `--radius: ${value};`) });
+      expect(result.look.radius, value).toBeUndefined();
+      expect(result.unresolved, value).toContain('look.radius');
+      expect(result.dropped, value).toContainEqual(expect.objectContaining({ key: 'look.radius', why: 'not a length the drawing can take' }));
+    }
+  });
+
+  it('keeps writing the h1-track lengths the check alone allows', () => {
+    // The letter spacing may read normal or go below zero, where every other length may not.
+    const KIT = 'node_modules/@gears-frontx/ui-kit/dist/theme.css';
+    for (const value of ['normal', '-0.02em']) {
+      const result = surveyOf(writeProposalApp, { [KIT]: (t) => t.replaceOrFail('--text-heading-1-tracking: 0px;', `--text-heading-1-tracking: ${value};`) });
+      expect(result.dropped, value).toEqual([]);
+      expect(result.look['h1-track'], value).toBe(value);
+    }
+  });
+
+  it('fills the frame groups from the shared app look, never from a screen band or a navigation colour', () => {
+    // The group table reads the sixteen shared look keys alone: no nav-*, band-*, tab-active, toplink or
+    // mark-color key fills the frame, so a screen band's colour and the menu's colours never reach it.
+    const keys = surveyApp.FRAME_LOOK_GROUPS.flatMap((g) => g.keys);
+    expect(keys.filter((k) => /^(?:nav-|band-|tab-active|toplink|mark-color)/.test(k))).toEqual([]);
+    // And the background the record carries is the page's own: a band painted in its own colour stays in
+    // the band keys, and the base pair still reads the page background and text.
+    const HOME = 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.module.css';
+    const result = surveyOf(writeTopApp, { [HOME]: (t) => t.replaceOrFail('.hero { background-color: var(--primary);', '.hero { background-color: #31135e;') });
+    expect(result.look['band-bg']).toBe('#31135e');
+    expect(result.look.bg).toBe('#ffffff');
+    const plan = surveyApp.frameLookPlan(result);
+    expect(plan.included).toContain('base');
+    expect(plan.css).toContain('--bg: #ffffff;');
+    expect(plan.css).not.toContain('#31135e');
+  });
+});
+
+describe('the restored page styles', () => {
+  const page = skeleton;
+  // The frame and draw style blocks and draw.css are the bundle's own templates. Comments are stripped
+  // before hashing; the pins moved when the frame's own light palette and the drawing kit's fixed
+  // defaults were replaced by system colour fallbacks, and the status colours, the drawing kit's
+  // dependents and the active nav mark began to derive from the base pair and the accent pair. The
+  // pins hold the bytes; the palette test below parses the declarations themselves, so a changed hash
+  // alone does not carry the "no colour of its own" rule.
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
+    // The app-look block of the skeleton is the {{APP_LOOK}} placeholder, an allowed text line, not CSS.
+    .filter(([_, id, css]) => !css.includes('{{'))
+    .map(([_, id, css]) => [id, withoutComments(css)]);
+  const blockCss = (pageText, id, label) => {
+    const css = styleBlocks(pageText).find(([blockId]) => blockId === id)?.[1];
+    expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
+    return css;
+  };
+  const FRAME_PIN = '8e244dabd9150ea20af9ff43afa682608d7bcde5ce6696a7eec307797a88f631';
+  const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
+
+  it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
+    // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
+    // so the pins below cannot pass vacuously.
+    expect(styleBlocks(page).map(([id]) => id)).toEqual(['frame', 'draw']);
+    expect(sha256(blockCss(page, 'frame', 'the skeleton')), 'the skeleton\'s frame block').toBe(FRAME_PIN);
+    expect(sha256(blockCss(page, 'draw', 'the skeleton')), 'the skeleton\'s draw block').toBe(DRAW_CSS_PIN);
+    expect(sha256(withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8')).trimEnd()), 'templates/draw/draw.css').toBe(DRAW_CSS_PIN);
+  });
+
+  // The frame and the drawing kit carry no colour of their own: every colour-bearing
+  // declaration resolves to a frame or --d-* variable, a system colour, currentColor,
+  // transparent, or one of the fixed color-mix(in srgb, var(--...) N%, ...) recipes (the
+  // window shadow and the dialog backdrop mix with transparent; the kept line and the
+  // drawing kit's quiet fill and line mix one variable into another). Stripping those
+  // allowed forms from every declaration must leave nothing that names a colour: no hex,
+  // no rgb(), hsl() or other colour function, no named colour. GrayText is held to disabled
+  // controls only; the frame has none, so it must not appear there at all.
+  const SYSTEM_COLOURS = ['Canvas', 'CanvasText', 'Highlight', 'HighlightText', 'ButtonFace', 'ButtonText', 'LinkText'];
+  const NAMED_COLOURS = ['aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen', 'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke', 'yellow', 'yellowgreen'];
+  const stripAllowed = (value) => value
+    .replace(/color-mix\(\s*in\s+srgb\s*,\s*var\(--[\w-]+\)\s+[\d.]+%\s*,\s*(?:transparent|var\(--[\w-]+\))\s*\)/gi, ' ')
+    .replace(/var\(--[\w-]+(?:\s*,[^()]*)?\)/g, ' ')
+    .replace(new RegExp(`\\b(?:${SYSTEM_COLOURS.join('|')})\\b`, 'gi'), ' ')
+    .replace(/\b(?:currentcolor|transparent)\b/gi, ' ');
+  const colourBearer = (prop) => prop.startsWith('--')
+    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration'].includes(prop)
+    || prop.endsWith('-color')
+    || ['background', 'border', 'outline'].some((p) => prop.startsWith(p));
+  const colourLiterals = (css, label) => {
+    const bad = [];
+    // One rule at a time, so a finding names its selector and GrayText can be held to
+    // a disabled control's rules; rules inside at-rules match on their own selectors.
+    for (const rule of css.match(/[^{}]+\{[^{}]*\}/g) ?? []) {
+      const selector = rule.slice(0, rule.indexOf('{')).trim().replace(/\s+/g, ' ');
+      for (const decl of rule.slice(rule.indexOf('{') + 1, rule.lastIndexOf('}')).split(';')) {
+        const m = decl.trim().match(/^([-\w]+)\s*:\s*([\s\S]*)$/);
+        if (!m || !colourBearer(m[1])) continue;
+        const [, prop, value] = m;
+        const rest = stripAllowed(value);
+        if (/\bGrayText\b/i.test(rest) && !/disabled/i.test(selector)) {
+          bad.push(`${label}: GrayText outside a disabled control in "${prop}: ${value.trim()}" (${selector})`);
+        }
+        const found = [
+          ...(rest.match(/#[0-9a-f]{3,8}\b/gi) ?? []),
+          ...(rest.match(/\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix|device-cmyk)\s*\(/gi) ?? []),
+          ...(rest.match(new RegExp(`\\b(?:${NAMED_COLOURS.join('|')})\\b`, 'gi')) ?? []),
+        ];
+        for (const literal of [...new Set(found)]) {
+          bad.push(`${label}: colour literal ${literal} in "${prop}: ${value.trim()}" (${selector})`);
+        }
+      }
+    }
+    return bad;
+  };
+
+  it('carries no colour literal in the frame rules or the drawing kit defaults', () => {
+    expect([
+      ...colourLiterals(blockCss(page, 'frame', 'the skeleton frame block'), 'the skeleton frame block'),
+      ...colourLiterals(blockCss(page, 'draw', 'the skeleton draw block'), 'the skeleton draw block'),
+      ...colourLiterals(withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8')), 'templates/draw/draw.css'),
+    ]).toEqual([]);
+  });
+
+  it('derives the status colours and the kept line from the base pair, in the frame block', () => {
+    // On the defaults the frame renders as one scheme: a status colour is the text colour on the page
+    // background, and the kept line sits between them. A system colour here (CanvasText on Canvas) would
+    // read one way on the page and another in the system's dark mode, and a partial look would mix the
+    // app's colours with the system's.
+    const root = blockCss(page, 'frame', 'the skeleton frame block').match(/:root \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variable = (name) => {
+      const m = new RegExp(`(?:^|;)\\s*\\${name}: ([^;]+);`).exec(root);
+      expect(m, `${name} in the frame block`).not.toBeNull();
+      return m[1].trim();
+    };
+    for (const status of ['--ok', '--warn', '--info', '--danger']) expect(variable(status), status).toBe('var(--text)');
+    for (const soft of ['--ok-soft', '--warn-soft', '--info-soft', '--danger-soft']) expect(variable(soft), soft).toBe('var(--bg)');
+    expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 45%, var(--bg))');
+  });
+
+  it('derives the drawing kit dependents from the kit base pair, in draw.css', () => {
+    // --d-line is a fill too (the off switch, the loading line): raw CanvasText drew them solid black,
+    // stronger than the states beside them. A dependent of the base pair, never a system colour of its own.
+    const css = withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8'));
+    const root = css.match(/\.d-app \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variable = (name) => {
+      const m = new RegExp(`(?:^|;)\\s*\\${name}: ([^;]+);`).exec(root);
+      expect(m, `${name} in draw.css`).not.toBeNull();
+      return m[1].trim();
+    };
+    expect(variable('--d-muted')).toBe('var(--d-text)');
+    expect(variable('--d-subtle')).toBe('color-mix(in srgb, var(--d-text) 8%, var(--d-surface))');
+    expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-text) 20%, var(--d-surface))');
+    for (const status of ['--d-ok', '--d-warn', '--d-danger', '--d-info']) expect(variable(status), status).toBe('var(--d-text)');
+    for (const soft of ['--d-ok-soft', '--d-warn-soft', '--d-danger-soft', '--d-info-soft']) expect(variable(soft), soft).toBe('var(--d-bg)');
+    for (const [name, want] of [['--d-nav-bg', 'var(--d-bg)'], ['--d-nav-text', 'var(--d-text)'], ['--d-toplink', 'var(--d-text)'], ['--d-toplink-active', 'var(--d-text)'], ['--d-tab-active', 'var(--d-text)'],
+      // The active nav mark follows the accent pair, never a system colour of its own: a look that sets
+      // only the accent must not find its active link mixed with the browser's Highlight.
+      ['--d-nav-active', 'var(--d-accent)'], ['--d-nav-active-text', 'var(--d-accent-text)']]) {
+      expect(variable(name), name).toBe(want);
+    }
+    // The active top-nav link keeps a cue beyond colour: with no look its background and colour equal the
+    // idle link's, and the weight is what still marks it.
+    const active = /\.d-top \.d-navlink--active \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(active).toMatch(/font-weight: 600/);
+    // The note keeps its own outline ring with no halo around it, and the decision hexagon a rim
+    // in --line-strong: each read where the note colour or --raise-2 fills the surface behind it.
+    // The pin and the leader line keep their --bg box-shadows, the only set-off the note
+    // furniture still draws.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    expect(frame).toMatch(/\[data-note\] \{ outline: 1px dashed var\(--note\); outline-offset: 2px; \}/);
+    expect(frame).toMatch(/\[data-note\]\.is-hot \{ outline: 2px solid var\(--note\); \}/);
+    expect(frame).toMatch(/\.pin \{[^}]*box-shadow: 0 0 0 2px var\(--bg\);/);
+    expect(frame).toMatch(/\.lead \{[^}]*box-shadow: 0 0 0 1px var\(--bg\);/);
+    expect(frame).toMatch(/\.flow-decision::before \{ inset: 0; background: var\(--line-strong\); \}/);
+    expect(frame).toMatch(/\.flow-decision::after \{ inset: 1px; background: var\(--raise-2\); \}/);
+  });
+
+  it('keeps the drawing kit\'s box-shadow marks on a noted element, and draws no halo around it', () => {
+    // No rule that selects a noted element declares a box-shadow, so no halo can take the mark's place;
+    // the resets of the mini and the strip touch the outline the note marks draw, nothing else.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    const draw = blockCss(page, 'draw', 'the skeleton draw block');
+    const rule = (css, selector) => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1]?.trim() ?? '';
+    for (const [selector, mark] of [
+      ['.d-card--selected, .d-stat--selected', 'box-shadow: inset 0 0 0 1px var(--d-accent)'],
+      ['.d-navlink--new', 'box-shadow: inset 0 0 0 1.5px var(--d-nav-active)'],
+      ['.d-stats--plain .d-stat--selected', 'box-shadow: inset 0 -2px 0 var(--d-accent)'],
+    ]) {
+      expect(rule(draw, selector), `${selector} keeps its mark`).toContain(mark);
+    }
+    for (const m of frame.matchAll(/(?:^|\n)([^\n{}]*data-note[^\n{}]*) \{([^}]*)\}/g)) {
+      expect(m[2], m[1]).not.toMatch(/box-shadow/);
+    }
+    expect(rule(frame, '.mini [data-note]')).toBe('outline: none;');
+    expect(rule(frame, '.strip-clip [data-note]')).toBe('outline: none;');
+    // No halo rule and no halo drawing remain in the frame block or the page script.
+    expect(frame).not.toMatch(/\.halo/);
+    const js = page.match(/<script id="frame-js">([\s\S]*?)<\/script>/)?.[1] ?? '';
+    // The negative read below must run over real script text: if the extraction above ever
+    // misses, `js` falls back to '' and `not.toMatch(/halo/i)` would pass vacuously.
+    expect(js, 'the frame-js block of the page was found').toContain('function placePins');
+    expect(js, 'the frame-js block holds the hot drawing script').toContain('function hot');
+    expect(js).not.toMatch(/halo/i);
+  });
+
+  it('carries draw.css unchanged in the skeleton', () => {
+    const draw = page.match(/<style id="draw">\n([\s\S]*?)\n<\/style>/)?.[1];
+    expect(draw).toBe(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8').trimEnd());
+  });
+
+  it('keeps the skeleton\'s frame, draw and app-look blocks, zoom dialog and block set when its placeholders are filled', () => {
+    // The sections keep placeholders of their own; the frame findings are the ones the skeleton
+    // must never have, whatever the sections hold. The frame-look block is not one of the
+    // skeleton's blocks: with no look values the page carries none.
+    const findings = check.checkPage(fillSkeleton('.d-app {}')).findings.filter((f) => f.startsWith('[frame] '));
+    expect(findings).toEqual([]);
+  });
+});
+
+describe('the generated frame-look block', () => {
+  // The differs finding prints the block the record generates (bounded: the record's validated look values,
+  // each capped), so the finding carries it and the test reads it whole.
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${planCss}`;
+  // The record findings of a revision folder whose survey.json holds the given record.
+  const made = [];
+  const make = (record) => {
+    const dir = path.join(tempDir('framelook'), `fx-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    mkdirSync(path.join(dir, 'notes/r1'), { recursive: true });
+    writeFileSync(path.join(dir, 'notes/r1/proposal.html'), withBlock(FULL_CSS));
+    writeFileSync(path.join(dir, 'notes/r1/CHOICE.md'), '');
+    writeFileSync(path.join(dir, 'notes/r1/survey.json'), `${JSON.stringify(record, null, 2)}\n`);
+    return path.join(dir, 'notes/r1');
+  };
+  const recordFindings = (record) => check.checkTarget(make(record)).join('\n');
+
+  it('gives the expected block for a complete look, right after the frame block', () => {
+    expect(check.frameLookPlan({ look: FULL }).css).toBe(FULL_CSS);
+    expect(check.frameLookPlan({ look: FULL })).toMatchObject({ included: ['base', 'secondary-surfaces', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger', 'action'], fallback: [], colorScheme: null });
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL })).toEqual([]);
+  });
+
+  it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value as the look record carries it. The one the record generates:\n${FULL_CSS}`,
+    ]);
+    // With no look values at all the page has no frame-look block.
+    expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: {} })).toEqual([]);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: { 'nav-bg': '#1d2433' } })).toEqual([]);
+    expect(blockFindings(withBlock(FULL_CSS), null)).toEqual([
+      '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record',
+    ]);
+  });
+
+  it('leaves an incomplete group out whole, and records nothing for it', () => {
+    const look = { ...FULL };
+    delete look.subtle; // secondary surfaces incomplete: --raise-2 and --raise with it
+    delete look['accent-text']; // the action pair incomplete
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toEqual(['base', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger']);
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n}');
+    expect(plan.fallback).toEqual([]);
+    expect(blockFindings(withBlock(plan.css), { look })).toEqual([]);
+    // A legacy unresolved value leaves its group out too.
+    const unresolved = check.frameLookPlan({ look: { ...FULL, 'ok-soft': 'unresolved' } });
+    expect(unresolved.included).not.toContain('status-ok');
+    expect(unresolved.fallback).toEqual([]);
+    // A value the checker cannot resolve to an opaque colour does the same: alpha, currentColor, transparent.
+    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'oklch(0.5 0.1 200)']) {
+      expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
+    }
+    // A page that fills the incomplete groups anyway differs from what the record generates.
+    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS(plan.css)]);
+  });
+
+  it('reads a colour with alpha as no opaque colour, for rgb and hsl alike', () => {
+    // The opaque colour an alpha'd value would paint over is beside the point: the frame would paint it
+    // over nothing, so the group it stands in is left out whole, never written with the translucent value.
+    for (const value of ['rgb(4 120 87 / 0.5)', 'rgba(4, 120, 87, 50%)', 'hsl(158 64% 25% / 0.5)', 'hsla(158, 64%, 25%, 50%)', 'hsl(0 0% 0% / 0)']) {
+      const plan = check.frameLookPlan({ look: { ...FULL, ok: value } });
+      expect(plan.included, value).not.toContain('status-ok');
+      expect(plan.css, value).not.toContain('ok:');
+    }
+  });
+
+  it('reads a hue by its unit, and clamps saturation and lightness to what the browser paints', () => {
+    // 0.5turn, 200grad and pi rad are 180 degrees: each lands on the colour 180deg names, here the very bg
+    // the text is read against, so the pair fails at 1:1. Read as bare degrees, 0.5turn would be a red half
+    // a degree from 0, the pair would sit at 3.1:1, and the record would say so instead.
+    for (const turn of ['hsl(0.5turn 100% 50%)', 'hsl(200grad 100% 50%)', `hsl(${Math.PI}rad 100% 50%)`]) {
+      const plan = check.frameLookPlan({ look: { bg: 'hsl(180deg 100% 50%)', text: turn } });
+      expect(plan.fallback, turn).toEqual([{ group: 'base', ratio: 1, why: 'text on bg is 1.0:1; the 4.5:1 minimum is not met' }]);
+    }
+    // Saturation and lightness are clamped to the 0..1 window the browser paints before the contrast is
+    // read: the browser paints hsl(0 0% 200%) as white, so on white the pair is 1:1, not the over-one
+    // luminance the raw value would read past the minimum the other way; and hsl(0 0% -20%) as black,
+    // 1.0:1 on a near-black bg, not a negative channel that reads as a colour nobody sees.
+    const over = check.frameLookPlan({ look: { bg: '#ffffff', text: 'hsl(0 0% 200%)' } });
+    expect(over.fallback).toEqual([{ group: 'base', ratio: 1, why: 'text on bg is 1.0:1; the 4.5:1 minimum is not met' }]);
+    const under = check.frameLookPlan({ look: { bg: '#0a0a0a', text: 'hsl(0 0% -20%)' } });
+    expect(under.fallback).toEqual([{ group: 'base', ratio: 1, why: 'text on bg is 1.0:1; the 4.5:1 minimum is not met' }]);
+  });
+
+  it('rounds a failing ratio down, so the finding never reads 4.5:1 over "not met"', () => {
+    // #ffffff on #777776 is 4.477:1: rounded to one decimal it would read 4.5:1 beside "not met".
+    const plan = check.frameLookPlan({ look: { bg: '#777776', text: '#ffffff' } });
+    expect(plan.fallback).toEqual([{ group: 'base', ratio: 4.4, why: 'text on bg is 4.4:1; the 4.5:1 minimum is not met' }]);
+  });
+
+  it('compares the block with ASCII white space folded only', () => {
+    // A no-break space or an ideographic space between the selector and the brace is not white space to a
+    // browser: it drops the rule. The comparison must drop the block, not fold the character away.
+    for (const space of ['\u00a0', '\u3000']) {
+      const page = withBlock(FULL_CSS.replace(':root {', `:root${space}{`));
+      expect(blockFindings(page, { look: FULL }), JSON.stringify(space)).toEqual([DIFFERS(FULL_CSS)]);
+    }
+    // ASCII white space still folds: the same block with a line joined onto the one above it is the block.
+    expect(blockFindings(withBlock(FULL_CSS.replace('\n  --ok', ' --ok')), { look: FULL })).toEqual([]);
+  });
+
+  it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
+    // #ffffff on #3b82f6 is 3.7:1: the whole action pair falls back to Highlight and HighlightText.
+    const look = { ...FULL, accent: '#3b82f6' };
+    const FALLBACK = [{ group: 'action', ratio: 3.6, why: 'accent-text on accent is 3.6:1; the 4.5:1 minimum is not met' }];
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).not.toContain('action');
+    expect(plan.fallback).toEqual(FALLBACK);
+    // Without the record entry the page is a finding; with it the page checks clean.
+    const without = blockFindings(withBlock(plan.css), { look });
+    expect(without).toHaveLength(1);
+    expect(without[0]).toContain('the look record\'s frameFallback must name the groups the look\'s contrast leaves out');
+    expect(without[0]).toContain('{"group":"action","ratio":3.6,"why":"accent-text on accent is 3.6:1; the 4.5:1 minimum is not met"}');
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: FALLBACK })).toEqual([]);
+    // A stale entry, and an entry when nothing fails, are findings of their own.
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toHaveLength(1);
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toHaveLength(1);
+    // A page that fills the failing pair anyway differs from what the record generates.
+    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS(plan.css)]);
+    // A muted that fails on any panel leaves the secondary text out with the ratio of its worst panel.
+    const dim = { ...FULL, muted: '#8c8c8c' };
+    const textPlan = check.frameLookPlan({ look: dim });
+    expect(textPlan.included).not.toContain('secondary-text');
+    expect(textPlan.fallback).toEqual([{ group: 'secondary-text', ratio: 2.8, why: 'muted on bg is 3.3:1, muted on surface is 3.0:1, muted on subtle is 2.8:1; the 4.5:1 minimum is not met' }]);
+  });
+
+  it('is a finding when a value is hand-edited, and a why comment does not waive it', () => {
+    const page = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe;'));
+    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    // The reason comment beside the changed value changes nothing: the block is read whole, comments included.
+    const why = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe; /* why: the app paints its panels this colour, read from the theme file */'));
+    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    // Neither do !important, an at-rule or a second rule pass: the block is one :root rule and nothing else.
+    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+  });
+
+  it('sets color-scheme from colorScheme, one mode of the captured theme', () => {
+    const dark = check.frameLookPlan({ look: FULL, colorScheme: 'dark' });
+    expect(dark.colorScheme).toBe('dark');
+    expect(dark.css.startsWith(':root {\n  color-scheme: dark;\n')).toBe(true);
+    expect(blockFindings(withBlock(dark.css), { look: FULL, colorScheme: 'dark' })).toEqual([]);
+    expect(check.frameLookPlan({ look: FULL, colorScheme: 'light' }).css).toContain('color-scheme: light;');
+    // Without colorScheme the block carries no scheme line, and the template's light dark stays.
+    expect(check.frameLookPlan({ look: FULL }).css).not.toContain('color-scheme');
+  });
+
+  it('validates colorScheme and frameFallback with the other record checks', () => {
+    expect(recordFindings({ look: FULL, colorScheme: 'system' }))
+      .toContain('survey.json: [record] colorScheme is neither "light" nor "dark"; write it with survey-app.mjs --out');
+    // The scheme stands only beside look values the frame reads, never beside drawing-kit values alone.
+    expect(recordFindings({ look: { 'nav-bg': '#1d2433' }, colorScheme: 'dark' }))
+      .toContain('survey.json: [record] colorScheme stands without a look value the frame reads; record it with the app\'s captured look values, or leave it out; write it with survey-app.mjs --out');
+    // And the frameFallback entries are shaped: a group of the table, a number or null, a why.
+    expect(recordFindings({ look: FULL, frameFallback: [{ group: 'elsewhere', ratio: 3 }] }))
+      .toContain('survey.json: [record] frameFallback group elsewhere is not a frame-look group; write it with survey-app.mjs --out');
+  });
+
+  it('is one block, standing right after the frame block, with the id alone', () => {
+    // After the draw block it is misplaced even when its text is the one the record generates.
+    const moved = fillSkeleton('.d-app {}').replace('<style id="app-look">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="app-look">`);
+    expect(blockFindings(moved, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    // Two blocks: at most one.
+    expect(blockFindings(withBlock(FULL_CSS).replace('<style id="draw">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="draw">`), { look: FULL }))
+      .toEqual(['[frame-look] the page carries 2 frame-look blocks; at most one, right after the frame block']);
+    // An attribute beside the id changes how a browser reads the block.
+    expect(blockFindings(withBlock(FULL_CSS, ' media="print"'), { look: FULL })).toEqual([
+      '[frame-look] the frame-look block has the attributes id="frame-look" media="print"; the id alone, as an attribute changes how a browser reads the block',
+    ]);
+  });
+
+  it('lets no style attribute set a frame colour beside the block', () => {
+    const page = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--bg: #ffffff">');
+    expect(blockFindings(page, { look: FULL })).toEqual([
+      '[frame-look] --bg: #ffffff sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    // color-scheme is set by the block too, and the drawing kit's --d-* names are not frame colours.
+    const scheme = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="color-scheme: dark">x</p>');
+    expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
+    const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
+    expect(blockFindings(drawing, { look: FULL })).toEqual([]);
+    // A browser reads the attribute as CSS: the property name case-insensitively, the comments gone.
+    // Custom property names are the exception: --Bg names another variable, so it is no finding.
+    const upper = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="COLOR-SCHEME:dark">x</p>');
+    expect(blockFindings(upper, { look: FULL })).toEqual([
+      '[frame-look] COLOR-SCHEME:dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    const commented = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="/**/--bg: red">');
+    expect(blockFindings(commented, { look: FULL })).toEqual([
+      '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
+    expect(blockFindings(other, { look: FULL })).toEqual([]);
+  });
+});
+
+describe('the placement check on a hostile page', () => {
+  // The placement check reads the raw page text: a page that repeats the frame block's opening tag with no
+  // closing tag in reach (in a comment, say) made the unanchored regex of the first reading backtrack over
+  // every repeat, and the work grew with the square of the page's size. It reads in one pass now: the first
+  // opening tag, the next closing tag, then a sticky match anchored where the block closes.
+  it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
+    const base = withBlock(FULL_CSS);
+    expect(base.includes('<style id="frame-look">')).toBe(true);
+    const hostile = base.replace('<style id="frame-look">', `<!--${'<style id="frame">'.repeat(100000)}--><style id="frame-look">`);
+    // A look with the base pair: the block is read against a record that fills groups, so the placement check runs.
+    const survey = { look: { bg: '#ffffff', text: '#171717' } };
+    const started = Date.now();
+    const found = check.checkPage(hostile, { survey }).findings;
+    const taken = Date.now() - started;
+    expect(found).toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
+    // The page (about 1.7 MB, a hundred thousand openers) checks in seconds; the quadratic reading took minutes.
+    expect(taken, `${taken} ms for ${hostile.length} bytes of page`).toBeLessThan(10_000);
+  });
+});

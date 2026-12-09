@@ -169,7 +169,9 @@ describe('the check on the logo, defined once', () => {
     expect(page.split(use).length - 1).toBe(3);
     expect(page.split(inner).length - 1).toBe(1);
     expect(findings(page)).toEqual([]);
-    expect(check.checkPage(page).findings).toEqual([]);
+    // Without its record the page's frame-look block is read against nothing: that finding is the only one,
+    // so the logo rules themselves hold record-less too.
+    expect(check.checkPage(page).findings).toEqual(['[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record']);
   });
 
   it.each([
@@ -619,10 +621,11 @@ describe('the active tab text', () => {
     expect([plain.look['tab-active'], plain.lookFrom['tab-active']]).toEqual(['#0f172a', 'kit --secondary-foreground (the app sets none)']);
   });
 
-  it('draw.css colours the active tab with --d-tab-active, the kit text colour by default', () => {
+  it('draw.css colours the active tab with --d-tab-active, derived from the kit text by default', () => {
     const css = readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8');
     expect(css).toMatch(/\.d-tab--active \{ color: var\(--d-tab-active\);/);
-    expect(css).toMatch(/--d-tab-active: #0f172a;/);
+    // The tab colour is a dependent of the kit base pair, never a system colour or a literal of its own.
+    expect(css).toMatch(/--d-tab-active: var\(--d-text\);/);
   });
 });
 

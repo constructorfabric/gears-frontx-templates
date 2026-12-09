@@ -7,31 +7,37 @@
 <title>Proposal: Invite a teammate</title>
 <style id="frame">
 /*
-  Frame of the proposal page (frontx-design-proposal skill). One light theme:
-  a white page, near-black text, neutral greys for secondary text, lines and
-  the panel behind a drawing (equal red, green and blue, no tint), so the
-  only colour on the page is the app's own in its drawings and the few marks
-  that carry meaning. An app window keeps its border and a soft shadow, so a
-  white window still reads as a window on the panel. Links and the suggested
-  tag are near-black with an underline or an outline. Font stacks, type
-  steps, border widths and the button, badge and card shapes are the FrontX
-  UI Kit's, copied as plain values because the page loads no kit CSS. Note
-  marks are violet with a white ring, a colour no kit token uses, so a mark
-  never reads as part of the drawing; chips and data marks keep green, blue
-  and amber at a text contrast of at least 4.5:1 on their own background;
-  the mapping's change marks use the info blue (moved) and the danger red
-  (removed), both at 4.5:1 or more on white and on their soft background.
-  The answer block picks in the info blue on its soft background; its Copy
-  button is the info blue with --on-info text.
+  Frame of the proposal page (frontx-design-proposal skill). The frame owns no
+  colour of its own: every colour below is a variable whose default is a
+  system colour (Canvas, CanvasText, Highlight, HighlightText), a reference
+  to another frame variable, currentColor, transparent, or a fixed
+  color-mix of --text with --bg or transparent (the window shadow, the
+  dialog backdrop and the line the kept rows carry). The page's frame-look
+  style fills these variables from the app's look in survey.json when it has
+  one; on the defaults the frame renders in the system scheme set by
+  color-scheme: light dark, deliberately plainer. The status colours and the
+  surfaces derive from the base pair (--bg, --text), so a page with no look
+  still reads as one scheme and a partial look never mixes app and system
+  colours. GrayText is never used for essential text. Actions (selection,
+  radio controls, focus, the Copy button) use --accent with --on-accent
+  text; a picked card takes the neutral --raise-2 background with an accent
+  border. --info and the other status colours carry information only: chips,
+  disclaimers and the mapping's change marks. Note marks are inverse text
+  markers (--note is --text on --note-text, itself --bg), set apart by their
+  number, outline and leader line, never by a hue of their own. Font stacks,
+  type steps, border widths and the button, badge and card shapes are the
+  FrontX UI Kit's, copied as plain values because the page loads no kit CSS.
   The agent fills sections and never restyles this.
 */
 :root {
-  --bg: #ffffff; --raise: #f5f5f5; --raise-2: #ededed; --text: #171717; --muted: #595959;
-  --line: #d4d4d4; --line-strong: #8c8c8c; --link: #171717;
-  --ok: #047857; --ok-soft: #ecfdf5; --warn: #92400e; --warn-soft: #fef3c7; --info: #1d4ed8; --info-soft: #eff6ff;
-  --danger: #b91c1c; --danger-soft: #fef2f2; --on-info: #ffffff;
-  --note: #7c3aed; --note-text: #ffffff; --radius: 10px; --radius-md: 8px;
-  --window-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.08);
+  color-scheme: light dark;
+  --bg: Canvas; --raise: var(--bg); --raise-2: var(--bg); --text: CanvasText; --muted: var(--text);
+  --line: var(--text); --line-strong: color-mix(in srgb, var(--text) 45%, var(--bg)); --link: var(--text);
+  --ok: var(--text); --ok-soft: var(--bg); --warn: var(--text); --warn-soft: var(--bg); --info: var(--text); --info-soft: var(--bg);
+  --danger: var(--text); --danger-soft: var(--bg); --accent: Highlight; --on-accent: HighlightText;
+  --note: var(--text); --note-text: var(--bg); --radius: 10px; --radius-md: 8px;
+  --window-shadow: 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--text) 8%, transparent);
+  --backdrop: color-mix(in srgb, var(--text) 45%, transparent);
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 0.875rem; line-height: 1.25rem; color: var(--text); background: var(--bg);
 }
@@ -91,7 +97,7 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .opt-link, .map-node { display: flex; flex-direction: column; gap: 8px; color: var(--text); text-decoration: none; border-radius: var(--radius); padding: 6px; border: 1px solid var(--line); background: var(--bg); }
 .opt-link > :not(.mini), .map-node > :not(.mini) { padding: 0 6px; }
 .opt-link > :last-child, .map-node > :last-child { padding-bottom: 4px; }
-.opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+.opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .opt-link.recommended { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 .opt-name, .map-name { font-weight: 600; color: var(--text); }
 .mini { display: block; position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--raise); }
@@ -107,9 +113,12 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .canvas { position: relative; display: inline-block; vertical-align: top; padding: 20px 40px 20px 20px; }
 .pins { position: absolute; inset: 0; pointer-events: none; }
 .pin { position: absolute; z-index: 2; width: 20px; height: 20px; border-radius: 9999px; background: var(--note); color: var(--note-text); font: 600 0.6875rem/20px 'Inter', ui-sans-serif, system-ui, sans-serif; text-align: center; pointer-events: auto; box-shadow: 0 0 0 2px var(--bg); }
-.lead { position: absolute; z-index: 1; background: var(--note); opacity: 0.8; }
+.lead { position: absolute; z-index: 1; background: var(--note); opacity: 0.8; box-shadow: 0 0 0 1px var(--bg); }
 .pin.is-hot { box-shadow: 0 0 0 2px var(--text); }
 .lead.is-hot { opacity: 1; }
+/* The note marks its element with its own dashed ring (a solid one on the hot ring); the numbered pin
+   and its leader line are the page script's, drawn in the pins layer. The ring carries no set-off of
+   its own, so the record's frameFallback is what holds a note colour to the surface behind it. */
 [data-note] { outline: 1px dashed var(--note); outline-offset: 2px; }
 [data-note].is-hot { outline: 2px solid var(--note); }
 .mini [data-note] { outline: none; }
@@ -136,7 +145,7 @@ h4.view-name { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; marg
 /* Disclosure: one level, saying what it hides */
 details.more { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 0 12px; margin: 8px 0 20px; }
 details.more > summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--text); }
-details.more:hover { border-color: var(--info); }
+details.more:hover { border-color: var(--accent); }
 details.more[open] { padding-bottom: 4px; }
 
 /* Tables: the paths, the addresses and the mapping of today's page; a wide one scrolls in its own box */
@@ -190,11 +199,18 @@ details.more[open] { padding-bottom: 4px; }
 .flow [data-row="9"] { grid-row: 9; } .flow [data-row="10"] { grid-row: 10; }
 .flow-step, .flow-decision, .flow-end { position: relative; z-index: 1; align-self: center; justify-self: center; width: 100%; max-width: 230px; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 8px 12px; color: var(--text); text-decoration: none; }
 .flow-step { border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--bg); }
-a.flow-step:hover { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+a.flow-step:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .flow-step--outside { border-style: dashed; background: var(--raise); }
 .flow-name { font-weight: 600; }
 .flow-what { color: var(--muted); font-size: 0.75rem; line-height: 1rem; }
-.flow-decision { min-height: 60px; padding: 8px 26px; background: var(--raise-2); clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%); font-weight: 600; }
+/* The decision hexagon is two clipped layers, a --line-strong rim under a --raise-2 fill: a border or a
+   shadow on the box follows the rectangle the clip cuts, not the hexagon, and a fill alone disappears
+   when the look sets --raise-2 to the page background. The element is a stacking context of its own
+   (z-index 1 on .flow-step), so the layers at z-index -1 stay behind its text. */
+.flow-decision { min-height: 60px; padding: 8px 26px; font-weight: 600; }
+.flow-decision::before, .flow-decision::after { content: ""; position: absolute; z-index: -1; clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%); }
+.flow-decision::before { inset: 0; background: var(--line-strong); }
+.flow-decision::after { inset: 1px; background: var(--raise-2); }
 .flow-end { width: auto; min-width: 120px; flex-direction: row; gap: 6px; align-items: center; border-radius: 9999px; font-weight: 600; }
 .flow-end[data-end="done"] { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
 .flow-end[data-end="stop"] { background: var(--danger-soft); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
@@ -208,7 +224,7 @@ a.flow-step:hover { border-color: var(--info); box-shadow: inset 0 0 0 1px var(-
 .flow-lines path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .flow-lines path.flow-head { fill: var(--muted); stroke: none; }
 .flow-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 760px) { .flow { gap: 40px 22px; padding-top: 16px; } .flow-step, .flow-decision { padding: 6px 8px; font-size: 0.75rem; line-height: 1rem; } .flow-decision { padding: 6px 16px; clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%); } .flow-end { min-width: 0; padding: 6px 10px; font-size: 0.75rem; line-height: 1rem; } .flow-edge { max-width: 84px; font-size: 0.6875rem; } }
+@media (max-width: 760px) { .flow { gap: 40px 22px; padding-top: 16px; } .flow-step, .flow-decision { padding: 6px 8px; font-size: 0.75rem; line-height: 1rem; } .flow-decision { padding: 6px 16px; } .flow-decision::before, .flow-decision::after { clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%); } .flow-end { min-width: 0; padding: 6px 10px; font-size: 0.75rem; line-height: 1rem; } .flow-edge { max-width: 84px; font-size: 0.6875rem; } }
 /* Storyboard: one screen in consecutive states, still drawings in a row with a numbered caption under each */
 .story { list-style: none; padding: 0; margin: 4px 0 16px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 40px; max-width: none; }
 .story-frame { position: relative; margin: 0; min-width: 0; }
@@ -248,20 +264,20 @@ main { padding-top: 28px; }
 .picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .picks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .pick { display: inline-flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; background: var(--bg); }
-.pick:hover { border-color: var(--info); }
-.pick:has(input:checked) { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); background: var(--info-soft); }
-.pick input { margin: 3px 0 0; accent-color: var(--info); flex: none; }
+.pick:hover { border-color: var(--accent); }
+.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--raise-2); }
+.pick input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .pick--card .small { display: block; margin-top: 4px; }
 .ans-note textarea { display: block; width: 100%; font: inherit; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); resize: vertical; }
-.ans-note textarea:focus-visible { outline: 2px solid var(--info); outline-offset: 0; border-color: var(--info); }
+.ans-note textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 .ans-out { border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); padding: 12px 14px; }
 .ans-out pre { margin: 0 0 12px; white-space: pre-wrap; font: inherit; user-select: all; overflow-wrap: anywhere; }
 .ans-actions { display: flex; align-items: center; gap: 12px; }
-.btn-primary { font: inherit; font-weight: 500; height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--info); background: var(--info); color: var(--on-info); cursor: pointer; }
+.btn-primary { font: inherit; font-weight: 500; height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .btn-primary:hover { filter: brightness(0.92); }
 /* The enlarge dialog and its button: the kit's outline button, small */
 dialog { border: 1px solid var(--line); padding: 0; max-width: 96vw; max-height: 94vh; background: var(--bg); color: var(--text); border-radius: var(--radius); overflow: auto; }
-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog::backdrop { background: var(--backdrop); }
 dialog form { position: sticky; top: 0; display: flex; justify-content: flex-end; padding: 8px; background: var(--bg); z-index: 3; }
 dialog button { font: inherit; font-size: 0.75rem; line-height: 1rem; font-weight: 500; height: 32px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
 dialog button:hover { background: var(--raise); }
@@ -270,6 +286,19 @@ dialog button:hover { background: var(--raise); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 /* Print: the top bar prints once at the top, scroll boxes print whole */
 @media print { .topbar, .cue { position: static; } .scroll, .map, .tbl-wrap { overflow: visible; } .drawing { cursor: auto; } .tipbox { display: none; } }
+</style>
+<style id="frame-look">
+:root {
+  color-scheme: light;
+  --bg: #f1f5f9; --text: #0f172a;
+  --raise: #ffffff; --raise-2: #f1f5f9;
+  --muted: #334155; --line: #e2e8f0;
+  --ok: #047857; --ok-soft: #e8f8f1;
+  --warn: #92400e; --warn-soft: #fff7d6;
+  --info: #2563eb; --info-soft: #eaf2ff;
+  --danger: #be123c; --danger-soft: #fff1f2;
+  --accent: #0065e3; --on-accent: #ffffff;
+}
 </style>
 <style id="draw">
 /*
@@ -281,22 +310,27 @@ dialog button:hover { background: var(--raise); }
   proposal page sets them in its app-look style. Shapes the app's chrome can
   take (where the header links sit, how the active link is marked, a phone
   header with a second row of links) are block variants: classes the survey
-  names. The defaults below are the kit's light values, so a block renders
-  without them. This file is copied unchanged into templates/proposal.html; a
-  drawing uses only these classes and never restyles them.
+  names. The defaults below are system colour fallbacks (Canvas, CanvasText,
+  Highlight, HighlightText) for the base pair and the accent, so a block
+  renders without the app's values, and every key the survey writes still
+  overrides its default; the rest of the colours derive from the base pair
+  (--d-bg, --d-surface, --d-text), so a partial look never mixes app and
+  system colours. This file is copied unchanged into templates/proposal.html;
+  a drawing uses only these classes and never restyles them.
 */
 .d-app {
-  --d-bg: #f1f5f9; --d-surface: #ffffff; --d-text: #0f172a; --d-muted: #334155;
-  --d-subtle: #f1f5f9; --d-line: #e2e8f0; --d-accent: #0065e3; --d-accent-text: #ffffff;
-  --d-ok: #047857; --d-ok-soft: #e8f8f1; --d-warn: #92400e; --d-warn-soft: #fff7d6;
-  --d-danger: #be123c; --d-danger-soft: #fff1f2; --d-info: #2563eb; --d-info-soft: #eaf2ff;
-  --d-nav-bg: #0f172a; --d-nav-text: #b3b9c3; --d-nav-active: #0065e3; --d-nav-active-text: #ffffff;
+  --d-bg: Canvas; --d-surface: Canvas; --d-text: CanvasText;
+  --d-muted: var(--d-text); --d-subtle: color-mix(in srgb, var(--d-text) 8%, var(--d-surface)); --d-line: color-mix(in srgb, var(--d-text) 20%, var(--d-surface));
+  --d-accent: Highlight; --d-accent-text: HighlightText;
+  --d-ok: var(--d-text); --d-ok-soft: var(--d-bg); --d-warn: var(--d-text); --d-warn-soft: var(--d-bg);
+  --d-danger: var(--d-text); --d-danger-soft: var(--d-bg); --d-info: var(--d-text); --d-info-soft: var(--d-bg);
+  --d-nav-bg: var(--d-bg); --d-nav-text: var(--d-text); --d-nav-active: var(--d-accent); --d-nav-active-text: var(--d-accent-text);
   --d-radius: 0.625rem; --d-font: ui-sans-serif, system-ui, sans-serif;
   --d-h1: 1.25rem; --d-h2: 1rem; --d-body: 0.875rem; --d-small: 0.75rem;
   --d-h1-weight: 600; --d-h1-track: normal; --d-lead: 0.875rem; --d-stat: 1.75rem; --d-th-case: none;
   --d-gutter: 28px; --d-max: 100%; --d-top: 24px; --d-btn-h: 34px; --d-btn-radius: 8px;
   --d-nav-h: 52px; --d-nav-pad: 20px; --d-nav-gap: 16px; --d-nav-size: 0.875rem;
-  --d-toplink: #334155; --d-toplink-active: #0f172a; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: #0f172a;
+  --d-toplink: var(--d-text); --d-toplink-active: var(--d-text); --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: var(--d-text);
   --d-h1-phone: 1.25rem; --d-gutter-phone: 16px; --d-top-phone: 16px; --d-nav-h-phone: 52px; --d-navrow-h-phone: 40px;
   --d-section: calc(var(--d-h1) * 0.8); --d-section-phone: calc(var(--d-h1-phone) * 0.8);
   --d-band-bg: var(--d-accent); --d-band-text: var(--d-accent-text); --d-band-alt-bg: var(--d-text); --d-band-alt-text: var(--d-surface);
@@ -338,7 +372,9 @@ dialog button:hover { background: var(--raise); }
 .d-top { display: flex; align-items: center; gap: var(--d-nav-gap); padding: 0 var(--d-nav-pad); height: var(--d-nav-h); background: var(--d-surface); border-bottom: 1px solid var(--d-line); }
 .d-top .d-brand { padding: 0; color: var(--d-text); }
 .d-top .d-navlink { color: var(--d-toplink); font-size: var(--d-nav-size); }
-.d-top .d-navlink--active { background: var(--d-subtle); color: var(--d-toplink-active); }
+/* The active link keeps a cue of its own beyond colour (the weight), so it reads when the look gives the
+   two states one colour. */
+.d-top .d-navlink--active { background: var(--d-subtle); color: var(--d-toplink-active); font-weight: 600; }
 .d-top .d-navlink::before { display: none; }
 .d-topend { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .d-top--end > .d-brand { margin-right: auto; }

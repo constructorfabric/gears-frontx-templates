@@ -955,9 +955,11 @@ describe('the bounds of the output and the target of a page folder check', () =>
     const { code, lines } = run(file);
     expect(code).toBe(1);
     // Every finding is counted, past the ones shown: here 198, the most that fit in 16 KB, before 200 are reached.
-    expect(lines.at(-1)).toBe('307 finding(s)');
+    // One more than before: the page carries the frame-look block of its survey.json, and a page checked without
+    // the record beside it has the block read against nothing, which is its own finding (checked above in full).
+    expect(lines.at(-1)).toBe('308 finding(s)');
     expect(lines).toHaveLength(200);
-    expect(lines.at(-2)).toBe('... and 109 more finding(s), not shown; fix these and check again');
+    expect(lines.at(-2)).toBe('... and 110 more finding(s), not shown; fix these and check again');
     expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThanOrEqual(16 * 1024);
   });
 
@@ -1394,10 +1396,12 @@ describe('the target read is the target walked: ".." through a link, and the cap
     writeFileSync(file, base.replace('<main', `<main data-x="1">${Array.from({ length: 260 }, (_, i) => `<a href="//a/${i}">a</a>`).join('')}</main><main`));
     const { code, lines } = run(file);
     expect(code).toBe(1);
-    expect(lines.at(-1)).toBe('267 finding(s)');
+    // One more than before: the page carries the frame-look block of its survey.json, and a page checked without
+    // the record beside it has the block read against nothing, which is its own finding (checked above in full).
+    expect(lines.at(-1)).toBe('268 finding(s)');
     expect(lines).toHaveLength(202);
     expect(lines.at(-3)).toBe('proposal.html: [external] <a href="//a/199"> points outside the page');
-    expect(lines.at(-2)).toBe('... and 67 more finding(s), not shown; fix these and check again');
+    expect(lines.at(-2)).toBe('... and 68 more finding(s), not shown; fix these and check again');
     expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThan(16 * 1024);
   });
 });
