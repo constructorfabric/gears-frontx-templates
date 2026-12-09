@@ -6,7 +6,8 @@
  *
  *   node check-proposal.mjs <proposal.html | revision-dir>
  *
- * Findings, one line each as `file: [kind] message`:
+ * Findings, one line each as `file: [kind] message`, a C0 or C1 control
+ * character printed as \u00XX:
  * - external: the page is not self-contained or runs code of its own: an
  *   attribute that holds a list of addresses (srcset, imagesrcset, ping,
  *   itemtype, profile, attributionsrc, archive), whatever it holds; an
@@ -236,7 +237,8 @@
  *   to an id that is not a section; a section missing from the cue, or out of
  *   the page's order.
  * For a revision folder also survey.json (missing is a finding) and CHOICE.md:
- * required fields, no <placeholder>, the optional parts each said added or not
+ * required fields, no <placeholder> outside the person's quoted words,
+ * Proposal naming proposal.html, the optional parts each said added or not
  * added with a reason, and each matching the page (guarantees: added when a
  * promising sentence links a pin), a known Status, a Revision with no leading
  * zero, Replaces naming the previous revision, the options matching the page,
@@ -1562,7 +1564,36 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   checkViews({ how, screens, optionNodes, add });
   const { guarantees } = checkParts({ root, main, sectionById, drawings, screens, how, add });
   const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0 };
-  return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts };
+  // What CHOICE.md is compared against, read from the parts checked above: each option's name (its h3 "A. Table"
+  // without the letter), the recommended letter (.opt-link.recommended), the open questions (li#q-N in #questions) and
+  // the questions the answer block offers ready answers for (fieldset.ans-q data-q="N").
+  const qSec = sectionById.get('questions');
+  const answerSec = sectionById.get('answer');
+  const recMark = find(main, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
+  const record = {
+    // Names as a browser shows them, entities decoded once as in data-say: "Board &amp; status" is the name Board & status.
+    names: new Map(withOptions ? optionNodes.map((o) => [o.attrs['data-option'], norm(decodeHtml(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))).replace(/^[A-Z]\.\s+/, '')]) : []),
+    recommended: withOptions && recMark ? hrefOf(recMark).slice(-1) : null,
+    questions: qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => n.attrs.id.slice(2)) : [],
+    answered: answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((n) => n.attrs['data-q']) : [],
+    // Each question's text without its .small notes (Touches, the reason), and each ready answer's suggested one: the label marked with a .tag.
+    texts: new Map(qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).map((n) => [n.attrs.id.slice(2), norm(proseOf(n, (x) => hasClass(x, 'small')))]) : []),
+    suggested: new Map(answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((g) => {
+      const label = find(g, (n) => n.tag === 'label' && find(n, (t) => hasClass(t, 'tag') && norm(textOf(t))).length > 0)[0];
+      return [g.attrs['data-q'], label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : ''];
+    }) : []),
+    // Each question's note on the part it touches, without its label.
+    touches: new Map(qSec ? find(qSec, (n) => n.tag === 'li' && /^q-\d+$/.test(n.attrs.id ?? '')).flatMap((n) => {
+      const note = touchNote(n);
+      return note !== undefined ? [[n.attrs.id.slice(2), note]] : [];
+    }) : []),
+    // Each ready answer group's answers as the record lists them: every label in order, the suggested one followed by
+    // " (suggested)", joined by ", ".
+    answers: new Map(answerSec ? find(answerSec, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q') && /^\d+$/.test(n.attrs['data-q'] ?? '')).map((g) => [g.attrs['data-q'],
+      find(g, (n) => n.tag === 'label' && find(n, (x) => x.tag === 'input' && x.attrs.name === `q${g.attrs['data-q']}`).length > 0)
+        .map((l) => `${norm(proseOf(l, (n) => hasClass(n, 'tag') || hasClass(n, 'small')))}${find(l, (t) => hasClass(t, 'tag') && norm(textOf(t))).length ? ' (suggested)' : ''}`).join(', ')]) : []),
+  };
+  return { findings, options: withOptions ? optionNodes.map((n) => n.attrs['data-option']) : [], parts, record };
 }
 
 // A ready answer that defers the decision instead of making it.
@@ -1647,10 +1678,8 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     const named = (w, h) => (english || withOptions ? w.name === h.name : h.name !== '');
     const said = (w, h) => (withOptions ? `${w.value}. ${h.say}` === w.name : english ? h.say === w.say : h.say !== '');
     const same = want.length === have.length && want.every((w, i) => w.value === have[i].value && named(w, have[i]) && said(w, have[i]));
-    // The data-say a card of one design needs is the skeleton's own text, bounded, so it is printed in full; one the
-    // page holds is cut like any page value.
-    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${x.full ? JSON.stringify(x.say) : snippet(x.say)}`}`)) || 'none';
-    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say, full: true } : { value: w.value, name: w.name })))})`);
+    const show = (xs) => listOf(xs.map((x) => `${clip(x.value)} ${snippet(x.name)}${x.say === undefined ? '' : ` say ${snippet(x.say)}`}`)) || 'none';
+    if (!same) add('answer', `the options of the answer block (${show(have.map((h) => ({ value: h.value, name: h.name, say: h.say })))}) differ from the page's (${show(want.map((w) => (english && w.say ? { value: w.value, name: w.name, say: w.say } : w)))})`);
     // As with the phrases: a card of one design on a page in another language says its answer in that language.
     if (!english && !withOptions) {
       for (const h of have) {
@@ -1998,7 +2027,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     const n = named && digits !== null ? BigInt(digits) : 1n;
     const since = (text) => (english ? text.startsWith(`Changed since r${n - 1n}:`) : new RegExp(`(^|[^\\w])r${n - 1n}\\s*:`).test(text));
     if (n > 1n) {
-      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${n} needs the line "Changed since r${n - 1n}: ..." (.changed) in the head`);
+      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${clip(digits)} needs the line "Changed since ${clip(`r${n - 1n}`)}: ..." (.changed) in the head`);
       else {
         const links = find(changed, (x) => x.tag === 'a');
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
@@ -2499,6 +2528,8 @@ const CHOICE_FIELDS = [
 ];
 const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested changes', 'Selected on', 'Route', 'Menu place', 'Regions', 'Blocks', 'Data fields', 'States to build', 'Kit gaps'];
 const NONE_YET = 'none yet';
+/** The Request line of templates/CHOICE.md as the template writes it, the one quoted value that is a placeholder. */
+const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
 const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
 // The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
 const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
@@ -2610,22 +2641,54 @@ function mixedFinding(fields) {
 // The optional parts CHOICE.md accounts for, by the name the field uses, and the key checkPage reports.
 const OPTIONAL_PARTS = [['flow', 'flow'], ['storyboard', 'storyboard'], ['guarantees', 'guarantees'], ['position cue', 'cue']];
 
+// The fields that list one line per question under them ("  - q-N: <text>"), so a ";" or "," in a question splits nothing.
+const QUESTION_LISTS = ['Open questions', 'Ready answers'];
+
+/** The "  - ..." lines right under a field's own line, without their dash. */
+function linesUnder(text, label) {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(`- ${label}:`));
+  const out = [];
+  if (at !== -1) for (let i = at + 1; i < lines.length && /^[ \t]+- /.test(lines[i]); i += 1) out.push(lines[i].trim().slice(2));
+  return out;
+}
+
+// A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count.
+const plain = (s) => norm(s).toLowerCase().replace(/[\s?.!:;,]+$/, '');
+
 /**
  * Findings for CHOICE.md against the options of its page. `options` null means the page is missing: nothing is
  * compared with it (its absence is a finding of its own).
  */
-export function checkChoice(text, { options = [], pageId, revision, parts = null } = {}) {
+export function checkChoice(text, { options = [], pageId, revision, parts = null, record = null, previous = null } = {}) {
   const findings = [];
   const add = (message) => findings.push(`[choice] ${message}`);
   const fields = readFields(text);
+  // Each question list: its "  - q-N: <text>" lines, read whatever the page says, as [id, text].
+  const lists = new Map(QUESTION_LISTS.map((label) => {
+    const items = [];
+    for (const line of linesUnder(text, label)) {
+      const m = /^q-(\d+):\s+(\S.*)$/.exec(line);
+      if (m) items.push([m[1], m[2]]);
+      else add(`${label}: the line ${snippet(line.slice(0, 60))} is not "- q-N: <text>"`);
+    }
+    return [label, items];
+  }));
   for (const label of CHOICE_FIELDS) {
+    const listed = QUESTION_LISTS.includes(label) ? linesUnder(text, label).length : 0;
     if (!fields.has(label)) add(`field ${snippet(label)} is missing`);
-    else if (fields.get(label) === '') add(`field ${snippet(label)} is empty; write "none" when there is nothing`);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) === '' && !listed) add(`field ${snippet(label)} is empty; write "none", or one "- q-N: <text>" line per question under it`);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) !== '' && (fields.get(label) !== 'none' || listed)) add(`field ${snippet(label)} is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it`);
+    else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field ${snippet(label)} is empty; write "none" when there is nothing`);
   }
   // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/?screen=<route>); field values may not.
-  for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`);
+  // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
+  const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
+  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`);
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`);
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`);
+  // In a revision folder the record names the page beside it, which is always proposal.html.
+  if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`);
   // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read
   // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
   const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
@@ -2660,6 +2723,52 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   if (design === 'one' && listed.length) add('Design is "one" but option lines are listed');
   if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
   if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
+  if (record) {
+    // Open questions: a line per question of the page, in its order, the page's question with the part it touches in brackets
+    // after it; Ready answers: a line per question of the answer block, its suggested answer marked "(suggested)".
+    const ids = (xs) => clip(xs.map((q) => `q-${q}`).join(', ') || 'none');
+    const open = lists.get('Open questions');
+    if (fields.has('Open questions') && open.map(([id]) => id).join() !== record.questions.join()) add(`Open questions lists ${ids(open.map(([id]) => id))}; the page asks ${ids(record.questions)}`);
+    for (const [id, said] of open) {
+      const asked = record.texts.get(id);
+      if (asked === undefined) continue;
+      const want = plain(asked);
+      const have = norm(said).toLowerCase();
+      if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${clip(id)} is not the page's question ${snippet(asked)} (with the part it touches in brackets after it)`);
+      // The bracket carries the page's note on the part it touches word for word, and is absent when the page has no note.
+      // A note with brackets in it is a page finding already.
+      const touch = record.touches.get(id);
+      const bracket = /\(([^()]*)\)$/.exec(norm(said))?.[1];
+      // Empty brackets name no part, whatever the page's note: a finding of their own instead of a mismatch.
+      if (bracket !== undefined && !norm(bracket) && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note`);
+      else if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${clip(id)} does not end with the page's note on the part it touches, ${snippet(`(${touch})`)}, word for word`);
+      else if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with a note in brackets, but the page gives q-${clip(id)} no note on the part it touches`);
+    }
+    const ready = lists.get('Ready answers');
+    if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
+    for (const [id, said] of ready) {
+      const have = norm(said).toLowerCase();
+      if (have.split('(suggested)').length !== 2) { add(`Ready answers q-${clip(id)} marks ${have.split('(suggested)').length - 1} answers "(suggested)"; exactly one`); continue; }
+      const sug = record.suggested.get(id);
+      if (!sug) continue;
+      // The label keeps its punctuation ("Yes!"), as in the whole-list comparison below; only case and whitespace are normalised.
+      const mark = `${norm(sug).toLowerCase()} (suggested)`;
+      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) { add(`Ready answers q-${clip(id)} does not mark the page's suggested answer ${snippet(sug)} as "(suggested)"`); continue; }
+      // The whole list as one string: an answer may hold ", " itself, so the list is never split.
+      const all = record.answers.get(id);
+      if (all !== undefined && plain(have) !== plain(all)) add(`Ready answers q-${clip(id)} is not the page's answers ${snippet(all)}`);
+    }
+  }
+  // Decisions cite open questions by id: each one a question of this page, or of the revision it replaces when that page is beside it.
+  // A decision still "open q-N" waits on a question of this page; only an answered or replaced one cites the revision before.
+  const current = new Set(record ? record.questions : lists.get('Open questions').map(([id]) => id));
+  const known = new Set([...current, ...(previous?.questions ?? [])]);
+  const decisions = fields.get('Decisions') ?? '';
+  const openIds = new Set([...decisions.matchAll(/\bopen q-(\d+)\b/g)].map((m) => m[1]));
+  for (const id of openIds) if (!current.has(id)) add(`Decisions leave q-${clip(id)} open, which is no open question of this page; an open decision waits on a question the page asks`);
+  for (const id of new Set([...decisions.matchAll(/\bq-(\d+)\b/g)].map((m) => m[1]))) {
+    if (!openIds.has(id) && !known.has(id)) add(`Decisions cite q-${clip(id)}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`);
+  }
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
   if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen ${snippet(fields.get('Chosen'))} is not one of ${clip(valid.join(', '))}`);
@@ -2951,13 +3060,13 @@ function entryOf(at) {
     return s && !s.isFile() ? [`${m}: ${s.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
   });
   if (rec.kind === 'uncommitted') {
-    // Only the highest revision is ever removed: above the next lower revision folder that exists ("lower"
-    // means the next existing revision folder, across any gap in the numbers) and is not written either,
-    // whose page may have been shown, the folder is damaged, so a removal never reaches the revision below
-    // it.
-    const below = revisions.at(-2);
-    const under = below ? recordAt(at, below) : { kind: 'missing' };
-    if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.why}): neither folder is removed, as the page of ${clip(below)} may have been shown`, ...badMarks]);
+    // Only the highest revision is ever removed: an unfinished one above the next lower revision folder that exists, when
+    // that one is not written, is damage, since removing it would leave that one the highest, unfinished in its turn.
+    // The next lower folder is the second highest by number, not r<n-1>: a gap in the numbers hides nothing.
+    const prevName = revisions.at(-2);
+    const below = prevName ? recordAt(at, prevName) : null;
+    if (below?.kind === 'damaged') return damaged([below.why, ...badMarks]);
+    if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`, ...badMarks]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
@@ -3053,8 +3162,9 @@ function linkRefusalText(name, { why, at, spelled }, target) {
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
  *
  * The returned array also carries `fileStatus`, a non-enumerable property (so callers and tests that compare the list of
- * findings see only the findings): an object mapping each file the check reads (the page, `survey.json`, `CHOICE.md`) to
- * `read`, `unreadable` (not a regular file, a symbolic link, over its cap, a read error) or `missing`. Whether a file
+ * findings see only the findings): an object mapping each file the check reads (the page, `survey.json`, `CHOICE.md`, the
+ * page of the revision a record replaces) to `read`, `unreadable` (not a regular file, a symbolic link, over its cap, a
+ * read error) or `missing`. Whether a file
  * could be read is taken from it, never from the text of a finding. The record is checked even when the page or the
  * survey cannot be read.
  */
@@ -3117,9 +3227,10 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
   // Without its page the record is checked on its own: options null leaves out every comparison with the page.
   let options = null;
   let parts = null;
+  let record = null;
   if (html !== null) {
     let findings;
-    ({ findings, options, parts } = checkPage(html, { survey, folder }));
+    ({ findings, options, parts, record } = checkPage(html, { survey, folder }));
     out.push(...findings.map((f) => `${clip(pageName)}: ${f}`));
   }
   if (isDir) {
@@ -3129,7 +3240,22 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     else if (choiceStat.isSymbolicLink()) unreadable('CHOICE.md', LINK_REFUSAL);
     else {
       const text = load(choice, CAPS['CHOICE.md'], 'CHOICE.md');
-      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts }).map((f) => `CHOICE.md: ${f}`));
+      // The page of the revision this one replaces, when it lies beside it, gives the question ids Decisions may cite from it.
+      let previous = null;
+      const replaces = text === null ? undefined : readFields(text).get('Replaces');
+      if (replaces && REVISION.test(replaces) && replaces !== path.basename(abs)) {
+        const before = path.join(path.dirname(abs), replaces);
+        const name = `${clip(replaces)}/proposal.html`;
+        const dirStat = lstatOrNull(before);
+        const pageStat = dirStat?.isDirectory() ? lstatOrNull(path.join(before, 'proposal.html')) : null;
+        if (dirStat?.isSymbolicLink()) unreadable(replaces, LINK_REFUSAL);
+        else if (pageStat?.isSymbolicLink()) unreadable(name, LINK_REFUSAL);
+        else if (pageStat) {
+          const old = load(path.join(before, 'proposal.html'), CAPS['proposal.html'], name);
+          if (old !== null) previous = { revision: replaces, questions: checkPage(old, {}).record.questions };
+        }
+      }
+      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record, previous }).map((f) => `CHOICE.md: ${f}`));
       if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }

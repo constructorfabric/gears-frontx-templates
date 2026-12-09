@@ -24,8 +24,14 @@ The hand-off between the proposal and the build (references/record.md). Fill eve
 
 - Design: one
 - Recommended: none (one design)
-- Open questions: who may invite (Invite a teammate on Team members); how long a link works (the last day, Expired on the list); building Sending with the kit's disabled button (Send invitation while sending)
-- Ready answers: 1. only a team lead (suggested), anyone in the team; 2. seven days (suggested), thirty days; 3. the kit's disabled button (suggested), hide the button while sending
+- Open questions:
+  - q-1: Who may invite a teammate: only a team lead, or anyone in the team? (Invite a teammate on Team members)
+  - q-2: How long should an invitation link work? (the last day on Invite a teammate, Expired on the list)
+  - q-3: The drawing kit has no inactive button, so Sending is drawn as an outline button with grey text: build it with the kit's disabled button? (Send invitation while sending)
+- Ready answers:
+  - q-1: only a team lead (suggested), anyone in the team
+  - q-2: seven days (suggested), thirty days
+  - q-3: the kit's disabled button (suggested), hide the button while sending
 - Decisions: inviting by one email address (the request): accepted; an address already in the team is refused with the member's name (the request): accepted; a link works once (the request): accepted; a separate invite page instead of a dialog (our proposal): proposed; Expired rows with Send again on the list (our proposal): proposed; only a team lead invites (our assumption): open q-1; seven days (our assumption): open q-2; Sending drawn from the nearest blocks (a kit gap): open q-3
 - Reuses: the page head and its main button (Button, as on Home); cards (Card, as on Home and Docs); role and state badges (Badge, as on Docs); the email field (Input, as on Docs). New: list rows with avatars (List, Avatar, in the kit, used by no screen yet); the role select in its field (Select, Field, in the kit, used by no screen yet); the sent, refused and dead-link messages (no kit component, a kit gap); the invite page and the join page (composed from the same components); the Invited and Expired marks (Badge variants); Sending as a disabled button (Button disabled; the drawing kit has no block, a kit gap)
 - Optional parts: flow: added, the invitation branches twice, on an address already in the team and on a used or expired link, across three screens; storyboard: added, sending changes one screen in three steps the states do not show, and step 2 is where Send locks; guarantees: added, two promises are drawn as their mechanism, Send locked after one press and the page a used or expired link opens; position cue: added, 12 sections after the head

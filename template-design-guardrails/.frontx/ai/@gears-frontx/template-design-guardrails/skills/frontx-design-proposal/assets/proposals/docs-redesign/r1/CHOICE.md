@@ -24,8 +24,14 @@ The hand-off between the proposal and the build (references/record.md). Fill eve
 
 - Design: one
 - Recommended: none (one design)
-- Open questions: is Download all still needed (Download all, removed); should an API link open straight at its heading, and are headings in the data (the outline, paths); who marks a guide as needing review (the Needs review badge)
-- Ready answers: 1. not needed, remove it (suggested), still needed, keep it; 2. yes, open at the heading (suggested), no, open at the top; 3. its author, by hand (suggested), automatically after six months
+- Open questions:
+  - q-1: Is Download all still needed, and by whom? (Download all, removed in the mapping)
+  - q-2: Should an API link open straight at its heading, so the path takes two steps as today, and are headings in the data? (the outline, Paths)
+  - q-3: Who marks a guide as needing review, and when? (the Needs review badge)
+- Ready answers:
+  - q-1: not needed, remove it (suggested), still needed, keep it
+  - q-2: yes, open at the heading (suggested), no, open at the top
+  - q-3: its author, by hand (suggested), automatically after six months
 - Decisions: one list with search instead of three tabs (the request): accepted; a document opens inside the app with its outline (the request): accepted; the Section filter in place of the tabs (our proposal): proposed; Download all removed (our proposal): open q-1; an API link opening at its heading (our proposal): open q-2; the Needs review badge (our proposal): open q-3
 - Reuses: the page head and lead (as on Docs); the documents table in a card (Table in Card, as on Docs); section badges (Badge, as on Home); the section select (Select, as on Home); the back button (Button, as on Home); the search field (Input, as on Home). New: the outline of a document (a kit gap); search across the text (no component, a data request)
 - Optional parts: flow: not added, two screens one click apart and no decision, which the map shows; storyboard: not added, no screen changes through an interaction the states leave out; guarantees: not added, the page promises nothing with only, never, always or cannot; position cue: added, 13 sections after the head

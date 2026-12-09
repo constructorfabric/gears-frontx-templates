@@ -393,7 +393,7 @@ describe('the record lookup in references/build.md', () => {
     for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true, filter: (src) => r === 'r1' || path.basename(src) !== 'CHOICE.md' });
     const run = spawnSync('sh', ['-c', `S='${skill}'; ${lookup.replaceAll('<page-id>', 'team-tasks')}`], { cwd: root, encoding: 'utf8' });
     expect(run.stderr).toBe('');
-    expect(run.stdout).toBe('r10: [record] no CHOICE.md, an unfinished revision above r9, which is not written either (no CHOICE.md): neither folder is removed, as the page of r9 may have been shown\nstate: damaged\n1 finding(s)\n');
+    expect(run.stdout).toBe('r10: [record] no CHOICE.md, an unfinished revision, above r9, which is not written either; both are kept and reported, never removed\nstate: damaged\n1 finding(s)\n');
   });
 
   it('names no GNU-only listing option in SKILL.md or any reference', () => {

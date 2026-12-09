@@ -704,7 +704,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     const page = copyOf();
     rmSync(choice(page, 'r2'));
     cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
-    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision above r2, which is not written either (no CHOICE.md): neither folder is removed, as the page of r2 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
     for (const rev of ['r1', 'r2', 'r3']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
     // A bare copy of the template in r3 above it: the same.
@@ -722,14 +722,14 @@ describe('the publication of a record and a mark, and a record folder the check 
     rmSync(path.join(page, 'r2'), { recursive: true });
     rmSync(choice(page, 'r1'));
     cpSync(path.join(page, 'r1'), path.join(page, 'r3'), { recursive: true });
-    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision above r1, which is not written either (no CHOICE.md): neither folder is removed, as the page of r1 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] no CHOICE.md, an unfinished revision, above r1, which is not written either; both are kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
     for (const rev of ['r1', 'r3']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
     // r1 written, r2 unwritten with its page, no r3, r4 unwritten: damaged, every folder kept.
     page = copyOf();
     rmSync(choice(page, 'r2'));
     cpSync(path.join(page, 'r2'), path.join(page, 'r4'), { recursive: true });
-    expect(run(page).lines).toEqual(['r4: [record] no CHOICE.md, an unfinished revision above r2, which is not written either (no CHOICE.md): neither folder is removed, as the page of r2 may have been shown', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r4: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     expect(recover(page)).toEqual({ state: 'damaged', steps: 0 });
     for (const rev of ['r1', 'r2', 'r4']) expect(existsSync(path.join(page, rev, 'proposal.html')), rev).toBe(true);
     // r1 written, no r2, r3 unwritten: r3 alone is named for removal.
@@ -1358,7 +1358,8 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
       const { code, lines } = run(page);
       expect(code, below).toBe(1);
       expect(lines, below).toHaveLength(4);
-      expect(lines[0], below).toMatch(/^r3: \[record\] no CHOICE\.md, an unfinished revision above r2, which is not written either \(.+\): neither folder is removed, as the page of r2 may have been shown$/);
+      if (below === 'damaged') expect(lines[0], below).toBe('r2/CHOICE.md: [record] names Revision "r7", another revision; the record is kept and reported, never removed');
+      else expect(lines[0], below).toMatch(/^r3: \[record\] .+, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed$/);
       expect(lines.slice(1), below).toEqual(['declined.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '2 finding(s)']);
       expect(readText(path.join(root, 'outside.md'))).toBe('kept');
     }
@@ -1488,5 +1489,151 @@ describe('the target read is the target walked: ".." through a link, and the cap
     expect(lines.at(-3)).toBe('proposal.html: [external] <a href="//a/199"> points outside the page');
     expect(lines.at(-2)).toBe('... and 68 more finding(s), not shown; fix these and check again');
     expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThan(16 * 1024);
+  });
+});
+
+// The record checks both design skills share (alignment part 3): the same block stands in the FrontX skill's
+// tests/proposal-record.test.mjs and the standalone skill's tests/design-choice-page.test.mjs, each run on its own
+// worked example team-tasks (r1 replaced after feedback, r2 awaiting selection, the same questions in both).
+describe('the record checks both design skills share', () => {
+  const team = path.join(skill, 'assets/proposals/team-tasks');
+  const made = [];
+  afterAll(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+  // A fresh folder under the real temporary folder (no link on the way, so the link rule passes).
+  const freshRoot = () => {
+    const root = path.join(realpathSync(os.tmpdir()), `record-shared-${process.pid}-${made.length}-${Date.now()}`);
+    mkdirSync(root, { recursive: true });
+    made.push(root);
+    return root;
+  };
+  const pageCopy = () => {
+    const page = path.join(freshRoot(), 'team-tasks');
+    for (const r of ['r1', 'r2']) cpSync(path.join(team, r), path.join(page, r), { recursive: true });
+    return page;
+  };
+  const cli = (target) => {
+    const lines = [];
+    const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    return { code, lines };
+  };
+  const edit = (file, from, to) => {
+    const text = readFileSync(file, 'utf8');
+    const next = text.replace(from, to);
+    expect(next, String(from)).not.toBe(text);
+    writeFileSync(file, next);
+  };
+  const choiceOf = (page, rev = 'r2') => path.join(page, rev, 'CHOICE.md');
+  const recordFindings = (page) => check.checkTarget(path.join(page, 'r2')).filter((f) => f.startsWith('CHOICE.md: '));
+  const OPEN = /^- Open questions:\n(?:[ \t]+- .*\n)*/m;
+
+  it('reads each question list as "- q-N: <text>" lines and compares them with the page, its note in brackets (items 19, 20, 25)', () => {
+    const page = pageCopy();
+    const original = readFileSync(choiceOf(page), 'utf8');
+    expect(recordFindings(page)).toEqual([]);
+    const cases = [
+      [OPEN, '- Open questions: who may change a status; is a data service planned\n', 'CHOICE.md: [choice] field "Open questions" is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it'],
+      [OPEN, '- Open questions:\n', 'CHOICE.md: [choice] field "Open questions" is empty; write "none", or one "- q-N: <text>" line per question under it'],
+      ['- Ready answers:\n', '- Ready answers: none\n', 'CHOICE.md: [choice] field "Ready answers" is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it'],
+      ['  - q-1: anyone on the team', '  - 1. anyone on the team', 'CHOICE.md: [choice] Ready answers: the line "1. anyone on the team (suggested), only " is not "- q-N: <text>"'],
+      [/^  - q-2: Is a tasks data service .*\n/m, '', 'CHOICE.md: [choice] Open questions lists q-1; the page asks q-1, q-2'],
+      ["Who may change a task's status: anyone, or only the assignee?", 'Who may edit a task?', 'CHOICE.md: [choice] Open questions q-1 is not the page\'s question "Who may change a task\'s status: anyone, " (with the part it touches in brackets after it)'],
+      [' (the Status select on Task details)', '', 'CHOICE.md: [choice] Open questions q-1 does not end with the page\'s note on the part it touches, "(the Status select on Task details)", word for word'],
+      ['(the Status select on Task details)', '()', 'CHOICE.md: [choice] Open questions q-1 ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note'],
+      ['anyone on the team (suggested)', 'anyone on the team', 'CHOICE.md: [choice] Ready answers q-1 marks 0 answers "(suggested)"; exactly one'],
+      ['anyone on the team (suggested), only the assignee', 'anyone on the team (suggested), only the lead', 'CHOICE.md: [choice] Ready answers q-1 is not the page\'s answers "Anyone on the team (suggested), Only the"'],
+    ];
+    for (const [from, to, finding] of cases) {
+      writeFileSync(choiceOf(page), original);
+      edit(choiceOf(page), from, to);
+      const found = recordFindings(page);
+      expect(found, String(from)).toContain(finding);
+    }
+  });
+
+  it('checks the Proposal field and leaves the person\'s quoted words out of the placeholder scan (item 20)', () => {
+    const page = pageCopy();
+    const original = readFileSync(choiceOf(page), 'utf8');
+    edit(choiceOf(page), /^- Proposal: .*$/m, '- Proposal: page.html');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] Proposal "page.html" is not "proposal.html", the page of this revision folder']);
+    writeFileSync(choiceOf(page), original);
+    edit(choiceOf(page), /^- Request: ".*"$/m, '- Request: "Show <Admin> settings."');
+    expect(recordFindings(page)).toEqual([]);
+    writeFileSync(choiceOf(page), original);
+    edit(choiceOf(page), /^- Request: ".*"$/m, '- Request: "<the request in the person\'s own words>"');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] placeholder <the request in the person\'s own words> left']);
+  });
+
+  it('checks the questions Decisions cite against this page and, beside it, the revision it replaces (item 19)', () => {
+    const page = pageCopy();
+    const original = readFileSync(choiceOf(page), 'utf8');
+    edit(choiceOf(page), 'open q-2', 'open q-3');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] Decisions leave q-3 open, which is no open question of this page; an open decision waits on a question the page asks']);
+    writeFileSync(choiceOf(page), original);
+    // q-3 is a question of r1, the revision r2 replaces, which lies beside it.
+    edit(choiceOf(page), /^(- Decisions: .*)$/m, '$1; the Done column (your answer to q-3 on r1): accepted');
+    const target = check.checkTarget(path.join(page, 'r2'));
+    expect(target.filter((f) => f.startsWith('CHOICE.md: '))).toEqual([]);
+    expect(target.fileStatus['r1/proposal.html']).toBe('read');
+    writeFileSync(choiceOf(page), original);
+    edit(choiceOf(page), /^(- Decisions: .*)$/m, '$1; the Done column (your answer to q-4 on r1): accepted');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] Decisions cite q-4, which is no open question of this page or of r1']);
+    // Without r1 beside it, only the questions of this page count.
+    writeFileSync(choiceOf(page), original);
+    edit(choiceOf(page), /^(- Decisions: .*)$/m, '$1; the Done column (your answer to q-3 on r1): accepted');
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    expect(recordFindings(page)).toContain('CHOICE.md: [choice] Decisions cite q-3, which is no open question of this page');
+  });
+
+  it('names a page lying in the page folder itself and still prints the row of the folder (item 21)', () => {
+    const page = pageCopy();
+    cpSync(path.join(page, 'r2/proposal.html'), path.join(page, 'proposal.html'));
+    expect(cli(page)).toEqual({ code: 1, lines: ['proposal.html: [record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)', 'state: awaiting', '1 finding(s)'] });
+  });
+
+  it('reports an unfinished highest revision above an unwritten or damaged one, the damaged one by its own line (item 22)', () => {
+    const page = pageCopy();
+    cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+    rmSync(choiceOf(page, 'r3'));
+    const kept = readFileSync(choiceOf(page), 'utf8');
+    rmSync(choiceOf(page));
+    expect(cli(page)).toEqual({ code: 1, lines: ['r3: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
+    writeFileSync(choiceOf(page), kept);
+    edit(choiceOf(page), /^- Revision: r2$/m, '- Revision: r7');
+    expect(cli(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] names Revision "r7", another revision; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a link named as a page id wherever it leads, nowhere or to a file, as a damaged page folder (item 23)', () => {
+    const root = freshRoot();
+    writeFileSync(path.join(root, 'file.md'), 'kept');
+    symlinkSync(path.join(root, 'nowhere'), path.join(root, 'ghost-page'));
+    symlinkSync(path.join(root, 'file.md'), path.join(root, 'file-page'));
+    for (const name of ['ghost-page', 'file-page']) {
+      expect(cli(path.join(root, name)), name).toEqual({ code: 1, lines: [`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`, 'state: damaged', '1 finding(s)'] });
+    }
+  });
+
+  it('words the shared messages the same: Changed since, the answer cards, the header (item 26)', () => {
+    // (a) the revision digits clipped in the "Changed since" message.
+    const digits = '9'.repeat(45);
+    const r2 = readFileSync(path.join(team, 'r2/proposal.html'), 'utf8');
+    const long = r2.replace('revision <code>r2</code>', `revision <code>r${digits}</code>`);
+    expect(long).not.toBe(r2);
+    expect(check.checkPage(long).findings).toContain(`[revision] revision r${digits.slice(0, 40)}... needs the line "Changed since r${'9'.repeat(39)}...: ..." (.changed) in the head`);
+    // (b) each card's data-say cut like any value.
+    const account = readFileSync(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'), 'utf8');
+    const later = account.replace('data-say="change it first, as written under Changes"', 'data-say="change it later"');
+    expect(later).not.toBe(account);
+    expect(check.checkPage(later).findings.some((f) => f.includes('(build "Build it as drawn" say "build it as drawn", change "Change it first" say "change it first, as written under Change")'))).toBe(true);
+    // (c) the header names the escape of control characters.
+    expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain(' * Findings, one line each as `file: [kind] message`, a C0 or C1 control\n * character printed as \\u00XX:\n');
+  });
+
+  it('keeps every worked example clean, its questions one per line with the page\'s notes (item 25)', () => {
+    for (const name of readdirSync(path.join(skill, 'assets/proposals'))) {
+      expect(cli(path.join(skill, 'assets/proposals', name)).lines.at(-1), name).toBe('clean: 0 findings');
+    }
+    const page = pageCopy();
+    cpSync(path.join(team, 'CHOICE.selected.md'), choiceOf(page));
+    expect(cli(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
   });
 });
