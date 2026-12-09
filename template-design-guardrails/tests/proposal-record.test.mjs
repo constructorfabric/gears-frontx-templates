@@ -92,6 +92,9 @@ const canLink = process.platform !== 'win32';
 const choice = (page, rev) => path.join(page, rev, 'CHOICE.md');
 // A file with no read permission still reads for root, and Windows has no such mode: those cases run only where it holds.
 const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
+// A revision name is greater than another when its digits are: the longer digit string, else the later text,
+// the exact compare the checker holds (no Number, which rounds a suffix past 2**53 - 1).
+const revHigher = (a, b) => { const x = a.slice(1), y = b.slice(1); return x.length !== y.length ? x.length > y.length : x > y; };
 
 describe('the entry state of a page folder, over every state of its marks and its revisions', () => {
   // Laid out as a project, so a page id with no folder yet is read in .frontx/proposals.
@@ -155,13 +158,16 @@ describe('the entry state of a page folder, over every state of its marks and it
     // Row 5: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 6.
     const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
     if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
-    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
-    if (c.d4 !== 'names-it') return 'damaged';
+    // Row 6: a wrong or placeholder Revision in a readable record; nothing else is damage.
+    if (['names-another', 'placeholder'].includes(c.d4)) return 'damaged';
+    // Row 10: a record error of the highest revision (unreadable, not a regular file, over the cap).
+    if (['not-a-file', 'over-cap'].includes(c.d4)) return 'record-findings';
     // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
     const pair = c.top === 2 && c.rep === 'r1' && ANSWERED.includes(c.prev) && c.d7 === 'awaiting';
     if (pair && c.prev.endsWith('-invalid')) return 'damaged';
-    // Row 6: the revision before the highest is damaged.
-    if (c.top === 2 && ['not-a-file', 'over-cap', 'malformed', 'names-another'].includes(c.prev)) return 'damaged';
+    // Row 6: the revision before the highest holds a wrong or placeholder Revision; row 10 a record error.
+    if (c.top === 2 && ['malformed', 'names-another'].includes(c.prev)) return 'damaged';
+    if (c.top === 2 && ['not-a-file', 'over-cap'].includes(c.prev)) return 'record-findings';
     if (!c.page) return 'page-missing';
     // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 10), not a broken lineage.
     const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7) || (c.top === 2 && ['none', 'R1'].includes(c.rep));
@@ -250,7 +256,7 @@ describe('the entry state of a page folder, over every state of its marks and it
   const TEMPLATE_BYTES = readFileSync(path.join(skill, 'templates/CHOICE.md'));
   const PLACEHOLDER = /^- Revision: (.*)$/m.exec(TEMPLATE_BYTES.toString('utf8'))[1];
   // Read from the files on disk, not from the dimensions.
-  const highest = () => readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => b.slice(1) - a.slice(1))[0];
+  const highest = () => readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => (revHigher(a, b) ? -1 : revHigher(b, a) ? 1 : 0))[0];
   /** Whether the highest revision folder holds a CHOICE.md that is a regular file under its cap, reads, and is not byte for byte the template. */
   const readableRecord = () => {
     const top = highest();
@@ -556,14 +562,14 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(stateOf(page)).toBe('page-findings');
   });
 
-  it.skipIf(!canDenyRead)('names the folder damaged when a file of its highest revision has no read permission', () => {
+  it.skipIf(!canDenyRead)('names the row its record error or its unreadable file gives when a file of its highest revision has no read permission', () => {
     const page = copyOf();
-    for (const rel of ['r2/CHOICE.md', 'r2/proposal.html', 'r2/survey.json']) {
+    for (const [rel, want] of [['r2/CHOICE.md', 'record-findings'], ['r2/proposal.html', 'damaged'], ['r2/survey.json', 'damaged']]) {
       const file = path.join(page, rel);
       chmodSync(file, 0o000);
       try {
-        expect(stateOf(page), rel).toBe('damaged');
-        expect(run(page).lines.slice(-2), rel).toEqual(['state: damaged', '1 finding(s)']);
+        expect(stateOf(page), rel).toBe(want);
+        expect(run(page).lines.slice(-2), rel).toEqual([`state: ${want}`, '1 finding(s)']);
       } finally {
         chmodSync(file, 0o644);
       }
@@ -571,13 +577,13 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(stateOf(page)).toBe('awaiting');
   });
 
-  it.skipIf(!canDenyRead)('names the folder damaged when a revision folder cannot be searched, and never reads it unfinished', () => {
+  it.skipIf(!canDenyRead)('names the row its unreadable record gives when a revision folder cannot be searched, and never reads it unfinished', () => {
     const page = copyOf();
     const r2 = path.join(page, 'r2');
     chmodSync(r2, 0o000);
     try {
-      expect(stateOf(page)).toBe('damaged');
-      expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: damaged', '1 finding(s)'] });
+      expect(stateOf(page)).toBe('record-findings');
+      expect(run(page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [record] cannot be looked up (EACCES); the record is kept and reported, never removed', 'state: record-findings', '1 finding(s)'] });
     } finally {
       chmodSync(r2, 0o755);
     }
@@ -585,7 +591,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     const r1 = path.join(page, 'r1');
     chmodSync(r1, 0o000);
     try {
-      expect(stateOf(page)).toBe('damaged');
+      expect(stateOf(page)).toBe('record-findings');
     } finally {
       chmodSync(r1, 0o755);
     }
@@ -598,7 +604,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     }
   });
 
-  it.skipIf(!canLink)('names the folder damaged when a file of its highest revision cannot be read, and never removes it', () => {
+  it.skipIf(!canLink)('names the row its unreadable page gives when a file of its highest revision cannot be read, and never removes it', () => {
     const page = copyOf();
     const file = choice(page, 'r2');
     renameSync(path.join(page, 'r2/survey.json'), path.join(page, 'survey.away'));
@@ -609,7 +615,8 @@ describe('the publication of a record and a mark, and a record folder the check 
     symlinkSync(path.join(example, 'r2/CHOICE.md'), path.join(page, 'r2/CHOICE.link'));
     rmSync(file);
     renameSync(path.join(page, 'r2/CHOICE.link'), file);
-    expect(stateOf(page)).toBe('damaged');
+    // A CHOICE.md that is a link is a record error of its own: row 10, kept, never removed.
+    expect(stateOf(page)).toBe('record-findings');
     expect(existsSync(path.join(page, 'r2'))).toBe(true);
   });
 
@@ -641,18 +648,58 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(run(page).lines).toEqual(['r1/CHOICE.md: [record] names Revision "R1", no revision folder name; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
   });
 
+  it('compares revision numbers exactly: r10000000000000000 is the highest beside r9999999999999999, and no folder is named for removal', () => {
+    // The suffixes past 2**53 - 1 read as one Number (r9999999999999999 rounds up to r10000000000000000),
+    // and the wrong folder then read as the highest: an unwritten one, named for removal.
+    const page = copyOf();
+    const top = path.join(page, 'r10000000000000000');
+    mkdirSync(top, { recursive: true });
+    for (const f of ['proposal.html', 'survey.json']) writeFileSync(path.join(top, f), readText(path.join(example, 'r2', f)));
+    writeFileSync(choice(page, 'r10000000000000000'), set(set(readText(choice(page, 'r2')), 'Revision', 'r10000000000000000'), 'Replaces', 'r9999999999999999'));
+    mkdirSync(path.join(page, 'r9999999999999999'), { recursive: true });
+    cpSync(path.join(example, 'r2/proposal.html'), path.join(page, 'r9999999999999999/proposal.html'));
+    cpSync(path.join(example, 'r2/survey.json'), path.join(page, 'r9999999999999999/survey.json'));
+    const out = run(page);
+    // The written r10000000000000000 is the highest: its record stands, and the unwritten r9999999999999999
+    // beside it breaks the lineage (row 9), naming no folder for removal.
+    expect(out.lines).not.toContain('state: uncommitted');
+    expect(out.lines.some((l) => l.includes('removed before the record is read again'))).toBe(false);
+    expect(out.lines).toContain('state: lineage-broken');
+    expect(out.lines.some((l) => l.startsWith('r10000000000000000/CHOICE.md: [record] Replaces "r9999999999999999", and r9999999999999999 beside it is no written revision'))).toBe(true);
+    // The record of the big revision checks alone, its Replaces naming the revision one below it exactly.
+    expect(check.checkTarget(top).filter((f) => f.startsWith('CHOICE.md: [record] Replaces'))).toEqual([]);
+  });
+
+  it('keeps a readable record that is not a byte copy of the template in its normal state, and names only a wrong or placeholder Revision damaged', () => {
+    const page = copyOf();
+    const file = choice(page, 'r2');
+    // A written record with every field whole keeps its row: awaiting, not damaged.
+    expect(stateOf(page)).toBe('awaiting');
+    // A wrong Revision and the placeholder are the damage there is; the record is kept either way.
+    writeFileSync(file, set(readText(file), 'Revision', 'r1'));
+    expect(stateOf(page)).toBe('damaged');
+    expect(existsSync(file)).toBe(true);
+    writeFileSync(file, set(readText(file), 'Revision', /^- Revision: (.*)$/m.exec(readText(path.join(skill, 'templates/CHOICE.md')))[1]));
+    expect(stateOf(page)).toBe('damaged');
+    expect(existsSync(file)).toBe(true);
+    // A record error (unreadable, over the cap) is a record finding instead, also kept.
+    writeFileSync(file, `${readText(file)}\n${'x'.repeat(256 * 1024)}\n`);
+    expect(stateOf(page)).toBe('record-findings');
+    expect(existsSync(file)).toBe(true);
+  });
+
   it.skipIf(!canLink)('reads only an rN folder as a revision (the build.md one-liner layouts)', () => {
     const page = copyOf();
     // r10 after r9, never the text order, is proven in proposal-scripts.test.mjs through the lookup of build.md.
     // r01 is no revision name: ignored.
     mkdirSync(path.join(page, 'r01'));
     expect(stateOf(page)).toBe('awaiting');
-    // A file r3 is damaged, never removed; so is a link r3 to a revision folder.
+    // A file r3 is a record error of the highest entry, never removed; so is a link r3 to a revision folder.
     writeFileSync(path.join(page, 'r3'), 'x');
-    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: record-findings', '1 finding(s)']);
     rmSync(path.join(page, 'r3'));
     symlinkSync(path.join(page, 'r2'), path.join(page, 'r3'));
-    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: record-findings', '1 finding(s)']);
   });
 
   it('removes no unfinished revision above another unwritten one: r1 written, r2 and r3 without CHOICE.md are damaged and kept', () => {
@@ -748,11 +795,14 @@ describe('the publication of a record and a mark, and a record folder the check 
         if (lstatSync(dir).isDirectory()) for (const n of readdirSync(dir)) if (/^\..+\.tmp$/.test(n)) rmSync(path.join(dir, n));
       }
       const state = stateOf(page);
-      const revisions = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+      const revisions = readdirSync(page).filter((n) => /^r\d+$/.test(n)).sort((a, b) => (revHigher(a, b) ? 1 : revHigher(b, a) ? -1 : 0));
       const top = revisions.at(-1);
       if (state === 'uncommitted') rmSync(path.join(page, top), { recursive: true });
       else if (state === 'replace-pending') {
-        const before = choice(page, `r${Number(top.slice(1)) - 1}`);
+        // The revision one below the top, exactly: the digits one decimal step down.
+        const digits = top.slice(1);
+        const beforeDigits = digits === '1' ? null : `${BigInt(digits) - 1n}`;
+        const before = choice(page, `r${beforeDigits}`);
         publish(before, set(readText(before), 'Status', 'replaced'), 'renamed');
       } else return { state, steps };
     }

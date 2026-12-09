@@ -489,8 +489,17 @@ export const lookValueFits = (key, value) => {
 // writes the record it plans: colorScheme and frameFallback come out of survey-app.mjs, and the
 // checker imports the same code, so what the record carries is what the check reconstructs.
 
-/** The frame colour custom properties the frame-look block may set, and the scheme line beside them. */
-export const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent'];
+/** The frame colour custom properties the frame-look block may set, and the scheme line beside them.
+ * --surface-edge stands with the group variables only while the surfaces fallback stands (frameLookPlan). */
+export const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--surface-edge', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent'];
+/**
+ * The frame's other colour-bearing variables: the derived aliases the frame's own block defines beside
+ * the seventeen above and reads where it paints (the strong line, the links, the note marks and their
+ * ground, the window shadow, the dialog backdrop). A style attribute that sets any frame colour is a
+ * finding, so the page guard holds this list beside FRAME_LOOK_VARS: the block's own list is what the
+ * block may write, never the whole of what the frame paints with.
+ */
+export const FRAME_DERIVED_VARS = ['--line-strong', '--link', '--note', '--note-text', '--window-shadow', '--backdrop'];
 /**
  * The frame-look groups: each takes its look keys whole, fills the frame variables beside them, and is
  * taken whole or left whole. `pairs` are the look key combinations the frame really paints against, and
@@ -507,6 +516,8 @@ export const FRAME_LOOK_GROUPS = [
   // The status pairs and the action pair are read against the base too: the template derives their soft
   // fills and their fallbacks from the base pair, so a base left out takes them with it (O9), and a page
   // never mixes the app's status or accent colours with the system colours the missing base leaves.
+  // The template paints every status foreground on the soft fill its pair is scored on (.mark--new on
+  // --warn-soft, the removed row's heading on --danger-soft), so the scored pair is the painted pair.
   { name: 'status-ok', keys: ['ok', 'ok-soft'], vars: ['--ok', '--ok-soft'], pairs: [['ok', 'ok-soft']], needs: ['base'] },
   { name: 'status-warn', keys: ['warn', 'warn-soft'], vars: ['--warn', '--warn-soft'], pairs: [['warn', 'warn-soft']], needs: ['base'] },
   // The information background carries the base text too (.disclaimer, .request), so it is read with the base text.
@@ -725,6 +736,13 @@ const frameHex = ([r, g, b]) => `#${[r, g, b].map((c) => c.toString(16).padStart
 const frameSameTriple = (a, b) => a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 /** The srgb mix of fg into bg at the part given (color-mix(in srgb, fg part, bg)), as a triple. */
 const frameMix = (fg, bg, part) => [0, 1, 2].map((i) => Math.round(fg[i] * part + bg[i] * (1 - part)));
+/** Whether a triple is one the frame can paint and score with: every channel a finite number. A value
+ * that parses can still overflow in the conversion (oklab(0.5 1e200 0) reads Infinity and NaN through
+ * the matrices, 1e999 is an Infinity the parse keeps), and a channel like that serialises as #NaNNaNNaN
+ * and reads NaN for its ratio, which no comparison catches. Every computed number is checked finite
+ * before any comparison or serialisation: a group with one such colour is never written, and goes to
+ * the fallback like a group whose contrast fails, recorded in frameFallback with a null ratio. */
+const finiteTriple = (t) => t !== null && t.every((c) => Number.isFinite(c));
 
 /**
  * The frame-look a look record generates: the groups it fills and in what order, the CSS of the page's one
@@ -732,7 +750,13 @@ const frameMix = (fg, bg, part) => [0, 1, 2].map((i) => Math.round(fg[i] * part 
  * entries the left-out groups are recorded by, and the color-scheme value the record's colorScheme carries.
  * The block never carries the record's text: every value it writes is the computed colour, the opaque
  * #rrggbb the one resolver reads out of the record's value (A), and every pair is scored on exactly the
- * colour the block writes (C).
+ * colour the block writes (C). The secondary surfaces are the one fallen-back group the block still
+ * writes: the base pair passed, so the block paints --raise and --raise-2 with the background #rrggbb it
+ * computed to, and the record still names the group in frameFallback. That fallback alone also sets one
+ * more frame variable, --surface-edge, to the computed line colour (the look's line, or the text colour
+ * when the record carries no line that resolves): with the surfaces written equal to the background, the
+ * frame separates them from the page by a 1px edge in that colour instead of a fill. surfaceEdge carries
+ * the #rrggbb when the block writes it, null when it does not (a page outside the fallback carries none).
  */
 export function frameLookPlan(survey) {
   const look = survey !== null && typeof survey === 'object' && survey.look !== null && typeof survey.look === 'object' && !Array.isArray(survey.look) ? survey.look : {};
@@ -764,17 +788,36 @@ export function frameLookPlan(survey) {
       return at === -1 ? (writtenBy.get(key) ?? colourOf.get(key)) : written[at];
     };
     const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
-    const failing = pairs
-      .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(of(fg), of(bg)) }))
-      .filter((p) => p.ratio < 4.5);
-    if (failing.length) {
-      // The whole group falls back to the system colours, and the record says so: the lowest ratio of the
-      // failing pairs, each pair named with its own.
-      const worst = failing.reduce((a, b) => (b.ratio < a.ratio ? b : a));
+    // Every colour the group writes or reads a pair on is checked finite first (A): a ratio is computed
+    // only from finite triples, and a NaN ratio never reads as a pass.
+    const broken = new Set(group.keys.filter((key, i) => !finiteTriple(written[i])));
+    const scored = pairs.map(([fg, bg]) => {
+      for (const key of [fg, bg]) if (!finiteTriple(of(key))) broken.add(key);
+      const a = of(fg), b = of(bg);
+      return { fg, bg, ratio: finiteTriple(a) && finiteTriple(b) ? frameContrast(a, b) : NaN };
+    });
+    const failing = scored.filter((p) => p.ratio < 4.5);
+    if (broken.size || failing.length) {
+      // The whole group falls back, and the record says so: the colours no conversion could read first,
+      // then the failing pairs, the lowest ratio of the failing ones. The surfaces are the one
+      // fallen-back group the block still writes: the base pair passed, so the text reads on the
+      // background, and the block paints both surfaces with the background it computed to instead of
+      // leaving them to a default that would re-derive the failing mix. The muted pairs read the painted
+      // surfaces, so the background is what they are scored on.
+      if (group.name === 'secondary-surfaces') {
+        writtenBy.set('surface', colourOf.get('bg'));
+        writtenBy.set('subtle', colourOf.get('bg'));
+        included.add(group.name);
+      }
+      const worst = failing.length ? failing.reduce((a, b) => (b.ratio < a.ratio ? b : a)) : null;
+      const why = [
+        ...[...broken].map((key) => `${key} resolves to no finite colour`),
+        ...failing.map((p) => `${p.fg} on ${p.bg} is ${frameRatio(p.ratio).toFixed(1)}:1`),
+      ].join(', ');
       fallback.push({
         group: group.name,
-        ratio: frameRatio(worst.ratio),
-        why: `${failing.map((p) => `${p.fg} on ${p.bg} is ${frameRatio(p.ratio).toFixed(1)}:1`).join(', ')}; the 4.5:1 minimum is not met`,
+        ratio: worst === null ? null : frameRatio(worst.ratio),
+        why: `${why}; the 4.5:1 minimum is not met`,
       });
       continue;
     }
@@ -782,13 +825,22 @@ export function frameLookPlan(survey) {
     group.keys.forEach((key, i) => writtenBy.set(key, written[i]));
   }
   const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
+  // The one edge the fallback draws: the surfaces stand written with the background (the group recorded
+  // above), so the frame separates them from the page by a 1px edge instead of a fill, in the look's
+  // line colour, or in the text colour when the record's line is absent, left unresolved, or resolves to
+  // no finite colour. The base pair passed for this fallback to stand, so the text colour is written.
+  // Only this fallback sets the variable: a page outside it carries none.
+  const surfaceFellBack = included.has('secondary-surfaces') && fallback.some((f) => f.group === 'secondary-surfaces');
+  const lineTriple = colourOf.get('line') != null && finiteTriple(colourOf.get('line')) ? colourOf.get('line') : null;
+  const surfaceEdge = surfaceFellBack ? frameHex(lineTriple ?? writtenBy.get('text') ?? colourOf.get('text')) : null;
   const lines = [];
   if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
   for (const group of FRAME_LOOK_GROUPS) {
     if (!included.has(group.name)) continue;
     lines.push(`  ${group.vars.map((v, i) => `${v}: ${frameHex(writtenBy.get(group.keys[i]))};`).join(' ')}`);
   }
-  return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
+  if (surfaceEdge !== null) lines.push(`  --surface-edge: ${surfaceEdge};`);
+  return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme, surfaceEdge };
 }
 
 /** Per screen: the section heading of a long page, and the coloured bands (a hero, a closing band). */
@@ -2988,7 +3040,7 @@ export function readable(result) {
   for (const d of result.dropped) out.push(`Dropped, not written to the page: ${d.key} "${d.value}" (${d.source}): ${d.why}`);
   for (const s of result.skipped) out.push(`Skipped: ${s.file}, ${s.why}`);
   // The frame-look block is built from these two record keys beside the look (references/drawing-kit.md, "The frame colours").
-  out.push(`Frame colours: ${result.colorScheme === undefined ? 'no theme mode captured (the look holds no value the frame reads)' : `captured in the ${result.colorScheme} theme`}; the groups the contrast leaves to the system colours (frameFallback): ${result.frameFallback ? result.frameFallback.map((f) => `${f.group}, ${f.why}`).join('; ') : 'none'}`);
+  out.push(`Frame colours: ${result.colorScheme === undefined ? 'no theme mode captured (the look holds no value the frame reads)' : `captured in the ${result.colorScheme} theme`}; the groups the look's contrast leaves out, the surfaces among them painted with the background and a --surface-edge edge in the look's line colour or the text colour (frameFallback): ${result.frameFallback ? result.frameFallback.map((f) => `${f.group}, ${f.why}`).join('; ') : 'none'}`);
   out.push('App-look CSS for the proposal page:');
   out.push(result.appLookCss);
   out.push(result.unresolved.length ? `Unresolved: ${result.unresolved.join(', ')}; read the files named above (a skipped one only as references/propose.md step 1 allows) and fill each with a "why" comment` : 'Unresolved: none');

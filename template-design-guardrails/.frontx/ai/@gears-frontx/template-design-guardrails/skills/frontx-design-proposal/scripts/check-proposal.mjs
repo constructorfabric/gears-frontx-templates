@@ -260,8 +260,8 @@
  * the revision folder itself. A target given with a ".." that the system
  * resolves through a symbolic link is refused, never read. Only a path that is
  * not there is missing: a lookup
- * the system refuses (a folder without search permission) names the record
- * damaged, never unfinished.
+ * the system refuses (a folder without search permission) is a record error of its own (record-findings),
+ * never unfinished, and the record is kept.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
  *
@@ -271,10 +271,10 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRAND_USE, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
-export { frameLookPlan };
+export { frameLookPlan, trustedCss };
 
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
@@ -396,12 +396,16 @@ const headsEveryColumn = (table) => {
     .map((tr) => tr.children.filter((c) => typeof c !== 'string' && (c.tag === 'th' || c.tag === 'td')).reduce((sum, c) => sum + span(c), 0)));
   return heads.every((n) => norm(textOf(n))) && heads.reduce((sum, n) => sum + span(n), 0) >= columns;
 };
-/** The revision the top bar's page facts give: the second code (r<n>), else the words "revision r<n>". */
+/**
+ * The revision the top bar's page facts give: the second code (r<n>), else the words "revision r<n>".
+ * The number is a BigInt of the digits, never a Number: a Number rounds a suffix past 2**53 - 1, and
+ * r10000000000000000 would read as one revision with r9999999999999999 beside it.
+ */
 const revisionOf = (meta) => {
   if (!meta) return null;
   const code = find(meta, (n) => n.tag === 'code').map((n) => norm(textOf(n)))[1];
   const m = /^r(\d+)$/.exec(code ?? '') ?? /revision\s+r(\d+)/i.exec(textOf(meta));
-  return m ? Number(m[1]) : null;
+  return m ? BigInt(m[1]) : null;
 };
 
 // The tokenizer below follows the HTML standard's tokenizer, and the parts of its tree builder that
@@ -893,9 +897,11 @@ const norm = (s) => s.replace(/\s+/g, ' ').trim();
  * ASCII white space folded (U+0009, U+000A, U+000C, U+000D, U+0020): the characters a browser treats as
  * white space in CSS. Used for the frame-look block comparison, where a wider fold would let a block that
  * puts another character there (a no-break space between the selector and the brace, say) pass, while the
- * browser drops the rule it stands in. norm itself stays the wider fold for prose comparisons.
+ * browser drops the rule it stands in. norm itself stays the wider fold for prose comparisons. The ends
+ * are trimmed of the ASCII white space alone, never with JavaScript's trim(): trim strips a no-break
+ * space too, and a block that opens or closes with one is a block whose rule a browser drops.
  */
-const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').trim();
+const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, '');
 
 /** Elements a browser shows as blocks of their own; every other element sits inside a line of text. */
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'plaintext', 'pre', 'search', 'section', 'summary', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp']);
@@ -993,7 +999,7 @@ function appLookDeclarations(look) {
   for (const piece of text.split(/[;{}]/)) {
     const end = at + piece.length;
     const m = end < text.length ? /^(\s*)(--d-[\w-]{1,100})\s*:\s*([\s\S]+)$/.exec(piece) : null;
-    if (m) decls.push({ name: m[2], value: m[3].trim(), at: at + m[1].length, why: null });
+    if (m) decls.push({ name: m[2], value: asciiTrim(m[3]), at: at + m[1].length, why: null });
     at = end + 1;
   }
   // A "why:" comment pairs with the declarations that start on its line: the last one before it, else the line's only
@@ -1017,7 +1023,11 @@ function appLookDeclarations(look) {
   return out;
 }
 
-const sameValue = (a, b) => norm(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === norm(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
+// Two look values read as one when their ASCII white space folds and their case does not differ: the
+// fold is the CSS one (U+0009, U+000A, U+000C, U+000D, U+0020), never the wider prose fold, and the
+// ends are trimmed of ASCII white space alone, so a value closed by a no-break space stays a different
+// value, the one a browser reads in the declaration.
+const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
 const enoughWhy = (why) => why !== null && words(why) >= 3;
 
 // The kinds, the caps and the per-kind value check are the survey's own (O1-r2): the table, the caps
@@ -1047,7 +1057,7 @@ function checkFrameLook({ root, html, survey, add }) {
   if (plan.css === '') {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries. The one the record generates:\n${plan.css}`);
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${[...plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars), ...(plan.surfaceEdge === null ? [] : ['--surface-edge'])].join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries. The one the record generates:${trustedCss(plan.css)}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
@@ -1067,7 +1077,7 @@ function checkFrameLook({ root, html, survey, add }) {
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The comparison folds ASCII white space only, so a character a browser does not read as white space in
     // CSS (a no-break space, say) is a difference, never folded away.
-    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:\n${plan.css}`);
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:${trustedCss(plan.css)}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -1085,6 +1095,11 @@ function checkFrameLook({ root, html, survey, add }) {
       : `the look record's frameFallback ${clip(JSON.stringify(given ?? null))} names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`);
   }
   // No other route sets a frame colour: the frame-look block is the only writer of the frame's colour variables.
+  // The guard holds every colour-bearing frame variable, not the block's group variables alone: the frame's
+  // own block derives aliases beside them (--line-strong, --link, --note, --note-text, --window-shadow,
+  // --backdrop) and paints with each, and the surfaces fallback writes --surface-edge, so a style
+  // attribute that sets one would put a colour where the block is the only writer. The longer names stand
+  // first, so --note-text is read whole, never as --note.
   // A browser reads the attribute with the character references decoded (F1: a browser applies
   // style="--b&#103;: red" as --bg: red, so the guard reads the attribute decoded the way it does), with
   // comments gone and, for a standard property such as color-scheme, with the name case-insensitive;
@@ -1092,7 +1107,7 @@ function checkFrameLook({ root, html, survey, add }) {
   // stripped first, or `/**/--bg: red` would hide the declaration from the guard. A backslash is refused
   // without a match: a CSS escape such as \67 can spell a variable name or color-scheme the raw read
   // would never see, so a style attribute that holds one is a finding of its own.
-  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS].join('|')})\\s*:`);
+  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS].sort((a, b) => b.length - a.length).join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
     if (decodeHtml(n.attrs.style).includes('\\')) {
@@ -1199,18 +1214,20 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const look = block(root, 'style', 'app-look');
   if (look === null) add('frame', 'the app-look block is missing');
   else {
-    const body = withoutBlocks(look, '/*', '*/').trim();
+    // The ends are trimmed of ASCII white space alone (never with trim(), which strips a no-break space
+    // too): a block that opens or closes with one is a block whose selector a browser does not match.
+    const body = asciiTrim(withoutBlocks(look, '/*', '*/'));
     // In CSS a "{" or a "[" in a value, or a "(" its declaration does not close, opens a block that swallows the ";"
     // and the "}" after it, so every later declaration is lost while this check would still read it.
     const m = /^\.d-app\s*\{([^{}[]*)\}$/.exec(body);
     if (!m) add('frame', 'the app-look block must be one .d-app { --d-*: value; } rule');
     else {
-      for (const decl of m[1].split(';').map((d) => d.trim()).filter(Boolean)) {
+      for (const decl of m[1].split(';').map((d) => asciiTrim(d)).filter(Boolean)) {
         if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares "${clip(decl)}"; only --d-* properties belong there`);
         // No string may hold a ";", "(", "{" or "[", so the split above and the count below read the rule as CSS does:
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
-        const font = decl.slice(0, decl.indexOf(':')).trim() === '--d-font';
+        const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
         if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\w\s,'-]*$/.test(value) || decl.split("'").length % 2 === 0))) {
           add('frame', `app-look declares "${clip(decl)}" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
@@ -1910,10 +1927,10 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   if (head) {
     const meta = topMeta;
     const changed = find(head, (n) => hasClass(n, 'changed'))[0];
-    const n = revisionOf(meta) ?? 1;
-    const since = (text) => (english ? text.startsWith(`Changed since r${n - 1}:`) : new RegExp(`(^|[^\\w])r${n - 1}\\s*:`).test(text));
-    if (n > 1) {
-      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${n} needs the line "Changed since r${n - 1}: ..." (.changed) in the head`);
+    const n = revisionOf(meta) ?? 1n;
+    const since = (text) => (english ? text.startsWith(`Changed since r${n - 1n}:`) : new RegExp(`(^|[^\\w])r${n - 1n}\\s*:`).test(text));
+    if (n > 1n) {
+      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${n} needs the line "Changed since r${n - 1n}: ..." (.changed) in the head`);
       else {
         const links = find(changed, (x) => x.tag === 'a');
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
@@ -2539,10 +2556,13 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   for (const m of new Set(dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`);
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`);
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`);
-  const revNo = Number(/^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1] ?? 0);
-  if (revNo && fields.has('Replaces')) {
-    const want = revNo > 1 ? `r${revNo - 1}` : 'none';
-    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${revNo} replaces ${want}`);
+  // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read
+  // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
+  const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
+  const rev = revNo === undefined ? 0n : BigInt(revNo);
+  if (rev && fields.has('Replaces')) {
+    const want = rev > 1n ? `r${rev - 1n}` : 'none';
+    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${rev} replaces ${want}`);
   }
   // Optional parts: each one considered, "added" or "not added" with its reason, and what the page has
   if (fields.has('Optional parts') && fields.get('Optional parts') !== '') {
@@ -2635,10 +2655,12 @@ function surveyShape(survey) {
   if (['light', 'dark'].includes(scheme) && !FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => survey.look?.[k] !== undefined))) {
     wrong.push('colorScheme stands without a look value the frame reads; record it with the app\'s captured look values, or leave it out');
   }
-  // The groups the look's contrast leaves to the system colours, as the frame-look check reconstructs them:
-  // group, the lowest failing ratio (null when the group falls back with another), and the reason.
+  // The groups the look's contrast leaves out, as the frame-look check reconstructs them (the surfaces
+  // among them: the block paints them with the background and a --surface-edge edge, the record still
+  // names the group): group, the lowest failing ratio (null when the group falls back with another),
+  // and the reason.
   if (survey.frameFallback !== undefined && survey.frameFallback !== null) {
-    if (!Array.isArray(survey.frameFallback)) wrong.push('frameFallback is not a list of the groups the look\'s contrast leaves to the system colours');
+    if (!Array.isArray(survey.frameFallback)) wrong.push('frameFallback is not a list of the groups the look\'s contrast leaves out');
     else for (const entry of survey.frameFallback) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) wrong.push('frameFallback holds an entry that is not an object');
       else if (typeof entry.group !== 'string' || !FRAME_LOOK_GROUPS.some((g) => g.name === entry.group)) wrong.push(`frameFallback group ${clip(entry.group)} is not a frame-look group`);
@@ -2664,7 +2686,10 @@ const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if
 const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
 // Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
 const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
-const revisionNumber = (name) => Number(name.slice(1));
+/** The exact number of a revision name: a BigInt of its digits, never a Number, which rounds a suffix
+ * past 2**53 - 1 and would read r9999999999999999 as the same revision as r10000000000000000, naming
+ * the wrong folder the highest and the wrong one for removal. */
+const revisionNumber = (name) => BigInt(name.slice(1));
 
 // Opened read-only, never through a symbolic link (O_NOFOLLOW, where the system has it), and never left waiting on a
 // FIFO (O_NONBLOCK).
@@ -2699,11 +2724,13 @@ function readCapped(file, cap) {
 }
 
 /**
- * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
- * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with one byte for
- * byte templates/CHOICE.md: unfinished, with `why`), `damaged` (a CHOICE.md that is not a regular file, is over the cap
- * or cannot be read or looked up, one whose Revision is missing, empty, keeps the template's placeholder, names another
- * revision or no revision name, or a revision entry that is no real folder: kept and reported, never removed), or
+ * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap
+ * whose Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or
+ * with one byte for byte templates/CHOICE.md: unfinished, with `why`), `damaged` (a written record whose
+ * Revision is missing, empty, keeps the template's placeholder, names another revision or no revision
+ * name: kept and reported, never removed), `unreadable` (a CHOICE.md that is not a regular file, is over
+ * the cap or cannot be read or looked up, or a revision entry that is no real folder: a record error,
+ * named like any finding of CHOICE.md and kept, never removed and never read as unfinished), or
  * `missing`.
  */
 function recordAt(pageFolder, revision) {
@@ -2715,24 +2742,25 @@ function recordAt(pageFolder, revision) {
     dirStat = lstatOrNull(dir);
     stat = dirStat?.isDirectory() ? lstatOrNull(file) : null;
   } catch (err) {
-    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
+    return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] cannot be looked up (${err.code ?? 'error'}); the record is kept and reported, never removed` };
   }
   if (!dirStat) return { kind: 'missing' };
-  if (!dirStat.isDirectory()) return { kind: 'damaged', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
+  if (!dirStat.isDirectory()) return { kind: 'unreadable', why: `${clip(revision)}: [record] ${dirStat.isSymbolicLink() ? 'a symbolic link' : 'a file'}, not a revision folder` };
   if (!stat) return { kind: 'uncommitted', why: 'no CHOICE.md' };
-  if (!stat.isFile()) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
+  if (!stat.isFile()) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}; the record cannot be read` };
   // Read through one descriptor: the file read is the file whose kind and size are checked.
   const read = readCapped(file, CAPS['CHOICE.md']);
-  if (read.why === 'link') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
-  if (read.why === 'not a file') return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
-  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
-  if (read.why) return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
+  if (read.why === 'link') return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] a symbolic link; the record cannot be read` };
+  if (read.why === 'not a file') return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] not a regular file; the record cannot be read` };
+  if (read.why === 'over' || stat.size > CAPS['CHOICE.md']) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] ${read.size ?? stat.size} bytes, over the ${CAPS['CHOICE.md']} byte cap; the record cannot be read` };
+  if (read.why) return { kind: 'unreadable', why: `${clip(revision)}/CHOICE.md: [record] cannot be read (${clip(read.code)})` };
   const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only a bare copy of the template is unfinished. Any other CHOICE.md is a written record, kept and reported however
-  // its Revision is wrong: the placeholder left in a filled record, another revision (also the r<n>/CHOICE.md an earlier
-  // revise step left in r<n+1> when it stopped between its copy and its delete), or no revision name.
+  // Only a bare copy of the template is unfinished. A readable record that is not a byte copy of the
+  // template keeps its normal state, a written record; only a wrong or placeholder Revision damages it:
+  // the placeholder left in a filled record, another revision (also the r<n>/CHOICE.md an earlier revise
+  // step left in r<n+1> when it stopped between its copy and its delete), or no revision name.
   if (named === TEMPLATE_REVISION && isBareTemplate(read.bytes)) return { kind: 'uncommitted', why: 'its CHOICE.md is a bare copy of templates/CHOICE.md' };
   const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : named === TEMPLATE_REVISION ? 'keeps the template\'s placeholder Revision but is no bare copy of templates/CHOICE.md, a written record' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
   return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
@@ -2758,17 +2786,17 @@ const REPLACED_ANSWER = { 'replaced-from-selected': 'a selected revision', 'repl
 function lineageFindings(pageFolder, revision, fields) {
   const out = [];
   const n = revisionNumber(revision);
-  const before = `r${n - 1}`;
-  if (n > 1 && lstatOrNull(path.join(pageFolder, before))) {
+  const before = `r${n - 1n}`;
+  if (n > 1n && lstatOrNull(path.join(pageFolder, before))) {
     const prev = recordAt(pageFolder, before);
     const status = prev.fields?.get('Status');
     const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
-    const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
+    const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : prev.kind === 'unreadable' ? 'a record the check cannot read' : 'no written revision';
     if (status !== 'replaced' && !pending) out.push(`[record] ${clip(before)} beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`);
   }
   const answer = REPLACED_ANSWER[recordState(fields)];
   if (answer) {
-    const after = `r${n + 1}`;
+    const after = `r${n + 1n}`;
     if (writtenRecord(pageFolder, after)?.get('Replaces') !== revision) out.push(`[record] ${answer} becomes replaced only after the revision that replaces it is written; no written ${clip(after)} beside it replaces ${clip(revision)}`);
   }
   return out;
@@ -2827,7 +2855,7 @@ function entryOf(at) {
   if (!folder) return { state: 'no-record', findings: [] };
   if (!folder.isDirectory()) return damaged([`${clip(path.basename(at))}: [record] not a page folder`]);
   // Only rN entries are revisions: a temporary file (.CHOICE.md.tmp, .offered.md.tmp, ...) is never one.
-  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => revisionNumber(a) - revisionNumber(b));
+  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => { const x = revisionNumber(a), y = revisionNumber(b); return x < y ? -1 : x > y ? 1 : 0; });
   if (!revisions.length) {
     // The marks decide while no revision folder exists; each one counts only when it is whole.
     const present = MARK_NAMES.filter((m) => lstatOrNull(path.join(at, m)));
@@ -2841,15 +2869,19 @@ function entryOf(at) {
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
   if (rec.kind === 'uncommitted') {
-    // Only the highest revision is ever removed: above the next lower revision folder that exists (across any gap in the
-    // numbers) and is not written either, whose page may have been shown, the folder is damaged, so a removal never
-    // reaches the revision below it.
+    // Only the highest revision is ever removed: above the next lower revision folder that exists ("lower"
+    // means the next existing revision folder, across any gap in the numbers) and is not written either,
+    // whose page may have been shown, the folder is damaged, so a removal never reaches the revision below
+    // it.
     const below = revisions.at(-2);
     const under = below ? recordAt(at, below) : { kind: 'missing' };
-    if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.kind === 'uncommitted' ? under.why : 'damaged'}): neither folder is removed, as the page of ${clip(below)} may have been shown`, ...(under.kind === 'damaged' ? [under.why] : [])]);
+    if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.why}): neither folder is removed, as the page of ${clip(below)} may have been shown`]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
   if (rec.kind === 'damaged') return damaged([rec.why]);
+  // A record the check cannot read is a record error, not damage: row 10 names it, the record is kept and
+  // the folder is never read as unfinished.
+  if (rec.kind === 'unreadable') return { state: 'record-findings', findings: [rec.why] };
   // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
   // the next publication of that mark (mv -f onto it) would write where the link leads.
   const badMarks = MARK_NAMES.flatMap((m) => {
@@ -2860,11 +2892,11 @@ function entryOf(at) {
   const { fields } = rec;
   const state = recordState(fields);
   const n = revisionNumber(top);
-  const before = `r${n - 1}`;
-  const prev = n > 1 ? recordAt(at, before) : null;
+  const before = `r${n - 1n}`;
+  const prev = n > 1n ? recordAt(at, before) : null;
   // The pair a stopped revise leaves: this revision written and awaiting selection, naming the one before it, which is
   // still selected or declined. Only a pair whose two records check clean is finished automatically.
-  const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
+  const pair = n > 1n && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
     const old = checkTarget(path.join(at, before));
     // A missing page of the revision before is lost history, as row 7 is for the highest one: the pair is damaged, with
@@ -2874,9 +2906,11 @@ function entryOf(at) {
     // The page of the revision before is kept as it was shown: its own page findings do not stop the change.
     if (bad.length) return damaged(bad);
   }
-  // The revision before it cannot be read (a denied folder, a record that is no regular file, a malformed Revision): it is
-  // kept and reported as damaged, never read as an unwritten revision.
+  // The revision before it holds a wrong or placeholder Revision: it is kept and reported as damaged,
+  // never read as an unwritten revision. A record of it the check cannot read is a record error instead,
+  // named and kept the same way.
   if (prev?.kind === 'damaged') return damaged([prev.why]);
+  if (prev?.kind === 'unreadable') return { state: 'record-findings', findings: [prev.why] };
   if (!lstatOrNull(path.join(at, top, 'proposal.html'))) return { state: 'page-missing', findings: [`${clip(top)}/proposal.html: [record] missing from a written revision; it is never drawn again`] };
   const found = checkTarget(path.join(at, top));
   const unread = unreadFindings(found);
@@ -2891,8 +2925,8 @@ function entryOf(at) {
   // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
   // of CHOICE.md itself (row 10), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
-  if (n > 1 && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
-    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
+  if (n > 1n && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+    const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : prev.kind === 'unreadable' ? 'a record the check cannot read' : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
   if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
@@ -3067,7 +3101,36 @@ const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
 const SVG_ONLY_AGAIN = 'an svg holds only drawing elements (the full rule is in the first svg finding above)';
-const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+// The expected frame-look block is the check's own generated CSS, not quoted page or record text, and
+// references/propose.md tells the reader to copy it from the finding into the page. It is wrapped in the
+// two markers below and printed with its real newlines, the line break before it inside the span, so the
+// copy is the CSS as it stands; every other part of a finding is untrusted page or record text and stays
+// escaped. A marker pair is honoured only when the text between them is what frameLookPlan writes (a
+// :root rule of variables, hex values and a color-scheme line, nothing else): page text that echoed a
+// marker can never carry a control character out raw, since any control character fails the shape and is
+// escaped like the rest.
+const CSS_MARK_OPEN = '\u0002';
+const CSS_MARK_CLOSE = '\u0003';
+const trustedCss = (css) => `${CSS_MARK_OPEN}\n${css}${CSS_MARK_CLOSE}`;
+const GENERATED_CSS = /^[ \t\n\r\f:#%;{}a-z0-9-]*$/i;
+const escapeControls = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const forTerminal = (s) => {
+  let out = '';
+  for (let i = 0; i < s.length;) {
+    const open = s.indexOf(CSS_MARK_OPEN, i);
+    if (open === -1) { out += escapeControls(s.slice(i)); break; }
+    const close = s.indexOf(CSS_MARK_CLOSE, open + 1);
+    const inner = close === -1 ? null : s.slice(open + 1, close);
+    if (inner !== null && GENERATED_CSS.test(inner)) {
+      out += escapeControls(s.slice(i, open)) + inner;
+      i = close + 1;
+    } else {
+      out += escapeControls(s.slice(i, open + 1));
+      i = open + 1;
+    }
+  }
+  return out;
+};
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
