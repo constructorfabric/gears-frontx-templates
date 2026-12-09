@@ -1308,6 +1308,26 @@ describe('the generated frame-look block', () => {
     expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#ffffff' } }).fallback.map((f) => f.group)).toEqual(['base']);
   });
 
+  it('scores the muted text on the default surfaces that pass, as on filled ones', () => {
+    // bg white, text #171717, no surface and no subtle: the default mixes (#f6f6f6 and #ececec) pass with the
+    // text, so the block does not write them, but the page paints them. Muted #757575 is 4.6:1 on white and
+    // under 4.5:1 on both mixes, so the secondary-text group falls back as any failing group does.
+    const look = { bg: '#ffffff', text: '#171717', muted: '#757575', line: '#d4d4d4' };
+    const FALLBACK = [{ group: 'secondary-text', ratio: 3.9, why: 'muted on surface is 4.2:1, muted on subtle is 3.9:1; the 4.5:1 minimum is not met' }];
+    const CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n}';
+    const plan = check.frameLookPlan({ look });
+    expect(plan).toMatchObject({ css: CSS, included: ['base'], fallback: FALLBACK });
+    expect(blockFindings(withBlock(CSS), { look, frameFallback: FALLBACK })).toEqual([]);
+    const without = blockFindings(withBlock(CSS), { look });
+    expect(without).toHaveLength(1);
+    expect(without[0]).toContain('the look record\'s frameFallback must name the groups the look\'s contrast leaves out');
+    // A muted that passes on the defaults too is written with nothing recorded, and the surfaces stay unwritten.
+    const passing = { ...look, muted: '#595959' };
+    const CSS_PASS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n}';
+    expect(check.frameLookPlan({ look: passing })).toMatchObject({ css: CSS_PASS, included: ['base', 'secondary-text'], fallback: [] });
+    expect(blockFindings(withBlock(CSS_PASS), { look: passing })).toEqual([]);
+  });
+
   it('prints the expected block only with --frame-look, so copying that output into the page passes the recheck', () => {
     // references/propose.md, step 6: the block is copied from the --frame-look output. Every printed finding
     // escapes its newlines, so a finding never carries the block; the flag prints the block alone.

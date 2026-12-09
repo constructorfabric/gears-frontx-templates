@@ -1257,7 +1257,8 @@ const FRAME_COLOUR_VARS = [...FRAME_LOOK_VARS, '--line-strong', '--link', '--not
 const FRAME_LOOK_GROUPS = [
   { name: 'base', keys: ['bg', 'text'], vars: ['--bg', '--text'], pairs: [['text', 'bg']] },
   { name: 'secondary-surfaces', keys: ['surface', 'subtle'], vars: ['--raise', '--raise-2'], pairs: [['text', 'surface'], ['text', 'subtle']], needs: ['base'] },
-  // muted is read on every panel: beside the base background, on the supplied surfaces when they are included.
+  // muted is read on every panel: beside the base background, and on the surfaces the page paints, the supplied
+  // ones when they are included and the frame's default mixes when those are scored and pass.
   { name: 'secondary-text', keys: ['muted', 'line'], vars: ['--muted', '--line'], pairs: [['muted', 'bg']], needs: ['base'] },
   { name: 'status-ok', keys: ['ok', 'ok-soft'], vars: ['--ok', '--ok-soft'], pairs: [['ok', 'ok-soft']], needs: ['base'] },
   { name: 'status-warn', keys: ['warn', 'warn-soft'], vars: ['--warn', '--warn-soft'], pairs: [['warn', 'warn-soft']], needs: ['base'] },
@@ -1533,7 +1534,10 @@ export function frameLookPlan(survey) {
   // The frame's own derived surface: a step of the text mixed into the background, in sRGB (4% of the
   // text for --raise, 8% for --raise-2), written as the #rrggbb it computes to.
   const derived = (pct) => written.get('--bg').map((c, i) => Math.round(c + (written.get('--text')[i] - c) * pct));
-  const pairColour = (key, wrote) => wrote.get(FRAME_PAIR_VAR.get(key)) ?? written.get(FRAME_PAIR_VAR.get(key));
+  // The default surface mixes that passed: the page paints them, so the muted pairs are scored on them, but
+  // the block does not write them (the frame block's own defaults compute to the same colours).
+  const scoredOnly = new Map();
+  const pairColour = (key, wrote) => wrote.get(FRAME_PAIR_VAR.get(key)) ?? written.get(FRAME_PAIR_VAR.get(key)) ?? scoredOnly.get(FRAME_PAIR_VAR.get(key));
   const included = new Set();
   const fallback = [];
   for (const group of FRAME_LOOK_GROUPS) {
@@ -1542,7 +1546,7 @@ export function frameLookPlan(survey) {
     // The surfaces are the exception while the base is written: the frame's defaults for them are mixes of
     // the base pair (the text 4% and 8% into the background), so those mixes are what the page paints and
     // what is scored; failing ones fall back like a filled group that fails, passing ones leave the group
-    // out with nothing recorded.
+    // out with nothing recorded and are kept for scoring alone, so the muted text is scored on them too.
     const complete = group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null);
     const defaults = !complete && group.name === 'secondary-surfaces' && included.has('base');
     if (!complete && !defaults) continue;
@@ -1562,7 +1566,7 @@ export function frameLookPlan(survey) {
         [group.vars[1], sameTriple(colourOf.get('subtle'), colourOf.get('bg')) ? derived(0.08) : colourOf.get('subtle')],
       ]
       : group.keys.map((key, i) => [group.vars[i], colourOf.get(key)]));
-    const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
+    const pairs = group.name === 'secondary-text' && (included.has('secondary-surfaces') || scoredOnly.size) ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
     // A ratio is read as under the minimum unless it is a finite number at or over it: a NaN ratio (a triple
     // that should have been refused) must fail the pair, never pass it by failing the comparison.
     const failing = pairs
@@ -1591,8 +1595,12 @@ export function frameLookPlan(survey) {
       });
       continue;
     }
-    // Default mixes that pass are the frame's own: the group stays out of the block, with nothing recorded.
-    if (defaults) continue;
+    // Default mixes that pass are the frame's own: the group stays out of the block, with nothing recorded,
+    // and their colours are kept for scoring alone, so the muted text is read on them as on filled surfaces.
+    if (defaults) {
+      for (const [name, triple] of wrote) scoredOnly.set(name, triple);
+      continue;
+    }
     included.add(group.name);
     for (const [name, triple] of wrote) written.set(name, triple);
   }
