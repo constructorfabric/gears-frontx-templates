@@ -23,7 +23,7 @@
   --d-accent: Highlight; --d-accent-text: HighlightText;
   --d-ok: var(--d-text); --d-ok-soft: var(--d-bg); --d-warn: var(--d-text); --d-warn-soft: var(--d-bg);
   --d-danger: var(--d-text); --d-danger-soft: var(--d-bg); --d-info: var(--d-text); --d-info-soft: var(--d-bg);
-  --d-nav-bg: var(--d-bg); --d-nav-text: var(--d-text); --d-nav-active: Highlight; --d-nav-active-text: HighlightText;
+  --d-nav-bg: var(--d-bg); --d-nav-text: var(--d-text); --d-nav-active: var(--d-accent); --d-nav-active-text: var(--d-accent-text);
   --d-radius: 0.625rem; --d-font: ui-sans-serif, system-ui, sans-serif;
   --d-h1: 1.25rem; --d-h2: 1rem; --d-body: 0.875rem; --d-small: 0.75rem;
   --d-h1-weight: 600; --d-h1-track: normal; --d-lead: 0.875rem; --d-stat: 1.75rem; --d-th-case: none;

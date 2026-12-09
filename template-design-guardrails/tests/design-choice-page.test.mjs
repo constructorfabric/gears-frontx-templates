@@ -371,6 +371,9 @@ describe('the restored page styles', () => {
   // alone does not carry the "no colour of its own" rule. They moved again when the status
   // colours and the drawing kit's dependents were set to derive from the base pair, and the
   // kept line, the note halo and the decision rim took their fixed color-mix and --bg forms.
+  // They moved once more when the note halo left the element's box-shadow for a band the page
+  // script draws in the pins layer, and --d-nav-active and --d-nav-active-text began to
+  // derive from the accent pair.
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
@@ -382,8 +385,8 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '2eb4d463ed2111b5eaa5d93b6964cdaffc009a685d1ae07198c22a0cb24b7b58';
-  const DRAW_CSS_PIN = '7debc29d29d818c5dc048d97ecd28aab06c8e2a782ba27ceb0c52d54a0773e16';
+  const FRAME_PIN = 'f849e9eeecd38505691bceb5afd69d08eef7e75139f80bfdd0f96f91a35b1772';
+  const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -479,20 +482,61 @@ describe('the restored page styles', () => {
     expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-text) 20%, var(--d-surface))');
     for (const status of ['--d-ok', '--d-warn', '--d-danger', '--d-info']) expect(variable(status), status).toBe('var(--d-text)');
     for (const soft of ['--d-ok-soft', '--d-warn-soft', '--d-danger-soft', '--d-info-soft']) expect(variable(soft), soft).toBe('var(--d-bg)');
-    for (const [name, want] of [['--d-nav-bg', 'var(--d-bg)'], ['--d-nav-text', 'var(--d-text)'], ['--d-toplink', 'var(--d-text)'], ['--d-toplink-active', 'var(--d-text)'], ['--d-tab-active', 'var(--d-text)']]) {
+    for (const [name, want] of [['--d-nav-bg', 'var(--d-bg)'], ['--d-nav-text', 'var(--d-text)'], ['--d-toplink', 'var(--d-text)'], ['--d-toplink-active', 'var(--d-text)'], ['--d-tab-active', 'var(--d-text)'],
+      // The active nav mark follows the accent pair, never a system colour of its own: a look that sets
+      // only the accent must not find its active link mixed with the browser's Highlight.
+      ['--d-nav-active', 'var(--d-accent)'], ['--d-nav-active-text', 'var(--d-accent-text)']]) {
       expect(variable(name), name).toBe(want);
     }
     // The active top-nav link keeps a cue beyond colour: with no look its background and colour equal the
     // idle link's, and the weight is what still marks it.
     const active = /\.d-top \.d-navlink--active \{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(active).toMatch(/font-weight: 600/);
-    // The note ring carries a --bg halo, and the decision hexagon a rim in --line-strong: each read where
-    // the note colour or --raise-2 fills the surface behind it and would otherwise vanish.
+    // The note ring keeps a --bg halo, and the decision hexagon a rim in --line-strong: each read where
+    // the note colour or --raise-2 fills the surface behind it and would otherwise vanish. The halo is
+    // the page script's band in the pins layer (.halo below), never a box-shadow of the noted element.
     const frame = blockCss(page, 'frame', 'the skeleton frame block');
-    expect(frame).toMatch(/\[data-note\]\[data-note\] \{ box-shadow: 0 0 0 3px var\(--bg\); \}/);
+    expect(frame).toMatch(/\.halo \{[^}]*border: 2px solid var\(--bg\);[^}]*outline: 1px solid var\(--bg\);/);
+    expect(frame).toMatch(/\.halo\.is-hot \{ outline-offset: 2px; \}/);
     expect(frame).toMatch(/\.lead \{[^}]*box-shadow: 0 0 0 1px var\(--bg\);/);
     expect(frame).toMatch(/\.flow-decision::before \{ inset: 0; background: var\(--line-strong\); \}/);
     expect(frame).toMatch(/\.flow-decision::after \{ inset: 1px; background: var\(--raise-2\); \}/);
+  });
+
+  it('keeps the drawing kit\'s box-shadow marks on a noted element, and draws the note halo without box-shadow', () => {
+    // The halo once was a box-shadow of the noted element itself at a specificity of 0,2,0, so a noted
+    // selected or new element lost its mark to it, and the .mini and .strip-clip resets had to declare
+    // box-shadow: none, which dropped the marks there too. The halo is now a band the frame script draws
+    // in the pins layer around the element's border box: the element's box-shadow stays the drawing
+    // kit's, and the halo reads by border and outline alone. Read from the computed rule set of the
+    // skeleton's own blocks, as the tests around here do.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    const draw = blockCss(page, 'draw', 'the skeleton draw block');
+    const rule = (css, selector) => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1]?.trim() ?? '';
+    for (const [selector, mark] of [
+      ['.d-card--selected, .d-stat--selected', 'box-shadow: inset 0 0 0 1px var(--d-accent)'],
+      ['.d-navlink--new', 'box-shadow: inset 0 0 0 1.5px var(--d-nav-active)'],
+      ['.d-stats--plain .d-stat--selected', 'box-shadow: inset 0 -2px 0 var(--d-accent)'],
+    ]) {
+      expect(rule(draw, selector), `${selector} keeps its mark`).toContain(mark);
+    }
+    // No rule that selects a noted element declares a box-shadow, so no halo can take the mark's place;
+    // the resets of the mini and the strip touch the outline the note marks draw, nothing else.
+    for (const m of frame.matchAll(/(?:^|\n)([^\n{}]*data-note[^\n{}]*) \{([^}]*)\}/g)) {
+      expect(m[2], m[1]).not.toMatch(/box-shadow/);
+    }
+    expect(rule(frame, '.mini [data-note]')).toBe('outline: none;');
+    expect(rule(frame, '.strip-clip [data-note]')).toBe('outline: none;');
+    // The halo draws with a --bg border and a --bg outline, and never a box-shadow of its own.
+    const halo = rule(frame, '.halo');
+    expect(halo).toContain('border: 2px solid var(--bg)');
+    expect(halo).toContain('outline: 1px solid var(--bg)');
+    expect(halo).not.toContain('box-shadow');
+    expect(rule(frame, '.halo.is-hot')).toBe('outline-offset: 2px;');
+    // The page script draws one halo per noted element into the pins layer, and lights it with the rest.
+    const js = page.match(/<script id="frame-js">([\s\S]*?)<\/script>/)?.[1] ?? '';
+    expect(js).toMatch(/halo\.className = 'halo'/);
+    expect(js).toMatch(/\.halo\[data-n=/);
   });
 
   it('wraps a long unbroken answer in the answer preview of the skeleton and every example', () => {
