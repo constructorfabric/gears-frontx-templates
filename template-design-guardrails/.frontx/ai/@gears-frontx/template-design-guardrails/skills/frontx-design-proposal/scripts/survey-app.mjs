@@ -2068,7 +2068,9 @@ function kitImports(files) {
     for (const m of read(file).matchAll(KIT_IMPORT)) {
       if (m[1]) continue;
       for (const part of m[2].split(',')) {
-        const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim();
+        // Split on white-space runs, linear on any run: the name counts only as one word, alone or before "as <alias>".
+        const words = part.trim().replace(/^type\s+/, '').split(/\s+/);
+        const name = words.length === 1 || (words.length > 2 && words[1] === 'as') ? words[0] : '';
         if (/^[A-Z]\w*$/.test(name) && !part.trim().startsWith('type ')) names.add(name);
       }
     }
@@ -2228,7 +2230,9 @@ function pickRule(rules, role) {
   return null;
 }
 
-const describe = (hit) => `${hit.rule.file} ${hit.rule.selector.split(/\s*,\s*/)[0]}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
+/** The first selector of a list, white space before its comma dropped: an indexOf, linear on any white-space run, where a split on white space around the comma is not. */
+const firstSelector = (selector) => { const comma = selector.indexOf(','); return comma === -1 ? selector : selector.slice(0, comma).trimEnd(); };
+const describe = (hit) => `${hit.rule.file} ${firstSelector(hit.rule.selector)}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
 
 function readChrome(root, lookup) {
   const layoutDir = path.join(root, 'src-app/app/layout');
@@ -2690,7 +2694,7 @@ function readLook(root, screens, chromeOf) {
       if (r.media !== null || !BAND.test(r.selector) || NOT_BAND.test(r.selector.replace(BAND, '')) || /:hover|:focus/.test(r.selector)) continue;
       const prop = r.decls.has('background-color') ? 'background-color' : r.decls.has('background') ? 'background' : null;
       if (!prop || !r.decls.has('color')) continue;
-      const name = r.selector.split(/\s*,\s*/)[0];
+      const name = firstSelector(r.selector);
       const source = `${r.file} ${name} ${prop} and color`;
       const [bgIn, textIn] = [resolveIn(r.decls.get(prop), { colour: true, bridged: own }), resolveIn(r.decls.get('color'), { colour: true, bridged: own })];
       // A band coloured through the theme or kit while the theme refuses it is kept, unresolved, with the reason.
@@ -2698,7 +2702,7 @@ function readLook(root, screens, chromeOf) {
       const [bg, text] = [bgIn.value, textIn.value];
       if (!bg || !text || /transparent|none|url\(/i.test(bg) || bg === look.bg) continue;
       if (!FITS.colour(bg) || !FITS.colour(text)) {
-        dropped.push({ key: `screenLooks.${s.label}.band`, value: `${bg} / ${text}`.slice(0, 120), source: `${r.file} ${r.selector.split(/\s*,\s*/)[0]}`, why: 'not a colour the drawing can take' });
+        dropped.push({ key: `screenLooks.${s.label}.band`, value: `${bg} / ${text}`.slice(0, 120), source: `${r.file} ${firstSelector(r.selector)}`, why: 'not a colour the drawing can take' });
         continue;
       }
       bands.push({ name, bg, text, source });
@@ -2944,7 +2948,8 @@ export function brandDefs(brand) {
   const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>$/.exec(brand.svg);
   if (!m) return null;
   // The symbol takes the logo's drawing attributes; its own id, xmlns and aria-hidden would clash with the symbol's.
-  const attrs = m[1].replace(/\s+(xmlns|aria-hidden|id)="[^"]*"/g, '');
+  // A match starts only where a white-space run starts, so each run is read a bounded number of times: linear.
+  const attrs = m[1].replace(/(?<!\s)\s+(xmlns|aria-hidden|id)="[^"]*"/g, '');
   return `<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark"${attrs}>${m[2]}</symbol></svg>`;
 }
 

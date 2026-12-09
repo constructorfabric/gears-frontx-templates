@@ -141,6 +141,15 @@
  *   page, the same mark the survey gives (brandMark), and when it gives
  *   brandDefs, the logo defined once and never inlined again; anywhere on
  *   the page, a <use> that refers to anything but #brand-mark;
+ * - colour: the colour rule where a drawing's own checks do not reach: a
+ *   <font> element anywhere; the HTML attributes color, bgcolor, text, link,
+ *   vlink, alink, bordercolor and background on any element; an svg paint
+ *   attribute (fill, stroke, stop-color, flood-color, lighting-color, color)
+ *   outside a logo that is not none, currentColor, url(#id) of an element of
+ *   this page or var() of a frame colour variable; a style attribute outside a
+ *   drawing's canvas that sets anything but --cols, --w or --h, or a raw
+ *   colour. The top bar's FrontX mark is exempt from the paint rule only while
+ *   it equals the mark of templates/proposal.html;
  * - text: a {{placeholder}}, TODO, REPLACE or <what goes here> left in the
  *   visible text or an aria-label (written as a tag, it is an element name
  *   that is not HTML, which a browser shows as nothing), garbled characters (UTF-8 read as another
@@ -369,6 +378,14 @@ const FORBIDDEN_IN_DRAWING = new Set(['img', 'svg', 'canvas', 'p', 'h1', 'h2', '
 const HTML_ELEMENTS = new Set('html head body title meta link style script noscript base main header footer nav section article aside h1 h2 h3 h4 h5 h6 hgroup address search p hr pre blockquote ol ul li dl dt dd figure figcaption div a em strong small s cite q dfn abbr ruby rt rp data time code var samp kbd sub sup i b u mark bdi bdo span br wbr ins del picture source img iframe embed object param video audio track map area table caption colgroup col tbody thead tfoot tr td th form label input button select datalist optgroup option textarea output progress meter fieldset legend details summary dialog menu slot template canvas center font big strike tt nobr listing xmp plaintext noembed noframes frame frameset applet marquee portal dir'.split(' '));
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const RAW_COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color-mix)\(|\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink)\b/i;
+/** The old HTML attributes that paint a colour or a background of their own, on any element (checkColours). */
+const HTML_COLOUR_ATTRS = ['color', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'bordercolor', 'background'];
+/** The svg attributes that paint; outside a logo each takes only what paintFits allows (checkColours). */
+const SVG_PAINT_ATTRS = ['fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'];
+const PAINT_URL = /^url\(\s*(["']?)#([^\s"'()\\%]+)\1\s*\)$/i;
+const PAINT_VAR = /^var\(\s*(--[\w-]+)\s*\)$/;
+/** Every colour-bearing frame variable: the frame-look block's own and the aliases the frame block derives from them. */
+const FRAME_COLOUR_VARS = [...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS];
 const words = (text) => text.trim().split(/\s+/).filter(Boolean).length;
 /**
  * Languages written without spaces between words (Japanese, Chinese with Cantonese and Mandarin by their own tags,
@@ -1333,6 +1350,8 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
 
   // top bar: the FrontX mark, the page title as the page's only h1, the page facts
   const topbar = find(root, (n) => hasClass(n, 'topbar'))[0];
+  // The top bar's mark when it equals the template's: the one node checkColours lets paint the FrontX colours.
+  let frontxMark = null;
   if (!topbar) add('head', 'no top bar (.topbar) before main with the FrontX mark, the title and the page facts');
   else {
     if (inside(topbar, (a) => a.tag === 'main')) add('head', 'the top bar (.topbar) sits before main, not inside it');
@@ -1346,6 +1365,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     const logo = find(topbar, (n) => hasClass(n, 'topbar-logo'))[0];
     const tplLogo = find(tpl, (n) => hasClass(n, 'topbar-logo'))[0];
     if (!logo || (tplLogo && serialize(logo) !== serialize(tplLogo))) add('frame', 'the top bar\'s FrontX mark (.topbar-logo) differs from templates/proposal.html; keep it as it is');
+    else if (tplLogo) frontxMark = logo;
   }
 
   // head
@@ -1392,7 +1412,16 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   if (defs.length > 1) add('mark', `${defs.length} brand definitions (svg.brand-defs); the logo is defined once`);
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
-  if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
+  // The nodes the drawing checks read (drawn) and the logos, each checked on its own (logoParts): checkColours
+  // reads every other style attribute and svg paint.
+  const drawn = new Set();
+  const logoParts = new Set();
+  if (brandSymbol) {
+    checkBrandSymbol(defs[0], survey, add);
+    for (const p of [defs[0], ...walk(defs[0])]) logoParts.add(p);
+  }
+  // The top bar's FrontX mark paints its own colours only while the comparison with the template holds.
+  if (frontxMark) for (const p of walk(frontxMark)) logoParts.add(p);
   // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
   // The cap holds only inside svg.brand-defs: outside it a use refers to the logo defined once and nothing else, and
   // inside it a use refers only to an id of that same definition, so every link of a chain lies within the cap.
@@ -1477,8 +1506,12 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       }
     }
     for (const n of canvas ? walk(canvas) : []) {
+      drawn.add(n);
       if (isLogoPart(n)) continue;
-      if (hasClass(n, 'd-logo')) checkLogo(n, d.attrs.id, survey, add, brandSymbol);
+      if (hasClass(n, 'd-logo')) {
+        checkLogo(n, d.attrs.id, survey, add, brandSymbol);
+        for (const p of walk(n)) logoParts.add(p);
+      }
       if (FORBIDDEN_IN_DRAWING.has(n.tag)) add('drawing', `#${clip(d.attrs.id)}: <${clip(n.tag)}> inside a drawing`);
       for (const c of classes(n)) if (!kitClasses.has(c)) add('drawing', `#${clip(d.attrs.id)}: class ${snippet(c)} is not in the drawing kit`);
       if (n.attrs.style !== undefined) {
@@ -1491,6 +1524,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       for (const t of n.children) if (typeof t === 'string' && words(t) > 16) add('drawing', `#${clip(d.attrs.id)}: a text of ${words(t)} words; drawings carry labels, not paragraphs`);
     }
   }
+  checkColours({ root, drawn, logoParts, firstById, add });
   for (const list of noteLists) {
     if (!drawingIds.has(list.attrs['data-for'])) add('pins', `notes list for ${snippet(list.attrs['data-for'])} has no drawing`);
     for (const li of find(list, (n) => n.tag === 'li')) {
@@ -1849,6 +1883,42 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
   }
 }
 
+/** An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page, or var() of a frame colour variable. */
+function paintFits(value, firstById) {
+  const v = asciiTrim(value);
+  if (/^(?:none|currentcolor)$/i.test(v)) return true;
+  const url = PAINT_URL.exec(v);
+  if (url) return firstById.has(`#${url[2]}`);
+  const m = PAINT_VAR.exec(v);
+  return m !== null && FRAME_COLOUR_VARS.includes(m[1]);
+}
+
+/**
+ * The colour rule where a drawing's own checks do not reach: the frame and the drawing kit give every colour on the
+ * page. <font> and the old HTML colour attributes are findings anywhere, inside drawings too. An svg paints only with
+ * what paintFits allows; the logos are the exception (logoParts), each checked on its own terms where it is read. A
+ * style attribute the drawing checks did not read (drawn) holds what one inside a drawing holds: --cols, --w and --h,
+ * with no raw colour. Values are read decoded (attrs), findings quote them as written.
+ */
+function checkColours({ root, drawn, logoParts, firstById, add }) {
+  for (const n of walk(root)) {
+    const at = `<${clip(svgName(n.tag))}>`;
+    if (n.ns === 'html' && n.tag === 'font') add('colour', `${at} sets a colour and type of its own; write the text without it, the frame gives the page its colours`);
+    else if (n.ns === 'html') {
+      for (const k of HTML_COLOUR_ATTRS) if (n.attrs[k] !== undefined) add('colour', `${at} carries ${k}=${snippet(asWritten(n, k))}, which paints a colour or a background of its own; remove it, the frame gives the page its colours`);
+    } else if (n.ns === 'svg' && !logoParts.has(n)) {
+      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))`);
+    }
+    if (n.attrs.style !== undefined && !drawn.has(n)) {
+      for (const decl of n.attrs.style.split(';').map((s) => s.trim()).filter(Boolean)) {
+        const [prop, ...rest] = decl.split(':');
+        if (!ALLOWED_STYLE_PROPS.has(prop.trim())) add('colour', `${at} style sets ${snippet(prop.trim())} outside a drawing; a style attribute sets only --cols, --w and --h`);
+        else if (RAW_COLOUR.test(rest.join(':'))) add('colour', `${at} raw colour in style ${snippet(decl)}`);
+      }
+    }
+  }
+}
+
 /** A full drawing's view: phone when its window is .d-app--phone, desktop otherwise; null for a zoom. */
 const viewOf = (fig) => {
   if (fig.attrs['data-zoom-of'] !== undefined) return null;
@@ -2090,9 +2160,9 @@ function checkFlow({ flowSec, main, map, english, add }) {
     if (!id) { add('flow', `the box ${snippet(label(n))} has no id`); continue; }
     ids.set(id, n);
     // Written as plain positive integers: Number() would read "02", " 2" or "2e0" as 2, and CSS grid lines would not.
-    const asWritten = /^[1-9]\d*$/.test(n.attrs['data-row'] ?? '') && /^[1-9]\d*$/.test(n.attrs['data-col'] ?? '');
+    const plainInts = /^[1-9]\d*$/.test(n.attrs['data-row'] ?? '') && /^[1-9]\d*$/.test(n.attrs['data-col'] ?? '');
     const row = Number(n.attrs['data-row']); const col = Number(n.attrs['data-col']);
-    if (!asWritten || !Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box ${snippet(label(n))} is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
+    if (!plainInts || !Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box ${snippet(label(n))} is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
     else if (cells.has(`${row}/${col}`)) add('flow', `${snippet(label(n))} and ${snippet(label(cells.get(`${row}/${col}`)))} sit on one cell (row ${row}, column ${col})`);
     else cells.set(`${row}/${col}`, n);
   }
@@ -2367,12 +2437,13 @@ function checkText({ root, add }) {
   if (bad) add('text', `garbled characters ${snippet(bad[0])}: the text was saved in one encoding and read in another`);
   // A control character (C0, DEL or C1) other than tab, line feed, form feed and carriage return shows as nothing, in
   // the text or in an attribute value, and the check's own reading of sentences uses two of them as private marks
-  // (checkGuarantees).
+  // (checkGuarantees); so does a line or paragraph separator (U+2028, U+2029). Text and attribute values are both read
+  // decoded, as a browser shows them: &#1; or &#x2028; is the character itself.
   const controls = new Set();
-  const scan = (s) => { for (const m of s.matchAll(/(?![\t\n\f\r])\p{Cc}/gu)) controls.add(`U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`); };
+  const scan = (s) => { for (const m of s.matchAll(/(?![\t\n\f\r])\p{Cc}|[\u2028\u2029]/gu)) controls.add(`U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`); };
   for (const n of [root, ...walk(root)]) {
     if (n.tag === 'script' || n.tag === 'style') continue;
-    for (const c of n.children) if (typeof c === 'string') scan(c);
+    for (const c of n.children) if (typeof c === 'string') scan(decodeHtml(c));
     for (const [, v] of n.list ?? []) scan(decodeHtml(v));
   }
   if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${[...controls].join(', ')}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);

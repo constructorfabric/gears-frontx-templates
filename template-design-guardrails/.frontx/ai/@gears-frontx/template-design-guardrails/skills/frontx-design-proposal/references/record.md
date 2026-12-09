@@ -13,6 +13,8 @@ What the person was shown and what they chose, kept in the project so a later se
 
 Revisions are `r1`, `r2`, and so on, compared by number (`r10` comes after `r9`), read exactly from the digits whatever their length (`r10000000000000000` is the highest beside `r9999999999999999`, never one number with it); the page id is lower-case letters, digits and single hyphens, and never shaped like a revision (`r1`, `r12`), which would read as a revision folder (checked). The page folder `.frontx/proposals/<page-id>/` also holds the marks of an offer, a decline and a skip ("Marks" below). The record is project documentation: it may be committed, it sits outside `src-app/` and no build includes it. The worked example is `assets/proposals/team-tasks/`: `r1/` replaced after feedback, `r2/` awaiting selection, and `CHOICE.selected.md`, the r2 record once selected.
 
+`survey.json` is written by `survey-app.mjs --out`, whose rule is stated in `references/propose.md`, "1. Survey the app": it writes only into a page folder in one of these entry states ("Entering again" below): `no-record`; a mark state with no revision yet, `offered`, `declined` or `skipped`, whose rows start `r1`; or `uncommitted`, with the target in its unfinished highest revision. In any other state it writes nothing and names the state, since a written revision's `survey.json` is part of its record.
+
 ## Entering again
 
 The step keeps no memory of earlier turns: on every entry, `references/offer.md`, `references/build.md`, "Find the record", and `references/propose.md`, step 0, check the page's folder first and act by the table below; it is the one list of the entry states, and the other files link here instead of restating it. With `S` set as in `references/propose.md`:

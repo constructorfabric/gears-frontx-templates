@@ -1250,6 +1250,11 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['@media nests at the depth cap side by side', 100, HOME_CSS, (t, n) => `${t}${`${'@media (min-width: 600px) {'.repeat(survey.MEDIA_DEPTH_CAP)} .x { color: red; }${'}'.repeat(survey.MEDIA_DEPTH_CAP)}\n`.repeat(n)}`],
     ['@media rules nested side by side in one', 2000, HOME_CSS, (t, n) => `${t}@media (min-width: 600px) {${' @media (min-width: 700px) { .x { color: red; } }'.repeat(n)} }\n`],
     ['at-statements whose url() holds a semicolon', 2000, HOME_CSS, (t, n) => `${t}${'@import url("a;b.css");'.repeat(n)}.x { color: red; }\n`],
+    // A white-space run read by a split or a replace (post-audit section 7, item 1): an imported kit name, a band
+    // selector and the selector of a measured rule, each with no "as" or comma right after the run.
+    ['white space after an imported kit name', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${'import { Button'}${' '.repeat(n)}x } from '@gears-frontx/ui-kit';\n${t}`],
+    ['white space inside a band selector', 5000, HOME_CSS, (t, n) => `${t}.hero${' '.repeat(n)}x { background: #102030; color: #ffffff; }\n`],
+    ['white space inside the selector of a measured rule', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px;', `.column${' '.repeat(n)}.x, .column { max-width: 1240px;`)],
   ])('surveys a project in time linear in the size of %s', (what, size, rel, grow) => {
     const roots = new Map();
     const at = (n) => {
@@ -1305,6 +1310,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
       ['comment openers', (n) => `${'<!-- '.repeat(n)}${svg}`],
       ['code comment openers', (n) => `${'{/* '.repeat(n)}${svg}`],
     ]) expectLinear((n) => survey.sanitizeSvg(build(n)), 10000, what);
+    // The logo's own attributes, a white-space run before a name brandDefs does not drop (post-audit section 7, item 1).
+    expectLinear((n) => survey.brandDefs({ kind: 'svg', svg: `<svg${' '.repeat(n)}x="1"><path d="M0 0"/></svg>` }), 10000, 'white space in the logo svg tag');
   });
 
   it('reads a file of exactly the text cap and skips one byte more, saying so', () => {
@@ -1603,7 +1610,9 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['a data image in url()', '<span style="background:url(&quot;data:image/png;base64,AA&quot;)"></span>'],
     ['a tab and a space around a fragment', '<span style="background:url(&quot;&#9; #g &quot;)"></span>'],
   ])('keeps clean a url() that points into the page: %s', (_, html) => {
-    expect(findings(atEnd(html))).toEqual([]);
+    // The colour rule names a style outside a drawing and a paint of no page id on its own (F1); the address scan
+    // finds nothing here.
+    expect(findings(atEnd(html)).filter((f) => !f.startsWith('[colour]'))).toEqual([]);
   });
 
   it('keeps a legacy reference without ";" before "=" as it is, as a browser does in an attribute', () => {

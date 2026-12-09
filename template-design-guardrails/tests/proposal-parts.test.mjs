@@ -382,4 +382,110 @@ describe('the page checks both design skills share', () => {
       rmSync(at, { recursive: true, force: true });
     }
   });
+
+  // The colour rule outside drawings (security audit F1): the frame and the drawing kit give every colour on the page.
+  // <font> and the old HTML colour attributes are findings anywhere, inside a drawing too.
+  it.each(['color', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'bordercolor', 'background'])('names the HTML colour attribute %s on any element, outside a drawing and inside one', (k) => {
+    const page = example('team-tasks/r1');
+    expect(found(page, 'colour')).toEqual([]);
+    const want = [`[colour] <span> carries ${k}="red", which paints a colour or a background of its own; remove it, the frame gives the page its colours`];
+    expect(found(changed(page, '</main>', `<p><span ${k}="red">x</span></p></main>`), 'colour')).toEqual(want);
+    expect(found(changed(page, '<div class="d-grid" style="--cols: 2">', `<div class="d-grid" style="--cols: 2"><span ${k}="red">x</span>`), 'colour')).toEqual(want);
+  });
+
+  it('names a <font> element anywhere, inside a drawing too', () => {
+    const page = example('team-tasks/r1');
+    const want = ['[colour] <font> sets a colour and type of its own; write the text without it, the frame gives the page its colours'];
+    expect(found(changed(page, '</main>', '<p><font color="lime">x</font></p></main>'), 'colour')).toEqual(want);
+    expect(found(changed(page, '<div class="d-grid" style="--cols: 2">', '<div class="d-grid" style="--cols: 2"><font>x</font>'), 'colour')).toEqual(want);
+  });
+
+  it.each(['fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'])('lets an svg outside a logo paint %s only with none, currentColor, url(#id) of the page or a frame colour', (k) => {
+    const page = example('team-tasks/r1');
+    const svg = (v) => changed(page, '</main>', `<p><svg aria-hidden="true" viewBox="0 0 2 2"><linearGradient id="f1-grad"><stop offset="0" stop-color="currentColor"/></linearGradient><rect width="2" height="2" ${k}="${v}"/></svg></p></main>`);
+    for (const good of ['none', 'currentColor', 'CURRENTCOLOR', ' currentColor ', 'url(#f1-grad)', "url('#f1-grad')", 'var(--text)', 'var( --accent )', 'var(--note-text)']) {
+      expect(found(svg(good), 'colour'), good).toEqual([]);
+    }
+    for (const bad of ['magenta', '#f0f', 'rgb(255, 0, 255)', 'url(#nowhere)', 'url(#f1-grad) red', 'url(https://example.com/a.svg#f1-grad)', 'var(--text, red)', 'var(--d-accent)', 'var(--Text)', 'inherit', '']) {
+      expect(found(svg(bad), 'colour'), bad).toEqual([`[colour] <rect> paints ${k}=${JSON.stringify(bad)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))`]);
+    }
+    // The value is read decoded, as a browser reads it.
+    expect(found(svg('&#109;agenta'), 'colour')).toEqual([`[colour] <rect> paints ${k}="&#109;agenta"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))`]);
+  });
+
+  it('holds a style attribute outside a drawing to what one inside holds: --cols, --w and --h, with no raw colour', () => {
+    const page = example('team-tasks/r1');
+    const styled = (style) => found(changed(page, '</main>', `<p style="${style}">x</p></main>`), 'colour');
+    expect(styled('--cols: 2; --w: 50%; --h: 10px')).toEqual([]);
+    expect(styled('background: tomato')).toEqual(['[colour] <p> style sets "background" outside a drawing; a style attribute sets only --cols, --w and --h']);
+    expect(styled('--w: red')).toEqual(['[colour] <p> raw colour in style "--w: red"']);
+    expect(styled('--w: 1&#59 color: red')).toEqual(['[colour] <p> style sets "color" outside a drawing; a style attribute sets only --cols, --w and --h']);
+    // An element outside every canvas the drawing checks read, here a caption, is read by this rule.
+    expect(found(changed(page, '<figcaption', '<figcaption style="background: tomato"'), 'colour')).toEqual(['[colour] <figcaption> style sets "background" outside a drawing; a style attribute sets only --cols, --w and --h']);
+    // Inside a drawing's canvas the drawing checks name it, once.
+    const inside = changed(page, 'style="--cols: 2"', 'style="--cols: 2; background: tomato"');
+    expect(found(inside, 'colour')).toEqual([]);
+    expect(found(inside, 'drawing')).toEqual(['[drawing] #draw-a-phone: style sets "background"; only --cols, --w and --h']);
+  });
+
+  it('leaves the logos to their own checks: the logo definition and a drawn .d-logo paint the app\'s colours', () => {
+    const page = example('docs-redesign/r1');
+    const painted = changed(page, '<path d="M10 10h12v12H10z"/></symbol>', '<path d="M10 10h12v12H10z" fill="#ff6a00"/></symbol>');
+    expect(found(painted, 'colour')).toEqual([]);
+    expect(found(painted, 'mark')).toEqual([]);
+    // The same svg outside a logo is held to the rule.
+    expect(found(changed(page, '</main>', '<p><svg aria-hidden="true"><path d="M10 10h12v12H10z" fill="#ff6a00"/></svg></p></main>'), 'colour'))
+      .toEqual(['[colour] <path> paints fill="#ff6a00"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))']);
+    // A .d-logo outside a drawing is no logo the drawing checks read, so its svg is held to the rule as well.
+    expect(found(changed(page, '</main>', '<p><span class="d-logo"><svg aria-hidden="true"><path d="M0 0h1v1H0z" fill="red"/></svg></span></p></main>'), 'colour'))
+      .toEqual(['[colour] <path> paints fill="red"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))']);
+  });
+
+  // Text is scanned for control characters decoded too, as a browser shows it (post-audit section 7, item 3): a control
+  // character or a line separator written as a character reference is the character itself.
+  it('names a control character or a line separator written in the text as a character reference', () => {
+    const page = example('team-tasks/r1');
+    const text = (s) => found(changed(page, '</main>', `<p>a${s}b</p></main>`), 'text');
+    expect(found(page, 'text')).toEqual([]);
+    expect(text('&#1;')).toEqual(['[text] the text holds the control character U+0001, which a reader cannot see; remove it']);
+    expect(text('&#x2028;')).toEqual(['[text] the text holds the control character U+2028, which a reader cannot see; remove it']);
+    expect(text(' ')).toEqual(['[text] the text holds the control character U+2029, which a reader cannot see; remove it']);
+    expect(text('&#x9;&#10;&#x2027;')).toEqual([]);
+  });
+});
+
+// The top bar's FrontX mark paints its own colours (security audit F1) only because its node is the part of the page
+// compared with templates/proposal.html: the exemption is that comparison, never a class or a name.
+describe('the FrontX mark of the top bar and the colour rule', () => {
+  const page = readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/proposal.html'), 'utf8');
+  const mark = /<span class="topbar-logo">[\s\S]*?<\/span>/.exec(page)[0];
+  const raw = (mark.match(/ (?:fill|stop-color)="#/g) ?? []).length;
+  const colour = (html) => check.checkPage(html, { survey: null }).findings.filter((f) => f.startsWith('[colour]'));
+  const recoloured = mark.replace('fill="#0641AD"', 'fill="#FF0000"');
+
+  it('takes the untouched template mark with no finding', () => {
+    expect(raw).toBe(13);
+    expect(colour(page)).toEqual([]);
+  });
+
+  it('names a copy of the mark with another colour in the body, and the same svg with one fill changed outside the compared part', () => {
+    expect(recoloured).not.toBe(mark);
+    const inBody = colour(page.replace('</main>', `<p>${recoloured}</p></main>`));
+    expect(inBody).toHaveLength(raw);
+    expect(inBody).toContain('[colour] <path> paints fill="#FF0000"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))');
+    // Beside the compared mark in the top bar, but not the node the comparison reads.
+    const svg = /<svg[\s\S]*<\/svg>/.exec(recoloured)[0];
+    const beside = colour(page.replace(mark, `${mark}<span>${svg}</span>`));
+    expect(beside).toHaveLength(raw);
+    // An untouched copy outside the compared part is no exemption either.
+    expect(colour(page.replace('</main>', `<p>${mark}</p></main>`))).toHaveLength(raw);
+  });
+
+  it('loses the exemption when the comparison with the template fails', () => {
+    const changed = page.replace(mark, recoloured);
+    expect(changed).not.toBe(page);
+    const findings = check.checkPage(changed, { survey: null }).findings;
+    expect(findings).toContain('[frame] the top bar\'s FrontX mark (.topbar-logo) differs from templates/proposal.html; keep it as it is');
+    expect(findings.filter((f) => f.startsWith('[colour]'))).toHaveLength(raw);
+  });
 });
