@@ -3482,7 +3482,7 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     const refusal = 'r2/proposal.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
     expect(run(page).lines).toEqual([refusal, 'state: damaged', '1 finding(s)']);
     expect(run(path.join(page, 'r2')).lines[0]).toBe(refusal.replace('r2/', ''));
-    rmSync(html);
+    unlinkSync(html);
     cpSync(path.join(example, 'r2/proposal.html'), html);
     const r2 = path.join(page, 'r2/CHOICE.md');
     const text = readText(path.join(example, 'r2/CHOICE.md'));
@@ -3811,7 +3811,7 @@ describe('the read status of each file, calendar dates, publication over a link,
     // r3 is a link to r2: the highest record is damaged, and the linked mark beside it is still reported.
     symlinkSync('r2', path.join(page, 'r3'));
     expect(run(page)).toEqual({ code: 1, lines: ['r3: [record] a symbolic link, not a revision folder', mark, 'state: damaged', '2 finding(s)'] });
-    rmSync(path.join(page, 'r3'));
+    unlinkSync(path.join(page, 'r3'));
     // A highest record that cannot be read: CHOICE.md is a folder.
     mkdirSync(path.join(page, 'r3'));
     mkdirSync(path.join(page, 'r3/CHOICE.md'));
@@ -3833,7 +3833,7 @@ describe('the read status of each file, calendar dates, publication over a link,
     writeFileSync(path.join(page, 'r3/.CHOICE.md.tmp'), set(readText(path.join(page, 'r2/CHOICE.md')), 'Revision', 'r3'));
     expect(publish(path.join(page, 'r3/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: [`.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (${ends(path.join(page, 'r3'))}), which the check does not follow; give its real path`, '1 finding(s)'] });
     expect(readFileSync(path.join(page, 'r2/CHOICE.md')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
-    rmSync(path.join(page, 'r3'));
+    unlinkSync(path.join(page, 'r3'));
     rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
     // A page folder reached through a link is refused the same way, for a record and for a refusal.
     const linked = path.join(path.dirname(page), 'tasks-link');
@@ -4094,8 +4094,8 @@ describe('the record folder of a path whose page folder is no page id, and a dam
     expect(publish(path.join(rev, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: [through('.CHOICE.md.tmp', ends(rev)), '1 finding(s)'] });
     expect(readFileSync(path.join(page, 'r2/CHOICE.md')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
     rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    rmSync(rev);
-    rmSync(linked);
+    unlinkSync(rev);
+    unlinkSync(linked);
     expect(run(page).code).toBe(0);
   });
 
@@ -4543,6 +4543,20 @@ describe('the page checks both design skills share', () => {
     const fill = '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>';
     expect(found(inMain(inMain(page, outside('var(--accent)')), fill), 'colour')).toEqual([]);
     expect(found(inMain(inMain(page, outside('#ff0000')), fill), 'colour')).toEqual([PAINT('stop', 'stop-color', '#ff0000')]);
+  });
+
+  // A page with two svg.brand-defs defines its logo twice: that is the [mark] finding, and neither definition is a logo
+  // the checks read, so no exempt region. A paint url(#id) from main may reach a gradient in the second, and the
+  // gradient is held to the paint rule itself.
+  it('holds a second svg.brand-defs to the colour rule like any svg of the page, beside its [mark] finding', () => {
+    const page = example('docs-redesign/r1');
+    const second = (stop) => changed(page, '</symbol></svg>', `</symbol></svg><svg class="brand-defs" aria-hidden="true"><linearGradient id="g"><stop offset="0" stop-color="${stop}"/></linearGradient></svg>`);
+    const fill = '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>';
+    for (const stop of ['var(--accent)', '#ff0000']) {
+      expect(found(inMain(second(stop), fill), 'mark'), stop).toContain('[mark] 2 brand definitions (svg.brand-defs); the logo is defined once');
+    }
+    expect(found(inMain(second('var(--accent)'), fill), 'colour')).toEqual([]);
+    expect(found(inMain(second('#ff0000'), fill), 'colour')).toEqual([PAINT('stop', 'stop-color', '#ff0000')]);
   });
 
   // The drawing loop and the use check ask whether a node lies in a .d-logo: the answer comes from one set, made by one

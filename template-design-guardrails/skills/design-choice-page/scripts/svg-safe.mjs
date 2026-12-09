@@ -82,7 +82,7 @@ const WS = '[ \\t\\n\\r\\f]';
 const NUM = '[+-]?(?:[0-9]+(?:\\.[0-9]*|(?!\\.))|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?';
 const CALL = `[a-zA-Z]+${WS}*\\(${WS}*${NUM}(?:(?:${WS}*,${WS}*|${WS}+|(?=[+.-]))${NUM})*${WS}*\\)`;
 const TRANSFORM_LIST = new RegExp(`^(?:${CALL}(?:(?:${WS}*,${WS}*|${WS}*)${CALL})*)?$`);
-const VAR_NAME_ONLY =/\s*--[\w-]{1,100}\s*\)/y;
+const VAR_NAME_ONLY = /\s*--[\w-]{1,100}\s*\)/y;
 const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
 /**
  * Whether every "(" of a value opens a function this attribute may call.
