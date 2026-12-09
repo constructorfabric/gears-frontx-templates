@@ -393,8 +393,9 @@ describe('the restored page styles', () => {
   };
   // The pin moved when the surfaces fallback gained its separating edge: the frame block draws a 1px edge
   // in var(--surface-edge, transparent) on the step cells, the change marks, the thumbnails and the strip
-  // cells and outlines the picked card with it (b09052ee..., from 481ee883...).
-  const FRAME_PIN = 'b09052eee7e6cb8d4c6609ce270f5dfa081c767190de18b6c5f4c1749af0a1ee';
+  // cells and outlines the picked card with it (b09052ee..., from 481ee883...). It moved again when the frame took the
+  // FrontX skill's text: the .mini comment and the declaration order of .paths-tbl td.step (4c4dcc04..., from b09052ee...).
+  const FRAME_PIN = '4c4dcc046bcd8b5a76f4dbde082ad09f7d848519decdb311b2b16a3d8ec53e93';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -1120,6 +1121,12 @@ describe('the generated frame-look block', () => {
     const commented = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="/**/--bg: red">');
     expect(blockFindings(commented, { look: FULL })).toEqual([
       '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    // A backslash escapes the next character, so \/ is a slash that opens no comment: a browser applies
+    // --bg: red here, and the strip must not take it for the inside of a comment.
+    const escaped = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x:\\/*; --bg: red; */">');
+    expect(blockFindings(escaped, { look: FULL })).toEqual([
+      '[frame-look] --x:\\/*; --bg: red; */ sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
     const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
@@ -4079,6 +4086,16 @@ describe('the page checks both design skills share', () => {
     for (const good of ['rotate(90)', 'rotate(45 5 5)', 'translate(1 2) scale(0.5) skewX(3)', 'matrix(1,0,0,1,-2.5,1e1)', 'translate(-.5,.5)', 'translate(1, 2),scale(2)', 'translate(1 , 2)  rotate(3)', 'translate(1)scale(2)', ' rotate(1) ']) {
       expect(found(withTransform(good), 'mark'), good).toEqual([]);
     }
+    // The SVG grammar lets a sign or a second "." start the next number with no separator, as minified logos
+    // write them. The count of numbers still holds, and a long value is read in linear time: a number pattern that
+    // could also read 1.5 as 1 and .5 takes seconds on the refused one at the end.
+    for (const good of ['translate(10-5)', 'scale(.5.5)', 'matrix(1 0 0 1-5-5)', 'rotate(1e-5-2-3)']) {
+      expect(found(withTransform(good), 'mark'), good).toEqual([]);
+    }
+    for (const bad of ['translate(1-2-3)', 'scale(.5.5.5)']) {
+      expect(found(withTransform(bad), 'mark'), bad).toEqual([`[mark] the logo definition (svg.brand-defs) carries transform=${JSON.stringify(bad)}, which points outside the page or runs code`]);
+    }
+    expect(found(withTransform(`translate(${'1.5 '.repeat(40)}x)`), 'mark')).toHaveLength(1);
   });
 
   it('lets a use draw only the logo: #brand-mark inside a .d-logo, or an id of the logo definition inside it', () => {

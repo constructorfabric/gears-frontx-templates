@@ -121,6 +121,9 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .opt-link.recommended { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 .opt-name, .map-name { font-weight: 600; color: var(--text); }
+/* The surfaces edge is an outline here, not an inset box-shadow: the thumbnail and the strip show a
+   scaled drawing (an opaque child that paints over an inset shadow), and an outline paints above it.
+   Neither element carries an outline of its own, and the strip's mat box-shadow is kept. */
 .mini { display: block; position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--raise); outline: 1px solid var(--surface-edge, transparent); }
 .mini > .d-app { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .canvas > .d-app { box-shadow: var(--window-shadow); }
@@ -138,9 +141,11 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .pin.is-hot { box-shadow: 0 0 0 2px var(--text); }
 .lead.is-hot { opacity: 1; }
 /* The note marks its element with its own dashed ring (a solid one on the hot ring); the numbered pin
-   and its leader line are the page script's, drawn in the pins layer, and they are the findability
-   guarantee: the ring carries no set-off of its own, so where the note colour equals the surface behind
-   it the ring alone may vanish, and no ring is drawn to set it off. */
+   and its leader line are the page script's, drawn in the pins layer. The ring is not the findability
+   guarantee and nothing holds it to the surface behind it: the plan reads the frame pairs alone, so a
+   note colour can land on a surface it matches. The pin and the leader line are the guarantee: their
+   --bg box-shadow sets both off wherever they cross, and the ring only tells which element a number
+   belongs to while the reader is there. */
 [data-note] { outline: 1px dashed var(--note); outline-offset: 2px; }
 [data-note].is-hot { outline: 2px solid var(--note); }
 .mini [data-note] { outline: none; }
@@ -179,7 +184,7 @@ details.more[open] { padding-bottom: 4px; }
 /* Paths: a row per task, numbered step cells, today's way in the last column */
 .paths-tbl { border-collapse: separate; border-spacing: 0 6px; }
 .paths-tbl thead th, .paths-tbl tbody th, .paths-tbl td { border-bottom: 0; }
-.paths-tbl td.step { min-width: 150px; background: var(--raise); border-left: 6px solid var(--bg); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--surface-edge, transparent); }
+.paths-tbl td.step { min-width: 150px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--surface-edge, transparent); border-left: 6px solid var(--bg); border-radius: 8px; }
 .step-no { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 0.6875rem; font-weight: 600; vertical-align: 1px; }
 .step-screen { display: inline; font-weight: 600; }
 .step-what { display: block; color: var(--muted); margin-top: 2px; }

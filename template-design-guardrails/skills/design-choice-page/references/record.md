@@ -98,7 +98,7 @@ The decision fields, the one list of them: Status (once selected, declined or re
 
 - It may fill an empty decision field (`none yet`, or no value). It never changes a filled one.
 - "Ask again" for an empty field is the same thing: filling an empty field.
-- A record whose Status is unknown, missing or mixed (awaiting selection with Chosen or Person's words filled; replaced with the leftovers of a choice or a refusal) takes no publication at all: ask the person; there is no automatic way out.
+- A record whose Status is unknown, missing or mixed (awaiting selection with Chosen or Person's words filled; replaced with the leftovers of a choice or a refusal) takes no publication but a retry of the same bytes (point 2 above), which leaves it as it is: ask the person; there is no automatic way out.
 - In `replace-pending`, the revision the highest one replaces changes by its Status line alone, compared by bytes: `- Status: replaced`, every other byte as it was.
 
 The fields of the shown revision, the second list: Page id, Revision, Replaces, Created, Proposal, Request, Purpose, Users, Main task, Assumptions, Non-goals, Design, the `- Option <letter>:` lines, Recommended, Open questions and Ready answers with the lines under them, Decisions, Reuses, Optional parts, UI library version, Versions, Survey; every field filled when the revision is published that is not a decision field. None of them is filled at choice time: the fields a choice fills are the decision fields above. A publication into a revision that already has a record file never changes a field of the shown revision, except one the check names a finding in: such a field may be changed to repair it (a Recommended that does not match the page, say); a field without a finding may not, and the publication is refused.
@@ -125,7 +125,7 @@ Every CHOICE.md into L is refused, except `replaced-st` in `replace-pending`; a 
 
 Limits. Only the final replacement (the rename) is atomic. Validation and replacement are separate operations. A change to the destination, the temporary file or the path after the check is not caught. Concurrent publication into the same page folder is not supported. A power loss can still lose a write, which the record does not cover.
 
-Why links are refused: a link on the way to the destination can redirect the write into another record; renaming over a link replaces the link itself, so the name would stop being the file it was. Both are refused, the path and the name.
+Why links are refused: a link on the way to the destination can redirect the write into another record. A link as the name itself is no safer: rename(2) over a link to a file replaces the link itself, so the name would stop being the file it was, and `mv -f` onto a link to a folder moves the file into that folder, so the name is not published at all. Both are refused, the path and the name.
 
 ## Record a refusal
 
