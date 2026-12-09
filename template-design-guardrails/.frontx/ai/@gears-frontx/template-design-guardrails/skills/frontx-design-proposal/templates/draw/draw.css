@@ -16,7 +16,7 @@
   a drawing uses only these classes and never restyles them.
 */
 .d-app {
-  --d-bg: Canvas; --d-surface: Canvas; --d-text: CanvasText;
+  --d-bg: Canvas; --d-surface: var(--d-bg); --d-text: CanvasText;
   --d-muted: var(--d-text); --d-subtle: color-mix(in srgb, var(--d-text) 8%, var(--d-surface)); --d-line: color-mix(in srgb, var(--d-text) 20%, var(--d-surface));
   --d-accent: Highlight; --d-accent-text: HighlightText;
   --d-ok: var(--d-text); --d-ok-soft: var(--d-bg); --d-warn: var(--d-text); --d-warn-soft: var(--d-bg);

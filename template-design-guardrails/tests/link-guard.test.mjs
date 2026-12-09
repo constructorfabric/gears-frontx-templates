@@ -16,7 +16,7 @@ import { CASES, LAYOUT } from './link-guard-cases.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
-const { guardPath } = await import(pathToFileURL(path.join(skill, 'scripts/link-guard.mjs')).href);
+const { guardPath, withinHome } = await import(pathToFileURL(path.join(skill, 'scripts/link-guard.mjs')).href);
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
 const example = path.join(skill, 'assets/proposals/team-tasks');
 
@@ -182,5 +182,34 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
     execFileSync('mv', ['-f', `${RECORDS}/team-tasks/r2/.CHOICE.md.tmp`, `${RECORDS}/team-tasks/r2/CHOICE.md`], { cwd: T });
     expect(readFileSync(r2).equals(kept)).toBe(true);
     expect(readdirSync(path.join(page, 'r2')).sort()).toEqual(['CHOICE.md', 'proposal.html', 'survey.json']);
+  });
+});
+
+describe('the root of the working folder in the exemption', () => {
+  // A path walked on another drive or share has the same components as the working folder but another root: on
+  // Windows a link at D:\work or \\srv\share\work is no parent of C:\work. Read on path strings of both platforms, so it
+  // runs here although the walk tests do not run on win32.
+  it.each([
+    ['C:\\work', 'C:\\work', true],
+    ['C:\\work', 'C:\\', true],
+    ['C:\\work', 'c:/work', true],
+    ['C:\\work', 'D:\\work', false],
+    ['C:\\work', '\\\\srv\\share\\work', false],
+    ['C:\\work', 'C:\\work\\sub', false],
+    ['C:\\work', 'C:\\work2', false],
+    ['\\\\srv\\share\\work', '\\\\srv\\share\\work', true],
+    ['\\\\srv\\share\\work', '\\\\srv\\other\\work', false],
+  ])('win32: home %s, walked %s: %s', (home, at, want) => {
+    expect(withinHome(home, at, path.win32)).toBe(want);
+  });
+
+  it.each([
+    ['/work', '/work', true],
+    ['/work', '/', true],
+    ['/work', '/work/sub', false],
+    ['/work', '/work2', false],
+    ['/tmp/work', '/tmp', true],
+  ])('posix: home %s, walked %s: %s', (home, at, want) => {
+    expect(withinHome(home, at, path.posix)).toBe(want);
   });
 });

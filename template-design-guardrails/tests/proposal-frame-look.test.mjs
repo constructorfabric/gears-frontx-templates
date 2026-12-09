@@ -179,9 +179,12 @@ describe('the restored page styles', () => {
     return css;
   };
   // The frame pin moved when the frame took the design-choice-page skill's text: the declaration order of
-  // .ans-out pre and the place of the surfaces-edge comment (329880166480..., from 0b95251cf148...).
-  const FRAME_PIN = '329880166480438408df060a76831e9616a57be3df492ad53dc2403d18b16d0f';
-  const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
+  // .ans-out pre and the place of the surfaces-edge comment (329880166480..., from 0b95251cf148...). It moved again
+  // when the line defaults changed: --line the 45% mix of the text into the background, --line-strong the 70% one
+  // (02ddebc0cf52..., from 329880166480...).
+  const FRAME_PIN = '02ddebc0cf522b64cef88d742d5c83b08ebd6fb49bb941341ceeef9142e07f46';
+  // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c175c0..., from 67ff31bb2921...).
+  const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -277,7 +280,10 @@ describe('the restored page styles', () => {
     };
     for (const status of ['--ok', '--warn', '--info', '--danger']) expect(variable(status), status).toBe('var(--text)');
     for (const soft of ['--ok-soft', '--warn-soft', '--info-soft', '--danger-soft']) expect(variable(soft), soft).toBe('var(--bg)');
-    expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 45%, var(--bg))');
+    // With no look the strong line has more contrast against the background than the line: measured in Chromium
+    // on Canvas and CanvasText, --line 3.35:1 and --line-strong 8.52:1 in the light scheme, 4.53:1 and 9.43:1 in the dark.
+    expect(variable('--line')).toBe('color-mix(in srgb, var(--text) 45%, var(--bg))');
+    expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 70%, var(--bg))');
   });
 
   it('derives the drawing kit dependents from the kit base pair, in draw.css', () => {
@@ -290,6 +296,9 @@ describe('the restored page styles', () => {
       expect(m, `${name} in draw.css`).not.toBeNull();
       return m[1].trim();
     };
+    // The card surface follows the kit background, so a dark look that gives only the base pair never draws white
+    // cards on a light system.
+    expect(variable('--d-surface')).toBe('var(--d-bg)');
     expect(variable('--d-muted')).toBe('var(--d-text)');
     expect(variable('--d-subtle')).toBe('color-mix(in srgb, var(--d-text) 8%, var(--d-surface))');
     expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-text) 20%, var(--d-surface))');
@@ -362,7 +371,7 @@ describe('the restored page styles', () => {
 
 describe('the generated frame-look block', () => {
   // The differs finding never prints the block: it names the --frame-look flag, which prints the block alone.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`;
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look ".frontx/proposals/<page-id>/<revision>" and copy its output into the page as it stands`;
   // The record findings of a revision folder whose survey.json holds the given record.
   const made = [];
   const make = (record) => {
@@ -384,7 +393,7 @@ describe('the generated frame-look block', () => {
 
   it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
-      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the opaque #rrggbb colour the record's look value computes to; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`,
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the opaque #rrggbb colour the record's look value computes to; print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look ".frontx/proposals/<page-id>/<revision>" and copy its output into the page as it stands`,
     ]);
     // With no look values at all the page has no frame-look block.
     expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
@@ -702,7 +711,7 @@ describe('the generated frame-look block', () => {
     // Every printed finding is one line: the missing-block finding names the flag and carries no block.
     expect(lines.every((l) => !/[\n\r]/.test(l))).toBe(true);
     const missing = lines.find((l) => l.includes('the frame-look block is missing'));
-    expect(missing).toContain('node scripts/check-proposal.mjs --frame-look <revision folder>');
+    expect(missing).toContain('node "$S/scripts/check-proposal.mjs" --frame-look ".frontx/proposals/<page-id>/<revision>"');
     expect(missing).not.toMatch(/:root \{|#171717/);
     expect(lines.find((l) => l.includes('--note: #ffffff'))).toContain('--note: #ffffff\\u000astill white');
     // The flag prints the block the record generates and nothing else, with its real newlines, and exits 0.
@@ -1171,6 +1180,30 @@ describe('the generated frame-look block', () => {
       expect(shape(' \t.d-app { --d-bg: #ffffff; }\n ')).toEqual([]);
     });
 
+    it('reads each single-quoted string of the app-look block as written: on one line, letters, digits, space, "-", "_" and "." alone', () => {
+      // The comment cut does not know strings: a "/*" inside a font name hid from the check CSS a browser applies.
+      // X1 sets --bg on .d-app; X2 closes the rule, paints :root red and hides the page. The string is not read
+      // further: whatever it holds beyond the allowed characters is a finding.
+      const quoteFindings = (appLook) => findings(fillSkeleton(appLook)).filter((f) => f.startsWith('[frame] app-look opens a single quote') || f.startsWith('[frame] app-look quotes '));
+      const quotes = (s) => `[frame] app-look quotes ${JSON.stringify(s)}; between single quotes write only a font name of letters, digits, spaces, "-", "_" and "."`;
+      const opens = (s) => `[frame] app-look opens a single quote it does not close on the same line: ${JSON.stringify(s)}; write a font name as 'Inter', both quotes on one line`;
+      const rest = 'ui-sans-serif, system-ui, sans-serif';
+      const x1 = `.d-app {\n  --d-font: 'Inter/*', x; --bg: red; --d-font: '*/', ${rest};\n}`;
+      const x2 = `.d-app {\n  --d-font: 'Inter/*', x; } :root { --bg: red; } body { display: none; } .d-app { --d-font: '*/', ${rest};\n}`;
+      expect(quoteFindings(x1)).toEqual([quotes("'Inter/*'"), quotes("'*/'")]);
+      expect(quoteFindings(x2)).toEqual([quotes("'Inter/*'"), quotes("'*/'")]);
+      // A quote left open ends at the line break, as in CSS; the next line is read afresh.
+      expect(quoteFindings(`.d-app {\n  --d-font: 'Inter, ${rest};\n  --d-bg: #ffffff;\n}`)).toEqual([opens(`'Inter, ${rest};\n  --d-bg: #ffffff;`.slice(0, 40))]);
+      for (const [name, css] of [[';', "'In;ter'"], ['{ and }', "'In{ter}'"], ['/* and */', "'In/*ter*/'"]]) {
+        expect(quoteFindings(`.d-app {\n  --d-font: ${css}, ${rest};\n  --d-bg: #ffffff;\n}`), name).toEqual([quotes(css)]);
+      }
+      // Every font name the templates, the worked examples and the tests of both skills write passes the [frame]
+      // rules, and so do a name in letters of another script and one with a dot (the font list kind is a check of its own).
+      for (const font of ['Inter', "'Inter'", "'Segoe UI'", "'SF Pro Text'", "'JetBrains Mono'", "'SF Mono'", "'Kitlinksecret'", "'Fitting Font'", "'メイリオ'", "'Font_2.1-x'"]) {
+        expect(findings(fillSkeleton(`.d-app {\n  --d-font: ${font}, ${rest};\n}`)).filter((f) => f.startsWith('[frame]')), font).toEqual([]);
+      }
+    });
+
     it('writes --surface-edge on its own last line of the block', () => {
       const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
       const plan = check.frameLookPlan({ look, colorScheme: 'light' });
@@ -1183,11 +1216,31 @@ describe('the generated frame-look block', () => {
 });
 
 describe('the placement check on a hostile page', () => {
-  // The placement check anchors at the parsed frame block's own end (F2), never at an indexOf hit of the
-  // opening tag: an attribute value can carry a decoy opening tag and a decoy closing tag, and the raw
-  // read took the decoy for the frame block. It still reads in one pass: a page that repeats the frame
-  // block's opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the
-  // first reading backtrack over every repeat, and the work grew with the square of the page's size.
+  // The placement check reads the parsed nodes (F2): the frame-look block's own opening tag must start where the
+  // frame block's closing tag ends, with only white space between, so neither a decoy tag in an attribute value or
+  // a comment nor the spelling of the real opening tag changes the answer. A page that repeats the frame block's
+  // opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the first reading
+  // backtrack over every repeat, and the work grew with the square of the page's size; the read is one slice now.
+  it('takes a correctly placed block whatever the spelling of its opening tag', () => {
+    // A browser reads <STYLE id='frame-look'> and <style id=frame-look> as the same block; the regex of the
+    // earlier reading took only <style id="frame-look" and gave a placement finding for a block in its place.
+    const folder = path.join(skill, 'assets/proposals/account-settings/r1');
+    const base = readFileSync(path.join(folder, 'proposal.html'), 'utf8');
+    const survey = JSON.parse(readFileSync(path.join(folder, 'survey.json'), 'utf8'));
+    const findings = (page) => check.checkPage(page, { survey }).findings;
+    expect(findings(base)).toEqual([]);
+    const MISPLACED = '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block';
+    for (const tag of ["<STYLE id='frame-look'>", '<style id=frame-look>', '<style\n  id = "frame-look" >']) {
+      expect(base.split('<style id="frame-look">')).toHaveLength(2);
+      const page = base.replace('<style id="frame-look">', tag);
+      expect(findings(page), tag).toEqual([]);
+      // The same block moved after the draw block is still out of place.
+      const block = /<style id="frame-look">[^<]*<\/style>\n?/.exec(base)[0];
+      const moved = base.replace(block, '').replace('</head>', `${block.replace('<style id="frame-look">', tag)}</head>`);
+      expect(findings(moved), tag).toContain(MISPLACED);
+    }
+  });
+
   it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
     const base = withBlock(FULL_CSS);
     expect(base.includes('<style id="frame-look">')).toBe(true);

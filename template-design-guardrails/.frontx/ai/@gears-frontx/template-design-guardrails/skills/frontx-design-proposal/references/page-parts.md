@@ -138,7 +138,7 @@ Only when the proposal changes or replaces an existing screen, section `mapping`
 <details class="more"><summary>Today's Docs page, full size</summary> today's page, drawn </details>
 ```
 
-- The marks are `moved` (its new place in the frame's info colour), `removed` (the part struck through in the frame's danger colour), `kept` (muted), `renamed` (the same place, a new name, in the frame's warn colour; its Proposed cell gives the new name) and `added` (a part today's page lacks, in the frame's ok colour). The frame draws them from the look's colours, or from the browser's system colours where the look gives none (`references/drawing-kit.md`, "The frame colours"); never colour a cell by hand.
+- The marks are `moved` (its new place in the frame's info colour), `removed` (the part struck through in the frame's danger colour), `kept` (muted), `renamed` (the same place, a new name, in the frame's warn colour; its Proposed cell gives the new name) and `added` (a part today's page lacks, in the frame's ok colour). The frame draws them from the look's colours; where the look gives none they take the frame's defaults, derived from the base pair, so on a page with no look the marks are of one colour, the text colour (`references/drawing-kit.md`, "The frame colours"); never colour a cell by hand.
 - A removed part says why in its Proposed cell, three words or more (checked), and links the open question when its removal is not settled.
 - The legend under the table names every mark the table uses, and nothing else (checked).
 - Today's page is drawn, full size and with its navigation, in a disclosure in this section, with notes on the parts the table names (checked). It is a drawing like the others, from the same survey: today as it is, never a screenshot.
