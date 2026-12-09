@@ -1277,6 +1277,9 @@ describe('the generated frame-look block', () => {
     // does not clamp it and paints the over-running channels clipped: hsl(15 150 50) is #ff2000 (the
     // unclamped colour of hsl(15 150% 50%) with its blue channel clipped to 0), hsl(15 200 50) is
     // #ff0000, and an out-of-range lightness still paints black or white (hsl(15 150 150) is white).
+    // A negative saturation clamps to 0 in every form (section 7), so hsl(15 -30 50) and hsl(15 -30% 50)
+    // paint the grey #808080 of hsl(15 0 50), never the inverted hue a negative saturation carries; the
+    // rgb row is the same clamp on a channel rgb always floors, read on white so the pair stands.
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150% 50%)' } }).css).toContain('--text: #ff4000;');
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15, 150%, 50%)' } }).css).toContain('--text: #ff4000;');
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 50)' } }).css).toContain('--text: #ff2000;');
@@ -1284,6 +1287,9 @@ describe('the generated frame-look block', () => {
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 50%)' } }).css).toContain('--text: #ff2000;');
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 200 50)' } }).css).toContain('--text: #ff0000;');
     expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 150)' } }).css).toContain('--text: #ffffff;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 -30 50)' } }).css).toContain('--text: #808080;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 -30% 50)' } }).css).toContain('--text: #808080;');
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(-0.5 0 0)' } }).css).toContain('--text: #000000;');
   });
 
   it('keeps the sign of a channel below zero through the sRGB transfer functions', () => {

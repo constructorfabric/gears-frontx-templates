@@ -1406,14 +1406,16 @@ function frameOpaqueColour(value) {
     const degrees = frameHueDegrees(h);
     if (!Number.isFinite(degrees)) return null;
     // 100% or 100 is the fully saturated colour and 50% or 50 the lightness of the "normal" colour
-    // (section 7). Lightness is clamped to 0..1 however it is written. The saturation is clamped only
-    // where the browser clamps it, read off headless Chromium (canvas fillStyle, getComputedStyle
-    // agreeing): a call whose saturation and lightness are both percentages clamps it at 100%
+    // (section 7). Lightness is clamped to 0..1 however it is written, and a negative saturation
+    // clamps to 0 in every form, the grey its lightness names and not the inverted hue a negative
+    // saturation carries. Where the top of the window sits is read off headless Chromium (canvas
+    // fillStyle, getComputedStyle agreeing): a call whose saturation and lightness are both
+    // percentages clamps it at 100%
     // (hsl(15 150% 50%) paints the colour of hsl(15 100% 50%)), while a bare-number saturation or
     // lightness is used as it stands and the channels that over-run the window are clipped at paint
     // (hsl(15 150 50) paints #ff2000, not the clamped #ff4000).
     const pctForm = s.value.endsWith('%') && l.value.endsWith('%');
-    const sat = pctForm ? Math.max(0, Math.min(1, numPct(s, 100) / 100)) : numPct(s, 100) / 100;
+    const sat = Math.max(0, pctForm ? Math.min(1, numPct(s, 100) / 100) : numPct(s, 100) / 100);
     const light = Math.max(0, Math.min(1, numPct(l, 100) / 100));
     // A saturation over 1 paints channels outside 0..255; the browser clips them (section 15.1: an
     // out-of-range sRGB channel is clamped), so the clip stands before the byte is written.
