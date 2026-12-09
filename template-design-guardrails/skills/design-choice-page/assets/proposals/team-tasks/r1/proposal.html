@@ -12,7 +12,8 @@
   system colour (Canvas, CanvasText, Highlight, HighlightText), a reference
   to another frame variable, currentColor, transparent, or a fixed
   color-mix of --text with --bg or transparent (the window shadow, the
-  dialog backdrop and the line the kept rows carry). The page's frame-look
+  dialog backdrop, the line the kept rows carry and the derived surfaces).
+  The page's frame-look
   style fills these variables from the app's look when it has one; on the
   defaults the frame renders in the system scheme set by color-scheme: light
   dark, deliberately plainer. The status colours and the surfaces derive
@@ -20,8 +21,10 @@
   one scheme and a partial look never mixes app and system colours. GrayText
   is never used for essential text. Actions (selection, radio
   controls, focus, the Copy button) use --accent with --on-accent text; a
-  picked card takes the neutral --raise-2 background with an accent border.
-  --info and the other status colours carry information only: chips,
+  picked card takes the neutral --raise-2 background with an accent border
+  and a 2px inset accent ring, a cue that does not lean on the fill: where
+  --raise-2 equals --bg the fill alone shows nothing. --info and the other
+  status colours carry information only: chips,
   disclaimers and the mapping's change marks. Note marks are inverse text
   markers (--note is --text on --note-text, itself --bg), set apart by
   their number, outline and leader line, never by a hue of their own.
@@ -31,7 +34,7 @@
 */
 :root {
   color-scheme: light dark;
-  --bg: Canvas; --raise: var(--bg); --raise-2: var(--bg); --text: CanvasText; --muted: var(--text);
+  --bg: Canvas; --raise: color-mix(in srgb, var(--text) 4%, var(--bg)); --raise-2: color-mix(in srgb, var(--text) 8%, var(--bg)); --text: CanvasText; --muted: var(--text);
   --line: var(--text); --line-strong: color-mix(in srgb, var(--text) 45%, var(--bg)); --link: var(--text);
   --ok: var(--text); --ok-soft: var(--bg); --warn: var(--text); --warn-soft: var(--bg); --info: var(--text); --info-soft: var(--bg);
   --danger: var(--text); --danger-soft: var(--bg); --accent: Highlight; --on-accent: HighlightText;
@@ -117,8 +120,9 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .pin.is-hot { box-shadow: 0 0 0 2px var(--text); }
 .lead.is-hot { opacity: 1; }
 /* The note marks its element with its own dashed ring (a solid one on the hot ring); the numbered pin
-   and its leader line are the page script's, drawn in the pins layer. The ring carries no set-off of
-   its own, so the look's contrast rule is what keeps a note colour readable on the surface behind it. */
+   and its leader line are the page script's, drawn in the pins layer, and they are the findability
+   guarantee: the ring carries no set-off of its own, so where the note colour equals the surface behind
+   it the ring alone may vanish, and no ring is drawn to set it off. */
 [data-note] { outline: 1px dashed var(--note); outline-offset: 2px; }
 [data-note].is-hot { outline: 2px solid var(--note); }
 .mini [data-note] { outline: none; }
@@ -263,7 +267,7 @@ main { padding-top: 28px; }
 .picks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .pick { display: inline-flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; background: var(--bg); }
 .pick:hover { border-color: var(--accent); }
-.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--raise-2); }
+.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); background: var(--raise-2); }
 .pick input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .pick--card .small { display: block; margin-top: 4px; }
 .ans-note textarea { display: block; width: 100%; font: inherit; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); resize: vertical; }
@@ -289,7 +293,7 @@ dialog button:hover { background: var(--raise); }
 :root {
   color-scheme: light;
   --bg: #f1f5f9; --text: #0f172a;
-  --raise: #ffffff; --raise-2: #f1f5f9;
+  --raise: #ffffff;
   --muted: #334155; --line: #e2e8f0;
   --ok: #047857; --ok-soft: #e8f8f1;
   --warn: #92400e; --warn-soft: #fff7d6;

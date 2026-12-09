@@ -373,7 +373,9 @@ describe('the restored page styles', () => {
   // kept line, the note halo and the decision rim took their fixed color-mix and --bg forms.
   // They moved once more when the note halo came out altogether (the note keeps its own
   // outline ring, the pin and the leader line keep their --bg box-shadows), and
-  // --d-nav-active and --d-nav-active-text began to derive from the accent pair.
+  // --d-nav-active and --d-nav-active-text began to derive from the accent pair, and
+  // --raise and --raise-2 took their derived color-mix defaults and the picked card its
+  // 2px inset accent ring.
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
@@ -385,7 +387,7 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '9193efe31899f9723abfd6378e9fb982246ee20001cb7bb3454c74855cff77f6';
+  const FRAME_PIN = '14e1964afed2b850c9417ac048bfb717284f77225ff5ed91bd5277149eeebccb';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -409,13 +411,15 @@ describe('the restored page styles', () => {
   const NAMED_COLOURS = ['aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen', 'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke', 'yellow', 'yellowgreen'];
   const stripAllowed = (value) => value
     .replace(/color-mix\(\s*in\s+srgb\s*,\s*var\(--[\w-]+\)\s+[\d.]+%\s*,\s*(?:transparent|var\(--[\w-]+\))\s*\)/gi, ' ')
-    .replace(/var\(--[\w-]+(?:\s*,[^()]*)?\)/g, ' ')
+    // A var() fallback is scanned: var(--bg, #ffffff) paints a colour literal when --bg is not set, so the
+    // fallback text stays in the value (only the var() wrapper itself is taken off).
+    .replace(/var\(--[\w-]+(?:\s*,\s*)?/g, ' ')
     .replace(new RegExp(`\\b(?:${SYSTEM_COLOURS.join('|')})\\b`, 'gi'), ' ')
     .replace(/\b(?:currentcolor|transparent)\b/gi, ' ');
   const colourBearer = (prop) => prop.startsWith('--')
-    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration'].includes(prop)
+    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration', 'filter', 'column-rule', 'mask'].includes(prop)
     || prop.endsWith('-color')
-    || ['background', 'border', 'outline'].some((p) => prop.startsWith(p));
+    || ['background', 'border', 'outline', 'mask'].some((p) => prop.startsWith(p));
   const colourLiterals = (css, label) => {
     const bad = [];
     // One rule at a time, so a finding names its selector and GrayText can be held to
@@ -503,6 +507,37 @@ describe('the restored page styles', () => {
     expect(frame).toMatch(/\.lead \{[^}]*box-shadow: 0 0 0 1px var\(--bg\);/);
     expect(frame).toMatch(/\.flow-decision::before \{ inset: 0; background: var\(--line-strong\); \}/);
     expect(frame).toMatch(/\.flow-decision::after \{ inset: 1px; background: var\(--raise-2\); \}/);
+  });
+
+  it('derives the surfaces from the base pair and cues the picked card beyond its fill, in the frame block', () => {
+    // A surface equal to the background writes nothing (the frame-look block leaves the variable out), so
+    // the frame's own defaults must set a surface off on their own: steps of --text mixed into --bg, never
+    // the background itself. The picked card keeps a cue that does not lean on its fill, which vanishes
+    // where --raise-2 equals --bg: its accent border and a 2px inset accent ring.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    const root = frame.match(/:root \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variable = (name) => {
+      const m = new RegExp(`(?:^|;)\\s*\\${name}: ([^;]+);`).exec(root);
+      expect(m, `${name} in the frame block`).not.toBeNull();
+      return m[1].trim();
+    };
+    expect(variable('--raise')).toBe('color-mix(in srgb, var(--text) 4%, var(--bg))');
+    expect(variable('--raise-2')).toBe('color-mix(in srgb, var(--text) 8%, var(--bg))');
+    const picked = /\.pick:has\(input:checked\) \{([^}]*)\}/.exec(frame)?.[1] ?? '';
+    expect(picked, 'the picked card').toContain('border-color: var(--accent)');
+    expect(picked, 'the picked card').toContain('box-shadow: inset 0 0 0 2px var(--accent)');
+  });
+
+  it('scans a var() fallback and the filter, column-rule and mask values for colour literals', () => {
+    // A var() fallback paints its literal when the variable is not set, so the fallback text stays in the
+    // scan; filter, column-rule and mask carry colours the way box-shadow does.
+    expect(colourLiterals('.x { color: var(--bg, #ffffff); filter: drop-shadow(0 0 2px red); }', 'test')).toEqual([
+      'test: colour literal #ffffff in "color: var(--bg, #ffffff)" (.x)',
+      'test: colour literal red in "filter: drop-shadow(0 0 2px red)" (.x)',
+    ]);
+    expect(colourLiterals('.x { column-rule: 1px solid var(--line, blue); mask: var(--m); }', 'test')).toEqual([
+      'test: colour literal blue in "column-rule: 1px solid var(--line, blue)" (.x)',
+    ]);
   });
 
   it('keeps the drawing kit\'s box-shadow marks on a noted element, and draws no halo around it', () => {
@@ -759,6 +794,13 @@ describe('the look keys and values of the drawing kit', () => {
       ['bg', '#f1f5f9', true], ['surface', '#fff', true], ['text', 'white', true], ['muted', 'rgb(240, 245, 249)', true],
       ['subtle', 'rgba(240, 245, 249, 0.5)', true], ['line', 'rgb(240 245 249 / 50%)', true], ['accent', 'hsl(210deg, 50%, 50%)', true],
       ['accent-text', 'oklch(0.5 0.1 250)', true], ['ok', 'color-mix(in oklab, #f1f5f9 70%, #0f172a)', true],
+      // An angle unit reads only in a hue position: the hue of hsl and hsla, the h of oklch.
+      ['ok', 'hsl(0.5turn, 100%, 50%)', true], ['ok', 'oklch(0.7 0.1 200deg)', true],
+      ['ok', 'rgb(10deg 0 0)', false], ['ok', 'hsl(10 20deg 30deg)', false], ['ok', 'oklch(0.7deg 0.1 200)', false], ['ok', 'color-mix(in srgb, red 10deg, blue)', false],
+      // The legacy comma form takes its three channels of one shape (all percentages or all numbers), and no none.
+      ['ok', 'rgb(100%, 0, 0)', false], ['ok', 'hsl(none, 0%, 50%)', false], ['ok', 'rgb(0, 0, 0 / 1)', false], ['ok', 'hsl(210, 50, 50)', false],
+      // White space is trimmed at the ASCII ends only: a trailing no-break space is invalid CSS a browser drops.
+      ['surface', '#f1f5f9 ', true], ['subtle', '#f1f5f9\u00a0', false],
       ['ok-soft', 'rgb(1)', false], ['warn', 'rgb(1, 2)', false], ['warn-soft', 'color-mix(red)', false], ['danger', 'notacolour', false], ['danger-soft', '#12345', false],
       // the other kinds
       ['font', "'Inter', ui-sans-serif, system-ui, sans-serif", true],
@@ -1048,7 +1090,118 @@ describe('the generated frame-look block', () => {
       '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
     const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
-    expect(blockFindings(other, { look: FULL })).toEqual([]);
+    expect(blockFindings(other, { look: FULL })).toEqual([]);    // A browser reads the attribute with the character references decoded and the CSS escapes resolved, so
+    // each of these sets --bg (or color-scheme) as surely as its plain form does.
+    for (const [style, name] of [
+      ['--b&#103;: red', '--bg'],
+      ['--bg&#58; red', '--bg'],
+      ['--b\\67: blue', '--bg'],
+      ['color-sch&#101;me: dark', 'color-scheme'],
+    ]) {
+      const page = withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`);
+      expect(blockFindings(page, { look: FULL }), style).toEqual([
+        `[frame-look] ${style} sets ${name} in a style attribute; the frame-look block is the only place the frame's colours are set`,
+      ]);
+    }
+  });
+
+  it('reads a comma-form colour only as a browser paints it, and trims ASCII white space only', () => {
+    // The legacy comma form with mixed percentage and number channels, with a "none", and the comma form
+    // with a slash alpha are invalid in CSS Color 4 and dropped by the browser: no contrast is claimed for
+    // them, and the group they stand in is left out whole with no frameFallback entry of its own.
+    for (const value of ['rgb(100%, 0, 0)', 'rgb(100%, 100%, 0)', 'hsl(none, 0%, 50%)', 'rgb(0, 0, 0 / 1)', 'rgb(10deg 0 0)', 'hsl(10 20deg 30deg)']) {
+      const plan = check.frameLookPlan({ look: { ...FULL, ok: value } });
+      expect(plan.included, value).not.toContain('status-ok');
+      expect(plan.fallback.find((e) => e.group === 'status-ok'), value).toBeUndefined();
+    }
+    // The same shapes that a browser paints stay: an angle in the hue, comma or space form alike. An oklch
+    // hue is still no colour the frame reads a triple from, so it stays a left-out group without a claim.
+    for (const value of ['hsl(10deg 20% 30%)', 'hsl(210deg, 50%, 30%)', 'hsl(0.5turn, 100%, 20%)', 'rgb(4, 120, 87)', 'rgba(4, 120, 87, 1)', 'rgb(50% 25% 10)']) {
+      expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included, value).toContain('status-ok');
+    }
+    // ASCII white space at the ends is trimmed, nothing wider: the record's "#047857 " is the colour, and a
+    // trailing no-break space is invalid CSS the browser drops, so no colour is read from it.
+    expect(check.frameLookPlan({ look: { ...FULL, ok: '#047857 ' } }).css).toContain('--ok: #047857;');
+    const nbsp = check.frameLookPlan({ look: { ...FULL, ok: '#047857\u00a0' } });
+    expect(nbsp.included).not.toContain('status-ok');
+    expect(nbsp.fallback.find((e) => e.group === 'status-ok')).toBeUndefined();
+    // The look validation and the frame colour read one grammar: a value the look check accepts is one the
+    // frame reads as a browser paints it, or to no colour at all, never to a different one.
+    for (const [value, fits] of [['rgb(100%, 0, 0)', false], ['rgb(0, 0, 0 / 1)', false], ['rgb(10deg 0 0)', false], ['hsl(0.5turn, 100%, 50%)', true], ['#04785780', true]]) {
+      const appLook = `.d-app { --d-ok: ${value}; }`;
+      const refused = check.checkPage(fillSkeleton(appLook), { survey: null }).findings.some((f) => f.startsWith('[app-look] --d-ok is not a colour'));
+      expect(refused, value).toBe(!fits);
+    }
+  });
+
+  it('writes no surface or subtle equal to bg, whose derived default sets the surface off', () => {
+    const same = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff' } });
+    expect(same.included).toContain('secondary-surfaces');
+    expect(same.css).not.toContain('--raise:');
+    expect(same.css).toContain('--raise-2: #ededed;');
+    expect(blockFindings(withBlock(same.css), { look: { ...FULL, surface: '#ffffff' } })).toEqual([]);
+    const subtleSame = check.frameLookPlan({ look: { ...FULL, subtle: '#ffffff' } });
+    expect(subtleSame.css).not.toContain('--raise-2:');
+    expect(subtleSame.css).toContain('--raise: #f5f5f5;');
+    // Equal is read as a browser reads equal: the same colour in another notation is equal too.
+    const notation = check.frameLookPlan({ look: { ...FULL, surface: '#FFFFFF' } });
+    expect(notation.css).not.toContain('--raise:');
+    // Both surfaces at the background: the group is included and writes no line at all.
+    const both = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff', subtle: '#ffffff' } });
+    expect(both.included).toContain('secondary-surfaces');
+    expect(both.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}');
+  });
+
+  it('falls back with the base group, and the record names every group it takes with it', () => {
+    // A failing base pair takes every other group with it: each is read against the base, so each is left
+    // out with a null ratio, the frame draws in the system colours, and the record names them all.
+    const dim = { ...FULL, bg: '#777776' };
+    const plan = check.frameLookPlan({ look: dim });
+    expect(plan.included).toEqual([]);
+    expect(plan.css).toBe('');
+    expect(plan.fallback).toEqual([
+      { group: 'base', ratio: 3.9, why: 'text on bg is 3.9:1; the 4.5:1 minimum is not met' },
+      { group: 'secondary-surfaces', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'secondary-text', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'status-ok', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'status-warn', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'status-info', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'status-danger', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+      { group: 'action', ratio: null, why: 'left out with the base group, whose colour it is read against' },
+    ]);
+    // With the full frameFallback list the page is clean (no block is welcome: nothing is included);
+    // without it, the record disagrees and the page is a finding.
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: dim, frameFallback: plan.fallback })).toEqual([]);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: dim })).toHaveLength(1);
+  });
+
+  it('reads a hex alpha as no colour, and a fully opaque 8 digit hex as one', () => {
+    // 4 and 8 digit hex carry alpha: #04785780 paints over nothing, and #0788 is the 4 digit shape of the
+    // same translucent colour. #047857ff is fully opaque and stays.
+    for (const value of ['#04785780', '#0788']) {
+      const plan = check.frameLookPlan({ look: { ...FULL, ok: value } });
+      expect(plan.included, value).not.toContain('status-ok');
+      expect(plan.css, value).not.toContain('ok:');
+    }
+    const opaque = check.frameLookPlan({ look: { ...FULL, ok: '#047857ff' } });
+    expect(opaque.included).toContain('status-ok');
+    expect(opaque.css).toContain('--ok: #047857ff;');
+  });
+
+  it('anchors the placement at the frame block the page parses, not at a lookalike in the text', () => {
+    // A decoy inside an attribute value before the block satisfies a reading of the raw text: the placement
+    // is anchored at the end of the style#frame element the parser read, which a lookalike in an attribute
+    // value is not.
+    const decoy = '<html lang="en" data-x=\'<style id="frame"></style><style id="frame-look">\'>';
+    const moved = withBlock(FULL_CSS)
+      .replace('<html lang="en">', decoy)
+      .replace(`<style id="frame-look">\n${FULL_CSS}\n</style>\n`, '')
+      .replace('<style id="app-look">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="app-look">`);
+    expect(blockFindings(moved, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    // The same decoy on a page whose block stands where it belongs leaves the page clean.
+    expect(blockFindings(withBlock(FULL_CSS).replace('<html lang="en">', decoy), { look: FULL })).toEqual([]);
   });
 });
 
