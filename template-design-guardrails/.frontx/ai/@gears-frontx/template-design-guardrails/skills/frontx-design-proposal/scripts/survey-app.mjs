@@ -1898,17 +1898,32 @@ function themeObject(code) {
 }
 
 const WORD_CHAR = /\w/;
-const CONST_STRING = /\s*(?::[^=;]*)?=\s*['"]([\w-]+)['"]/y;
+const CONST_SPACE = /\s*/y;
+const CONST_STOP = /[=;]/g;
+const CONST_VALUE = /=\s*['"]([\w-]+)['"]/y;
 /**
  * The string the const name is set to in code (`const name = 'x'`, `const name: T = "x"`), read where name first starts
  * a word and is followed by its value, or undefined. name comes from the app's code, so it is found with indexOf and no
- * pattern is built from it.
+ * pattern is built from it. It reads what the pattern /\s*(?::[^=;]*)?=\s*['"]([\w-]+)['"]/ read after the name, in
+ * time linear in the code: a type after ":" runs to the first "=" or ";", found once and reused by every place of the
+ * name before it, and the value after one "=" is tried once, however many places of the name lead to it.
  */
 function constString(code, name) {
+  let stop = -1; // the first "=" or ";" after the last ":" looked from; still the first for every later ":" before it
+  const tried = new Set();
   for (let at = code.indexOf(name); at !== -1; at = at < code.length ? code.indexOf(name, at + 1) : -1) {
     if (WORD_CHAR.test(code[at - 1] ?? '') === WORD_CHAR.test(name[0] ?? '')) continue; // \b before the name
-    CONST_STRING.lastIndex = at + name.length;
-    const m = CONST_STRING.exec(code);
+    CONST_SPACE.lastIndex = at + name.length;
+    CONST_SPACE.test(code);
+    let p = CONST_SPACE.lastIndex;
+    if (code[p] === ':') {
+      if (stop <= p) { CONST_STOP.lastIndex = p + 1; stop = CONST_STOP.exec(code)?.index ?? code.length; }
+      p = stop;
+    }
+    if (tried.has(p)) continue;
+    tried.add(p);
+    CONST_VALUE.lastIndex = p;
+    const m = CONST_VALUE.exec(code);
     if (m) return m[1];
   }
   return undefined;
@@ -2056,115 +2071,81 @@ function toPx(value) {
 
 /** The deepest nesting of parentheses a calc() body may hold (a nested calc( counts as one); deeper is unknown. */
 export const CALC_DEPTH_CAP = 32;
-const CALC_SPACE = /\s+/y;
-const CALC_NUMBER = /(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+/y;
-const CALC_LINE_END = /[\n\r\u2028\u2029]/g;
+const CALC_SPACE = /[ \t\n\r\f]+/y;
+const CALC_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/y;
 const CALC_REFUSED = Symbol('calc refused');
 
 /**
  * The value of a calc() body after toPx's unit pass (digits, ".", "+ - * /", parentheses, white space), or
- * null. It reads the body as the strict-mode JavaScript expression "(body)" read when toPx ran it through the
- * Function constructor, with the same number or the same null, and runs no code: decimal numbers (a leading
- * zero only alone: "08" and "00" are null), unary + and -, ** (right to left; a unary operand before it is
- * null, as "-2 ** 2" is), * and /, + and -, parentheses, block comments and "//" line comments (which can
- * swallow the closing parenthesis). ++, --, a "/" where a number should stand (a regular expression to
- * JavaScript, never a finite number), a call like "(1)(2)" and a result that is not finite (a division by
- * zero) are null. Two differences: parentheses deeper than CALC_DEPTH_CAP are null, and a chain of unary
- * signs or of ** too long for the old parser's stack now has its value. One pass over the text: the only
+ * null. It reads only the CSS calc() grammar (CSS Values 4) over numbers: a number is digits with an optional
+ * fraction or a fraction alone (".5"; "1." is not one; leading zeros are allowed, "08" is 8, as in CSS), with
+ * an optional sign only as part of the number ("-2", "1 - -2"); * and / between values, white space around
+ * them optional; + and - between values with white space required on both sides, as CSS requires; parentheses
+ * (a nested calc( arrives as one). White space is CSS white space (space, tab, line feed, carriage return,
+ * form feed). The white space reaches this parser as written: toPx only trims the value and replaces px and
+ * rem numbers in place, var() is replaced by its value, and CSS comments are removed with nothing in their
+ * place, which CSS reads as no white space too. Anything else is null: a sign apart from its number ("- 1",
+ * "-(1)", "+-1"), "**", "1.", JavaScript comments, a body that closes and reopens its parentheses ("1)+(2"),
+ * "1+2" or "1 -2" (no white space around the operator), empty parentheses, parentheses deeper than
+ * CALC_DEPTH_CAP, and a result that is not finite (a division by zero). One pass over the text: the only
  * recursion is the parentheses, held by that cap.
  */
 export function calcValue(body) {
-  const s = `(${body})`;
+  const s = String(body);
   let i = 0;
   let depth = 0;
   let cur;
   const refuse = () => { throw CALC_REFUSED; };
+  // The next token; ws says white space stood before it.
   const advance = () => {
-    for (;;) {
-      CALC_SPACE.lastIndex = i;
-      if (CALC_SPACE.test(s)) i = CALC_SPACE.lastIndex;
-      if (s.startsWith('//', i)) {
-        CALC_LINE_END.lastIndex = i;
-        i = CALC_LINE_END.test(s) ? CALC_LINE_END.lastIndex : s.length;
-      } else if (s.startsWith('/*', i)) {
-        const end = s.indexOf('*/', i + 2);
-        if (end < 0) refuse();
-        i = end + 2;
-      } else break;
-    }
-    if (i >= s.length) { cur = { t: 'end' }; return; }
+    CALC_SPACE.lastIndex = i;
+    const ws = CALC_SPACE.test(s);
+    if (ws) i = CALC_SPACE.lastIndex;
+    if (i >= s.length) { cur = { t: 'end', ws }; return; }
     CALC_NUMBER.lastIndex = i;
     const num = CALC_NUMBER.exec(s);
-    if (num) {
-      i = CALC_NUMBER.lastIndex;
-      if (s[i] >= '0' && s[i] <= '9') refuse(); // "08", "00": strict mode refuses a leading zero
-      cur = { t: 'num', v: Number(num[0]) };
-      return;
-    }
-    const two = s.slice(i, i + 2);
-    if (two === '++' || two === '--') refuse(); // never a valid target here
-    if (two === '**') { i += 2; cur = { t: '**' }; return; }
-    if ('+-*/()'.includes(s[i])) { cur = { t: s[i] }; i += 1; return; }
-    refuse(); // a lone "."
+    if (num) { i = CALC_NUMBER.lastIndex; cur = { t: 'num', v: Number(num[0]), ws }; return; }
+    if (!'+-*/()'.includes(s[i])) refuse(); // a "." that starts no number
+    cur = { t: s[i], ws };
+    i += 1;
   };
-  const primary = () => {
+  const value = () => {
     if (cur.t === 'num') { const v = cur.v; advance(); return v; }
     if (cur.t !== '(') refuse();
     depth += 1;
-    if (depth > CALC_DEPTH_CAP + 1) refuse(); // + 1: the parentheses around the body
+    if (depth > CALC_DEPTH_CAP) refuse();
     advance();
-    const v = additive();
+    const v = sum();
     if (cur.t !== ')') refuse();
     depth -= 1;
     advance();
     return v;
   };
-  const unary = () => {
-    const signs = [];
-    while (cur.t === '+' || cur.t === '-') { signs.push(cur.t); advance(); }
-    let v = primary();
-    for (let k = signs.length - 1; k >= 0; k -= 1) v = signs[k] === '-' ? -v : +v;
-    return v;
-  };
-  const power = () => {
-    const operands = [];
-    for (;;) {
-      if (cur.t === '+' || cur.t === '-') {
-        operands.push(unary());
-        if (cur.t === '**') refuse();
-        break;
-      }
-      operands.push(primary());
-      if (cur.t !== '**') break;
-      advance();
-    }
-    let v = operands.pop();
-    while (operands.length) v = operands.pop() ** v;
-    return v;
-  };
-  const multiplicative = () => {
-    let v = power();
+  const product = () => {
+    let v = value();
     while (cur.t === '*' || cur.t === '/') {
       const op = cur.t;
       advance();
-      const r = power();
+      const r = value();
       v = op === '*' ? v * r : v / r;
     }
     return v;
   };
-  function additive() {
-    let v = multiplicative();
+  function sum() {
+    let v = product();
     while (cur.t === '+' || cur.t === '-') {
       const op = cur.t;
+      if (!cur.ws) refuse();
       advance();
-      const r = multiplicative();
+      if (!cur.ws) refuse(); // CSS needs white space on both sides of + and -
+      const r = product();
       v = op === '+' ? v + r : v - r;
     }
     return v;
   }
   try {
     advance();
-    const v = additive();
+    const v = sum();
     return cur.t === 'end' && Number.isFinite(v) ? v : null;
   } catch (e) {
     if (e === CALC_REFUSED) return null;

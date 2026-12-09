@@ -1244,6 +1244,9 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['a declaration name', 5000, HOME_CSS, (t, n) => `${t}.x { ${'a'.repeat(n)} }\n`],
     ['a padding value', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px; padding: 0 20px; }', `.column { max-width: 1240px; padding: ${'1px '.repeat(n)}); }`)],
     ['an import list with no closing brace', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${t}${'import {a '.repeat(n)}\n`],
+    // The theme id given by name is read after each place of the name: a type after ":" runs to the first "=" or ";"
+    // (report-c1-gloss, new finding 1: the pattern that read it was quadratic in a theme file of "a:" repeated).
+    ['places of a theme id name before a far "="', 8000, 'src-app/app/themes/default.ts', (t, n) => t.replaceOrFail("id: 'default'", 'id: a').replaceOrFail('variables: {', `variables: {\n    '--x': '${'a:'.repeat(n)}',`)],
     ['a calc() of digits', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px; padding: 0 20px; }', `.column { max-width: 1240px; padding: 0 calc(${'1'.repeat(n)}px); }`)],
     // Nesting grows only up to MEDIA_DEPTH_CAP: these rows grow the work inside a nest at the cap.
     ['rules inside @media rules nested to the depth cap', 4000, HOME_CSS, (t, n) => `${t}${'@media (min-width: 600px) {'.repeat(survey.MEDIA_DEPTH_CAP)}${' .x { color: red; }'.repeat(n)}${'}'.repeat(survey.MEDIA_DEPTH_CAP)}\n`],
