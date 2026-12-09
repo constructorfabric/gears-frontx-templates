@@ -137,7 +137,7 @@ describe('the frame of templates/proposal.html', () => {
   // the old light palette stood on.
   it('renders in the system scheme on defaults that derive from the base pair', () => {
     expect(frame).toMatch(/color-scheme: light dark;/);
-    expect(frame).toMatch(/--bg: Canvas; --raise: var\(--bg\); --raise-2: var\(--bg\); --text: CanvasText; --muted: var\(--text\);/);
+    expect(frame).toMatch(/--bg: Canvas; --raise: color-mix\(in srgb, var\(--text\) 4%, var\(--bg\)\); --raise-2: color-mix\(in srgb, var\(--text\) 8%, var\(--bg\)\); --text: CanvasText; --muted: var\(--text\);/);
     expect(frame).not.toMatch(/#[0-9a-f]{3,8}\b/);
   });
 });

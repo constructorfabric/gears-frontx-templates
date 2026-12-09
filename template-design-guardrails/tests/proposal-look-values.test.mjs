@@ -11,7 +11,7 @@
  * survey really writes, on the fixture apps and in the worked examples, all
  * pass unchanged.
  */
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -150,8 +150,17 @@ describe('the look values the survey really writes pass the kinds', { timeout: 6
   });
 
   it('takes every look value the worked examples record, and refuses a wrong one beside them', () => {
-    for (const name of ['account-settings', 'docs-redesign', 'invite-teammate', 'team-tasks']) {
-      passes(name, JSON.parse(readFileSync(path.join(skill, `assets/proposals/${name}/r1/survey.json`), 'utf8')).look ?? {});
+    // Every revision folder of every example (O10): team-tasks carries r2 beside r1, and its record is
+    // read by this check like the others, never only r1 of each example.
+    const examples = readdirSync(path.join(skill, 'assets/proposals'), { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .flatMap((e) => readdirSync(path.join(skill, 'assets/proposals', e.name), { withFileTypes: true })
+        .filter((s) => s.isDirectory() && /^r\d+$/.test(s.name))
+        .map((s) => `${e.name}/${s.name}`))
+      .sort();
+    expect(examples).toContain('team-tasks/r2');
+    for (const name of examples) {
+      passes(name, JSON.parse(readFileSync(path.join(skill, `assets/proposals/${name}/survey.json`), 'utf8')).look ?? {});
     }
     expect(appLookFindings([['danger', 'notacolour']])).toContain('[app-look] --d-danger is not a colour');
   });

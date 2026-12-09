@@ -167,7 +167,7 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '8e244dabd9150ea20af9ff43afa682608d7bcde5ce6696a7eec307797a88f631';
+  const FRAME_PIN = '96542c47149f6d9d2eed7f062715bfc5d0a8a3ffacff0d374623b16d49ddf486';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -191,11 +191,13 @@ describe('the restored page styles', () => {
   const NAMED_COLOURS = ['aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen', 'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke', 'yellow', 'yellowgreen'];
   const stripAllowed = (value) => value
     .replace(/color-mix\(\s*in\s+srgb\s*,\s*var\(--[\w-]+\)\s+[\d.]+%\s*,\s*(?:transparent|var\(--[\w-]+\))\s*\)/gi, ' ')
-    .replace(/var\(--[\w-]+(?:\s*,[^()]*)?\)/g, ' ')
+    // The name of a variable is stripped, its fallback text is kept (O13): var(--bg, #ffffff) must be
+    // scanned as "#ffffff", or a literal colour inside a fallback would pass the scan unseen.
+    .replace(/var\(--[\w-]+(?:\s*,\s*)?/g, ' ')
     .replace(new RegExp(`\\b(?:${SYSTEM_COLOURS.join('|')})\\b`, 'gi'), ' ')
     .replace(/\b(?:currentcolor|transparent)\b/gi, ' ');
   const colourBearer = (prop) => prop.startsWith('--')
-    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration'].includes(prop)
+    || ['color', 'box-shadow', 'text-shadow', 'fill', 'stroke', 'text-decoration', 'filter', 'column-rule', 'mask'].includes(prop)
     || prop.endsWith('-color')
     || ['background', 'border', 'outline'].some((p) => prop.startsWith(p));
   const colourLiterals = (css, label) => {
@@ -231,6 +233,22 @@ describe('the restored page styles', () => {
       ...colourLiterals(blockCss(page, 'draw', 'the skeleton draw block'), 'the skeleton draw block'),
       ...colourLiterals(withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8')), 'templates/draw/draw.css'),
     ]).toEqual([]);
+  });
+
+  it('scans the fallback text of a var() and the properties a colour can hide in', () => {
+    // A literal colour inside a var() fallback is one the browser paints (O13): the scan keeps the
+    // fallback text, so `border: 1px solid var(--line, #ffffff)` is read as a colour literal. The
+    // properties the old bearer list skipped (filter, column-rule, mask) are scanned too.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    const injected = `${frame}\n.x { border: 1px solid var(--line, #ffffff); filter: brightness(0.9) drop-shadow(0 0 1px #ff0000); column-rule: 3px double #00ff00; mask: linear-gradient(#000000, transparent); }`;
+    const found = colourLiterals(injected, 'the scan');
+    expect(found.some((f) => f.includes('#ffffff'))).toBe(true);
+    expect(found.some((f) => f.includes('#ff0000'))).toBe(true);
+    expect(found.some((f) => f.includes('#00ff00'))).toBe(true);
+    expect(found.some((f) => f.includes('#000000'))).toBe(true);
+    // The same declarations carrying only variables and system words stay clean.
+    const clean = `${frame}\n.x { border: 1px solid var(--line); filter: brightness(0.9); column-rule: 3px double var(--line); mask: linear-gradient(var(--text), transparent); }`;
+    expect(colourLiterals(clean, 'the scan')).toEqual([]);
   });
 
   it('derives the status colours and the kept line from the base pair, in the frame block', () => {
@@ -396,6 +414,18 @@ describe('the generated frame-look block', () => {
     }
   });
 
+  it('reads a hex colour with alpha as no opaque colour, short form and long form alike', () => {
+    // #04785780 holds alpha 0x80 and #0788 expands to one (O12): neither is a colour the frame paints
+    // with, so status-ok is left out whole; #047857ff is fully opaque and stays in.
+    const plan = (ok) => check.frameLookPlan({ look: { ...FULL, ok } });
+    for (const value of ['#04785780', '#0788']) {
+      expect(plan(value).included, value).not.toContain('status-ok');
+      expect(plan(value).css, value).not.toContain('ok:');
+    }
+    expect(plan('#047857ff').included).toContain('status-ok');
+    expect(plan('#047857ff').css).toContain('--ok: #047857ff;');
+  });
+
   it('reads a hue by its unit, and clamps saturation and lightness to what the browser paints', () => {
     // 0.5turn, 200grad and pi rad are 180 degrees: each lands on the colour 180deg names, here the very bg
     // the text is read against, so the pair fails at 1:1. Read as bare degrees, 0.5turn would be a red half
@@ -418,6 +448,58 @@ describe('the generated frame-look block', () => {
     // #ffffff on #777776 is 4.477:1: rounded to one decimal it would read 4.5:1 beside "not met".
     const plan = check.frameLookPlan({ look: { bg: '#777776', text: '#ffffff' } });
     expect(plan.fallback).toEqual([{ group: 'base', ratio: 4.4, why: 'text on bg is 4.4:1; the 4.5:1 minimum is not met' }]);
+  });
+
+  it('takes the status and action groups down with a failing base, and records them with a null ratio', () => {
+    // The template derives the status and action fallbacks from the base pair (O9), so a base that fails
+    // the 4.5:1 minimum leaves every dependent group out whole: the page must not mix the app's status or
+    // accent colours with the system colours the missing base leaves behind.
+    const look = { ...FULL, bg: '#ffffff', text: '#ffffff' };
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toEqual([]);
+    const leftOut = ['base', 'secondary-surfaces', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger', 'action'];
+    expect(plan.fallback.map((f) => f.group)).toEqual(leftOut);
+    expect(plan.fallback.slice(1).every((f) => f.ratio === null && f.why === 'left out with the base group, whose colour it is read against')).toBe(true);
+    // The record carries the full list (O11): with it the revision checks clean of frameFallback
+    // findings, without it the block check names the list it expects. The plan's css is empty (no group
+    // is included and none may be written), so the page carries no frame-look block; a record is still
+    // checked without its CHOICE.md, whose absence this test leaves out of the assertions.
+    const dir = tempDir('needs');
+    const revision = path.join(dir, 'notes/r1');
+    mkdirSync(revision, { recursive: true });
+    const page = readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/proposal.html'), 'utf8')
+      .replace(/<style id="frame-look">[\s\S]*?<\/style>\n?/, '');
+    writeFileSync(path.join(revision, 'proposal.html'), page);
+    const recordFindings = (record) => {
+      rmSync(path.join(revision, 'survey.json'), { force: true });
+      writeFileSync(path.join(revision, 'survey.json'), `${JSON.stringify(record, null, 2)}\n`);
+      return check.checkTarget(revision, { choice: 'CHOICE-absent.md' });
+    };
+    const full = recordFindings({ look, frameFallback: plan.fallback });
+    expect(full.every((f) => !f.includes('frameFallback'))).toBe(true);
+    const bare = recordFindings({ look });
+    expect(bare.some((f) => f.includes('the look record\'s frameFallback must name the groups the look\'s contrast leaves out'))).toBe(true);
+    expect(bare.some((f) => f.includes('"group":"status-ok","ratio":null'))).toBe(true);
+  });
+
+  it('leaves a surface or a subtle that equals the bg unwritten, so the derived default applies', () => {
+    // --raise and --raise-2 derive from the base pair on the defaults and never equal the background
+    // (O8): a surface or subtle equal to bg is not written, or the step cells, the changed block, the
+    // thumbnails, the base tag and the picked card would sit on a fill the background hides.
+    const surface = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff' } });
+    expect(surface.included).toContain('secondary-surfaces');
+    expect(surface.css).not.toContain('--raise:');
+    expect(surface.css).toContain('--raise-2: #ededed;');
+    const subtle = check.frameLookPlan({ look: { ...FULL, subtle: '#ffffff' } });
+    expect(subtle.css).toContain('--raise: #f5f5f5;');
+    expect(subtle.css).not.toContain('--raise-2:');
+    // The pair is still read on the value the record carries: the group is judged the same way.
+    const dark = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff', muted: '#8c8c8c' } });
+    expect(dark.fallback.map((f) => f.group)).toContain('secondary-text');
+    // The same value in another ASCII case is one colour to a browser, and is skipped with it.
+    expect(check.frameLookPlan({ look: { ...FULL, surface: '#FFFFFF' } }).css).not.toContain('--raise:');
+    // A surface that differs is written as the record carries it.
+    expect(check.frameLookPlan({ look: FULL }).css).toContain('--raise: #f5f5f5; --raise-2: #ededed;');
   });
 
   it('compares the block with ASCII white space folded only', () => {
@@ -526,13 +608,34 @@ describe('the generated frame-look block', () => {
     const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
   });
+
+  it('reads a style attribute the way a browser decodes it, and refuses a CSS escape in one', () => {
+    // The guard read the raw attribute (F1): a browser applies style="--b&#103;: red" as --bg: red and
+    // style="--b\67: blue" through the CSS escape, so the four inputs below were applied with no finding.
+    // The character references are decoded first; a backslash in a style attribute is a finding of its
+    // own, since an escape can hide a declaration from the read.
+    const cases = [
+      [' style="--b&#103;: red"', '[frame-look] --b&#103;: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
+      [' style="--bg&#58; red"', '[frame-look] --bg&#58; red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
+      [' style="color-sch&#101;me: dark"', '[frame-look] color-sch&#101;me: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
+    ];
+    for (const [attr, want] of cases) {
+      const page = withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar"${attr}>`);
+      expect(blockFindings(page, { look: FULL }), attr).toEqual([want]);
+    }
+    const escape = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--b\\67: blue">');
+    expect(blockFindings(escape, { look: FULL })).toEqual([
+      '[frame-look] --b\\67: blue holds a CSS escape in a style attribute; write the declaration plainly, an escape can hide it from this check',
+    ]);
+  });
 });
 
 describe('the placement check on a hostile page', () => {
-  // The placement check reads the raw page text: a page that repeats the frame block's opening tag with no
-  // closing tag in reach (in a comment, say) made the unanchored regex of the first reading backtrack over
-  // every repeat, and the work grew with the square of the page's size. It reads in one pass now: the first
-  // opening tag, the next closing tag, then a sticky match anchored where the block closes.
+  // The placement check anchors at the parsed frame block's own end (F2), never at an indexOf hit of the
+  // opening tag: an attribute value can carry a decoy opening tag and a decoy closing tag, and the raw
+  // read took the decoy for the frame block. It still reads in one pass: a page that repeats the frame
+  // block's opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the
+  // first reading backtrack over every repeat, and the work grew with the square of the page's size.
   it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
     const base = withBlock(FULL_CSS);
     expect(base.includes('<style id="frame-look">')).toBe(true);
@@ -545,5 +648,20 @@ describe('the placement check on a hostile page', () => {
     expect(found).toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The page (about 1.7 MB, a hundred thousand openers) checks in seconds; the quadratic reading took minutes.
     expect(taken, `${taken} ms for ${hostile.length} bytes of page`).toBeLessThan(10_000);
+  });
+
+  it('is not fooled by a decoy frame block inside an attribute value', () => {
+    // The decoy satisfies an indexOf of the opening tag and an indexOf of the closing tag, so the old
+    // read placed the block right after a frame block that is not there; the real frame-look block sits
+    // at the end of the body, and the placement finding must name it.
+    const decoy = `<html lang="en" data-x='<style id="frame"></style><style id="frame-look">'>`;
+    const block = '<style id="frame-look">\n' + FULL_CSS + '\n</style>';
+    const page = withBlock(FULL_CSS).replace('<html lang="en">', decoy).replace(/<style id="frame-look">[\s\S]*?<\/style>/, '').replace('</body>', `${block}\n</body>`);
+    expect(check.checkPage(page, { survey: { look: FULL } }).findings)
+      .toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
+    // The same page without the decoy reports the same finding, so the decoy is what changed the answer.
+    const plain = withBlock(FULL_CSS).replace(/<style id="frame-look">[\s\S]*?<\/style>/, '').replace('</body>', `${block}\n</body>`);
+    expect(check.checkPage(plain, { survey: { look: FULL } }).findings)
+      .toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
   });
 });

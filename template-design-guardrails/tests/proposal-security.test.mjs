@@ -122,6 +122,66 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
     for (const v of bad) expect(survey.lookValueFits(key, v), v).toBe(false);
   });
 
+  it('reads constructor and __proto__ as plain names, never as inherited properties', () => {
+    // LOOK_KINDS is read by Object.hasOwn (O3): a key named constructor or toString must fit no kind and
+    // must not reach the kind table Object.prototype carries, which threw before the fix.
+    for (const key of ['constructor', 'toString', '__proto__']) {
+      expect(survey.lookValueFits(key, '#123456'), key).toBe(false);
+      expect(survey.lookValueFits(key, '16px'), key).toBe(false);
+    }
+    expect(survey.lookValueFits('bg', '#123456')).toBe(true);
+  });
+
+  it('takes an angle unit in the hue alone, and the legacy comma form only as Chrome paints it', () => {
+    // One colour grammar for the bundle (O1): the survey holds readColourCall and fitsColourCall and the
+    // checker imports them. An angle is a hue (O4): rgb takes none anywhere, hsl/hsla and oklch only in
+    // the first channel. The legacy comma form takes all channels as percentages or all as numbers, and
+    // no none (F3): the mixed forms Chrome refuses must not reach the page or the contrast reading.
+    const good = ['rgb(240 245 249)', 'rgb(240, 245, 249)', 'rgb(100% 0% 0%)', 'rgb(100%, 0%, 0%)', 'hsl(10 50% 50%)', 'hsl(10deg 50% 50%)', 'hsl(10deg, 50%, 50%)', 'hsl(210, 50%, 50%)', 'hsla(10, 50%, 50%, 0.5)', 'oklch(0.7 0.1 200)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'];
+    const bad = ['rgb(10deg 0 0)', 'rgb(0 20deg 0)', 'hsl(10 20deg 30%)', 'hsl(10 50% 50deg)', 'oklch(0.7 0.1 200deg)', 'rgb(1 2)', 'rgb(1 2 3 4 5)', 'oklch(0.7, 0.1, 200)', 'rgb(0, 0, 0 / 1)', 'color-mix(red in srgb, blue)', 'color-mix(in srgb, red, blue, green)', 'rgb(100%, 100%, 0)', 'rgb(10, 0, 50%)', 'hsl(none, 0%, 50%)', 'rgb(none, 0, 0)'];
+    for (const v of good) expect(survey.lookValueFits('bg', v), v).toBe(true);
+    for (const v of bad) expect(survey.lookValueFits('bg', v), v).toBe(false);
+  });
+
+  it('trims ASCII white space only, so a value with a no-break space at its end fits no kind', () => {
+    // String.prototype.trim would also strip U+00A0, U+2028 and U+FEFF (F4), and a colour with one of
+    // those at its end is invalid to a browser. ASCII white space still folds away: CSS reads none of it.
+    expect(survey.lookValueFits('bg', '#ffffff ')).toBe(true);
+    expect(survey.lookValueFits('bg', ' #ffffff')).toBe(true);
+    for (const tail of ['\u00a0', '\u2028', '\u2029', '\ufeff', '\u3000']) {
+      expect(survey.lookValueFits('bg', `#ffffff${tail}`), JSON.stringify(tail)).toBe(false);
+    }
+    expect(survey.lookValueFits('h1', '16px\u00a0')).toBe(false);
+  });
+
+  it('writes colorScheme only when the look holds a value the frame reads', () => {
+    // A colorScheme beside no frame key is a record the checker's own shape check refuses (O2), so the
+    // survey leaves the key out: a project whose every colour value fits no kind writes a look without
+    // one frame key, and its record carries no colorScheme. The checker refuses the shape the old survey
+    // wrote. With the frame keys present (every fixture app carries them) the mode is written.
+    const stripColours = (root) => {
+      const walk = (dir) => {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else {
+            const t = readFileSync(p, 'utf8');
+            if (/#[0-9a-fA-F]{3,8}/.test(t)) writeFileSync(p, t.replace(/#[0-9a-fA-F]{3,8}/g, 'notacolour'));
+          }
+        }
+      };
+      walk(root);
+      return root;
+    };
+    const frameKeys = survey.FRAME_LOOK_GROUPS.flatMap((g) => g.keys);
+    const empty = survey.survey(stripColours(writeProposalApp(tempDir())));
+    expect(frameKeys.some((k) => empty.look[k] !== undefined)).toBe(false);
+    expect(empty.colorScheme).toBeUndefined();
+    const kept = survey.survey(writeProposalApp(tempDir()));
+    expect(frameKeys.some((k) => kept.look[k] !== undefined)).toBe(true);
+    expect(kept.colorScheme).toBe('light');
+  });
+
   it('decodes the app name once, so the page shows one &amp;', () => {
     const root = edit(writeProposalApp(tempDir()), 'index.html', '<title>Tom &amp; Jerry &lt;3</title>');
     const result = survey.survey(root);

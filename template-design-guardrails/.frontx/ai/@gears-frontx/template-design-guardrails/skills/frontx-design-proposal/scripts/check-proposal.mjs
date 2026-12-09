@@ -271,7 +271,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRAND_USE, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { BRAND_USE, COLOUR_HEX_ONLY, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, NAMED_COLOURS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, asciiTrim, colourFunction, frameLookPlan, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
 export { frameLookPlan };
@@ -632,6 +632,11 @@ function parseHtml(html) {
       if (t.tag === 'script' || t.tag === 'style') skips.push([i, end]);
       child.children.push(body);
       child.raw = true;
+      // Where the element's raw text body ends in the page, and where the element itself ends (the ">" of
+      // its closing tag, or the page's end when the block never closes): the placement check anchors there
+      // (F2), never at an indexOf hit of the opening tag, which an attribute value can fake.
+      child.rawBody = [i, end];
+      child.rawEnd = end >= n ? n : (() => { const gt = html.indexOf('>', end); return gt === -1 ? n : gt + 1; })();
       const at = body.search(/<[a-zA-Z/!?]/);
       if (at !== -1) child.markupInText = `markup inside the text of a <${t.tag}> block: ${snippet(body, at)}; write no "<" before a letter, "/", "!" or "?" in a style, script, title or other text block, not even in a comment (name a component as Header, not <Header>)`;
       if (t.tag === 'title') titleEnd = end;
@@ -1047,110 +1052,9 @@ const fitsLength = (key, v) => {
   return LOOK_LENGTH.test(v);
 };
 
-const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'color-mix']);
-/** The words color-mix() takes: "in", the colour spaces, the hue interpolation words. */
-const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
-const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?/iy;
-/** A hex colour has 3, 4, 6 or 8 digits. */
-const COLOUR_HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})/iy;
-const COLOUR_WORD = /[a-z][a-z0-9-]*/y;
-const COLOUR_HEX_ONLY = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-/** The CSS named colours, with transparent and currentcolor: the only single words a colour may be. */
-const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
-cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
-darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
-deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow
-grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
-lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen
-linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
-mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen
-paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
-seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
-whitesmoke yellow yellowgreen transparent currentcolor`.split(/\s+/));
-/** Where a number is expected, the word "none" stands for one (a missing component). */
-const isColourNumber = (t) => t.kind === 'num' || (t.kind === 'word' && t.value === 'none');
-/** The modern space form of one argument: three numbers, or those with an alpha after a "/". */
-const colourSpaceForm = (t) => t.length === 3 && t.every(isColourNumber)
-  || t.length === 5 && t.every((x, i) => (i === 3 ? x.kind === '/' : isColourNumber(x)));
-/** The legacy comma form: three or four arguments of one number each. */
-const colourCommaForm = (args) => (args.length === 3 || args.length === 4) && args.every((a) => a.length === 1 && isColourNumber(a[0]));
-/** One colour part of a color-mix(): a colour, with its optional percentage beside it. */
-const colourMixPart = (t) => {
-  const head = t[0];
-  const colour = head !== undefined && (head.kind === 'hex' || head.kind === 'fn' || (head.kind === 'word' && (head.value === 'none' || NAMED_COLOURS.has(head.value))));
-  return colour && (t.length === 1 || (t.length === 2 && isColourNumber(t[1])));
-};
-/** The argument shapes each colour function takes; anything else is no value the drawing can use. */
-const fitsColourCall = (fn, args) => {
-  if (fn === 'color-mix') {
-    return args.length === 3
-      && args[0].length === 2 && args[0][0].kind === 'word' && args[0][0].value === 'in' && args[0][1].kind === 'word' && COLOUR_SPACE_WORDS.has(args[0][1].value)
-      && colourMixPart(args[1]) && colourMixPart(args[2]);
-  }
-  if (fn === 'oklch' || fn === 'oklab') return args.length === 1 && colourSpaceForm(args[0]);
-  return args.length === 1 && colourSpaceForm(args[0]) || colourCommaForm(args);
-};
-/**
- * One colour function call, read token by token from `at` (just past its "("): { end, args }, or null
- * when the text is not colour syntax. args are the top-level comma-separated arguments, each a list of
- * tokens ({ kind: 'num' | 'word' | 'hex' | 'fn' }), a nested call already read counting as one "fn"
- * token. Every token is a number (sign, decimal part, exponent, then % or an angle unit), a word, a
- * comma, or a slash standing alone between tokens (the alpha separator); a word that opens a "(" is a
- * nested colour function, read by the same rule and checked by the same shapes, four deep at most.
- * Nothing else: no dot outside a number, no free word, no empty position (at least one token, and a
- * token before every "," and before ")").
- */
-function readColourCall(v, fn, at, depth) {
-  const args = [[]];
-  let i = at;
-  for (;;) {
-    while (i < v.length && isSpace(v[i])) i += 1;
-    if (i >= v.length) return null;
-    const c = v[i];
-    if (c === ')') return args[args.length - 1].length ? { end: i + 1, args } : null;
-    if (c === ',') {
-      if (!args[args.length - 1].length) return null;
-      args.push([]);
-      i += 1;
-      continue;
-    }
-    if (c === '/') {
-      const last = args[args.length - 1];
-      if (!last.length || last[last.length - 1].kind === '/') return null;
-      last.push({ kind: '/' });
-      i += 1;
-      continue;
-    }
-    let m;
-    if ((COLOUR_NUMBER.lastIndex = i, m = COLOUR_NUMBER.exec(v))) {
-      args[args.length - 1].push({ kind: 'num', value: m[0] });
-      i += m[0].length;
-    } else if (fn === 'color-mix' && (COLOUR_HEX.lastIndex = i, m = COLOUR_HEX.exec(v))) {
-      args[args.length - 1].push({ kind: 'hex', value: m[0] });
-      i += m[0].length;
-    } else if ((COLOUR_WORD.lastIndex = i, m = COLOUR_WORD.exec(v))) {
-      const word = m[0];
-      i += word.length;
-      if (fn === 'color-mix' && v[i] === '(' && COLOUR_FUNCTIONS.has(word) && depth < 4) {
-        const nested = readColourCall(v, word, i + 1, depth + 1);
-        if (nested === null || !fitsColourCall(word, nested.args)) return null;
-        args[args.length - 1].push({ kind: 'fn', fn: word, args: nested.args });
-        i = nested.end;
-      } else {
-        if (!(word === 'none' || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || NAMED_COLOURS.has(word))))) return null;
-        args[args.length - 1].push({ kind: 'word', value: word });
-      }
-    } else return null;
-    // A token ends at a space, a comma, a slash or ")": "1px2" or "#fffg" is not one token.
-    if (i < v.length && !isSpace(v[i]) && !',/)'.includes(v[i])) return null;
-  }
-}
-const colourFunction = (v) => {
-  const m = /^([a-z-]+)\(/.exec(v);
-  if (m === null || !COLOUR_FUNCTIONS.has(m[1])) return false;
-  const call = readColourCall(v, m[1], m[0].length, 0);
-  return call !== null && call.end === v.length && fitsColourCall(m[1], call.args);
-};
+// The colour grammar is the survey's own (O1): colourFunction, NAMED_COLOURS and the hex rule are held
+// by scripts/survey-app.mjs, the module that writes the records the kinds are read from, and imported
+// here unchanged, so the two can never drift apart again.
 /** A colour the drawing can take: hex, a named colour, or a colour function of the shapes above. */
 const fitsColour = (v) => {
   const l = lowerAscii(v);
@@ -1160,7 +1064,7 @@ const fitsColour = (v) => {
 const lookValueFits = (key, value) => {
   const kind = LOOK_KINDS.get(key);
   if (kind === undefined) return false;
-  const v = String(value).trim();
+  const v = asciiTrim(String(value));
   if (v.length > LOOK_VALUE_CAPS[kind]) return false;
   if (kind === 'colour') return fitsColour(v);
   if (kind === 'length') return fitsLength(key, v);
@@ -1193,18 +1097,17 @@ function checkFrameLook({ root, html, survey, add }) {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
     // The frame's own closing tag first: the match must not reach over the draw block's to a later block. The
-    // opening tag is read loosely, the attribute check above holds it to the id alone. Read in one pass with
-    // indexOf and a sticky match anchored at the frame block's closing tag: an unanchored regex over a page
+    // opening tag is read loosely, the attribute check above holds it to the id alone. The anchor is the
+    // parsed frame block's own end (F2): parseHtml records where each raw-text element ends, so a decoy
+    // opening tag inside an attribute value can never satisfy the placement the way an indexOf hit of the
+    // opening tag did. Read in one pass with a sticky match anchored there: an unanchored regex over a page
     // that repeats the opening tag (in a comment, say) backtracks over every repeat of it, and the work grows
     // with the square of the page's size.
-    const opener = html.indexOf('<style id="frame">');
+    const frameBlock = find(root, (x) => x.tag === 'style' && x.attrs.id === 'frame')[0];
     let placed = false;
-    if (opener !== -1) {
-      const closed = html.indexOf('</style>', opener);
-      if (closed !== -1) {
-        placementRe.lastIndex = closed + '</style>'.length;
-        placed = placementRe.exec(html) !== null;
-      }
+    if (frameBlock !== undefined && typeof frameBlock.rawEnd === 'number') {
+      placementRe.lastIndex = frameBlock.rawEnd;
+      placed = placementRe.exec(html) !== null;
     }
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The comparison folds ASCII white space only, so a character a browser does not read as white space in
@@ -1227,13 +1130,21 @@ function checkFrameLook({ root, html, survey, add }) {
       : `the look record's frameFallback ${clip(JSON.stringify(given ?? null))} names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`);
   }
   // No other route sets a frame colour: the frame-look block is the only writer of the frame's colour variables.
-  // A browser reads the attribute with comments gone and, for a standard property such as color-scheme, with
-  // the name case-insensitive; custom property names are case-sensitive, so --Bg is another variable and no
-  // finding. The comments are stripped first, or `/**/--bg: red` would hide the declaration from the guard.
+  // A browser reads the attribute with the character references decoded (F1: a browser applies
+  // style="--b&#103;: red" as --bg: red, so the guard reads the attribute decoded the way it does), with
+  // comments gone and, for a standard property such as color-scheme, with the name case-insensitive;
+  // custom property names are case-sensitive, so --Bg is another variable and no finding. The comments are
+  // stripped first, or `/**/--bg: red` would hide the declaration from the guard. A backslash is refused
+  // without a match: a CSS escape such as \67 can spell a variable name or color-scheme the raw read
+  // would never see, so a style attribute that holds one is a finding of its own.
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS].join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const style = n.attrs.style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+    if (decodeHtml(n.attrs.style).includes('\\')) {
+      add('frame-look', `${clip(n.attrs.style)} holds a CSS escape in a style attribute; write the declaration plainly, an escape can hide it from this check`);
+      continue;
+    }
+    const style = decodeHtml(n.attrs.style).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
     const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
     else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
