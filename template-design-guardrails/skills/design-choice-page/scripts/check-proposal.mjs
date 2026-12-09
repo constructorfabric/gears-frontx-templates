@@ -169,7 +169,7 @@
  * - glossary: a term with no entry, an entry no term uses, a term marked
  *   twice in one section, a term marked in the map or the overview (they say
  *   it in plain words), an entry with no meaning, a term used in a section
- *   before the one its entry links to;
+ *   before the one its entry links to, a term over 60 characters;
  * - tips: an empty data-tip, or a tip inside a takeaway;
  * - paths: a page that changes an existing screen (a mapping section) without
  *   paths, or a new single page (no screens, no mapping) with paths; no
@@ -334,6 +334,8 @@ const CHANGES = ['moved', 'removed', 'kept', 'renamed', 'added'];
 const TAKEAWAY_MAX = 30;
 const SECTION_MAX = 120;
 const LABEL_MAX = 12;
+/** The longest glossary term, in characters (references/page-parts.md, Glossary). */
+const GLOSSARY_TERM_MAX = 60;
 const ARROW = /\u2192|->|\u21d2|\u2190/;
 /** The named references a browser shows as one of the ARROW characters. */
 const ARROW_REFS = { rarr: '\u2192', rightarrow: '\u2192', RightArrow: '\u2192', srarr: '\u2192', ShortRightArrow: '\u2192', larr: '\u2190', leftarrow: '\u2190', LeftArrow: '\u2190', slarr: '\u2190', ShortLeftArrow: '\u2190', rArr: '\u21d2', Rightarrow: '\u21d2', DoubleRightArrow: '\u21d2', Implies: '\u21d2' };
@@ -2428,8 +2430,67 @@ const touchNote = (li) => {
   return m ? norm(m[1]) : null;
 };
 
+// Page and record text is looked for with indexOf and checked around with fixed patterns; no pattern is built from it.
+/** Each index where text holds part, left to right. */
+function* indexesOf(text, part) {
+  for (let at = text.indexOf(part); at !== -1; at = at < text.length ? text.indexOf(part, at + 1) : -1) yield at;
+}
+const TOKEN_CHAR = /[\w-]/;
 /** text holds token whole: no letter, digit, "_" or "-" right before or after it. */
-const wholeToken = (text, token) => new RegExp(`(?<![\\w-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text);
+const wholeToken = (text, token) => {
+  for (const at of indexesOf(text, token)) if (!TOKEN_CHAR.test(text[at - 1] ?? '') && !TOKEN_CHAR.test(text[at + token.length] ?? '')) return true;
+  return false;
+};
+const WORD_CHAR = /\w/;
+const COLON_AFTER = /\s*:/y;
+/** text names the revision rev ("r1") as the line before a change list does: no word character before it, then a colon. */
+const namesBefore = (text, rev) => {
+  for (const at of indexesOf(text, rev)) {
+    if (WORD_CHAR.test(text[at - 1] ?? '')) continue;
+    COLON_AFTER.lastIndex = at + rev.length;
+    if (COLON_AFTER.test(text)) return true;
+  }
+  return false;
+};
+
+// A glossary term is looked for in prose word by word; no pattern is built from page text. The answers are those of
+// the earlier pattern: the term's white-space runs as \s+, case-insensitive with Unicode case folding (the "iu"
+// flags), no letter or digit right before it, an optional "s" or "es" after it, then no letter or digit. That
+// pattern cost the term's length times the text's and threw "Stack overflow" on a term of about 4000 words.
+/** Two characters are the same under the case folding of an "iu" pattern: a backreference compares them so. */
+const FOLD_SAME = /^([^])\1$/iu;
+/** A character a letter or digit may not touch: the earlier pattern's [^\p{L}\p{N}] with its "iu" flags. */
+const TERM_EDGE = /^[^\p{L}\p{N}]$/iu;
+const sameChar = (a, b) => a === b || FOLD_SAME.test(a + b);
+/** Text as words, each an array of code points, split at the white space \s matches. */
+const termWords = (text) => text.split(/\s+/).filter(Boolean).map((w) => Array.from(w));
+/** word holds part at index at, character by character. */
+const holds = (word, at, part) => at >= 0 && at + part.length <= word.length && part.every((c, i) => sameChar(word[at + i], c));
+/** The term may end at index at of word: then "", "s" or "es", then the word's end or an edge character. */
+const termEnds = (word, at) => ['', 's', 'es'].some((tail) => holds(word, at, [...tail]) && (at + tail.length === word.length || TERM_EDGE.test(word[at + tail.length])));
+/** The term may start at index at of word: the word's start (white space or the text's start before it) or after an edge character. */
+const termStarts = (word, at) => at === 0 || TERM_EDGE.test(word[at - 1]);
+/** words (termWords of the prose) hold term (termWords of the term), as the earlier pattern found it. */
+function holdsTerm(words, term) {
+  const k = term.length;
+  if (!k) return false;
+  const [first] = term;
+  const last = term[k - 1];
+  for (let j = 0; j + k <= words.length; j += 1) {
+    const w = words[j];
+    if (k === 1) {
+      for (let at = 0; at + first.length <= w.length; at += 1) if (termStarts(w, at) && holds(w, at, first) && termEnds(w, at + first.length)) return true;
+      continue;
+    }
+    // The first part ends its word and the last starts its word; the parts between are whole words.
+    const at = w.length - first.length;
+    if (!(holds(w, at, first) && termStarts(w, at))) continue;
+    let middle = true;
+    for (let i = 1; i < k - 1 && middle; i += 1) middle = words[j + i].length === term[i].length && holds(words[j + i], 0, term[i]);
+    if (middle && holds(words[j + k - 1], 0, last) && termEnds(words[j + k - 1], last.length)) return true;
+  }
+  return false;
+}
 const ancestors = function* (node) { for (let n = node.parent; n; n = n.parent) yield n; };
 const inside = (node, pred) => { for (let n = node.parent; n; n = n.parent) if (pred(n)) return true; return false; };
 
@@ -2684,17 +2745,18 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     const homeSec = target && (hasClass(target, 'sec') ? target : [...ancestors(target)].find((a) => hasClass(a, 'sec')));
     const at = homeSec ? orderAt.get(homeSec) ?? -1 : -1;
     const term = norm(textOf(dt));
-    if (at > 0 && term) {
-      const esc = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(e?s)?(?=$|[^\\p{L}\\p{N}])`, 'iu');
+    const length = Array.from(term).length;
+    if (length > GLOSSARY_TERM_MAX) add('glossary', `entry ${snippet(term)} is ${length} characters long; a glossary term is a name of ${GLOSSARY_TERM_MAX} characters at most`);
+    else if (at > 0 && term) {
+      const words = termWords(term);
       if (!proseFor.has(homeSec)) proseFor.set(homeSec, new Map());
       const prose = proseFor.get(homeSec);
       // A link into the home section, the strip (copies of the options' drawings under their names) and the person's quoted words may use the term.
       const into = (n) => n.tag === 'a' && hrefOf(n).startsWith('#') && [byId.get(fragment(n)), ...ancestors(byId.get(fragment(n)) ?? { parent: null })].includes(homeSec);
       for (const sec of order.slice(0, at)) {
         if (sec.attrs.id === 'head') continue;
-        if (!prose.has(sec)) prose.set(sec, proseOf(sec, (n) => into(n) || hasClass(n, 'strip') || hasClass(n, 'request')));
-        if (re.test(prose.get(sec))) add('glossary', `${snippet(term)} appears in #${clip(sec.attrs.id)}, before #${clip(homeSec.attrs.id)}, the section its entry links to; say it in plain words there`);
+        if (!prose.has(sec)) prose.set(sec, termWords(proseOf(sec, (n) => into(n) || hasClass(n, 'strip') || hasClass(n, 'request'))));
+        if (holdsTerm(prose.get(sec), words)) add('glossary', `${snippet(term)} appears in #${clip(sec.attrs.id)}, before #${clip(homeSec.attrs.id)}, the section its entry links to; say it in plain words there`);
       }
     }
   }
@@ -2745,7 +2807,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     const named = digits === null || REVISION.test(`r${digits}`);
     if (!named) add('revision', `the page facts name revision r${clip(digits)}; a revision is r1, r2, and so on, with no leading zero`);
     const n = named && digits !== null ? BigInt(digits) : 1n;
-    const since = (text) => (english ? text.startsWith(`Changed since r${n - 1n}:`) : new RegExp(`(^|[^\\w])r${n - 1n}\\s*:`).test(text));
+    const since = (text) => (english ? text.startsWith(`Changed since r${n - 1n}:`) : namesBefore(text, `r${n - 1n}`));
     if (n > 1n) {
       if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${clip(digits)} needs the line "Changed since ${clip(`r${n - 1n}`)}: ..." (.changed) in the head`);
       else {
@@ -3047,7 +3109,26 @@ const optionLabels = (how) => (how ? find(how, (n) => hasClass(n, 'option')) : [
  * The text with the period of each option label dropped ("We suggest A. Table: ..." reads "A Table"), only where the
  * whole label stands: "A. Tables" and "DATA. Table" hold no label "A. Table", so their period still ends a sentence.
  */
-const unlabel = (t, labels) => labels.reduce((s, label) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}])${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), () => label.replace('. ', ' ')), t);
+const unlabel = (t, labels) => labels.reduce((s, label) => {
+  let out = '';
+  let from = 0;
+  for (const at of indexesOf(s, label)) {
+    const end = at + label.length;
+    if (at < from || splitsPair(s, end) || LETTER_OR_DIGIT.test(pointBefore(s, at)) || LETTER_OR_DIGIT.test(pointAt(s, end))) continue;
+    out += s.slice(from, at) + label.replace('. ', ' ');
+    from = end;
+  }
+  return out + s.slice(from);
+}, t);
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const HIGH_HALF = /[\uD800-\uDBFF]/;
+const LOW_HALF = /[\uDC00-\uDFFF]/;
+/** Index at of s falls inside a surrogate pair, where a "u" pattern never starts or ends a match. */
+const splitsPair = (s, at) => at > 0 && HIGH_HALF.test(s[at - 1]) && LOW_HALF.test(s[at] ?? '');
+/** The code point of s that ends at index at (a surrogate pair whole), or ''. */
+const pointBefore = (s, at) => (splitsPair(s, at - 1) ? s.slice(at - 2, at) : s[at - 1] ?? '');
+/** The code point of s that starts at index at, or ''. */
+const pointAt = (s, at) => (at < s.length ? String.fromCodePoint(s.codePointAt(at)) : '');
 const contentWords = (t) => t.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)?.filter((w) => w.length > 2 && !STOP.has(w)) ?? [];
 
 /** Visible text left from the template, garbled characters, and placeholders in aria-labels. */
