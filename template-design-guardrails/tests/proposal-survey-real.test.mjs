@@ -221,6 +221,18 @@ describe('survey-app.mjs reads the spreads and pairs of the theme\'s own variabl
     expect([result.look.accent, result.lookSources.themeId, result.lookSources.appearance]).toEqual(['#ff0066', 'dark', 'dark']);
   });
 
+  // The const name comes from the app's code, so it is found with indexOf; no pattern is built from it.
+  it.each([
+    ['a const set to a string', "const THEME_ID = 'night';\n", 'night'],
+    ['a typed const', 'const THEME_ID: string = "night-2";\n', 'night-2'],
+    ['the name only inside a longer name', "const MY_THEME_ID = 'other';\n", survey.UNRESOLVED],
+    ['no const of that name', '', survey.UNRESOLVED],
+  ])('reads a theme id given by name from %s', (what, before, id) => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/themes/default.ts'), `${before}export const t = { id: THEME_ID, appearance:'dark', default: true, variables:{'--primary':'#ff0066'} };\n`);
+    expect(survey.survey(root).lookSources.themeId).toBe(id);
+  });
+
   it('ignores a commented-out pair', () => {
     expect(accentOf(themeWith(realApp(), "'--primary': '#ff0066',\n    // '--primary': '#00ff00',\n"))[0]).toBe('#ff0066');
   });

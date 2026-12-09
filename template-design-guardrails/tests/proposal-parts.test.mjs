@@ -157,6 +157,52 @@ describe('the page checks both design skills share', () => {
   };
   const found = (page, kind) => check.checkPage(page, { survey: null }).findings.filter((f) => f.startsWith(`[${kind}]`));
 
+  // A glossary term is looked for in the prose before its home section word by word, with no pattern built from page
+  // text: the same answers as the earlier pattern (white space as \s+, case-insensitive with Unicode case folding, no
+  // letter or digit around it, an optional "s" or "es"), and no "Stack overflow" on a long term. A term over 60
+  // characters is a finding of its own (references/page-parts.md, Glossary).
+  it('finds a glossary term in the prose before its home section as the earlier pattern did, and takes a term of 60 characters at most', () => {
+    const page = example('docs-redesign/r1');
+    expect(found(page, 'glossary')).toEqual([]);
+    const withTerm = (term) => (term === 'Outline' ? page : changed(page, '<dt id="term-outline">Outline</dt>', `<dt id="term-outline">${term}</dt>`));
+    const glossary = (term, prose) => found(changed(withTerm(term), '<li>Writing or editing documents.</li>', `<li>${prose}</li>`), 'glossary');
+    const before = (term) => [`[glossary] ${JSON.stringify(term.slice(0, 40))} appears in #asked, before #how, the section its entry links to; say it in plain words there`];
+    const tooLong = (term) => [`[glossary] entry ${JSON.stringify(term.slice(0, 40))} is ${Array.from(term).length} characters long; a glossary term is a name of 60 characters at most`];
+    for (const [term, prose, met] of [
+      ['Outline', 'Writing an outline for documents.', true],
+      ['Outline', 'Writing OUTLINES for documents.', true],
+      ['Outline', 'Writing an outlinees.', true],
+      ['Outline', 'Outlining documents.', false],
+      ['Outline', 'Writing a sub-outline.', true],
+      ['Outline', 'Writing outline2 drafts.', false],
+      ['Section outline', 'Writing a section\n   OUTLINES list.', true],
+      ['Section outline', 'Writing a section of outlines.', false],
+      ['Section outline', 'Writing a subsection outline.', false],
+      ['Section outline', 'Writing (section outline).', true],
+      ['Straße', 'Writing die STRASSE.', false],
+      ['Σελίδα', 'Writing μια ΣΕΛΊΔΑ.', true],
+      ['Kelvin', 'Writing Kelvin scale.', true],
+      ['a.b (c)', 'Writing a.b (c) here.', true],
+      ['a.b', 'Writing axb.', false],
+    ]) expect(glossary(term, prose), `${term} in ${prose}`).toEqual(met ? before(term) : []);
+    // At the limit, in code points: a term is met or not as above, and the worst term for a word matcher stays fast.
+    const sixty = 'x'.repeat(60);
+    expect(glossary(sixty, `Writing ${sixty}.`)).toEqual(before(sixty));
+    expect(glossary('\u{1F600}'.repeat(60), 'Writing documents.')).toEqual([]);
+    expect(glossary('x'.repeat(61), 'Writing documents.')).toEqual(tooLong('x'.repeat(61)));
+    const worst = `${'a '.repeat(29)}b`;
+    let start = performance.now();
+    expect(glossary(worst, 'a '.repeat(6000))).toEqual([]);
+    expect(performance.now() - start, 'milliseconds for a term of 30 words against 6000 words').toBeLessThan(2000);
+    // 4000 and 8000 words in the term and in the prose: the earlier pattern threw "Stack overflow" on the longer one.
+    for (const n of [4000, 8000]) {
+      const words = Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+      start = performance.now();
+      expect(glossary(words, words)).toEqual(tooLong(words));
+      expect(performance.now() - start, `milliseconds for a term of ${n} words`).toBeLessThan(2000);
+    }
+  });
+
   it('takes a transform in a logo only as a whole list of calls, each with its count of numbers', () => {
     const page = example('docs-redesign/r1');
     expect(found(page, 'mark')).toEqual([]);

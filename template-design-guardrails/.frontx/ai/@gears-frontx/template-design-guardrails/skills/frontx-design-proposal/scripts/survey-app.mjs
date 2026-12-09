@@ -1897,6 +1897,23 @@ function themeObject(code) {
   return { found: false, hasVariables: false, open: -1, later: null, id: null, idName: null, appearance: null, why: [...why].join(' and ') };
 }
 
+const WORD_CHAR = /\w/;
+const CONST_STRING = /\s*(?::[^=;]*)?=\s*['"]([\w-]+)['"]/y;
+/**
+ * The string the const name is set to in code (`const name = 'x'`, `const name: T = "x"`), read where name first starts
+ * a word and is followed by its value, or undefined. name comes from the app's code, so it is found with indexOf and no
+ * pattern is built from it.
+ */
+function constString(code, name) {
+  for (let at = code.indexOf(name); at !== -1; at = at < code.length ? code.indexOf(name, at + 1) : -1) {
+    if (WORD_CHAR.test(code[at - 1] ?? '') === WORD_CHAR.test(name[0] ?? '')) continue; // \b before the name
+    CONST_STRING.lastIndex = at + name.length;
+    const m = CONST_STRING.exec(code);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 /**
  * The active theme: the first file (by name) under src-app/app/themes whose text outside comments says default: true,
  * read from the variables object of its theme object (themeObject, readVariables), comments stripped: from names the
@@ -1936,7 +1953,7 @@ function readActiveTheme(root) {
   return {
     file: rel(root, file),
     // The id and appearance of the theme object the colours come from; an id given by name is read from that const.
-    id: theme.id ?? (theme.idName && code.match(new RegExp(`\\b${theme.idName.replaceAll('$', '\\$')}\\s*(?::[^=;]*)?=\\s*['"]([\\w-]+)['"]`))?.[1]) ?? UNRESOLVED,
+    id: theme.id ?? (theme.idName && constString(code, theme.idName)) ?? UNRESOLVED,
     appearance: theme.appearance ?? 'light',
     variables,
     from,
