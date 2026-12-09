@@ -94,7 +94,7 @@ The check of a temporary file (`.CHOICE.md.tmp`, `.declined.md.tmp`) first guard
 
 A refusal is a finding on the file published, exit 1. After it the agent never runs `mv -f`; the check does not stop a later command itself. Report the refusal and act by the row of the page folder.
 
-The decision fields, the one list of them: Status (once selected, declined or replaced), Person's words, Chosen, Answers, Requested changes, Selected on, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; every field the person's answer fills. Every publication into a revision that already has a record file follows one rule:
+The decision fields, the one list of them: Status (once selected, declined or replaced), Person's words, Chosen, Answers, Requested changes, Selected on, Route, Navigation place, Regions, Blocks, Data fields, States to build, Kit gaps; every field the person's answer fills. Recommended and the `- Option <letter>:` lines are not decision fields: they are copied from the page, not given by the person, so a publication that repairs them (`record-findings`) may change them. Every publication into a revision that already has a record file follows one rule:
 
 - It may fill an empty decision field (`none yet`, or no value). It never changes a filled one.
 - "Ask again" for an empty field is the same thing: filling an empty field.
