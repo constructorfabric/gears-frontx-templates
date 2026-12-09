@@ -2743,9 +2743,8 @@ function surveyShape(survey) {
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {
-    // The mark shapes are the ones the survey writes and references/drawing-kit.md documents under "The brand
-    // mark"; an unknown kind is refused here, before any page comparison reads it. logo is the accent square the
-    // survey draws for a logo it cannot use.
+    // The mark shapes are the ones this skill's references document for brandMark; an unknown kind is refused
+    // here, before any page comparison reads it.
     if (typeof mark !== 'object' || Array.isArray(mark) || typeof mark.kind !== 'string') wrong.push('brandMark is not an object with a kind');
     else if (!['svg', 'raster', 'logo', 'initials'].includes(mark.kind)) wrong.push(`brandMark kind ${snippet(mark.kind)} is not a mark shape the survey writes (svg, raster, logo or initials)`);
     else if (mark.kind === 'svg' && typeof mark.svg !== 'string') wrong.push('brandMark of kind svg holds no svg text');

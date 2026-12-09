@@ -1123,6 +1123,17 @@ describe('the generated frame-look block', () => {
       expect(check.frameLookPlan({ look: { ...FULL, ok: 'color-mix(in oklch longer hue, red, blue)' } }).included).not.toContain('status-ok');
     });
 
+    it('takes only a percentage beside a color-mix() colour', () => {
+      // CSS Color 5, 3.1: a mix part is a colour with an optional <percentage>; a bare number or "none"
+      // there is no mix a browser paints.
+      for (const value of ['color-mix(in srgb, red 40%, blue)', 'color-mix(in srgb, red, blue 60%)', 'color-mix(in srgb, red 40%, blue 60%)', 'color-mix(in srgb, red 0%, blue)']) {
+        expect(notAColour('ok', value), value).toBe(false);
+      }
+      for (const value of ['color-mix(in srgb, red 40, blue)', 'color-mix(in srgb, red none, blue)', 'color-mix(in srgb, red, blue 60)', 'color-mix(in srgb, red, blue none)', 'color-mix(in srgb, red 40deg, blue)']) {
+        expect(notAColour('ok', value), value).toBe(true);
+      }
+    });
+
     it('resolves a CSS escape in a style attribute and checks what it spells', () => {
       // A browser resolves the escape before it reads the declaration: one that spells a frame colour or
       // color-scheme is named by what it sets, and one that spells neither is no finding.
