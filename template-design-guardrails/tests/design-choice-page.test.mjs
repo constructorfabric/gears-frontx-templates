@@ -3830,6 +3830,66 @@ describe('the record folder of a path whose page folder is no page id, and a dam
     expect(runIn(project, `${above}/proposals/team-tasks/../team-tasks/r2/.CHOICE.md.tmp`)).toEqual(plain);
   });
 
+  it.skipIf(!canLink)('with no record folder and outside the working folder, refuses a refusal or a record reached through a linked folder named as no page id', () => {
+    // The documented publication: check .<name>.tmp, and only when the check passes, mv -f it over its name.
+    const publish = (tmpFile) => {
+      const result = run(tmpFile);
+      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
+      return result;
+    };
+    // No record folder above and the working folder elsewhere: the walk still takes in the folder that holds the record
+    // file (and, for CHOICE.md, the page folder above its revision folder).
+    const root = fresh();
+    const page = path.join(root, 'team-tasks');
+    cpSync(example, page, { recursive: true });
+    const selected = readText(path.join(page, 'CHOICE.selected.md'));
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    expect(root.startsWith(`${process.cwd()}${path.sep}`)).toBe(false);
+    const kept = readFileSync(path.join(page, 'r2/CHOICE.md'));
+    const linked = path.join(root, 'Tasks_Link');
+    symlinkSync('team-tasks', linked);
+    writeFileSync(path.join(linked, '.declined.md.tmp'), '# Declined\n\n- Date: 2026-12-09\n- Person\'s words: "Forget it."\n');
+    expect(publish(path.join(linked, '.declined.md.tmp'))).toEqual({ code: 1, lines: [through('.declined.md.tmp', 'Tasks_Link'), '1 finding(s)'] });
+    expect(lstatSync(path.join(page, 'declined.md'), { throwIfNoEntry: false })).toBeUndefined();
+    rmSync(path.join(page, '.declined.md.tmp'));
+    writeFileSync(path.join(linked, 'r2/.CHOICE.md.tmp'), selected);
+    expect(publish(path.join(linked, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: [through('.CHOICE.md.tmp', 'Tasks_Link'), '1 finding(s)'] });
+    expect(readFileSync(path.join(page, 'r2/CHOICE.md')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+    // A revision folder linked under a name that is no revision name: its pending record is refused the same way.
+    const rev = path.join(root, 'Rev_Link');
+    symlinkSync(path.join('team-tasks', 'r2'), rev);
+    expect(publish(path.join(rev, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: [through('.CHOICE.md.tmp', 'Rev_Link'), '1 finding(s)'] });
+    expect(readFileSync(path.join(page, 'r2/CHOICE.md')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    rmSync(rev);
+    rmSync(linked);
+    expect(run(page).code).toBe(0);
+  });
+
+  it.skipIf(!canLink)('lists a linked declined.md beside an unfinished revision above a damaged or unwritten one', () => {
+    // r3 has no CHOICE.md (unfinished); r2 below it is damaged (a Revision naming another folder) or not written. The
+    // damaged return of the unfinished branch still lists the linked declined.md beside them.
+    const markLine = 'declined.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+    for (const below of ['damaged', 'unwritten']) {
+      const root = fresh();
+      const page = path.join(root, 'proposals/team-tasks');
+      cpSync(example, page, { recursive: true });
+      writeFileSync(path.join(root, 'outside.md'), 'kept');
+      cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+      rmSync(path.join(page, 'r3/CHOICE.md'));
+      if (below === 'damaged') writeFileSync(path.join(page, 'r2/CHOICE.md'), readText(path.join(page, 'r2/CHOICE.md')).replace(/^- Revision: r2$/m, '- Revision: r7'));
+      else rmSync(path.join(page, 'r2/CHOICE.md'));
+      symlinkSync(path.join(root, 'outside.md'), path.join(page, 'declined.md'));
+      const { code, lines } = run(page);
+      expect(code, below).toBe(1);
+      expect(lines, below).toHaveLength(4);
+      if (below === 'damaged') expect(lines[0], below).toBe('r2/CHOICE.md: [record] names Revision "r7", another revision; the record is kept and reported, never removed');
+      else expect(lines[0], below).toMatch(/^r3: \[record\] .+, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed$/);
+      expect(lines.slice(1), below).toEqual([markLine, 'state: damaged', '2 finding(s)']);
+      expect(readText(path.join(root, 'outside.md'))).toBe('kept');
+    }
+  });
+
   it('names the page folder damaged, not lineage-broken, when the revision before the highest cannot be read', () => {
     const cases = [
       ['names another revision', (r1) => writeFileSync(path.join(r1, 'CHOICE.md'), readText(path.join(r1, 'CHOICE.md')).replace(/^- Revision: r1$/m, '- Revision: r2')), 'r1/CHOICE.md: [record] names Revision "r2", another revision; the record is kept and reported, never removed'],

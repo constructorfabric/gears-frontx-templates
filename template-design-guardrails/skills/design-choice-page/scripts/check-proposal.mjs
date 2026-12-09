@@ -3622,21 +3622,21 @@ function entryOf(at) {
   }
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
+  // Once a revision exists declined.md decides nothing, but one that is a symbolic link or no regular file is still
+  // damage: the next publication of a refusal (mv -f onto it) would write where the link leads. Read before every
+  // damaged return, the unfinished highest revision's included, so a damaged record never hides a linked mark beside it.
+  const mark = lstatOrNull(path.join(at, 'declined.md'));
+  const badMarks = mark && !mark.isFile() ? [`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
   if (rec.kind === 'uncommitted') {
     // Only the highest revision is ever removed: an unfinished one above the next lower revision folder that exists, when
     // that one is not written, is damage, since removing it would leave that one the highest, unfinished in its turn.
     // The next lower folder is the second highest by number, not r<n-1>: a gap in the numbers hides nothing.
     const prevName = revisions.at(-2);
     const below = prevName ? recordAt(at, prevName) : null;
-    if (below?.kind === 'damaged') return damaged([below.why]);
-    if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`]);
+    if (below?.kind === 'damaged') return damaged([below.why, ...badMarks]);
+    if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`, ...badMarks]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.what}: an unfinished revision, removed before the record is read again`] };
   }
-  // Once a revision exists declined.md decides nothing, but one that is a symbolic link or no regular file is still
-  // damage: the next publication of a refusal (mv -f onto it) would write where the link leads. Read before any other
-  // return of a written-or-damaged highest revision, so a damaged record never hides a linked mark beside it.
-  const mark = lstatOrNull(path.join(at, 'declined.md'));
-  const badMarks = mark && !mark.isFile() ? [`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
   if (rec.kind === 'damaged') return damaged([rec.why, ...badMarks]);
   if (badMarks.length) return damaged(badMarks);
   const { fields } = rec;
@@ -3705,19 +3705,24 @@ const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow;
 const MARK_FILES = new Set(['declined.md', TEMP_OF['declined.md']]);
 /**
  * The page folder a target lies in, read from the shape of its path: the target itself for a page folder check; the
- * parent of a revision folder (an rN entry), whatever its name; the folder of a refusal mark when it is named as a page
- * id. null for any other target (a page given on its own, outside a revision folder).
+ * parent of a revision folder (an rN entry), whatever its name; for a record file, whatever the names of its folders,
+ * the folder that holds a refusal mark (or its temporary file), and the folder above the one that holds CHOICE.md (or
+ * .CHOICE.md.tmp), which is checked as a revision folder. null for any other target (a page given on its own, outside a
+ * revision folder).
  */
 function pageFolderOf(abs, pageFolder) {
   if (pageFolder) return abs;
   for (const rev of [abs, path.dirname(abs)]) if (REVISION.test(path.basename(rev))) return path.dirname(rev);
-  if (MARK_FILES.has(path.basename(abs)) && PAGE_ID.test(path.basename(path.dirname(abs)))) return path.dirname(abs);
+  const name = path.basename(abs);
+  if (MARK_FILES.has(name)) return path.dirname(abs);
+  if (name === 'CHOICE.md' || name === TEMP_OF['CHOICE.md']) return path.dirname(path.dirname(abs));
   return null;
 }
 /**
  * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
  * is resolved and its part that exists is looked at, with one rule for how far up the walk goes:
- * - the target and its parents up to the page folder, included;
+ * - the target and its parents up to the page folder, included, whatever its name (for a record file, so always the
+ *   folder that holds it, and for one in a revision folder that folder and the page folder above it);
  * - on to the record folder ($R, the parent of the page folder), included, only when the page folder is named as a page
  *   id: then the path reads as a record, and a link at $R leads the record, and a publication onto it, out of the project;
  * - with no page folder in the path, the parents up to the working folder when the target lies under it, else the
