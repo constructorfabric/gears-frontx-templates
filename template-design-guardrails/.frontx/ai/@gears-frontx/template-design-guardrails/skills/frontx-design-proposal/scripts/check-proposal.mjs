@@ -2873,6 +2873,13 @@ function entryOf(at) {
   }
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
+  // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
+  // the next publication of that mark (mv -f onto it) would write where the link leads. Read before every damaged
+  // return, the unfinished highest revision's included, so a damaged record never hides a linked mark beside it.
+  const badMarks = MARK_NAMES.flatMap((m) => {
+    const s = lstatOrNull(path.join(at, m));
+    return s && !s.isFile() ? [`${m}: ${s.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
+  });
   if (rec.kind === 'uncommitted') {
     // Only the highest revision is ever removed: above the next lower revision folder that exists ("lower"
     // means the next existing revision folder, across any gap in the numbers) and is not written either,
@@ -2880,16 +2887,9 @@ function entryOf(at) {
     // it.
     const below = revisions.at(-2);
     const under = below ? recordAt(at, below) : { kind: 'missing' };
-    if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.why}): neither folder is removed, as the page of ${clip(below)} may have been shown`]);
+    if (under.kind !== 'missing' && under.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision above ${clip(below)}, which is not written either (${under.why}): neither folder is removed, as the page of ${clip(below)} may have been shown`, ...badMarks]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
-  // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
-  // the next publication of that mark (mv -f onto it) would write where the link leads. Read before any other return
-  // of a written-or-damaged highest revision, so a damaged record never hides a linked mark beside it.
-  const badMarks = MARK_NAMES.flatMap((m) => {
-    const s = lstatOrNull(path.join(at, m));
-    return s && !s.isFile() ? [`${m}: ${s.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
-  });
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
   // that is no real folder) is damaged like a wrong Revision: kept and reported, never published again, since a
   // publication (mv -f) onto a linked entry would write into the record it leads to.
@@ -2968,13 +2968,17 @@ const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow;
 const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';
 /**
  * The page folder a target lies in, read from the shape of its path: the target itself for a page folder check; the
- * parent of a revision folder (an rN entry), whatever its name; the folder of a mark (or its temporary file) when it is
- * named as a page id. null for any other target (a page given on its own, outside a revision folder).
+ * parent of a revision folder (an rN entry), whatever its name; for a record file, whatever the names of its folders,
+ * the folder that holds a mark (or its temporary file), and the folder above the one that holds CHOICE.md (or
+ * .CHOICE.md.tmp), which is checked as a revision folder. null for any other target (a page given on its own, outside a
+ * revision folder).
  */
 function pageFolderOf(abs, pageFolder) {
   if (pageFolder) return abs;
   for (const rev of [abs, path.dirname(abs)]) if (REVISION.test(path.basename(rev))) return path.dirname(rev);
-  if (markKind(path.basename(abs)) !== null && PAGE_ID.test(path.basename(path.dirname(abs)))) return path.dirname(abs);
+  const name = path.basename(abs);
+  if (markKind(name) !== null) return path.dirname(abs);
+  if (name === 'CHOICE.md' || name === TEMP_OF['CHOICE.md']) return path.dirname(path.dirname(abs));
   return null;
 }
 /**
@@ -2982,9 +2986,10 @@ function pageFolderOf(abs, pageFolder) {
  * is resolved and its part that exists is looked at, with one rule for how far up the walk goes:
  * - inside a project, every entry from .frontx down (a link there leads the record, and a publication onto it, out of
  *   the project);
- * - outside one, the target and its parents up to the page folder, included, and on to the folder that holds it when
- *   the page folder is named as a page id (the path then reads as a record, and a link there leads the record, and a
- *   publication onto it, elsewhere);
+ * - outside one, the target and its parents up to the page folder, included, whatever its name (for a record file,
+ *   so always the folder that holds it, and for one in a revision folder that folder and the page folder above it),
+ *   and on to the folder that holds the page folder only when the page folder is named as a page id (the path then
+ *   reads as a record, and a link there leads the record, and a publication onto it, elsewhere);
  * - outside one with no page folder in the path, the parents up to the working folder when the target lies under it,
  *   else the target alone;
  * - never anything above where the walk stops: a link above .frontx, above the folder holding a page folder, above a

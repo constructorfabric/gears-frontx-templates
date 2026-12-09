@@ -602,6 +602,39 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(run(path.join(page, 'r2')).lines).toEqual(['clean: 0 findings']);
   });
 
+  it.skipIf(!canLink)('outside a project, refuses a mark or a record reached through a linked folder named as no page id', () => {
+    // No .frontx/proposals above, outside the working folder, and the linked folder's name is no page id: the walk still
+    // takes in the folder that holds the record file (and, for CHOICE.md, the page folder above its revision folder).
+    const publish = (tmpFile) => {
+      const result = run(tmpFile);
+      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
+      return result;
+    };
+    const page = path.join(fresh('p-noid'), 'team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    for (const m of MARK_FILES) writeFileSync(path.join(page, m), MARK[m]);
+    const keptChoice = readFileSync(choice(page, 'r2'));
+    const linked = path.join(path.dirname(page), 'Tasks_Link');
+    symlinkSync('team-tasks', linked);
+    for (const m of MARK_FILES) {
+      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m].replace('2026-12-08', '2026-12-09'));
+      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (Tasks_Link), which the check does not follow; give its real path`, '1 finding(s)'] });
+      expect(readText(path.join(page, m)), m).toBe(MARK[m]);
+      rmSync(path.join(page, `.${m}.tmp`));
+    }
+    // A revision folder linked under a name that is no revision name: its pending record is refused the same way.
+    const rev = path.join(path.dirname(page), 'Rev_Link');
+    symlinkSync(path.join('team-tasks', 'r2'), rev);
+    writeFileSync(path.join(rev, '.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Status', 'selected'));
+    expect(publish(path.join(rev, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (Rev_Link), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(readFileSync(choice(page, 'r2')).equals(keptChoice), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
+    rmSync(rev);
+    rmSync(linked);
+    expect(run(page).code).toBe(0);
+  });
+
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
     const page = copyOf();
     rmSync(path.join(page, 'r1'), { recursive: true });
@@ -1397,6 +1430,26 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     // A whole mark beside a revision decides nothing.
     writeFileSync(path.join(page, 'skipped.md'), MARK['skipped.md']);
     expect(run(page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+  });
+
+  it.skipIf(!canLink)('lists a linked mark beside an unfinished revision above a damaged or unwritten one', () => {
+    // r3 has no CHOICE.md (unfinished); r2 below it is damaged (a Revision naming another folder) or not written. The
+    // damaged return of the unfinished branch still lists the linked declined.md beside them.
+    for (const below of ['damaged', 'unwritten']) {
+      const { root, page } = project();
+      writeFileSync(path.join(root, 'outside.md'), 'kept');
+      cpSync(path.join(page, 'r2'), path.join(page, 'r3'), { recursive: true });
+      rmSync(choice(page, 'r3'));
+      if (below === 'damaged') writeFileSync(choice(page, 'r2'), set(readText(choice(page, 'r2')), 'Revision', 'r7'));
+      else rmSync(choice(page, 'r2'));
+      symlinkSync(path.join(root, 'outside.md'), path.join(page, 'declined.md'));
+      const { code, lines } = run(page);
+      expect(code, below).toBe(1);
+      expect(lines, below).toHaveLength(4);
+      expect(lines[0], below).toMatch(/^r3: \[record\] no CHOICE\.md, an unfinished revision above r2, which is not written either \(.+\): neither folder is removed, as the page of r2 may have been shown$/);
+      expect(lines.slice(1), below).toEqual(['declined.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '2 finding(s)']);
+      expect(readText(path.join(root, 'outside.md'))).toBe('kept');
+    }
   });
 
   it.skipIf(!canLink)('refuses a page given as a file when it is a link or is reached through one inside the project', () => {
