@@ -1128,7 +1128,19 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(escaped, { look: FULL })).toEqual([
       '[frame-look] --x:\\/*; --bg: red; */ sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
-    const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
+    // The same escape inside a quoted string: "\/*" is a string holding /*, no comment, and --bg: red after it applies.
+    const quoted = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style=\'--x: "\\/*"; --bg: red; --y: "*/"\'>');
+    expect(blockFindings(quoted, { look: FULL })).toEqual([
+      '[frame-look] --x: "\\/*"; --bg: red; --y: "*/" sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    // A comment never closed runs to the end of the attribute: what comes before it still applies, what follows it does not.
+    const unclosed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--bg: red; /* never closed">');
+    expect(blockFindings(unclosed, { look: FULL })).toEqual([
+      '[frame-look] --bg: red; /* never closed sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+    const swallowed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x: 1; /* --bg: red">');
+    expect(blockFindings(swallowed, { look: FULL })).toEqual([]);
+    const other =withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
     // A browser reads the attribute with the character references decoded and the CSS escapes resolved, so
     // every derived alias of the frame block is protected too: the numbered pins read --note and --note-text
