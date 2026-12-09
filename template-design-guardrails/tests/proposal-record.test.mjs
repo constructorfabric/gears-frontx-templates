@@ -15,7 +15,7 @@
  * - the read status of each file (fileStatus), calendar dates, bounded finding lines and map thumbnails tied to their screen.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1074,7 +1074,9 @@ describe('the bounds of the output and the target of a page folder check', () =>
       expect(run(path.join(root, 'next-page'))).toEqual({ code: 1, lines: [`next-page: ${through}`, 'state: damaged', '1 finding(s)'] });
       expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [`team-tasks: ${through}`, 'state: damaged', '1 finding(s)'] });
     } finally {
-      rmSync(root);
+      // unlink, never rmSync: root is the symlink the try put in place, and fs.rmSync of a directory
+      // symlink is an ERR_FS_EISDIR on node 25 and older node's "remove the link" besides.
+      unlinkSync(root);
       renameSync(path.join(elsewhere, 'proposals'), root);
     }
     if (!canDenyRead) return;

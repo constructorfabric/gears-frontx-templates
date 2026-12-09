@@ -3,8 +3,9 @@
  * - the survey writes only values the typed look check accepts: a length is a
  *   unit-carrying size or spacing that never goes below zero (h1-track may go
  *   below zero or read normal), a text case is uppercase or none, and a colour
- *   function is one of rgb/rgba/hsl/hsla/oklch/oklab/color-mix; everything else
- *   the survey reads becomes unresolved under dropped, with its own reason;
+ *   function is one of rgb/rgba/hsl/hsla/oklch/oklab/lab/lch/color/color-mix;
+ *   everything else the survey reads becomes unresolved under dropped, with
+ *   its own reason;
  * - the survey fills the frame groups from the shared app look, never from a
  *   screen band or a navigation colour;
  * - the frame and the drawing kit of templates/proposal.html and
@@ -13,7 +14,12 @@
  *   recipes;
  * - the generated frame-look block: at most one, right after the frame block,
  *   equal to what survey.json generates (frameLookPlan), by the group table,
- *   with colorScheme and frameFallback cross-checked against the record.
+ *   every value the computed #rrggbb the record's value resolves to, with
+ *   colorScheme and frameFallback cross-checked against the record;
+ * - the one colour resolver of the bundle, read through frameLookPlan: hex,
+ *   named colours, rgb/rgba, hsl/hsla, oklch, oklab, lab, lch and
+ *   color(srgb|srgb-linear|display-p3) to sRGB by the CSS Color 4 formulas,
+ *   channels clipped, alpha below 1 to nothing.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -350,7 +356,7 @@ describe('the restored page styles', () => {
 describe('the generated frame-look block', () => {
   // The differs finding prints the block the record generates (bounded: the record's validated look values,
   // each capped), so the finding carries it and the test reads it whole.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${planCss}`;
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:\n${planCss}`;
   // The record findings of a revision folder whose survey.json holds the given record.
   const made = [];
   const make = (record) => {
@@ -372,7 +378,7 @@ describe('the generated frame-look block', () => {
 
   it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
-      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value as the look record carries it. The one the record generates:\n${FULL_CSS}`,
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the computed #rrggbb of what the record carries. The one the record generates:\n${FULL_CSS}`,
     ]);
     // With no look values at all the page has no frame-look block.
     expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
@@ -396,8 +402,9 @@ describe('the generated frame-look block', () => {
     const unresolved = check.frameLookPlan({ look: { ...FULL, 'ok-soft': 'unresolved' } });
     expect(unresolved.included).not.toContain('status-ok');
     expect(unresolved.fallback).toEqual([]);
-    // A value the checker cannot resolve to an opaque colour does the same: alpha, currentColor, transparent.
-    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'oklch(0.5 0.1 200)']) {
+    // A value the checker cannot resolve to a colour does the same: alpha, currentColor, transparent.
+    // An oklch value is no longer one of them: the resolver reads it (see the resolver describe below).
+    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'color-mix(in srgb, red, blue)']) {
       expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
     }
     // A page that fills the incomplete groups anyway differs from what the record generates.
@@ -416,14 +423,103 @@ describe('the generated frame-look block', () => {
 
   it('reads a hex colour with alpha as no opaque colour, short form and long form alike', () => {
     // #04785780 holds alpha 0x80 and #0788 expands to one (O12): neither is a colour the frame paints
-    // with, so status-ok is left out whole; #047857ff is fully opaque and stays in.
+    // with, so status-ok is left out whole; #047857ff is fully opaque and stays in, written as the
+    // computed colour the record's value names (A): #047857, never the record's own text.
     const plan = (ok) => check.frameLookPlan({ look: { ...FULL, ok } });
     for (const value of ['#04785780', '#0788']) {
       expect(plan(value).included, value).not.toContain('status-ok');
       expect(plan(value).css, value).not.toContain('ok:');
     }
     expect(plan('#047857ff').included).toContain('status-ok');
-    expect(plan('#047857ff').css).toContain('--ok: #047857ff;');
+    expect(plan('#047857ff').css).toContain('--ok: #047857;');
+  });
+
+  describe('the one resolver, read through the block it writes', () => {
+    // The resolver turns one look value into the opaque sRGB triple the block writes as #rrggbb, or
+    // nothing: hex (3, 4, 6, 8 digits, the 4 and 8 digit ones only when the alpha is full), the named
+    // colours, rgb()/rgba(), hsl()/hsla(), oklch(), oklab(), lab(), lch() and
+    // color(srgb|srgb-linear|display-p3 ...), each converted to sRGB by the CSS Color 4 formulas and
+    // then clipped channel by channel to 0..1, the nearest sRGB colour with no gamut mapping. An alpha
+    // below 1 (or 100%), color-mix, var(), currentColor, transparent and the system keywords resolve to
+    // nothing, and the group the value stands in goes to the browser's system colours. The cases below
+    // are taken from the CSS Color 4 spec text, each with its section in the comment.
+    // The frame-look line one key is written by, read on a record whose other frame groups are stripped
+    // so only the pair asked about stands in the way: the group of the key must fill for the line to exist.
+    const blockOf = (key, value, other, otherValue) => {
+      const plan = check.frameLookPlan({ look: { [key]: value, ...(other ? { [other]: otherValue } : {}) } });
+      const line = plan.css.split('\n').find((l) => l.includes('--bg:') || l.includes('--raise:'));
+      return { line, fallback: plan.fallback.filter((f) => f.group === 'base') };
+    };
+    const bgOf = (value, text) => blockOf('bg', value, 'text', text).line?.trim();
+
+    it('writes the computed #rrggbb, never the record text, for the forms that need no conversion', () => {
+      // 5.2: a hex colour is #, then 3, 4, 6 or 8 hex digits, case-insensitive (#00ff00 identical to
+      // #00FF00); the block writes the computed value in lower case. 6.1: a named colour is
+      // ASCII case-insensitive and resolves to sRGB.
+      expect(bgOf('#FFFFFF', '#171717')).toBe('--bg: #ffffff; --text: #171717;');
+      expect(bgOf('White', '#000000')).toBe('--bg: #ffffff; --text: #000000;');
+      expect(bgOf('rgb(0 0 0)', '#ffffff')).toBe('--bg: #000000; --text: #ffffff;');
+      expect(bgOf('rgba(255, 0, 0, 1)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      // 5.1: rgb() percentages are read against 0% = 0.0, 100% = 255.0, and values outside the ranges
+      // are clamped at parsed-value time.
+      expect(bgOf('rgb(100% 0% 0%)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      expect(bgOf('rgb(300 -20 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      // 7: hsl() hue is a number or an angle, saturation and lightness 100% or 100 scale; the sample
+      // conversion of 7.1 gives the same colours the examples name: hsl(120deg 100% 50%) is lime.
+      expect(bgOf('hsl(120deg 100% 50%)', '#000000')).toBe('--bg: #00ff00; --text: #000000;');
+      expect(bgOf('hsl(120 75 85)', '#171717')).toBe('--bg: #bcf5bc; --text: #171717;');
+      expect(bgOf('hsl(120, 75%, 85%)', '#171717')).toBe('--bg: #bcf5bc; --text: #171717;');
+    });
+
+    it('reads an oklch value with its hue where a hue belongs, the third channel', () => {
+      // 9.4: oklch() takes L, C and the hue angle H, in that order; 9.6: a polar form converts to the
+      // rectangular one with a = C cos(H) and b = C sin(H). The spec's own example
+      // oklch(0.65125 0.13138 104.097) and its oklab twin oklab(0.65125 -0.0320 0.1274) are one colour.
+      expect(bgOf('oklch(0.65125 0.13138 104.097)', '#000000')).toBe('--bg: #9d9318; --text: #000000;');
+      expect(bgOf('oklab(0.65125 -0.0320 0.1274)', '#000000')).toBe('--bg: #9d9318; --text: #000000;');
+      // 7: In OkLCh, sRGB blue is oklch(0.452 0.313 264.1); the spec prints the values rounded, so the
+      // conversion reads one red unit off pure blue, and the channel is clipped, not gamut mapped.
+      expect(bgOf('oklch(0.452 0.313 264.1)', '#ffffff')).toBe('--bg: #0100ff; --text: #ffffff;');
+      expect(bgOf('oklch(42.1% 48.25% 328.4)', '#ffffff')).toBe('--bg: #800180; --text: #ffffff;');
+    });
+
+    it('reads lab() and lch() through D50 and the Bradford adaptation', () => {
+      // 9.1: sRGB blue is lab(29.567% 68.298 -112.0294) and sRGB yellow is lab(97.607% -15.753 93.388).
+      expect(bgOf('lab(29.567% 68.298 -112.0294)', '#ffffff')).toBe('--bg: #0000ff; --text: #ffffff;');
+      expect(bgOf('lab(97.607% -15.753 93.388)', '#000000')).toBe('--bg: #ffff00; --text: #000000;');
+      // 9.3: lch() takes L, C and the hue H third; C against 100% = 150, L against 100% = 100.
+      expect(bgOf('lch(52.2345% 72.2 56.2)', '#000000')).toBe('--bg: #c65d06; --text: #000000;');
+    });
+
+    it('reads color(srgb), color(srgb-linear) and color(display-p3), clipping out-of-sRGB channels', () => {
+      // 10.2: color(srgb 0.691 0.139 0.259) and color(srgb-linear 0.435 0.017 0.055) are the same colour.
+      expect(bgOf('color(srgb 0.691 0.139 0.259)', '#ffffff')).toBe('--bg: #b02342; --text: #ffffff;');
+      expect(bgOf('color(srgb-linear 0.435 0.017 0.055)', '#ffffff')).toBe('--bg: #b02342; --text: #ffffff;');
+      // 10.1: out-of-gamut components are retained for the computation; the frame clips each channel to
+      // 0..1 with no gamut mapping, so display-p3 red lands on the sRGB corner it is nearest to.
+      expect(bgOf('color(display-p3 1 0 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      // 10.1: the rec2020 lime of the spec's example is out of sRGB as well; read in the lch() the spec
+      // gives for it (85.9017% 166.116 138.207), its clipped corner is pure green.
+      expect(bgOf('lch(85.9017% 166.116 138.207)', '#000000')).toBe('--bg: #00ff00; --text: #000000;');
+    });
+
+    it('sends a translucent value, and the group it stands in, to the system colours', () => {
+      // 5.1: an alpha below 1 (or 100%) is no colour the frame paints with: the frame would paint it
+      // over nothing, so the group goes to the system fallback, left out whole with no entry.
+      for (const value of ['rgb(0 0 0 / 50%)', 'rgb(0 0 0 / 0.99)', 'hsl(120 50% 40% / 99%)', 'color(display-p3 1 0 0 / 0.5)', '#00000080']) {
+        const { line, fallback } = blockOf('bg', value, 'text', '#ffffff');
+        expect(line, value).toBeUndefined();
+        expect(fallback, value).toEqual([]);
+      }
+    });
+
+    it('resolves a full alpha, 100% included, where a fraction of it once read as none', () => {
+      // 5.1: the alpha percentage is read against 0% = 0.0, 100% = 1.0; 100% was read as the number 100
+      // and refused (item 4 of ocr-palette-149-r2).
+      expect(bgOf('rgb(0 0 0 / 100%)', '#ffffff')).toBe('--bg: #000000; --text: #ffffff;');
+      expect(bgOf('hsl(210 50% 40% / 100%)', '#ffffff')).toBe('--bg: #336699; --text: #ffffff;');
+      expect(bgOf('rgba(0, 0, 0, 100%)', '#ffffff')).toBe('--bg: #000000; --text: #ffffff;');
+    });
   });
 
   it('reads a hue by its unit, and clamps saturation and lightness to what the browser paints', () => {
@@ -482,24 +578,28 @@ describe('the generated frame-look block', () => {
     expect(bare.some((f) => f.includes('"group":"status-ok","ratio":null'))).toBe(true);
   });
 
-  it('leaves a surface or a subtle that equals the bg unwritten, so the derived default applies', () => {
-    // --raise and --raise-2 derive from the base pair on the defaults and never equal the background
-    // (O8): a surface or subtle equal to bg is not written, or the step cells, the changed block, the
-    // thumbnails, the base tag and the picked card would sit on a fill the background hides.
-    const surface = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff' } });
-    expect(surface.included).toContain('secondary-surfaces');
-    expect(surface.css).not.toContain('--raise:');
-    expect(surface.css).toContain('--raise-2: #ededed;');
-    const subtle = check.frameLookPlan({ look: { ...FULL, subtle: '#ffffff' } });
-    expect(subtle.css).toContain('--raise: #f5f5f5;');
-    expect(subtle.css).not.toContain('--raise-2:');
-    // The pair is still read on the value the record carries: the group is judged the same way.
-    const dark = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff', muted: '#8c8c8c' } });
-    expect(dark.fallback.map((f) => f.group)).toContain('secondary-text');
-    // The same value in another ASCII case is one colour to a browser, and is skipped with it.
-    expect(check.frameLookPlan({ look: { ...FULL, surface: '#FFFFFF' } }).css).not.toContain('--raise:');
-    // A surface that differs is written as the record carries it.
+  it('writes a surface or a subtle that names the bg colour as the derived mix, decided on the triples', () => {
+    // The equality is read on the computed triples (O8-r2, C), so #FFFFFF, #ffffff, white and
+    // rgb(255, 255, 255) are one colour; the block writes the derived mix in their place, the text 4%
+    // into the bg for --raise and 8% for --raise-2, as #rrggbb, so the quiet surfaces stay distinct from
+    // the background and td.step, .changed, .mini, the picked card and the base tag stay visible.
+    const plan = check.frameLookPlan({ look: { ...FULL, surface: '#FFFFFF', subtle: 'white' } });
+    expect(plan.included).toContain('secondary-surfaces');
+    expect(plan.css).toContain('--raise: #f6f6f6; --raise-2: #ececec;');
+    // A surface that differs from the bg is written as the computed colour of what the record carries.
     expect(check.frameLookPlan({ look: FULL }).css).toContain('--raise: #f5f5f5; --raise-2: #ededed;');
+  });
+
+  it('scores the pairs on the colour the block writes, never on the record value behind it', () => {
+    // muted #757575 passes on the bg (4.6:1 on white) and fails on the derived mix the block writes for
+    // a surface equal to the bg (4.2:1 on #f6f6f6): the pair is read on the written colour, so the
+    // secondary text falls back. Scored on the record's surface value instead (the bg itself, as the
+    // old read did), the group would pass, and a real page would paint muted on the mix at 4.2:1.
+    const plan = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff', muted: '#757575' } });
+    expect(plan.included).not.toContain('secondary-text');
+    expect(plan.fallback).toEqual([{ group: 'secondary-text', ratio: 3.9, why: 'muted on surface is 4.2:1, muted on subtle is 3.9:1; the 4.5:1 minimum is not met' }]);
+    // The block still writes the surfaces the group filled; only the secondary text falls back.
+    expect(plan.css).toContain('--raise: #f6f6f6;');
   });
 
   it('compares the block with ASCII white space folded only', () => {
@@ -653,15 +753,30 @@ describe('the placement check on a hostile page', () => {
   it('is not fooled by a decoy frame block inside an attribute value', () => {
     // The decoy satisfies an indexOf of the opening tag and an indexOf of the closing tag, so the old
     // read placed the block right after a frame block that is not there; the real frame-look block sits
-    // at the end of the body, and the placement finding must name it.
+    // at the end of the body, and the placement finding must name it. The page is built by replacing the
+    // real block with its own full text, never by a lazy regex over the whole page: the lazy
+    // `/<style id="frame-look">[\s\S]*?<\/style>/` started its match at the decoy inside the attribute
+    // value and ran to the real block's closing tag, deleting the real block and leaving the page
+    // malformed, so the finding came from the mangled page and not from the decoy (item 11 of
+    // ocr-palette-149-r2).
     const decoy = `<html lang="en" data-x='<style id="frame"></style><style id="frame-look">'>`;
-    const block = '<style id="frame-look">\n' + FULL_CSS + '\n</style>';
-    const page = withBlock(FULL_CSS).replace('<html lang="en">', decoy).replace(/<style id="frame-look">[\s\S]*?<\/style>/, '').replace('</body>', `${block}\n</body>`);
-    expect(check.checkPage(page, { survey: { look: FULL } }).findings)
-      .toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
-    // The same page without the decoy reports the same finding, so the decoy is what changed the answer.
-    const plain = withBlock(FULL_CSS).replace(/<style id="frame-look">[\s\S]*?<\/style>/, '').replace('</body>', `${block}\n</body>`);
-    expect(check.checkPage(plain, { survey: { look: FULL } }).findings)
-      .toContain('[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
+    const realBlock = `<style id="frame-look">\n${FULL_CSS}\n</style>`;
+    // A correctly placed block beside the decoy: the decoy changes nothing, no finding (the case the old
+    // test never had).
+    expect(blockFindings(withBlock(FULL_CSS).replace('<html lang="en">', decoy), { look: FULL })).toEqual([]);
+    // The real block moved to the end of the body: the placement finding, with the decoy and without it.
+    const moveBlockToEnd = (page) => page.replace(realBlock, '').replace('</body>', `${realBlock}\n</body>`);
+    const withDecoy = moveBlockToEnd(withBlock(FULL_CSS).replace('<html lang="en">', decoy));
+    expect(blockFindings(withDecoy, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    const plain = moveBlockToEnd(withBlock(FULL_CSS));
+    expect(blockFindings(plain, { look: FULL })).toEqual([
+      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
+    ]);
+    // Both pages are whole: each still carries exactly one frame-look block, and the moved block is
+    // found by its full text where the move put it.
+    expect((withDecoy.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
+    expect((plain.match(new RegExp(realBlock.replaceAll(/[$()*+.?[\\\]^{|]/g, '\\$&'), 'g')) ?? []).length).toBe(1);
   });
 });

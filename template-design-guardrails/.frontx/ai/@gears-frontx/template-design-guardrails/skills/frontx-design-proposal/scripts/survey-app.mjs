@@ -227,16 +227,17 @@ const LENGTH_KEYS = ['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small'
 /**
  * The kind of every --d-* value, read by Object.hasOwn so no inherited property names a kind (O3):
  * lookValueFits('constructor', x) reads 'constructor' as a plain name the kit does not define, as the
- * checker's Map holds it, never as Object.prototype.constructor.
+ * checker's Map held it, never as Object.prototype.constructor. Exported for the checker, which reads
+ * the same table instead of keeping one of its own (the one grammar of the bundle, O1-r2).
  */
-const LOOK_KINDS = {};
+export const LOOK_KINDS = {};
 for (const k of COLOUR_KEYS) LOOK_KINDS[k] = 'colour';
 for (const k of LENGTH_KEYS) LOOK_KINDS[k] = 'length';
 LOOK_KINDS.font = 'font family list';
 LOOK_KINDS['h1-weight'] = 'weight';
 LOOK_KINDS['band-title-weight'] = 'weight';
 LOOK_KINDS['th-case'] = 'text case';
-const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'color-mix']);
+const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'lab', 'lch', 'color', 'color-mix']);
 /**
  * The CSS named colours, with transparent and currentcolor: the only single words a colour may be.
  * The one list of the bundle: the survey's colour shape, the frame's contrast reading and the checker
@@ -253,8 +254,18 @@ mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldla
 paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
 seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
 whitesmoke yellow yellowgreen transparent currentcolor`.split(/\s+/));
-/** The words color-mix() takes: in, the colour spaces, the hue interpolation words. */
-const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
+/**
+ * The colour spaces color-mix() takes (CSS Color 4, 13.1: the rectangular ones and the polar ones). The
+ * words that are no space of their own ("in", "hue", the method words) are not here, so a first argument
+ * they name is refused (item 6 of .golem/s2/ocr-palette-149-r2.md).
+ */
+const COLOUR_SPACE_WORDS = new Set(['srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb']);
+/** The four polar colour spaces: the only ones a hue interpolation method may follow (CSS Color 4, 13.1). */
+const POLAR_SPACE_WORDS = new Set(['hsl', 'hwb', 'lch', 'oklch']);
+/** The hue interpolation method words; each stands beside "hue", as "longer hue" is written. */
+const HUE_METHOD_WORDS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+/** The words of a color-mix() first argument the token reader passes on: "in", "hue" and the method words. */
+const COLOUR_MIX_WORDS = new Set(['in', 'hue', ...HUE_METHOD_WORDS]);
 const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(%|deg|grad|rad|turn)?/iy;
 /** A hex colour has 3, 4, 6 or 8 digits. */
 const COLOUR_HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})/iy;
@@ -335,7 +346,13 @@ export function readColourCall(v, fn, at, depth) {
         args[args.length - 1].push({ kind: 'fn', fn: word, args: nested.args });
         i = nested.end;
       } else {
-        if (!(word === 'none' || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || NAMED_COLOURS.has(word))))) return null;
+        // The one word a non-mix colour call takes is "none", a missing channel; color() opens with its
+        // space word (CSS Color 4, 10.1), held to the spaces the shape reads by fitsColourCall. The
+        // words of a color-mix() first argument pass the token read and are held to their places by
+        // fitsColourCall, so "in hue" or a hue method after a rectangular space is refused there.
+        if (!(word === 'none'
+          || (fn === 'color' && args[0].length === 0 && COLOUR_SPACE_WORDS.has(word))
+          || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || COLOUR_MIX_WORDS.has(word) || NAMED_COLOURS.has(word))))) return null;
         args[args.length - 1].push({ kind: 'word', value: word });
       }
     } else return null;
@@ -347,34 +364,36 @@ export function readColourCall(v, fn, at, depth) {
 export const isColourNumber = (t) => t.kind === 'num' || (t.kind === 'word' && t.value === 'none');
 /** A number token whose unit is an angle: an angle is a hue, nothing else (O4). */
 const isAngleToken = (t) => t.kind === 'num' && t.unit !== '' && t.unit !== '%';
-/** The hue-bearing functions: the one place a colour channel may carry an angle unit. */
-const HUE_FIRST = new Set(['hsl', 'hsla', 'oklch']);
+/** Where each hue-bearing function keeps its hue: hsl and hsla first, oklch and lch third (CSS Color 4, 7, 9.3, 9.4; item 1 of ocr-palette-149-r2). */
+const HUE_INDEX = { hsl: 0, hsla: 0, oklch: 2, lch: 2 };
 /**
  * The modern space form of one argument: three channels, or those with an alpha after a "/" (F3: the
- * alpha may be a number or a percentage whatever the channels are). An angle stands only in the hue of
- * hsl/hsla and the h of oklch; rgb, rgba and oklab take no angle anywhere.
+ * alpha may be a number or a percentage whatever the channels are). An angle stands only where the
+ * function keeps its hue, and a percentage stands in no hue: a hue is a number or an angle (CSS Color 4,
+ * 7, 9.3, 9.4), never a percentage (item 5 of ocr-palette-149-r2).
  */
 const colourSpaceForm = (fn, t) => (t.length === 3 || t.length === 5)
   && t.every((x, i) => {
     if (i === 3) return x.kind === '/';
     if (!isColourNumber(x)) return false;
-    return !isAngleToken(x) || (HUE_FIRST.has(fn) && i === 0);
+    if (isAngleToken(x)) return HUE_INDEX[fn] === i;
+    return HUE_INDEX[fn] === i ? x.unit !== '%' : true;
   });
 /**
  * The legacy comma form: three or four arguments of one number each (F3: all channels percentages or all
  * numbers, mixed the way Chrome refuses; the word none is refused, the comma form of CSS Color 4 takes
- * none nowhere). The hue of hsl/hsla may be an angle or a bare number (O4) and stands outside the
- * all-percentages-or-all-numbers rule the colour channels hold to.
+ * none nowhere). The hue of hsl/hsla stands first, an angle or a bare number, never a percentage, and its
+ * saturation and lightness are percentages, as the legacy syntax of CSS Color 4 (7) writes them. Only
+ * hsl/hsla have a legacy form here: lab, lch, oklab and oklch take none (CSS Color 4, 9.3, 9.4).
  */
 const colourCommaForm = (fn, args) => {
   if (args.length !== 3 && args.length !== 4) return false;
   const channels = args.slice(0, 3);
   if (!channels.every((a) => a.length === 1 && a[0].kind === 'num')) return false;
   const units = channels.map((a) => a[0].unit);
-  if (HUE_FIRST.has(fn)) {
-    if (isAngleToken(channels[0][0]) && !HUE_FIRST.has(fn)) return false;
-    const rest = units.slice(1);
-    if (!(rest.every((u) => u === '%') || rest.every((u) => u === ''))) return false;
+  if (HUE_INDEX[fn] === 0) {
+    if (units[0] === '%') return false;
+    if (!units.slice(1).every((u) => u === '%')) return false;
   } else {
     if (units.some((u) => u === 'deg' || u === 'grad' || u === 'rad' || u === 'turn')) return false;
     if (!(units.every((u) => u === '%') || units.every((u) => u === ''))) return false;
@@ -385,6 +404,14 @@ const colourCommaForm = (fn, args) => {
   }
   return true;
 };
+/** The color() spaces the resolver reads: one of these, then three components (CSS Color 4, 10.1). */
+const COLOUR_COLOR_SPACES = new Set(['srgb', 'srgb-linear', 'display-p3']);
+/** color(<space> <number|%|none>{3} [ / alpha ]): the space word first, no comma form (CSS Color 4, 10.1). */
+const colourColorForm = (t) => (t.length === 4 || t.length === 6)
+  && t[0].kind === 'word' && COLOUR_COLOR_SPACES.has(t[0].value)
+  && (t.length === 4 || t[4].kind === '/')
+  && t.slice(1, 4).every((x) => isColourNumber(x) && (x.kind !== 'num' || x.unit === '' || x.unit === '%'))
+  && (t.length === 6 ? t[5].kind !== 'num' || t[5].unit === '' || t[5].unit === '%' : true);
 /** One colour part of a color-mix(): a colour, with its optional percentage beside it. */
 export const colourMixPart = (t) => {
   const head = t[0];
@@ -398,15 +425,19 @@ export const colourMixPart = (t) => {
  */
 export const fitsColourCall = (fn, args) => {
   if (fn === 'color-mix') {
-    // The first argument: "in", a colour space, then nothing, or the hue interpolation words (a method
-    // word beside "hue", as "longer hue" is written): what Chrome reads there.
+    // The first argument: "in", a colour space, then nothing, or the hue interpolation words after one of
+    // the four polar spaces (CSS Color 4, 13.1: a rectangular space takes no hue method, and "in" and
+    // "hue" name no space of their own). What Chrome reads there.
     const space = args[0];
-    const method = space.length === 4 && space[2].kind === 'word' && ['longer', 'shorter', 'increasing', 'decreasing'].includes(space[2].value) && space[3].kind === 'word' && space[3].value === 'hue';
+    const method = space.length === 4 && space[2].kind === 'word' && HUE_METHOD_WORDS.has(space[2].value) && space[3].kind === 'word' && space[3].value === 'hue';
     return args.length === 3
-      && space.length >= 2 && space[0].kind === 'word' && space[0].value === 'in' && space[1].kind === 'word' && COLOUR_SPACE_WORDS.has(space[1].value) && (space.length === 2 || method)
+      && space.length >= 2 && space[0].kind === 'word' && space[0].value === 'in' && space[1].kind === 'word' && COLOUR_SPACE_WORDS.has(space[1].value) && (space.length === 2 || (method && POLAR_SPACE_WORDS.has(space[1].value)))
       && colourMixPart(args[1]) && colourMixPart(args[2]);
   }
-  if (fn === 'oklch' || fn === 'oklab') return args.length === 1 && colourSpaceForm(fn, args[0]);
+  // lab, lch, oklab and oklch take no legacy comma form (CSS Color 4, 9.3, 9.4); color() takes its space
+  // word first (CSS Color 4, 10.1), one of the three the resolver reads.
+  if (fn === 'lab' || fn === 'lch' || fn === 'oklab' || fn === 'oklch') return args.length === 1 && colourSpaceForm(fn, args[0]);
+  if (fn === 'color') return args.length === 1 && colourColorForm(args[0]);
   return args.length === 1 && colourSpaceForm(fn, args[0]) || colourCommaForm(fn, args);
 };
 /** A colour function call of the shapes above, read to its end: the one colour grammar of the bundle. */
@@ -416,8 +447,8 @@ export const colourFunction = (v) => {
   const call = readColourCall(v, m[1], m[0].length, 0);
   return call !== null && call.end === v.length && fitsColourCall(m[1], call.args);
 };
-/** The longest value each look kind takes, applied before its shape is read. */
-const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
+/** The longest value each look kind takes, applied before its shape is read. Exported for the checker (O1-r2). */
+export const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
 const SHAPES = {
   // #hex, a CSS named colour, or a colour function of the one grammar's shapes (colourFunction). CSS reads
   // names in any ASCII case (the kit writes currentColor), so the value is read in ASCII lower case; no other letter
@@ -535,13 +566,49 @@ const frameHslRgb = (h, s, l) => {
   return [part(0), part(8), part(4)];
 };
 const FRAME_ANGLE = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+// The CSS Color 4 conversion (section 19, sample code for color conversions): the matrices, the transfer
+// functions and the white points the one resolver reads a look colour through.
+const FRAME_MUL = (M, v) => [0, 1, 2].map((i) => M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]);
+/** sRGB decode (10.2) and encode (19, gam_sRGB), each over the extended range. */
+const FRAME_SRGB_DECODE = (c) => { const a = Math.abs(c); return a <= 0.04045 ? c / 12.92 : Math.sign(c) * (((a + 0.055) / 1.055) ** 2.4); };
+const FRAME_SRGB_ENCODE = (c) => { const a = Math.abs(c); return a > 0.0031308 ? Math.sign(c) * (1.055 * a ** (1 / 2.4) - 0.055) : 12.92 * c; };
+/** XYZ D65 to linear sRGB (19, XYZ_to_lin_sRGB), linear display-p3 to XYZ D65 (19, lin_P3_to_XYZ). */
+const FRAME_XYZ_TO_LIN_SRGB = [[12831 / 3959, -329 / 214, -1974 / 3959], [-851781 / 878810, 1648619 / 878810, 36519 / 878810], [705 / 12673, -2585 / 12673, 705 / 667]];
+const FRAME_LIN_P3_TO_XYZ = [[608311 / 1250200, 189793 / 714400, 198249 / 1000160], [35783 / 156275, 247089 / 357200, 198249 / 2500400], [0, 32229 / 714400, 5220557 / 5000800]];
+/** The D50 white (19, D50) and the Bradford D50-to-D65 adaptation (19, D50_to_D65): lab() and lch() live in D50. */
+const FRAME_D50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585];
+const FRAME_D50_TO_D65 = [[0.955473421488075, -0.02309845494876471, 0.06325924320057072], [-0.0283697093338637, 1.0099953980813041, 0.021041441191917323], [0.012314014864481998, -0.020507649298898964, 1.330365926242124]];
+/** Lab (D50) to XYZ D50 (19, Lab_to_XYZ), OKLab to XYZ D65 (19, OKLab_to_XYZ). */
+const FRAME_LAB_TO_XYZ = ([L, a, b]) => {
+  const k = 24389 / 27, e = 216 / 24389;
+  const l116 = L / 116, a500 = a / 500, b200 = b / 200;
+  const f1 = l116 + 16 / 116;
+  const xyz = [
+    (f1 + a500) ** 3 > e ? (f1 + a500) ** 3 : (l116 + a500) * (116 / k),
+    L > k * e ? ((L + 16) / 116) ** 3 : L / k,
+    (f1 - b200) ** 3 > e ? (f1 - b200) ** 3 : (l116 - b200) * (116 / k),
+  ];
+  return xyz.map((v, i) => v * FRAME_D50[i]);
+};
+const FRAME_OKLAB_TO_XYZ = ([L, a, b]) => {
+  const lms = FRAME_MUL([[1, 0.3963377773761749, 0.2158037573099136], [1, -0.1055613458156586, -0.0638541728258133], [1, -0.0894841775298119, -1.2914855480194092]], [L, a, b]);
+  return FRAME_MUL([[1.2268798758459243, -0.5578149944602171, 0.2813910456659647], [-0.0405757452148008, 1.1122868032803170, -0.0717110580655164], [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816]], lms.map((c) => c ** 3));
+};
+/** A linear sRGB triple to the 0..255 channel values, each channel clipped to 0..1 (the stated mapping). */
+const FRAME_TO_SRGB = (lin) => lin.map((c) => Math.round(Math.max(0, Math.min(1, FRAME_SRGB_ENCODE(c))) * 255));
+/** A gamma-encoded sRGB triple to the 0..255 channel values, each channel clipped to 0..1. */
+const FRAME_CLIP8 = (rgb) => rgb.map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255));
 /**
- * One look colour as an opaque [r, g, b] triple, or null when it cannot be resolved to one: a colour
- * with alpha (which the frame would paint over nothing), currentcolor, transparent, a color-mix, an oklab or
- * oklch value, or anything else the look validation accepts but contrast cannot be read from. A group with a
- * value like that is left out whole. The comma form is held to what Chrome paints (F3): all channels
- * percentages or all numbers, no none; an angle unit stands in the hue of hsl/hsla only (O4), a colour
- * Chrome reads another way is no colour to read contrast from.
+ * One look value as an opaque [r, g, b] sRGB triple (0..255), or null when it names no colour: the one
+ * resolver of the bundle. It reads the value with the one grammar (readColourCall and fitsColourCall), so
+ * what the kind check accepts is what this reads. Supported, per CSS Color 4: the hex notations of 3, 4,
+ * 6 and 8 digits, the 4 and 8 digit ones only when the alpha is full (5.2); the named colours (6.1);
+ * rgb()/rgba() and hsl()/hsla() in the modern and the legacy forms (5.1, 7); oklch(), oklab(), lab(),
+ * lch() (9.3, 9.4) and color(srgb | srgb-linear | display-p3 ...) (10.1). Each is converted to sRGB by
+ * the CSS Color 4 formulas (7.1, 9.6, 19) and then clipped channel by channel to 0..1: the nearest sRGB
+ * colour, with no gamut mapping. An alpha below 1 (or 100%) resolves to nothing, and the group a value
+ * like that stands in goes to the browser's system colours. color-mix(), var(), currentColor, transparent
+ * and the system keywords name no sRGB triple: nothing.
  */
 function frameOpaqueColour(value) {
   const v = asciiLower(asciiTrim(String(value)));
@@ -553,101 +620,138 @@ function frameOpaqueColour(value) {
     return null;
   }
   if (FRAME_NAMED_RGB.has(v)) return FRAME_NAMED_RGB.get(v);
-  m = /^(rgba?|hsla?)\(([^()]*)\)$/.exec(v);
-  if (!m) return null;
-  const hue = m[1].startsWith('hsl');
-  const comma = m[2].includes(',');
-  // The modern space form first (the word none stands for a missing channel, read as 0): the tokens are
-  // read by the grammar's own number rule, so an angle lands only where O4 lets one stand.
-  if (!comma) {
-    const tokens = m[2].split(/[\s/]+/).filter(Boolean).map((t) => (t === 'none' ? '0' : t));
-    if (tokens.length !== 3 && tokens.length !== 4) return null;
-    if (tokens.length === 4 && parseFloat(tokens[3]) !== 1) return null;
-    const unit = (t) => t.match(/%|[a-z]+$/)?.[0] ?? '';
-    const ok = (t, angle) => {
-      const u = unit(t);
-      const number = /^-?(?:\d+(?:\.\d+)?|\.\d+)/.test(t) && (u === '' || u === '%' || (angle && u in FRAME_ANGLE));
-      return number && t.match(/^-?(?:\d+(?:\.\d+)?|\.\d+)/)[0] + u === t;
-    };
-    if (!tokens.slice(0, 3).every((t, i) => ok(t, hue && i === 0))) return null;
-    if (tokens.length === 4 && !ok(tokens[3], false)) return null;
-    if (hue) {
-      const [h, s, l] = tokens;
-      if (!(s.endsWith('%') && l.endsWith('%'))) return null;
-      const hu = unit(h);
-      const degrees = hu ? parseFloat(h) * FRAME_ANGLE[hu] : parseFloat(h);
-      if (!Number.isFinite(degrees)) return null;
-      const sat = Math.max(0, Math.min(1, parseFloat(s) / 100));
-      const light = Math.max(0, Math.min(1, parseFloat(l) / 100));
-      return frameHslRgb(((degrees % 360) + 360) % 360, sat, light).map((c) => Math.round(c));
-    }
-    return tokens.slice(0, 3).map((t) => Math.max(0, Math.min(255, t.endsWith('%') ? parseFloat(t) / 100 * 255 : parseFloat(t))));
+  m = /^([a-z-]+)\(/.exec(v);
+  if (m === null || m[1] === 'color-mix' || !COLOUR_FUNCTIONS.has(m[1]) || !v.endsWith(')')) return null;
+  const call = readColourCall(v, m[1], m[0].length, 0);
+  if (call === null || call.end !== v.length || !fitsColourCall(m[1], call.args)) return null;
+  return frameCallColour(m[1], call.args);
+}
+/** A token of the alpha position as a proportion, clamped the way CSS clamps alpha; NaN when it is no number. */
+const frameAlphaOf = (t) => {
+  if (t.kind !== 'num') return 0;
+  const a = t.unit === '%' ? parseFloat(t.text) / 100 : parseFloat(t.text);
+  return Number.isFinite(a) ? Math.min(1, Math.max(0, a)) : NaN;
+};
+/** A token as a number in the percent reference range the spec gives its channel; a missing one reads as 0 (11.2). */
+const frameChannel = (t, range) => (t.kind === 'word' ? 0 : t.unit === '%' ? (parseFloat(t.text) / 100) * range : parseFloat(t.text));
+/** The hue of a number token in degrees, wrapped to 0..360; null when the token names no hue (a percentage is none, CSS Color 4, 7). */
+const frameHueOf = (t) => {
+  if (t.unit === '%') return null;
+  const d = t.unit ? parseFloat(t.text) * FRAME_ANGLE[t.unit] : parseFloat(t.text);
+  return Number.isFinite(d) ? ((d % 360) + 360) % 360 : null;
+};
+/**
+ * One grammar-valid colour call to its opaque sRGB triple, or null. The alpha decides first: any value
+ * whose alpha is below 1 (or 100%) resolves to nothing. The channels are read by the percent reference
+ * ranges of CSS Color 4 (5.1, 7, 9.3, 9.4, 10.1), with the parse-time clamps the spec gives (5.1, 7, 9.3,
+ * 9.4), converted to sRGB and clipped channel by channel to 0..1.
+ */
+function frameCallColour(fn, args) {
+  const comma = args.length !== 1;
+  const tokens = comma ? args : args[0];
+  let alpha = 1;
+  if (comma) {
+    if (args.length === 4) alpha = frameAlphaOf(args[3][0]);
+  } else if (fn === 'color' ? tokens.length === 6 : tokens.length === 5) {
+    alpha = frameAlphaOf(tokens[tokens.length - 1]);
   }
-  // The legacy comma form: none is refused (F3), the channels all percentages or all numbers, an angle
-  // only in the hue of hsl/hsla.
-  const parts = m[2].split(/[\s,]+/).filter(Boolean);
-  if (parts.some((t) => t === 'none')) return null;
-  if (parts.length !== 3 && parts.length !== 4) return null;
-  if (parts.length === 4) {
-    const alpha = parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
-    if (alpha !== 1) return null;
+  if (!(alpha === 1)) return null;
+  const chans = comma ? args.slice(0, 3).map((a) => a[0]) : [tokens[0], tokens[1], tokens[2]];
+  if (fn === 'rgb' || fn === 'rgba') {
+    // Numbers 0..255, percentages against 100% = 255, clamped at parse time (CSS Color 4, 5.1).
+    return chans.map((t) => Math.max(0, Math.min(255, frameChannel(t, 255))));
   }
-  const channel = (t, angle) => {
-    const u = t.match(/%|[a-z]+$/)?.[0] ?? '';
-    const head = t.match(/^-?(?:\d+(?:\.\d+)?|\.\d+)/)?.[0];
-    return head !== undefined && (u === '' || u === '%' || (angle && u in FRAME_ANGLE)) && head + u === t;
-  };
-  if (hue) {
-    if (!channel(parts[0], true) || !parts.slice(1, 3).every((t) => channel(t, false))) return null;
-    if (!(parts[1].endsWith('%') && parts[2].endsWith('%'))) return null;
-    const unit = parts[0].match(/deg|grad|rad|turn$/)?.[0];
-    const degrees = unit ? parseFloat(parts[0]) * FRAME_ANGLE[unit] : parseFloat(parts[0]);
-    if (!Number.isFinite(degrees)) return null;
-    const sat = Math.max(0, Math.min(1, parseFloat(parts[1]) / 100));
-    const light = Math.max(0, Math.min(1, parseFloat(parts[2]) / 100));
-    return frameHslRgb(((degrees % 360) + 360) % 360, sat, light).map((c) => Math.round(c));
+  if (fn === 'hsl' || fn === 'hsla') {
+    const h = chans[0].kind === 'word' ? 0 : frameHueOf(chans[0]);
+    if (h === null || !Number.isFinite(frameChannel(chans[1], 100)) || !Number.isFinite(frameChannel(chans[2], 100))) return null;
+    // The saturation is clamped to 0% at parse time (CSS Color 4, 7); lightness lands where the final
+    // clip takes it either way.
+    const sat = Math.max(0, frameChannel(chans[1], 100)) / 100;
+    const light = Math.max(0, Math.min(100, frameChannel(chans[2], 100))) / 100;
+    return frameHslRgb(h, sat, light).map((c) => Math.max(0, Math.min(255, Math.round(c))));
   }
-  if (!parts.slice(0, 3).every((t) => channel(t, false))) return null;
-  const units = parts.slice(0, 3).map((t) => (t.endsWith('%') ? '%' : ''));
-  if (!(units.every((u) => u === '%') || units.every((u) => u === ''))) return null;
-  return parts.slice(0, 3).map((t) => Math.max(0, Math.min(255, t.endsWith('%') ? parseFloat(t) / 100 * 255 : parseFloat(t))));
+  if (fn === 'oklch' || fn === 'oklab') {
+    // L clamped to 0..1 (100% = 1), a and b against 100% = 0.4, C clamped to 0 (CSS Color 4, 9.4);
+    // oklch keeps its hue third (9.6: a missing hue reads as 0).
+    const L = Math.max(0, Math.min(1, frameChannel(chans[0], 1)));
+    if (fn === 'oklab') return FRAME_TO_SRGB(FRAME_MUL(FRAME_XYZ_TO_LIN_SRGB, FRAME_OKLAB_TO_XYZ([L, frameChannel(chans[1], 0.4), frameChannel(chans[2], 0.4)])));
+    const c = Math.max(0, frameChannel(chans[1], 0.4));
+    const h = chans[2].kind === 'word' ? 0 : frameHueOf(chans[2]);
+    if (h === null) return null;
+    const rad = h * Math.PI / 180;
+    return FRAME_TO_SRGB(FRAME_MUL(FRAME_XYZ_TO_LIN_SRGB, FRAME_OKLAB_TO_XYZ([L, c * Math.cos(rad), c * Math.sin(rad)])));
+  }
+  if (fn === 'lab' || fn === 'lch') {
+    // L clamped to 0..100 (100% = 100), a and b against 100% = 125, C against 100% = 150 and clamped to 0
+    // (CSS Color 4, 9.3); lch keeps its hue third (9.6: a missing hue reads as 0).
+    const L = Math.max(0, Math.min(100, frameChannel(chans[0], 100)));
+    if (fn === 'lab') return FRAME_TO_SRGB(FRAME_MUL(FRAME_XYZ_TO_LIN_SRGB, FRAME_MUL(FRAME_D50_TO_D65, FRAME_LAB_TO_XYZ([L, frameChannel(chans[1], 125), frameChannel(chans[2], 125)]))));
+    const c = Math.max(0, frameChannel(chans[1], 150));
+    const h = chans[2].kind === 'word' ? 0 : frameHueOf(chans[2]);
+    if (h === null) return null;
+    const rad = h * Math.PI / 180;
+    return FRAME_TO_SRGB(FRAME_MUL(FRAME_XYZ_TO_LIN_SRGB, FRAME_MUL(FRAME_D50_TO_D65, FRAME_LAB_TO_XYZ([L, c * Math.cos(rad), c * Math.sin(rad)]))));
+  }
+  if (fn === 'color') {
+    // Components 0..1, percentages against 100% = 1, out-of-range values kept for the computation (10.1).
+    const c = [1, 2, 3].map((i) => frameChannel(tokens[i], 1));
+    if (tokens[0].value === 'srgb') return FRAME_CLIP8(c);
+    if (tokens[0].value === 'srgb-linear') return FRAME_TO_SRGB(c);
+    return FRAME_TO_SRGB(FRAME_MUL(FRAME_XYZ_TO_LIN_SRGB, FRAME_MUL(FRAME_LIN_P3_TO_XYZ, c.map(FRAME_SRGB_DECODE))));
+  }
+  return null;
 }
 // Rounded down to one decimal: a ratio that rounds up to 4.5 while the pair is under the minimum would
 // read "4.5:1" beside "the minimum is not met".
 const frameRatio = (ratio) => Math.floor(ratio * 10) / 10;
 
-/**
- * Whether two look values name one colour to a browser: read after the ASCII case fold (a browser reads
- * #FFFFFF as #ffffff) and with the ASCII white space off both ends (F4), nothing else. A percentage and
- * a number that name the same triple stay two values: the record carries the one it carries.
- */
-const sameColour = (a, b) =>
-  a !== undefined && b !== undefined && a !== 'unresolved' && b !== 'unresolved'
-  && asciiLower(asciiTrim(String(a))) === asciiLower(asciiTrim(String(b)));
+/** The opaque #rrggbb of a triple, lower case: the only colour form the frame-look block writes. */
+const frameHex = ([r, g, b]) => `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+/** Whether two triples are one colour: the equality the surface and the subtle are read on (O8-r2, C). */
+const frameSameTriple = (a, b) => a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+/** The srgb mix of fg into bg at the part given (color-mix(in srgb, fg part, bg)), as a triple. */
+const frameMix = (fg, bg, part) => [0, 1, 2].map((i) => Math.round(fg[i] * part + bg[i] * (1 - part)));
 
 /**
  * The frame-look a look record generates: the groups it fills and in what order, the CSS of the page's one
  * frame-look block (empty when no group survives and the record carries no colorScheme), the frameFallback
  * entries the left-out groups are recorded by, and the color-scheme value the record's colorScheme carries.
- * Values are copied from the record as it holds them; nothing is repaired or replaced.
+ * The block never carries the record's text: every value it writes is the computed colour, the opaque
+ * #rrggbb the one resolver reads out of the record's value (A), and every pair is scored on exactly the
+ * colour the block writes (C).
  */
 export function frameLookPlan(survey) {
   const look = survey !== null && typeof survey === 'object' && survey.look !== null && typeof survey.look === 'object' && !Array.isArray(survey.look) ? survey.look : {};
   const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : frameOpaqueColour(value)]));
+  // The triple each included key writes: its own resolved colour, and for the secondary surfaces a value
+  // that names the bg's colour (read on the computed triples, so #fff, #ffffff and white are one colour)
+  // the derived mix in its place: the text 4% into the bg for --raise, 8% for --raise-2 (O8-r2, C).
+  const writtenBy = new Map();
   const included = new Set();
   const fallback = [];
   for (const group of FRAME_LOOK_GROUPS) {
-    // An incomplete group is left out whole: a value the record does not hold, left unresolved, or one that
-    // resolves to no opaque colour. The template's system default applies, so there is no swap to record.
+    // An incomplete group is left out whole: a value the record does not hold, left unresolved, or one
+    // that resolves to no colour at all (no entry, as before). The template's system default applies.
     if (!group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null)) continue;
     const unmet = (group.needs ?? []).filter((name) => !included.has(name));
     if (unmet.length) {
       fallback.push({ group: group.name, ratio: null, why: `left out with the ${unmet.join(' and ')} group, whose colour it is read against` });
       continue;
     }
+    const written = group.keys.map((key) => {
+      const triple = colourOf.get(key);
+      if (group.name === 'secondary-surfaces' && frameSameTriple(triple, colourOf.get('bg'))) {
+        return frameMix(colourOf.get('text'), colourOf.get('bg'), key === 'surface' ? 0.04 : 0.08);
+      }
+      return triple;
+    });
+    const of = (key) => {
+      const at = group.keys.indexOf(key);
+      return at === -1 ? (writtenBy.get(key) ?? colourOf.get(key)) : written[at];
+    };
     const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
     const failing = pairs
-      .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(colourOf.get(fg), colourOf.get(bg)) }))
+      .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(of(fg), of(bg)) }))
       .filter((p) => p.ratio < 4.5);
     if (failing.length) {
       // The whole group falls back to the system colours, and the record says so: the lowest ratio of the
@@ -661,24 +765,14 @@ export function frameLookPlan(survey) {
       continue;
     }
     included.add(group.name);
+    group.keys.forEach((key, i) => writtenBy.set(key, written[i]));
   }
   const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
   const lines = [];
   if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
   for (const group of FRAME_LOOK_GROUPS) {
     if (!included.has(group.name)) continue;
-    // A surface or a subtle that equals the bg is not written (O8): the frame's derived default for
-    // --raise and --raise-2 already differs from the background, so writing the value again would only
-    // flatten the surface back onto the background and hide td.step, .changed, .mini, the picked card
-    // and the base tag. The value the pair was read on is the value the record carries either way.
-    const skipVar = group.name === 'secondary-surfaces'
-      ? group.keys.map((k) => sameColour(look[k], look.bg))
-      : group.keys.map(() => false);
-    const written = group.vars
-      .map((v, i) => ({ v, i }))
-      .filter(({ i }) => !skipVar[i])
-      .map(({ v, i }) => `${v}: ${asciiTrim(String(look[group.keys[i]]))};`);
-    if (written.length) lines.push(`  ${written.join(' ')}`);
+    lines.push(`  ${group.vars.map((v, i) => `${v}: ${frameHex(writtenBy.get(group.keys[i]))};`).join(' ')}`);
   }
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
 }
@@ -1427,12 +1521,17 @@ export const KIT_HIDDEN = '[a kit value that fits no look kind]';
 const KIT_CALC_CAP = 200;
 const KIT_VAR = new RegExp(`var\\(\\s*--[A-Za-z0-9_-]{1,${KIT_NAME_CAP - 2}}\\s*\\)`, 'g');
 export const kitValueFits = (value) => {
-  // Each var(--name) stands for a value of the kind the shape reads: 0 where a length is read (a length
-  // the variable may hold), an opaque colour where a colour is read (the typed grammar takes no bare
-  // number as a colour, so a number placeholder would refuse a var() of a colour value).
+  // Each var(--name) stands for a value of the kind the shape reads: the value is tried bare, with every
+  // var() read as the number 0, and the colour kind is tried tinted and tripled too, where a bare number
+  // fits no colour shape (item 3 of ocr-palette-149-r2): rgb(var(--r) var(--g) var(--b)) is a colour
+  // through the bare number, rgb(var(--c) / .5) and hsl(var(--primary)) through the three numbers, and
+  // color-mix(in oklab, var(--primary) 40%, transparent) through the opaque colour.
   const bare = value.replace(KIT_VAR, '0');
   const tinted = value.replace(KIT_VAR, '#000000');
-  return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind] && fits(kind === 'colour' ? tinted : bare)) || (value.length <= KIT_CALC_CAP && toPx(bare) !== null);
+  const tripled = value.replace(KIT_VAR, '0 0 0');
+  return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind]
+    && (fits(bare) || (kind === 'colour' && (fits(tinted) || fits(tripled)))))
+    || (value.length <= KIT_CALC_CAP && toPx(bare) !== null);
 };
 /**
  * The rules of a project or kit CSS file read through read(); kitStyle only for the kit's own style files. In a kit rule

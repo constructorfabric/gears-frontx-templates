@@ -4,7 +4,8 @@
  * reads no look.json) and every --d-* declaration of the app-look block must
  * fit the kind of the property the drawing kit defines, by the standalone
  * grammars: a colour is hex, a named colour or a colour function of the
- * allowed argument shapes (rgb/rgba/hsl/hsla/oklch/oklab/color-mix); a
+ * allowed argument shapes (rgb/rgba/hsl/hsla/oklch/oklab/lab/lch/color/
+ * color-mix); a
  * length has its unit, 0 included, and never goes below zero (h1-track may
  * go below zero or read normal); a font family list, a weight and a text
  * case have their shapes; every kind has its length cap. The look values the

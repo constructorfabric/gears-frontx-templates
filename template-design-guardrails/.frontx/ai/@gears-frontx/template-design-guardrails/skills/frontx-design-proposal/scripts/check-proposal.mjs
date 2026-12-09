@@ -271,7 +271,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRAND_USE, COLOUR_HEX_ONLY, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, NAMED_COLOURS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, asciiTrim, colourFunction, frameLookPlan, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { BRAND_USE, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
 export { frameLookPlan };
@@ -635,7 +635,6 @@ function parseHtml(html) {
       // Where the element's raw text body ends in the page, and where the element itself ends (the ">" of
       // its closing tag, or the page's end when the block never closes): the placement check anchors there
       // (F2), never at an indexOf hit of the opening tag, which an attribute value can fake.
-      child.rawBody = [i, end];
       child.rawEnd = end >= n ? n : (() => { const gt = html.indexOf('>', end); return gt === -1 ? n : gt + 1; })();
       const at = body.search(/<[a-zA-Z/!?]/);
       if (at !== -1) child.markupInText = `markup inside the text of a <${t.tag}> block: ${snippet(body, at)}; write no "<" before a letter, "/", "!" or "?" in a style, script, title or other text block, not even in a comment (name a component as Header, not <Header>)`;
@@ -1021,55 +1020,11 @@ function appLookDeclarations(look) {
 const sameValue = (a, b) => norm(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === norm(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
 const enoughWhy = (why) => why !== null && words(why) >= 3;
 
-// The drawing kit's properties and the values each kind takes, typed as the design-choice-page checker
-// reads them. The kit defines one list of --d-* properties (the keys the survey writes and draw.css
-// reads), held as a Map: a key the kit does not define draws nothing, so a made-up name is a finding of
-// its own, in survey.json or in the page's app-look block, and names such as "constructor" or
-// "__proto__" are read as plain names, never as inherited keys. A value is read by its kind against a
-// small allow-list, as strict as the values the kit writes itself; no general CSS parser.
-const LOOK_KINDS = new Map([
-  ...['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'].map((k) => [k, 'colour']),
-  ...['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'].map((k) => [k, 'length']),
-  ['font', 'font family list'], ['h1-weight', 'weight'], ['band-title-weight', 'weight'], ['th-case', 'text case'],
-]);
-/** The longest value each kind takes, read before its shape. */
-const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
-/** A length with its unit, 0 included. Sizes and spacings never go below zero. */
-const LOOK_LENGTH = /^(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
-const LOOK_SIGNED_LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)$/;
-const LOOK_SHAPES = {
-  'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
-  weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
-  'text case': (v) => /^(?:uppercase|none)$/.test(v),
-};
-/**
- * A length the drawing can take: a size or a spacing needs its unit and never goes below zero; the letter
- * spacing (h1-track) may go below zero or read "normal". The content column's width (max) is a length like
- * the others. draw.css reads these lengths inside calc() and max(), where "none" and a unitless 0 are invalid.
- */
-const fitsLength = (key, v) => {
-  if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
-  return LOOK_LENGTH.test(v);
-};
-
-// The colour grammar is the survey's own (O1): colourFunction, NAMED_COLOURS and the hex rule are held
-// by scripts/survey-app.mjs, the module that writes the records the kinds are read from, and imported
-// here unchanged, so the two can never drift apart again.
-/** A colour the drawing can take: hex, a named colour, or a colour function of the shapes above. */
-const fitsColour = (v) => {
-  const l = lowerAscii(v);
-  return COLOUR_HEX_ONLY.test(l) || NAMED_COLOURS.has(l) || colourFunction(l);
-};
-/** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
-const lookValueFits = (key, value) => {
-  const kind = LOOK_KINDS.get(key);
-  if (kind === undefined) return false;
-  const v = asciiTrim(String(value));
-  if (v.length > LOOK_VALUE_CAPS[kind]) return false;
-  if (kind === 'colour') return fitsColour(v);
-  if (kind === 'length') return fitsLength(key, v);
-  return LOOK_SHAPES[kind](v);
-};
+// The kinds, the caps and the per-kind value check are the survey's own (O1-r2): the table, the caps
+// and lookValueFits are held by scripts/survey-app.mjs, the module that writes the records the kinds are
+// read from, and imported here unchanged, so the survey never writes a value the checker refuses, and
+// the two can never drift apart again. The table is read by Object.hasOwn, so names such as
+// "constructor" or "__proto__" are plain names no kind belongs to (O3).
 
 // ---- The frame-look block: the frame variables the app's look fills ----
 // FRAME_LOOK_VARS, FRAME_LOOK_GROUPS and frameLookPlan are the survey's own (scripts/survey-app.mjs):
@@ -1092,7 +1047,7 @@ function checkFrameLook({ root, html, survey, add }) {
   if (plan.css === '') {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value as the look record carries it. The one the record generates:\n${plan.css}`);
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars).join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries. The one the record generates:\n${plan.css}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
@@ -1112,7 +1067,7 @@ function checkFrameLook({ root, html, survey, add }) {
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The comparison folds ASCII white space only, so a character a browser does not read as white space in
     // CSS (a no-break space, say) is a difference, never folded away.
-    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${plan.css}`);
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own. The one the record generates:\n${plan.css}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -1271,7 +1226,9 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const declared = look === null ? new Map() : appLookDeclarations(look);
   for (const [name, mine] of declared) {
     const key = name.slice(4);
-    const kind = LOOK_KINDS.get(key);
+    // Read by Object.hasOwn (O3): names such as "constructor" are plain names no kind belongs to, never
+    // the inherited properties the plain object carries.
+    const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
     else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}`);
   }
@@ -2666,8 +2623,8 @@ function surveyShape(survey) {
     for (const [key, value] of Object.entries(survey.look)) {
       // A legacy "unresolved" stands until the page fills it with a reason (checkAgainstSurvey);
       // every other value must fit the kind of the property the drawing kit defines.
-      if (!LOOK_KINDS.has(key)) wrong.push(`look.${clip(key)} is not a property the drawing kit defines`);
-      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${LOOK_KINDS.get(key)}`);
+      if (!Object.hasOwn(LOOK_KINDS, key)) wrong.push(`look.${clip(key)} is not a property the drawing kit defines`);
+      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${LOOK_KINDS[key]}`);
     }
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');

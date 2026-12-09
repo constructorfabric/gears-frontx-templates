@@ -107,11 +107,11 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it.each([
-    // The colour forms are the typed check's own: rgb, rgba, hsl, hsla, oklch, oklab and color-mix.
-    // color() and the other functions it refuses never reach survey.json: the survey drops them
-    // (tests/proposal-frame-look.test.mjs), so the shape here refuses them with it.
-    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
-      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`, 'color(display-p3 1 0 0 / 0.5)', 'hwb(210 20% 90%)', 'lab(50% 20 10)', 'lch(50% 20 180)']],
+    // The colour forms are the typed check's own: rgb, rgba, hsl, hsla, oklch, oklab, lab, lch, color
+    // and color-mix. hwb() and the color() spaces the resolver does not read never reach survey.json:
+    // the survey drops them (tests/proposal-frame-look.test.mjs), so the shape here refuses them with it.
+    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'oklch(0.65125 0.13138 104.097)', 'lab(50% 20 10)', 'lch(50% 20 180)', 'color(srgb 0.691 0.139 0.259)', 'color(srgb-linear 0.435 0.017 0.055)', 'color(display-p3 1 0 0 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
+      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`, 'hwb(210 20% 90%)', 'color(xyz 0 0 0)', 'color(rec2020 0.1 0.2 0.3)', 'oklch(10deg 0.1 200)', 'hsl(50%, 50%, 50%)', 'hsl(120, 50, 50)', 'color-mix(in hue, red, blue)', 'color-mix(in srgb longer hue, red, blue)']],
     // A length has its unit, 0 included, and never goes below zero; "normal" only h1-track may take.
     ['length', 'h1', ['37px', '1.25rem'], ['37px;', 'calc(1px)', '10vw', '1e3px', `${'1'.repeat(500)}.5`, '-0.02em', '0', 'normal', 'none']],
     ['font family list', 'font', ["'Inter', ui-sans-serif, sans-serif", `${'a,'.repeat(149)}ab`], ["'Inter", 'a; b', 'url(x)', `${'a,'.repeat(150)}a`]],
@@ -134,11 +134,16 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
 
   it('takes an angle unit in the hue alone, and the legacy comma form only as Chrome paints it', () => {
     // One colour grammar for the bundle (O1): the survey holds readColourCall and fitsColourCall and the
-    // checker imports them. An angle is a hue (O4): rgb takes none anywhere, hsl/hsla and oklch only in
-    // the first channel. The legacy comma form takes all channels as percentages or all as numbers, and
-    // no none (F3): the mixed forms Chrome refuses must not reach the page or the contrast reading.
-    const good = ['rgb(240 245 249)', 'rgb(240, 245, 249)', 'rgb(100% 0% 0%)', 'rgb(100%, 0%, 0%)', 'hsl(10 50% 50%)', 'hsl(10deg 50% 50%)', 'hsl(10deg, 50%, 50%)', 'hsl(210, 50%, 50%)', 'hsla(10, 50%, 50%, 0.5)', 'oklch(0.7 0.1 200)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'];
-    const bad = ['rgb(10deg 0 0)', 'rgb(0 20deg 0)', 'hsl(10 20deg 30%)', 'hsl(10 50% 50deg)', 'oklch(0.7 0.1 200deg)', 'rgb(1 2)', 'rgb(1 2 3 4 5)', 'oklch(0.7, 0.1, 200)', 'rgb(0, 0, 0 / 1)', 'color-mix(red in srgb, blue)', 'color-mix(in srgb, red, blue, green)', 'rgb(100%, 100%, 0)', 'rgb(10, 0, 50%)', 'hsl(none, 0%, 50%)', 'rgb(none, 0, 0)'];
+    // checker imports them. An angle is a hue, and a hue stands only where its function keeps one: first
+    // in hsl/hsla, third in oklch and lch, as CSS Color 4 (9.4) writes oklch: "The third argument is the
+    // hue angle H", with the spec's own example oklch(0.65125 0.13138 104.097) reading L, C and H in that
+    // order. A hue is never a percentage (7: a hue is a number or an angle), the legacy comma form of
+    // hsl/hsla takes percentages for saturation and lightness (7), and color-mix takes a hue method only
+    // after one of the four polar spaces (13.1). The legacy comma form takes all channels as percentages
+    // or all as numbers, and no none (F3): the mixed forms Chrome refuses must not reach the page or the
+    // contrast reading.
+    const good = ['rgb(240 245 249)', 'rgb(240, 245, 249)', 'rgb(100% 0% 0%)', 'rgb(100%, 0%, 0%)', 'hsl(10 50% 50%)', 'hsl(10deg 50% 50%)', 'hsl(10deg, 50%, 50%)', 'hsl(210, 50%, 50%)', 'hsla(10, 50%, 50%, 0.5)', 'oklch(0.7 0.1 200)', 'oklch(0.7 0.1 200deg)', 'oklch(0.65125 0.13138 104.097)', 'lch(52.2345% 72.2 56.2deg)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'];
+    const bad = ['rgb(10deg 0 0)', 'rgb(0 20deg 0)', 'hsl(10 20deg 30%)', 'hsl(10 50% 50deg)', 'oklch(10deg 0.1 200)', 'oklch(0.7 200deg 0.1)', 'oklch(0.7 0.1 200deg 0.5)', 'hsl(50%, 50%, 50%)', 'hsl(120, 50, 50)', 'oklch(0.7, 0.1, 200)', 'rgb(0, 0, 0 / 1)', 'color-mix(red in srgb, blue)', 'color-mix(in srgb, red, blue, green)', 'color-mix(in hue, red, blue)', 'color-mix(in srgb longer hue, red, blue)', 'rgb(100%, 100%, 0)', 'rgb(10, 0, 50%)', 'hsl(none, 0%, 50%)', 'rgb(none, 0, 0)'];
     for (const v of good) expect(survey.lookValueFits('bg', v), v).toBe(true);
     for (const v of bad) expect(survey.lookValueFits('bg', v), v).toBe(false);
   });
@@ -713,8 +718,11 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     survey.main(['--project', root], out.io);
     expect(`${out.out.join('\n')}\n${JSON.stringify(survey.survey(root))}`).not.toContain('KITSECRET');
-    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'color(display-p3 1 0 0 / 0.5)']) expect(survey.kitValueFits(v), v).toBe(false);
-    for (const v of ['rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)']) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'color(xyz 1 0 0 / 0.5)']) expect(survey.kitValueFits(v), v).toBe(false);
+    for (const v of ['rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)', 'color(display-p3 1 0 0 / 0.5)',
+      // A kit colour built from var() must not be hidden by the placeholder read (item 3 of
+      // ocr-palette-149-r2): the colour kind is tried bare, tinted and tripled.
+      'rgb(var(--r) var(--g) var(--b))', 'hsl(var(--h) 50% 50%)', 'rgb(var(--c) / .5)', 'hsl(var(--primary))']) expect(survey.kitValueFits(v), v).toBe(true);
   });
 
   // The project chooses where node_modules/@gears-frontx/ui-kit leads: a kit link to the project root must not make the
