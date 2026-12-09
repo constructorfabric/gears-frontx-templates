@@ -4,9 +4,10 @@ A test-only microfrontend for `e2e/style-gate-focus.spec.ts`: browser evidence
 for the shell's style gate keeping focus and hiding top-layer content while it
 is closed (finding 1 of the style-gate triage, part 2). It is not a template
 example and no shell build scans it; the spec serves `emitted/` from its own
-origin and adds the package to the manifest aggregate through request
-interception, the way `compat-older-producer.spec.ts` serves
-`fixtures/old-producer-blank-mfe`.
+origin, adds the package's record to `generated-packages.json` and answers the
+record's `manifestUrl` with the package's served manifest through request
+interception, the way `compat-older-producer.spec.ts` answers the blank
+package's `manifestUrl`.
 
 Four entries over one shared `assets/probe-*.css` stylesheet (the request the
 spec holds to keep a gate closed):
@@ -24,12 +25,16 @@ spec holds to keep a gate closed):
   a second control Tab must never reach while the modal's gate is closed.
 
 `emitted/` is a real build of `src/` with the repo's producer
-(`@gears-frontx/vite-plugin-mfe-gts`, the toolchain of the other
-`template-mfe` fixtures), committed the way `old-producer-blank-mfe` is. To
-rebuild it: copy `src/`, `mfe.json` and a stub `index.html` into a scratch
-package, run the same vite build, replace `emitted/`, and copy
-`emitted/assets/recheck-probe.css` from the old `emitted/` back into the new
-one.
+(`@gears-frontx/vite-plugin-mfe-gts` from `template-mfe/packages`, the
+toolchain of the other `template-mfe` fixtures), committed the way
+`old-producer-blank-mfe` is. The spec reads `emitted/mfe-manifest.json`, the
+producer's enriched manifest: the expose records name each module's entries
+and its stylesheet. To rebuild it: copy `src/`, `mfe.json` and the blank
+scaffold's `index.html` into a scratch package under `template-mfe/` named
+`style-gate-focus-mfe` that declares `react` and `react-dom` 19.2.4, with a `vite.config.ts` that passes the four exposes
+above to `vitePluginMfeGts`, run `vite build` there with template-mfe's vite,
+replace `emitted/` with its `dist/`, and copy `emitted/assets/recheck-probe.css`
+from the old `emitted/` back into the new one.
 
 One file in `emitted/` is not built from `src/`: `assets/recheck-probe.css`,
 a small hand-written stylesheet the spec appends to a revealed fragment's

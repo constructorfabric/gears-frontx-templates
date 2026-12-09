@@ -12,9 +12,11 @@ import { SHELL_PORT } from './ports.mjs';
  * `fixtures/style-gate-focus-mfe` is a test-only microfrontend whose one
  * stylesheet the spec holds at the fixture origin, so a mounted fragment sits
  * behind a closed gate for as long as a case needs. The fixture is served from
- * its own origin by this spec and reaches the shell the way every manifest
- * does, through the aggregate `generated-mfe-manifests.json`, extended here by
- * request interception.
+ * its own origin by this spec and reaches the shell the way every package
+ * does: a record in the package list `generated-packages.json` names its
+ * `manifestUrl`, and that address answers with the package's served manifest,
+ * whose `exposes` binds each entry to its module and stylesheets. Both are
+ * added here by request interception.
  *
  * Cases, per the triage table:
  *  (a) focus at mount survives the reveal, deep active element before and
@@ -42,15 +44,59 @@ const MIME: Record<string, string> = {
 };
 
 
-/** The one stylesheet the fixture's entries carry, from its own manifest. */
+interface Expose {
+  entries: string[];
+  module: string;
+  css?: string[];
+}
+
+/** The fixture's enriched manifest, as the producer writes it (`dist/mfe-manifest.json`). */
 const emitted = JSON.parse(readFileSync(join(FIXTURE, 'emitted', 'mfe-manifest.json'), 'utf-8')) as {
-  manifest: { id: string; metaData: { publicPath: string } };
-  entries: Array<{ id: string; exposedModule: string; exposeAssets: { css: { sync: string[] } } }>;
-  extensions: Array<Record<string, unknown>>;
+  manifest: {
+    id: string;
+    metaData: { publicPath: string; sharedBase?: string };
+    exposes: Record<string, Expose>;
+    units: unknown[];
+    lists: Record<string, unknown>;
+  };
+  entries: Array<{
+    id: string;
+    requiredProperties: string[];
+    optionalProperties?: string[];
+    actions: string[];
+    domainActions: string[];
+  }>;
+  extensions: Array<{ id: string; entry: string; route?: string }>;
   domains?: Array<Record<string, unknown>>;
+  schemas?: Array<Record<string, unknown>>;
 };
-const PROBE_CSS_PATH = `/${emitted.entries[0].exposeAssets.css.sync[0]}`;
+
+/** The expose record of an exposed module, from the fixture's manifest. */
+function exposeOf(exposedModule: string): Expose {
+  const expose = emitted.manifest.exposes[exposedModule];
+  if (expose === undefined) throw new Error(`the fixture's manifest exposes no ${exposedModule}`);
+  return expose;
+}
+
+/** The one stylesheet the fixture's exposed modules carry, from its own manifest. */
+const PROBE_CSS = exposeOf('./focus-effect').css?.[0];
+if (PROBE_CSS === undefined) throw new Error('the fixture manifest names no stylesheet for ./focus-effect');
+for (const [key, expose] of Object.entries(emitted.manifest.exposes)) {
+  // Holding this one path must keep every case's gate closed.
+  if (expose.css?.length !== 1 || expose.css[0] !== PROBE_CSS) {
+    throw new Error(`the fixture's ${key} does not carry exactly the one probe stylesheet ${PROBE_CSS}`);
+  }
+}
+const PROBE_CSS_PATH = `/${PROBE_CSS}`;
 const RECHECK_CSS_PATH = '/assets/recheck-probe.css';
+
+/** The extension an exposed module backs: the one whose entry the module's expose record names. */
+function extensionOf(exposedModule: string): { id: string; entry: string; route?: string } {
+  const entryId = exposeOf(exposedModule).entries[0];
+  const extension = emitted.extensions.find((candidate) => candidate.entry === entryId);
+  if (extension === undefined) throw new Error(`the fixture declares no extension for ${exposedModule}`);
+  return extension;
+}
 
 /**
  * The token the address's `?screen=` carries for the screen an exposed module
@@ -58,25 +104,42 @@ const RECHECK_CSS_PATH = '/assets/recheck-probe.css';
  * router itself uses (`releaseRecovery.ts`).
  */
 function screenTokenOf(exposedModule: string): string {
-  const entry = emitted.entries.find((candidate) => candidate.exposedModule === exposedModule);
-  if (entry === undefined) throw new Error(`the fixture declares no entry for ${exposedModule}`);
-  const extension = emitted.extensions.find((candidate) => (candidate as { entry?: string }).entry === entry.id) as
-    | { route?: string }
-    | undefined;
-  const route = extension?.route;
+  const route = extensionOf(exposedModule).route;
   if (typeof route !== 'string' || !route.startsWith('/')) {
     throw new Error(`the fixture declares no routed extension for ${exposedModule}`);
   }
   return route.slice(1);
 }
 
-/** The package the aggregate gains, its publicPath resolved to the fixture origin. */
-const probePackage = {
-  ...emitted,
-  manifest: {
-    ...emitted.manifest,
-    metaData: { ...emitted.manifest.metaData, publicPath: `${FIXTURE_ORIGIN}/` },
+/**
+ * The probe package as the publish step (`packages:publish`) would list and
+ * serve it: the record carries the entities and the `manifestUrl`, relative to
+ * the package list; the served manifest carries the expose records, the unit
+ * table and the fetch lists, its publicPath resolved to the fixture origin.
+ */
+const PROBE_MANIFEST_URL = 'mfe/style-gate-focus-mfe/mfe-manifest.json';
+const probeRecord = {
+  ...(emitted.domains !== undefined ? { domains: emitted.domains } : {}),
+  entries: emitted.entries.map(({ id, requiredProperties, optionalProperties, actions, domainActions }) => ({
+    id,
+    requiredProperties,
+    ...(optionalProperties !== undefined ? { optionalProperties } : {}),
+    actions,
+    domainActions,
+  })),
+  extensions: emitted.extensions,
+  ...(emitted.schemas !== undefined ? { schemas: emitted.schemas } : {}),
+  manifestUrl: PROBE_MANIFEST_URL,
+};
+const probeManifest = {
+  id: emitted.manifest.id,
+  metaData: {
+    publicPath: `${FIXTURE_ORIGIN}/`,
+    ...(emitted.manifest.metaData.sharedBase !== undefined ? { sharedBase: emitted.manifest.metaData.sharedBase } : {}),
   },
+  exposes: emitted.manifest.exposes,
+  units: emitted.manifest.units,
+  lists: emitted.manifest.lists,
 };
 
 let server: Server;
@@ -143,15 +206,26 @@ class CssGate {
   }
 }
 
-/** Serves the shell an aggregate extended with the probe package. */
-async function serveAggregate(page: Page): Promise<void> {
-  await page.route('**/generated-mfe-manifests.json', async (route) => {
+/**
+ * Serves the shell a package list extended with the probe package's record, and
+ * answers that record's `manifestUrl` with the probe package's manifest.
+ */
+async function serveProbePackage(page: Page): Promise<void> {
+  await page.route('**/generated-packages.json', async (route) => {
     const served = (await (await route.fetch()).json()) as unknown[];
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       headers: { 'cache-control': 'no-cache' },
-      body: JSON.stringify([...served, probePackage]),
+      body: JSON.stringify([...served, probeRecord]),
+    });
+  });
+  await page.route(`${SHELL}/${PROBE_MANIFEST_URL}`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'cache-control': 'no-cache' },
+      body: JSON.stringify(probeManifest),
     });
   });
 }
@@ -251,7 +325,7 @@ for (const mode of ['effect', 'autofocus'] as const) {
     const css = new CssGate();
     await css.arm(page);
     css.hold(PROBE_CSS_PATH);
-    await serveAggregate(page);
+    await serveProbePackage(page);
     await page.goto(`${SHELL}/?screen=${screenTokenOf(mode === 'effect' ? './focus-effect' : './focus-autofocus')}`);
     await waitGate(page, 'screen', false);
 
@@ -271,7 +345,7 @@ test('(b) focus inside the content survives a re-close and its reveal', async ({
   const css = new CssGate();
   await css.arm(page);
   css.hold(PROBE_CSS_PATH);
-  await serveAggregate(page);
+  await serveProbePackage(page);
   await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
   await waitGate(page, 'screen', false);
   css.release(PROBE_CSS_PATH);
@@ -303,7 +377,7 @@ test('(c) real clicks on hidden content do nothing; the pointer-events auto desc
   const css = new CssGate();
   await css.arm(page);
   css.hold(PROBE_CSS_PATH);
-  await serveAggregate(page);
+  await serveProbePackage(page);
   await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
   await waitGate(page, 'screen', false);
 
@@ -364,7 +438,7 @@ test('(d) in a shell modal, Tab and Shift+Tab from the panel, the close button a
   const css = new CssGate();
   await css.arm(page);
   css.hold(PROBE_CSS_PATH);
-  await serveAggregate(page);
+  await serveProbePackage(page);
   // The popup domain's page-load address: the router reads it and dispatches
   // the `mount_ext` itself, and the modal opens around its closed gate.
   await page.goto(`${SHELL}/?popup=gate-popup`);
@@ -429,7 +503,7 @@ test('(d) in a shell modal, Tab and Shift+Tab from the panel, the close button a
 
 test('(e) a dialog, a popover and the backdrop opened while the gate is closed paint nothing until the reveal', async ({ page }) => {
   const css = new CssGate();
-  await serveAggregate(page);
+  await serveProbePackage(page);
 
   // The page behind, with no probe screen and no top-layer content: the shell
   // header band the probe's dialog and popover are pinned over.
@@ -638,12 +712,7 @@ const violations = (page: Page): Promise<string[]> =>
 
 /** The extension id of the screen an exposed module backs. */
 function extensionIdOf(exposedModule: string): string {
-  const entry = emitted.entries.find((candidate) => candidate.exposedModule === exposedModule);
-  const extension = emitted.extensions.find((candidate) => (candidate as { entry?: string }).entry === entry?.id) as
-    | { id?: string }
-    | undefined;
-  if (typeof extension?.id !== 'string') throw new Error(`the fixture declares no extension for ${exposedModule}`);
-  return extension.id;
+  return extensionOf(exposedModule).id;
 }
 
 /** Waits `count` animation frames in the page. */
@@ -678,7 +747,7 @@ test('(f) a stylesheet the page policy blocks never opens the gate over content 
   page.on('console', (message) => {
     if (message.type() === 'warning') warnings.push(message.text());
   });
-  await serveAggregate(page);
+  await serveProbePackage(page);
   // The fixture's origin is left out of style-src: the browser blocks its
   // stylesheet. Scripts are not restricted.
   await serveShellWithPolicy(page, "style-src 'self' 'unsafe-inline'");
@@ -723,7 +792,7 @@ test('(f) a stylesheet the page policy blocks never opens the gate over content 
 });
 
 test('(g) a screen mounted, left and mounted again reveals each time only after its own stylesheet links load', async ({ page }) => {
-  await serveAggregate(page);
+  await serveProbePackage(page);
   await page.addInitScript(installEvidenceRecorder, { syncContent: false });
   const effectId = extensionIdOf('./focus-effect');
   const autofocusId = extensionIdOf('./focus-autofocus');
@@ -769,7 +838,7 @@ test('(g) a screen mounted, left and mounted again reveals each time only after 
 });
 
 test('(h) a stylesheet from another origin without CORS reveals on its load, with its rules unreadable', async ({ page }) => {
-  await serveAggregate(page);
+  await serveProbePackage(page);
   await serveShellWithPolicy(page, `style-src 'self' 'unsafe-inline' ${FIXTURE_ORIGIN}`);
   // The stylesheet is answered without any CORS header.
   await page.route(`${FIXTURE_ORIGIN}${PROBE_CSS_PATH}`, async (route) => {

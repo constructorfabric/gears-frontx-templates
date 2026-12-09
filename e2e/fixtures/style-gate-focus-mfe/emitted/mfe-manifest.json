@@ -1,6 +1,44 @@
 {
   "manifest": {
     "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+    "exposes": {
+      "./focus-effect": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1"
+        ],
+        "module": "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./focus-autofocus": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1"
+        ],
+        "module": "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./toplayer": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1"
+        ],
+        "module": "assets/lifecycle-toplayer-C5PixIUL.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./popup": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1"
+        ],
+        "module": "assets/lifecycle-popup-D-L76inc.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      }
+    },
     "metaData": {
       "publicPath": "auto",
       "sharedBase": "./shared/"
@@ -185,85 +223,25 @@
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./focus-effect",
-      "exposeAssets": {
-        "js": {
-          "sync": [
-            "assets/lifecycle-focus-effect-B9Cn5f8J.js"
-          ]
-        },
-        "css": {
-          "sync": [
-            "assets/probe-CFw-MsaB.css"
-          ],
-          "async": []
-        }
-      }
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./focus-autofocus",
-      "exposeAssets": {
-        "js": {
-          "sync": [
-            "assets/lifecycle-focus-autofocus-D19Pn7sg.js"
-          ]
-        },
-        "css": {
-          "sync": [
-            "assets/probe-CFw-MsaB.css"
-          ],
-          "async": []
-        }
-      }
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./toplayer",
-      "exposeAssets": {
-        "js": {
-          "sync": [
-            "assets/lifecycle-toplayer-C5PixIUL.js"
-          ]
-        },
-        "css": {
-          "sync": [
-            "assets/probe-CFw-MsaB.css"
-          ],
-          "async": []
-        }
-      }
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./popup",
-      "exposeAssets": {
-        "js": {
-          "sync": [
-            "assets/lifecycle-popup-D-L76inc.js"
-          ]
-        },
-        "css": {
-          "sync": [
-            "assets/probe-CFw-MsaB.css"
-          ],
-          "async": []
-        }
-      }
+      "domainActions": []
     }
   ],
   "extensions": [

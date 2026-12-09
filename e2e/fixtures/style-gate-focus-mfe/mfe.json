@@ -1,4 +1,18 @@
 {
+  "exposes": {
+    "./focus-effect": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1"
+    ],
+    "./focus-autofocus": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1"
+    ],
+    "./toplayer": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1"
+    ],
+    "./popup": [
+      "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1"
+    ]
+  },
   "manifest": {
     "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
     "remoteEntry": "http://localhost:3097/assets/remoteEntry.js"
@@ -8,33 +22,25 @@
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./focus-effect"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./focus-autofocus"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./toplayer"
+      "domainActions": []
     },
     {
       "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
       "requiredProperties": [],
       "actions": [],
-      "domainActions": [],
-      "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
-      "exposedModule": "./popup"
+      "domainActions": []
     }
   ],
   "extensions": [

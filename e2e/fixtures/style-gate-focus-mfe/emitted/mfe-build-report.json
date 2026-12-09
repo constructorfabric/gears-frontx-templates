@@ -92,9 +92,9 @@
     "entry-set-computation": 0,
     "rollup": 0,
     "terser": 0,
-    "cache-read": 19,
+    "cache-read": 1,
     "cache-write": 0,
-    "vite-build": 2369
+    "vite-build": 697
   },
   "cache": {
     "hits": 3,
