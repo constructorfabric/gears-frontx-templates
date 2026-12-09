@@ -483,6 +483,9 @@ describe('the generated frame-look block', () => {
       // The clamp stands before the round, as the browser paints it: rgb(254.5 0 0) is #ff0000 and
       // rgb(-0.5 0 0) is #000000, never an over- or under-range byte.
       expect(bgOf('rgb(254.5 0 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
+      // The floor side with its own row (canvas probe, .golem/s2/b8-probe.log): rgb(-0.5 0 0) paints
+      // #000000, the channel clamped to 0 before the round.
+      expect(bgOf('rgb(-0.5 0 0)', '#ffffff')).toBe('--bg: #000000; --text: #ffffff;');
     });
 
     it('clamps a saturation percentage to 100% only where the browser parses it, a bare number not', () => {
@@ -491,14 +494,18 @@ describe('the generated frame-look block', () => {
       // lightness are both percentages, painting hsl(15 150% 50%) and hsl(15, 150%, 50%) as #ff4000,
       // the colour of 100%; with any bare number among the two it does not clamp, and hsl(15 150 50),
       // hsl(15 150% 50) and hsl(15 150 50%) all paint #ff2000, the over-100 saturation with the channels
-      // that run past 0..255 clipped at paint. The lower clamp holds in both forms: hsl(15 -30% 50%) is
-      // the grey #808080 of saturation 0.
+      // that run past 0..255 clipped at paint. The lower clamp holds in every form, percentage or bare
+      // number (canvas probe, .golem/s2/b8-probe.log): hsl(15 -30% 50%), hsl(15 -30 50) and
+      // hsl(15 -30% 50) all paint the grey #808080 of saturation 0, never a negative saturation with
+      // the hue it inverts.
       expect(bgOf('hsl(15 150% 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
       expect(bgOf('hsl(15, 150%, 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
       expect(bgOf('hsl(15 150 50)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
       expect(bgOf('hsl(15 150% 50)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
       expect(bgOf('hsl(15 150 50%)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
       expect(bgOf('hsl(15 -30% 50%)', '#000000')).toBe('--bg: #808080; --text: #000000;');
+      expect(bgOf('hsl(15 -30 50)', '#000000')).toBe('--bg: #808080; --text: #000000;');
+      expect(bgOf('hsl(15 -30% 50)', '#000000')).toBe('--bg: #808080; --text: #000000;');
     });
 
     it('reads an oklch value with its hue where a hue belongs, the third channel', () => {

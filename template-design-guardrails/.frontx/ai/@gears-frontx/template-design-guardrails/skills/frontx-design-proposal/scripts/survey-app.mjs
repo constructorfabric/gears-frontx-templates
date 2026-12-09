@@ -675,7 +675,10 @@ function frameCallColour(fn, args) {
     // not the clamped #ff4000). Lightness is clamped to 0..100 in every form.
     const pctForm = chans[1].unit === '%' && chans[2].unit === '%';
     const satRaw = frameChannel(chans[1], 100);
-    const sat = pctForm ? Math.max(0, Math.min(100, satRaw)) : satRaw;
+    // The floor stands in every form: a negative saturation paints the grey of saturation 0 wherever a
+    // bare number stands among the channels too (canvas probe, .golem/s2/b8-probe.log: hsl(15 -30 50),
+    // hsl(15 -30% 50) and hsl(15 -50 50) all paint #808080), never the inverted hue a negative one gives.
+    const sat = Math.max(0, pctForm ? Math.min(100, satRaw) : satRaw);
     const light = Math.max(0, Math.min(100, frameChannel(chans[2], 100))) / 100;
     // A saturation over 1 paints channels outside 0..255; the browser clips them at paint (CSS Color 4,
     // 15.1: an out-of-range sRGB channel is clamped), so the clip stands before the byte is rounded.
