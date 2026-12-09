@@ -76,9 +76,12 @@ const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
 // fraction, so 1.5 can never be read as 1 and .5 through the empty separator.
 // The value is trimmed of ASCII white space by a loop before the test (asciiTrim), so the pattern has no outer white-space
 // run: an anchored "^\s*" or "\s*$" gives a long run back one character at a time and rescans the rest, quadratic.
+// White space inside a call and between calls is ASCII only (space, tab, LF, CR, FF), as SVG reads it; \s would also take
+// U+00A0 and the other Unicode spaces, which a browser refuses.
+const WS = '[ \\t\\n\\r\\f]';
 const NUM = '[+-]?(?:[0-9]+(?:\\.[0-9]*|(?!\\.))|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?';
-const CALL = `[a-zA-Z]+\\s*\\(\\s*${NUM}(?:(?:\\s*,\\s*|\\s+|(?=[+.-]))${NUM})*\\s*\\)`;
-const TRANSFORM_LIST = new RegExp(`^(?:${CALL}(?:(?:\\s*,\\s*|\\s*)${CALL})*)?$`);
+const CALL = `[a-zA-Z]+${WS}*\\(${WS}*${NUM}(?:(?:${WS}*,${WS}*|${WS}+|(?=[+.-]))${NUM})*${WS}*\\)`;
+const TRANSFORM_LIST = new RegExp(`^(?:${CALL}(?:(?:${WS}*,${WS}*|${WS}*)${CALL})*)?$`);
 const VAR_NAME_ONLY =/\s*--[\w-]{1,100}\s*\)/y;
 const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
 /**

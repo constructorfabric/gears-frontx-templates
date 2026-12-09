@@ -4463,10 +4463,10 @@ describe('the page checks both design skills share', () => {
       expect(found(svg(good), 'colour'), good).toEqual([]);
     }
     for (const bad of ['magenta', '#f0f', 'rgb(255, 0, 255)', 'url(#nowhere)', 'url(#f1-grad) red', 'url(https://example.com/a.svg#f1-grad)', 'var(--text, red)', 'var(--d-accent)', 'var(--Text)', 'inherit', '']) {
-      expect(found(svg(bad), 'colour'), bad).toEqual([`[colour] <rect> paints ${k}=${JSON.stringify(bad)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))`]);
+      expect(found(svg(bad), 'colour'), bad).toEqual([`[colour] <rect> paints ${k}=${JSON.stringify(bad)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`]);
     }
     // The value is read decoded, as a browser reads it.
-    expect(found(svg('&#109;agenta'), 'colour')).toEqual([`[colour] <rect> paints ${k}="&#109;agenta"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))`]);
+    expect(found(svg('&#109;agenta'), 'colour')).toEqual([`[colour] <rect> paints ${k}="&#109;agenta"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`]);
   });
 
   it('holds a style attribute outside a drawing to what one inside holds: --cols, --w and --h, with no raw colour', () => {
@@ -4498,7 +4498,7 @@ describe('the page checks both design skills share', () => {
     }
     throw new Error(`no look record in ${rel}`);
   };
-  const PAINT = (tag, k, v) => `[colour] <${tag}> paints ${k}=${JSON.stringify(v)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))`;
+  const PAINT = (tag, k, v) => `[colour] <${tag}> paints ${k}=${JSON.stringify(v)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`;
   const EMBEDS = (tag) => `[external] <${tag}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`;
   const RED = '<linearGradient id="g"><stop offset="0" stop-color="#ff0000"/></linearGradient>';
   const PNG_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -4519,6 +4519,28 @@ describe('the page checks both design skills share', () => {
     expect(found(inMain(page, '<svg aria-hidden="true"><rect width="5" height="5" stroke="url(#brand-mark)"/></svg>'), 'colour')).toEqual([PAINT('rect', 'stroke', 'url(#brand-mark)')]);
     // A gradient of the page with a frame colour may be painted with.
     expect(found(inMain(page, '<svg aria-hidden="true"><linearGradient id="g"><stop offset="0" stop-color="var(--accent)"/></linearGradient><rect width="5" height="5" fill="url(#g)"/></svg>'), 'colour')).toEqual([]);
+  });
+
+  // A drawn .d-logo paints the app's own colours as the definition does, so paint outside a logo reaches neither.
+  it('lets a paint url(#id) outside a logo point at no element of a drawing\'s .d-logo either', () => {
+    const page = example('team-tasks/r1');
+    const logo = `<span class="d-logo"><svg viewBox="0 0 1 1">${RED}<rect width="1" height="1" fill="url(#g)"/></svg></span>`;
+    const withLogo = page.replace(/(class="canvas[^"]*"[^>]*>)/, `$1${logo}`);
+    expect(withLogo).not.toBe(page);
+    // The logo paints itself with its gradient: no colour finding.
+    expect(found(withLogo, 'colour')).toEqual([]);
+    expect(found(inMain(withLogo, '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>'), 'colour')).toEqual([PAINT('rect', 'fill', 'url(#g)')]);
+  });
+
+  // The drawing loop and the use check ask whether a node lies in a .d-logo: the answer comes from one set, made by one
+  // walk, not from a walk up the ancestors of each node, which grew with the square of the nesting depth. The parser
+  // goes down at most 512 levels, so the drawing nests as deep as that allows, with long class lists on the levels.
+  it('reads a deeply nested drawing in time linear in its depth', { timeout: 120_000 }, () => {
+    const page = example('docs-redesign/r1');
+    const level = `<span class="${Array(100).fill('d-skel').join(' ')}">${'<i></i>'.repeat(20)}`;
+    const deep = (depth) => page.replace(/(class="canvas[^"]*"[^>]*>)/, `$1${level.repeat(depth)}${'</span>'.repeat(depth)}`);
+    expect(check.checkPage(deep(480), { survey: null }).findings.filter((f) => f.includes('nested deeper'))).toEqual([]);
+    expectLinear((depth) => check.checkPage(deep(depth), { survey: null }), 60, 'a drawing nested 60 to 480 levels deep');
   });
 
   // A paint server defined in the body is itself under the paint rule, whatever wraps the paint: a gradient's stop, and
@@ -4599,6 +4621,19 @@ describe('the page checks both design skills share', () => {
     ]) expectLinear((n) => check.checkPage(withTransform(value(n)), { survey: null }), 25_000, `a logo transform, ${what}`);
   });
 
+  // SVG reads only ASCII white space in a transform (space, tab, LF, CR, FF), inside a call and between calls too.
+  it('reads only ASCII white space inside a logo transform\'s calls and between them', () => {
+    const page = example('docs-redesign/r1');
+    const marks = (value) => found(changed(page, '<path d="M10 10h12v12H10z"/></symbol>', `<path d="M10 10h12v12H10z" transform="${value}"/></symbol>`), 'mark');
+    for (const ws of [' ', '\t', '\n', '\r', '\f']) {
+      expect(marks(`translate(1${ws}2)`), JSON.stringify(ws)).toEqual([]);
+      expect(marks(`translate${ws}(${ws}1${ws},${ws}2${ws})${ws}scale(2)`), JSON.stringify(ws)).toEqual([]);
+    }
+    for (const value of ['translate(1\u00a02)', 'translate(1,\u00a02)', 'translate\u00a0(1)', 'translate(\u00a01)', 'translate(1\u00a0)', 'translate(1)\u00a0scale(2)', 'translate(1)\u2003scale(2)']) {
+      expect(marks(value), JSON.stringify(value)).toHaveLength(1);
+    }
+  });
+
   it('leaves the logos to their own checks: the logo definition and a drawn .d-logo paint the app\'s colours', () => {
     const page = example('docs-redesign/r1');
     const painted = changed(page, '<path d="M10 10h12v12H10z"/></symbol>', '<path d="M10 10h12v12H10z" fill="#ff6a00"/></symbol>');
@@ -4606,10 +4641,10 @@ describe('the page checks both design skills share', () => {
     expect(found(painted, 'mark')).toEqual([]);
     // The same svg outside a logo is held to the rule.
     expect(found(changed(page, '</main>', '<p><svg aria-hidden="true"><path d="M10 10h12v12H10z" fill="#ff6a00"/></svg></p></main>'), 'colour'))
-      .toEqual(['[colour] <path> paints fill="#ff6a00"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))']);
+      .toEqual(['[colour] <path> paints fill="#ff6a00"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))']);
     // A .d-logo outside a drawing is no logo the drawing checks read, so its svg is held to the rule as well.
     expect(found(changed(page, '</main>', '<p><span class="d-logo"><svg aria-hidden="true"><path d="M0 0h1v1H0z" fill="red"/></svg></span></p></main>'), 'colour'))
-      .toEqual(['[colour] <path> paints fill="red"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))']);
+      .toEqual(['[colour] <path> paints fill="red"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))']);
   });
 
   // Text is scanned for control characters decoded too, as a browser shows it (post-audit section 7, item 3): a control
