@@ -8,7 +8,8 @@
  * The path is walked as given, one component at a time with lstat, before any "..": the kernel follows a link before
  * it goes up out of it, so "link/../r2/CHOICE.md" is refused at "link". The exemption is decided by components, never by
  * comparing strings: a component is exempt only when the walked path so far is exactly the first components of the
- * working folder, at the same depth (so a neighbour folder "work2" is never taken for "work").
+ * working folder, at the same depth (so a neighbour folder "work2" is never taken for "work"), under the same root (so on
+ * Windows D:\work or \\srv\share\work is never taken for C:\work).
  *
  * Limit: the check and the write that follows it are not atomic; a link swapped in between them is not caught.
  *
@@ -26,6 +27,23 @@ const GONE = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EACCES']);
 const SEPARATORS = path.sep === '\\' ? /[\\/]/ : /\//;
 const componentsOf = (abs) => abs.slice(path.parse(abs).root.length).split(SEPARATORS).filter((c) => c !== '' && c !== '.');
 const sameFolder = (a, b) => { try { const x = statSync(a, { bigint: true }); const y = statSync(b, { bigint: true }); return x.dev === y.dev && x.ino === y.ino; } catch { return false; } };
+
+/**
+ * Whether the folder `at` is the working folder `home` or a folder above it: the same root (the drive, or the server
+ * and share; a Windows root is read in either case and with either slash) and then, component by component, the first
+ * components of `home`. Both paths are absolute; `p` is the path module of the platform, path.win32 or path.posix in a
+ * test, so the comparison is read on the strings alone.
+ */
+export function withinHome(home, at, p = path) {
+  const win = p.sep === '\\';
+  const seps = win ? /[\\/]/ : /\//;
+  const rootOf = (x) => { const r = p.parse(x).root.split(seps).join(p.sep); return win ? r.toLowerCase() : r; };
+  const parts = (x) => x.slice(p.parse(x).root.length).split(seps).filter((c) => c !== '' && c !== '.');
+  if (rootOf(home) !== rootOf(at)) return false;
+  const h = parts(home);
+  const a = parts(at);
+  return a.length <= h.length && a.every((c, i) => c === h[i]);
+}
 
 /**
  * The spellings of the working folder whose components are exempt: process.cwd() (the real path), and the shell's
@@ -52,7 +70,7 @@ function workingFolders() {
  */
 export function guardPath(given, { cwd, file = false } = {}) {
   const raw = String(given);
-  const homes = (cwd === undefined ? workingFolders() : [path.resolve(cwd)]).map(componentsOf);
+  const homes = cwd === undefined ? workingFolders() : [path.resolve(cwd)];
   const base = cwd === undefined ? process.cwd() : path.resolve(cwd);
   const absolute = path.isAbsolute(raw);
   const root = absolute ? path.parse(raw).root : path.parse(base).root;
@@ -62,7 +80,7 @@ export function guardPath(given, { cwd, file = false } = {}) {
   let spelled = '';
   let gone = false;
   const here = () => path.join(root, ...stack.map((s) => s.name));
-  const exempt = () => homes.some((home) => stack.length <= home.length && stack.every((s, i) => s.name === home[i]));
+  const exempt = () => homes.some((home) => withinHome(home, here()));
   const refuse = (why, at) => ({ refusal: { why, at, spelled }, path: path.resolve(base, raw), stat: null });
   for (const { c, mine } of tokens) {
     // A ".." out of a link or of a level that is no folder: the kernel would go up from elsewhere, or fail.

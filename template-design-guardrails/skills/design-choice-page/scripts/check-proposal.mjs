@@ -314,7 +314,7 @@ Exit 0 clean, 1 findings, 2 input error.`;
 const here = path.dirname(fileURLToPath(import.meta.url));
 // A frame-look finding never prints the block: every printed finding escapes its control characters, newlines too, so
 // no page text can print a line of its own. The block is printed alone by the flag below, from the record only.
-const PRINT_BLOCK = 'print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands';
+const PRINT_BLOCK = 'print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look "$R/<page-id>/<revision>" and copy its output into the page as it stands';
 const TEMPLATE = path.join(here, '../templates/proposal.html');
 const DRAW_CSS = path.join(here, '../templates/draw/draw.css');
 
@@ -660,9 +660,10 @@ function parseHtml(html) {
       if (t.tag === 'script' || t.tag === 'style') skips.push([i, end]);
       child.children.push(body);
       child.raw = true;
-      // Where the element's raw text body ends in the page, and where the element itself ends (the ">" of
-      // its closing tag, or the page's end when the block never closes): the placement check anchors there
-      // (F2), never at an indexOf hit of the opening tag, which an attribute value can fake.
+      // Where the element starts (the "<" of its opening tag) and where it ends (the ">" of its closing tag,
+      // or the page's end when the block never closes): the placement check reads these (F2), never an indexOf
+      // hit of the opening tag, which an attribute value can fake.
+      child.rawStart = lt;
       child.rawEnd = end >= n ? n : (() => { const gt = html.indexOf('>', end); return gt === -1 ? n : gt + 1; })();
       const at = body.search(/<[a-zA-Z/!?]/);
       if (at !== -1) child.markupInText = `markup inside the text of a <${t.tag}> block: ${snippet(body, at)}; write no "<" before a letter, "/", "!" or "?" in a style, script, title or other text block, not even in a comment (name a component as Header, not <Header>)`;
@@ -1690,8 +1691,6 @@ export function frameLookPlan(survey) {
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
 }
 
-/** White space, then the frame-look block's opening tag: matched sticky, anchored where the frame block closes. */
-const placementRe = /[ \t\r\n]*<style id="frame-look"[^>]*>/y;
 /**
  * The generated frame-look block: at most one, right after the frame block, with the id alone, equal to the one
  * the look record generates with ASCII white space folded. A "why:" comment waives nothing here: the block is
@@ -1711,19 +1710,14 @@ function checkFrameLook({ root, html, survey, add }) {
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
-    // The frame's own closing tag first: the match must not reach over the draw block's to a later block. The
-    // opening tag is read loosely, the attribute check above holds it to the id alone. The anchor is the
-    // parsed frame block's own end (F2): parseHtml records where each raw-text element ends, so a decoy
-    // opening tag inside an attribute value can never satisfy the placement the way an indexOf hit of the
-    // opening tag did. Read in one pass with a sticky match anchored there: an unanchored regex over a page
-    // that repeats the opening tag (in a comment, say) backtracks over every repeat of it, and the work grows
-    // with the square of the page's size.
+    // Read on the parsed nodes (F2): the frame-look block's own opening tag, however it is spelled (<STYLE
+    // id='frame-look'>, id=frame-look), starts where the frame block's closing tag ends, with only white space
+    // between. parseHtml records where each raw-text element starts and ends, so a decoy opening tag inside an
+    // attribute value or a comment never stands in for the block, and the read is one slice, linear in the page.
     const frameBlock = find(root, (x) => x.tag === 'style' && x.attrs.id === 'frame')[0];
-    let placed = false;
-    if (frameBlock !== undefined && typeof frameBlock.rawEnd === 'number') {
-      placementRe.lastIndex = frameBlock.rawEnd;
-      placed = placementRe.exec(html) !== null;
-    }
+    const start = blocks[0].rawStart;
+    const placed = frameBlock !== undefined && typeof frameBlock.rawEnd === 'number' && typeof start === 'number'
+      && start >= frameBlock.rawEnd && /^[ \t\r\n]*$/.test(html.slice(frameBlock.rawEnd, start));
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
     // The comparison folds ASCII white space only (U+0009, U+000A, U+000C, U+000D, U+0020): these are the
     // characters a browser treats as white space in CSS. A wider fold would let a block that puts another
@@ -1861,6 +1855,23 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   const look = block(root, 'style', 'app-look');
   if (look === null) add('frame', 'the app-look block is missing');
   else {
+    // The comment cut below does not know strings, so a "/*" inside a string would hide from it CSS that a browser
+    // applies. Read on the block as written, comments skipped: a single-quoted string opens and closes on its own line
+    // and holds only letters, digits, space, "-", "_" and "."; anything else is a finding, its content not read. A quote
+    // left open ends at the line break, as in CSS.
+    for (let i = 0; i < look.length;) {
+      if (look.startsWith('/*', i)) {
+        const end = look.indexOf('*/', i + 2);
+        i = end === -1 ? look.length : end + 2;
+      } else if (look[i] === "'") {
+        const quoted = /'([^'\n]*)'/y;
+        quoted.lastIndex = i;
+        const m = quoted.exec(look);
+        if (!m) add('frame', `app-look opens a single quote it does not close on the same line: ${snippet(look, i)}; write a font name as 'Inter', both quotes on one line`);
+        else if (!/^[\p{L}\p{Nd} ._-]*$/u.test(m[1])) add('frame', `app-look quotes ${snippet(m[0])}; between single quotes write only a font name of letters, digits, spaces, "-", "_" and "."`);
+        i = m ? quoted.lastIndex : (look.indexOf('\n', i) + 1 || look.length);
+      } else i += 1;
+    }
     // The ends are trimmed of ASCII white space alone (never with trim(), which strips a no-break space
     // too): a block that opens or closes with one is a block whose selector a browser does not match.
     const body = asciiTrim(withoutBlocks(look, '/*', '*/'));
@@ -1875,7 +1886,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
         const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
-        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\w\s,'-]*$/.test(value) || decl.split("'").length % 2 === 0))) {
+        if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\p{L}\p{Nd}\s,'._-]*$/u.test(value) || decl.split("'").length % 2 === 0))) {
           add('frame', `app-look declares ${snippet(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
         let depth = 0;

@@ -395,8 +395,11 @@ describe('the restored page styles', () => {
   // in var(--surface-edge, transparent) on the step cells, the change marks, the thumbnails and the strip
   // cells and outlines the picked card with it (b09052ee..., from 481ee883...). It moved again when the frame took the
   // FrontX skill's text: the .mini comment and the declaration order of .paths-tbl td.step (4c4dcc04..., from b09052ee...).
-  const FRAME_PIN = '4c4dcc046bcd8b5a76f4dbde082ad09f7d848519decdb311b2b16a3d8ec53e93';
-  const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
+  // It moved again when the line defaults changed: --line the 45% mix of the text into the background, --line-strong
+  // the 70% one (1abc5ef4..., from 4c4dcc04...).
+  const FRAME_PIN = '1abc5ef44be6256935cd5ff17c68a87e4f310e347a4c60098b8c302fabec8181';
+  // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c1..., from 67ff31bb...).
+  const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -476,7 +479,10 @@ describe('the restored page styles', () => {
     };
     for (const status of ['--ok', '--warn', '--info', '--danger']) expect(variable(status), status).toBe('var(--text)');
     for (const soft of ['--ok-soft', '--warn-soft', '--info-soft', '--danger-soft']) expect(variable(soft), soft).toBe('var(--bg)');
-    expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 45%, var(--bg))');
+    // With no look the strong line has more contrast against the background than the line: measured in Chromium
+    // on Canvas and CanvasText, --line 3.35:1 and --line-strong 8.52:1 in the light scheme, 4.53:1 and 9.43:1 in the dark.
+    expect(variable('--line')).toBe('color-mix(in srgb, var(--text) 45%, var(--bg))');
+    expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 70%, var(--bg))');
   });
 
   it('derives the drawing kit dependents from the kit base pair, in draw.css', () => {
@@ -489,6 +495,9 @@ describe('the restored page styles', () => {
       expect(m, `${name} in draw.css`).not.toBeNull();
       return m[1].trim();
     };
+    // The card surface follows the kit background, so a dark look that gives only the base pair never draws white
+    // cards on a light system.
+    expect(variable('--d-surface')).toBe('var(--d-bg)');
     expect(variable('--d-muted')).toBe('var(--d-text)');
     expect(variable('--d-subtle')).toBe('color-mix(in srgb, var(--d-text) 8%, var(--d-surface))');
     expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-text) 20%, var(--d-surface))');
@@ -915,7 +924,7 @@ describe('the generated frame-look block', () => {
   const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
   // The differs finding never prints the block (every printed finding escapes its newlines); it names the
   // --frame-look flag, which prints the block alone.
-  const PRINT_BLOCK = 'print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands';
+  const PRINT_BLOCK = 'print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look "$R/<page-id>/<revision>" and copy its output into the page as it stands';
   const DIFFERS = () => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`;
   /** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
   const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
@@ -1674,6 +1683,30 @@ describe('the generated frame-look block', () => {
       expect(shape(' \t.d-app { --d-bg: #ffffff; }\n ')).toEqual([]);
     });
 
+    it('reads each single-quoted string of the app-look block as written: on one line, letters, digits, space, "-", "_" and "." alone', () => {
+      // The comment cut does not know strings: a "/*" inside a font name hid from the check CSS a browser applies.
+      // X1 sets --bg on .d-app; X2 closes the rule, paints :root red and hides the page. The string is not read
+      // further: whatever it holds beyond the allowed characters is a finding.
+      const quoteFindings = (appLook) => findings(fillSkeleton(appLook)).filter((f) => f.startsWith('[frame] app-look opens a single quote') || f.startsWith('[frame] app-look quotes '));
+      const quotes = (s) => `[frame] app-look quotes ${JSON.stringify(s)}; between single quotes write only a font name of letters, digits, spaces, "-", "_" and "."`;
+      const opens = (s) => `[frame] app-look opens a single quote it does not close on the same line: ${JSON.stringify(s)}; write a font name as 'Inter', both quotes on one line`;
+      const rest = 'ui-sans-serif, system-ui, sans-serif';
+      const x1 = `.d-app {\n  --d-font: 'Inter/*', x; --bg: red; --d-font: '*/', ${rest};\n}`;
+      const x2 = `.d-app {\n  --d-font: 'Inter/*', x; } :root { --bg: red; } body { display: none; } .d-app { --d-font: '*/', ${rest};\n}`;
+      expect(quoteFindings(x1)).toEqual([quotes("'Inter/*'"), quotes("'*/'")]);
+      expect(quoteFindings(x2)).toEqual([quotes("'Inter/*'"), quotes("'*/'")]);
+      // A quote left open ends at the line break, as in CSS; the next line is read afresh.
+      expect(quoteFindings(`.d-app {\n  --d-font: 'Inter, ${rest};\n  --d-bg: #ffffff;\n}`)).toEqual([opens(`'Inter, ${rest};\n  --d-bg: #ffffff;`.slice(0, 40))]);
+      for (const [name, css] of [[';', "'In;ter'"], ['{ and }', "'In{ter}'"], ['/* and */', "'In/*ter*/'"]]) {
+        expect(quoteFindings(`.d-app {\n  --d-font: ${css}, ${rest};\n  --d-bg: #ffffff;\n}`), name).toEqual([quotes(css)]);
+      }
+      // Every font name the templates, the worked examples and the tests of both skills write passes the [frame]
+      // rules, and so do a name in letters of another script and one with a dot (the font list kind is a check of its own).
+      for (const font of ['Inter', "'Inter'", "'Segoe UI'", "'SF Pro Text'", "'JetBrains Mono'", "'SF Mono'", "'Kitlinksecret'", "'Fitting Font'", "'メイリオ'", "'Font_2.1-x'"]) {
+        expect(findings(fillSkeleton(`.d-app {\n  --d-font: ${font}, ${rest};\n}`)).filter((f) => f.startsWith('[frame]')), font).toEqual([]);
+      }
+    });
+
     it('writes --surface-edge on its own last line of the block', () => {
       const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
       const plan = check.frameLookPlan({ look, colorScheme: 'light' });
@@ -1686,10 +1719,31 @@ describe('the generated frame-look block', () => {
 });
 
 describe('the placement check on a hostile page', () => {
-  // The placement check reads the raw page text: a page that repeats the frame block's opening tag with no
-  // closing tag in reach (in a comment, say) made the unanchored regex of the first reading backtrack over
-  // every repeat, and the work grew with the square of the page's size. It reads in one pass now: the first
-  // opening tag, the next closing tag, then a sticky match anchored where the block closes.
+  // The placement check reads the parsed nodes (F2): the frame-look block's own opening tag must start where the
+  // frame block's closing tag ends, with only white space between, so neither a decoy tag in an attribute value or
+  // a comment nor the spelling of the real opening tag changes the answer. A page that repeats the frame block's
+  // opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the first reading
+  // backtrack over every repeat, and the work grew with the square of the page's size; the read is one slice now.
+  it('takes a correctly placed block whatever the spelling of its opening tag', () => {
+    // A browser reads <STYLE id='frame-look'> and <style id=frame-look> as the same block; the regex of the
+    // earlier reading took only <style id="frame-look" and gave a placement finding for a block in its place.
+    const folder = path.join(skill, 'assets/proposals/account-settings/r1');
+    const base = readFileSync(path.join(folder, 'proposal.html'), 'utf8');
+    const survey = JSON.parse(readFileSync(path.join(folder, 'look.json'), 'utf8'));
+    const findings = (page) => check.checkPage(page, { survey, html: page }).findings;
+    expect(findings(base)).toEqual([]);
+    const MISPLACED = '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block';
+    for (const tag of ["<STYLE id='frame-look'>", '<style id=frame-look>', '<style\n  id = "frame-look" >']) {
+      expect(base.split('<style id="frame-look">')).toHaveLength(2);
+      const page = base.replace('<style id="frame-look">', tag);
+      expect(findings(page), tag).toEqual([]);
+      // The same block moved after the draw block is still out of place.
+      const block = /<style id="frame-look">[^<]*<\/style>\n?/.exec(base)[0];
+      const moved = base.replace(block, '').replace('</head>', `${block.replace('<style id="frame-look">', tag)}</head>`);
+      expect(findings(moved), tag).toContain(MISPLACED);
+    }
+  });
+
   it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
     const base = readText(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'));
     expect(base.includes('<style id="frame-look">')).toBe(true);

@@ -49,7 +49,7 @@
 :root {
   color-scheme: light dark;
   --bg: Canvas; --raise: color-mix(in srgb, var(--text) 4%, var(--bg)); --raise-2: color-mix(in srgb, var(--text) 8%, var(--bg)); --text: CanvasText; --muted: var(--text);
-  --line: var(--text); --line-strong: color-mix(in srgb, var(--text) 45%, var(--bg)); --link: var(--text);
+  --line: color-mix(in srgb, var(--text) 45%, var(--bg)); --line-strong: color-mix(in srgb, var(--text) 70%, var(--bg)); --link: var(--text);
   --ok: var(--text); --ok-soft: var(--bg); --warn: var(--text); --warn-soft: var(--bg); --info: var(--text); --info-soft: var(--bg);
   --danger: var(--text); --danger-soft: var(--bg); --accent: Highlight; --on-accent: HighlightText;
   --note: var(--text); --note-text: var(--bg); --radius: 10px; --radius-md: 8px;
@@ -348,7 +348,7 @@ dialog button:hover { background: var(--raise); }
   restyles them.
 */
 .d-app {
-  --d-bg: Canvas; --d-surface: Canvas; --d-text: CanvasText;
+  --d-bg: Canvas; --d-surface: var(--d-bg); --d-text: CanvasText;
   --d-muted: var(--d-text); --d-subtle: color-mix(in srgb, var(--d-text) 8%, var(--d-surface)); --d-line: color-mix(in srgb, var(--d-text) 20%, var(--d-surface));
   --d-accent: Highlight; --d-accent-text: HighlightText;
   --d-ok: var(--d-text); --d-ok-soft: var(--d-bg); --d-warn: var(--d-text); --d-warn-soft: var(--d-bg);
