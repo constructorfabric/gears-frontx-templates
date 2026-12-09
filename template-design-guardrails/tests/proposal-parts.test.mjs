@@ -536,6 +536,20 @@ describe('the page checks both design skills share', () => {
     expect(found(inMain(inMain(page, outside('#ff0000')), fill), 'colour')).toEqual([PAINT('stop', 'stop-color', '#ff0000')]);
   });
 
+  // A page with two svg.brand-defs defines its logo twice: that is the [mark] finding, and neither definition is a logo
+  // the checks read, so no exempt region. A paint url(#id) from main may reach a gradient in the second, and the
+  // gradient is held to the paint rule itself.
+  it('holds a second svg.brand-defs to the colour rule like any svg of the page, beside its [mark] finding', () => {
+    const page = example('docs-redesign/r1');
+    const second = (stop) => changed(page, '</symbol></svg>', `</symbol></svg><svg class="brand-defs" aria-hidden="true"><linearGradient id="g"><stop offset="0" stop-color="${stop}"/></linearGradient></svg>`);
+    const fill = '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>';
+    for (const stop of ['var(--accent)', '#ff0000']) {
+      expect(found(inMain(second(stop), fill), 'mark'), stop).toContain('[mark] 2 brand definitions (svg.brand-defs); the logo is defined once');
+    }
+    expect(found(inMain(second('var(--accent)'), fill), 'colour')).toEqual([]);
+    expect(found(inMain(second('#ff0000'), fill), 'colour')).toEqual([PAINT('stop', 'stop-color', '#ff0000')]);
+  });
+
   // The drawing loop and the use check ask whether a node lies in a .d-logo: the answer comes from one set, made by one
   // walk, not from a walk up the ancestors of each node, which grew with the square of the nesting depth. The parser
   // goes down at most 512 levels, so the drawing nests as deep as that allows, with long class lists on the levels.

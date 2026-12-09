@@ -1373,7 +1373,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     symlinkSync(path.join(root, 'outside.md'), path.join(page, 'skipped.md'));
     expect(run(page)).toEqual({ code: 1, lines: ['r3: [record] a symbolic link, not a revision folder', 'skipped.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', 'state: damaged', '2 finding(s)'] });
     expect(readFileSync(choice(page, 'r2')).equals(kept)).toBe(true);
-    rmSync(path.join(page, 'r3'));
+    unlinkSync(path.join(page, 'r3'));
     rmSync(path.join(page, 'skipped.md'));
     // A whole mark beside a revision decides nothing.
     writeFileSync(path.join(page, 'skipped.md'), MARK['skipped.md']);

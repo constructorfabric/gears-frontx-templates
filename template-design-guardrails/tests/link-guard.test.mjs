@@ -7,7 +7,7 @@
  * system link, which the rule must let pass while it is a parent of the working folder.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -179,7 +179,7 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
       expect(readFileSync(r2).equals(kept), arg).toBe(true);
     }
     // By its real path the same record checks clean and is published.
-    rmSync(path.join(page, 'r3'));
+    unlinkSync(path.join(page, 'r3'));
     rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), kept);
     expect(mainIn(T, [`${RECORDS}/team-tasks/r2/.CHOICE.md.tmp`])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
