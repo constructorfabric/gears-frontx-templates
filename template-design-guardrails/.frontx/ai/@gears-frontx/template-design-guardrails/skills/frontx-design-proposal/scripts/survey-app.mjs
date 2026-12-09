@@ -667,14 +667,19 @@ function frameCallColour(fn, args) {
   if (fn === 'hsl' || fn === 'hsla') {
     const h = chans[0].kind === 'word' ? 0 : frameHueOf(chans[0]);
     if (h === null || !Number.isFinite(frameChannel(chans[1], 100)) || !Number.isFinite(frameChannel(chans[2], 100))) return null;
-    // The saturation is clamped to 0% at parse time (CSS Color 4, 7); a saturation percentage is
-    // clamped to 100% too, as the browser parses it: the canvas probe paints hsl(15 150% 50%) and
-    // hsl(15, 150%, 50%) as #ff4000, the 100% colour, while a bare number keeps its over-100 value
-    // (hsl(15 150 50) paints #ff2000 unclamped). Lightness lands where the final clip takes it either way.
+    // The saturation is clamped to 0 at parse time (CSS Color 4, 7); it is clamped to 100% only where
+    // the browser clamps it, read off headless Chromium (canvas fillStyle, getComputedStyle agreeing,
+    // .golem/s2/b7-probe.log): a call whose saturation and lightness are both percentages clamps it at
+    // 100% (hsl(15 150% 50%) paints #ff4000, the colour of 100%), while any bare number among the two
+    // leaves it as it stands (hsl(15 150 50), hsl(15 150% 50) and hsl(15 150 50%) all paint #ff2000,
+    // not the clamped #ff4000). Lightness is clamped to 0..100 in every form.
+    const pctForm = chans[1].unit === '%' && chans[2].unit === '%';
     const satRaw = frameChannel(chans[1], 100);
-    const sat = Math.max(0, chans[1].unit === '%' ? Math.min(100, satRaw) : satRaw) / 100;
+    const sat = pctForm ? Math.max(0, Math.min(100, satRaw)) : satRaw;
     const light = Math.max(0, Math.min(100, frameChannel(chans[2], 100))) / 100;
-    return frameHslRgb(h, sat, light).map((c) => Math.max(0, Math.min(255, Math.round(c))));
+    // A saturation over 1 paints channels outside 0..255; the browser clips them at paint (CSS Color 4,
+    // 15.1: an out-of-range sRGB channel is clamped), so the clip stands before the byte is rounded.
+    return frameHslRgb(h, sat / 100, light).map((c) => Math.round(Math.max(0, Math.min(255, c))));
   }
   if (fn === 'oklch' || fn === 'oklab') {
     // L clamped to 0..1 (100% = 1), a and b against 100% = 0.4, C clamped to 0 (CSS Color 4, 9.4);

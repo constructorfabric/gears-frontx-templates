@@ -485,15 +485,19 @@ describe('the generated frame-look block', () => {
       expect(bgOf('rgb(254.5 0 0)', '#000000')).toBe('--bg: #ff0000; --text: #000000;');
     });
 
-    it('clamps a saturation percentage to 100% where the browser parses it, a bare number not', () => {
-      // 7: the parsed saturation is clamped to 0% and 100% (canvas probe, .golem/s2/b6-probe2.log):
-      // Chrome paints hsl(15 150% 50%) and hsl(15, 150%, 50%) as #ff4000, the colour of 100%, the same
-      // at 120% and 300%; a bare number is not clamped at parse time, so hsl(15 150 50) keeps its
-      // over-100 value and paints #ff2000. The lower clamp holds in both forms: hsl(15 -30% 50%) is the
-      // grey #808080 of saturation 0.
+    it('clamps a saturation percentage to 100% only where the browser parses it, a bare number not', () => {
+      // 7: the parsed saturation is clamped to 0% (canvas probes, .golem/s2/b6-probe2.log and
+      // .golem/s2/b7-probe.log): Chrome clamps the saturation to 100% only when the saturation and the
+      // lightness are both percentages, painting hsl(15 150% 50%) and hsl(15, 150%, 50%) as #ff4000,
+      // the colour of 100%; with any bare number among the two it does not clamp, and hsl(15 150 50),
+      // hsl(15 150% 50) and hsl(15 150 50%) all paint #ff2000, the over-100 saturation with the channels
+      // that run past 0..255 clipped at paint. The lower clamp holds in both forms: hsl(15 -30% 50%) is
+      // the grey #808080 of saturation 0.
       expect(bgOf('hsl(15 150% 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
       expect(bgOf('hsl(15, 150%, 50%)', '#000000')).toBe('--bg: #ff4000; --text: #000000;');
       expect(bgOf('hsl(15 150 50)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
+      expect(bgOf('hsl(15 150% 50)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
+      expect(bgOf('hsl(15 150 50%)', '#000000')).toBe('--bg: #ff2000; --text: #000000;');
       expect(bgOf('hsl(15 -30% 50%)', '#000000')).toBe('--bg: #808080; --text: #000000;');
     });
 
