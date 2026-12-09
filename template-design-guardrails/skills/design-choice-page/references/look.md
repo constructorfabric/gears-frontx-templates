@@ -8,7 +8,7 @@ Four keys the check reads:
 
 - `look`: the drawing kit's `--d-*` values by property name without the leading dashes, as the look file records them: `"bg": "#f1f5f9"` stands for `--d-bg: #f1f5f9;`, `"nav-bg"` for `--d-nav-bg`. Which properties exist and what each draws is in `references/drawing-kit.md`; the frame of the page reads a subset of the same values into its own block ("The frame colours" below).
 - `variants`: the classes the page's app window (`window`), its navigation (`nav`), its phone header (`phone`) and its brand (`brand`) carry, as `templates/draw/blocks.html` defines them.
-- `brandDefs`: the app's logo as one `<svg class="brand-defs">` holding `<symbol id="brand-mark">`, pasted once right after `<body>`, or `null` when there is none to inline. A `<use>` in it points only at an id defined in that same `svg.brand-defs`, at most 16 of them.
+- `brandDefs`: the app's logo as one `<svg class="brand-defs">` holding `<symbol id="brand-mark">`, pasted once right after `<body>` as it is, with nothing added beside the symbol (the check compares the whole `svg.brand-defs` with it), or `null` when there is none to inline. A `<use>` in it points only at an id defined in that same `svg.brand-defs`, at most 16 of them.
 - `brandMark`: the mark the page's brands carry; the shapes it may take are under "The brandMark shapes" below.
 
 Two optional helpers the page is assembled from (the check reads neither: without them the page is assembled by hand from `look`, `variants` and "Filling it by hand"):

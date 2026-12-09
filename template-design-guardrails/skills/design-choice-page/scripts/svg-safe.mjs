@@ -7,6 +7,14 @@
 
 /** Whitespace, as CSS and HTML read it. */
 const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+/** The value without ASCII white space at either end, trimmed by one pass, never by an anchored pattern over a long run. */
+const asciiTrim = (v) => {
+  let a = 0;
+  let b = v.length;
+  while (a < b && isWs(v[a])) a += 1;
+  while (b > a && isWs(v[b - 1])) b -= 1;
+  return a === 0 && b === v.length ? v : v.slice(a, b);
+};
 
 /** The text without every block from `open` to `close`; a block left open runs to the end. One pass, no regular expression. */
 export function withoutBlocks(text, open, close) {
@@ -66,9 +74,11 @@ const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
 // a "." (the SVG grammar reads translate(10-5) as 10 and -5, scale(.5.5) as .5 and .5, as minified logos write them).
 // The number pattern has one way to match, so this stays linear: an integer part followed by "." always takes the
 // fraction, so 1.5 can never be read as 1 and .5 through the empty separator.
+// The value is trimmed of ASCII white space by a loop before the test (asciiTrim), so the pattern has no outer white-space
+// run: an anchored "^\s*" or "\s*$" gives a long run back one character at a time and rescans the rest, quadratic.
 const NUM = '[+-]?(?:[0-9]+(?:\\.[0-9]*|(?!\\.))|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?';
 const CALL = `[a-zA-Z]+\\s*\\(\\s*${NUM}(?:(?:\\s*,\\s*|\\s+|(?=[+.-]))${NUM})*\\s*\\)`;
-const TRANSFORM_LIST = new RegExp(`^\\s*(?:${CALL}(?:(?:\\s*,\\s*|\\s*)${CALL})*)?\\s*$`);
+const TRANSFORM_LIST = new RegExp(`^(?:${CALL}(?:(?:\\s*,\\s*|\\s*)${CALL})*)?$`);
 const VAR_NAME_ONLY =/\s*--[\w-]{1,100}\s*\)/y;
 const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
 /**
@@ -78,7 +88,7 @@ const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') |
  */
 function callsAllowed(name, value) {
   const allowed = SVG_FUNCTIONS[name] ?? [];
-  if (allowed === TRANSFORM_FUNCTIONS && !TRANSFORM_LIST.test(value)) return false;
+  if (allowed === TRANSFORM_FUNCTIONS && !TRANSFORM_LIST.test(asciiTrim(value))) return false;
   for (let p = value.indexOf('('); p !== -1; p = value.indexOf('(', p + 1)) {
     let e = p;
     while (e > 0 && isWs(value[e - 1])) e -= 1;
