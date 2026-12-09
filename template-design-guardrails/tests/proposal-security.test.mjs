@@ -1450,6 +1450,8 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   // XML Base moves the base a relative address or a fragment resolves against: <use href="#g"> under it can load an outside file.
   const BASE = (tag, name) => `[external] <${tag} ${name}> changes the base the page's addresses resolve against, which a proposal page does not need; drop it`;
+  // An object embeds another document: outside a logo and a drawing it is named for that too.
+  const EMBEDS = (tag) => `[external] <${tag}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`;
   it.each([
     ['xml:base on svg over a fragment use', 'svg', 'xml:base', '<svg xml:base="https://attacker.example/a.svg"><use href="#g"/></svg>'],
     ['xml:base on an html element', 'span', 'xml:base', '<span xml:base="https://attacker.example/">x</span>'],
@@ -1463,7 +1465,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   it.each([
     ['the base element', '<base href="https://attacker.example/">', ['[external] <base> is not allowed', '[external] <base href="https://attacker.example/"> points outside the page']],
-    ['codebase on object', '<object codebase="https://attacker.example/"></object>', ['[external] <object> is not allowed', '[external] <object codebase="https://attacker.example/"> points outside the page']],
+    ['codebase on object', '<object codebase="https://attacker.example/"></object>', ['[external] <object> is not allowed', '[external] <object codebase="https://attacker.example/"> points outside the page', EMBEDS('object')]],
     ['codebase on applet', '<applet codebase="https://attacker.example/"></applet>', ['[external] <applet> is not allowed', '[external] <applet codebase="https://attacker.example/"> points outside the page']],
   ])('refuses %s, which moves the base of addresses', (_, html, expected) => {
     const found = findings(atEnd(html));
@@ -1673,9 +1675,10 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
   // nothing to read it against: that finding stands beside the mark one, and the mark rule is what this test holds.
   it('refuses a logo definition of more than 16 <use> elements across nested levels, with no survey.json', () => {
     const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
-    // Eight levels of symbols, each drawing the next twice: 16 uses, and one more in the last row.
+    // Eight levels of symbols inside the logo's symbol, each drawing the next twice: 16 uses, and one more in the last
+    // row. With no record the definition holds only symbol#brand-mark, so the levels stand inside it, not beside it.
     const levels = (extra) => Array.from({ length: 8 }, (_, k) => `<symbol id="s${k}">${`<use href="#s${k + 1}"/>`.repeat(k === 7 ? 2 + extra : 2)}</symbol>`).join('');
-    const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/></symbol>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol>`);
+    const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol></symbol>`);
     const noRecord = (html) => check.checkPage(html).findings;
     const NO_RECORD = '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
     expect(noRecord(defs(-1))).toEqual([NO_RECORD]);

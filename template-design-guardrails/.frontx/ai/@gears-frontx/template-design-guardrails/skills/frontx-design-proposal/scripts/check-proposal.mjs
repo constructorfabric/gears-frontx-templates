@@ -25,7 +25,10 @@
  *   or HTML escapes, comments included (a comment does not name url() or
  *   @import: the check reads comments as CSS); a control character a browser keeps in an address; an
  *   iframe, object, embed, link, base, frame, applet, portal, SVG animation
- *   or foreignObject; math or any MathML element, an svg desc anywhere, and
+ *   or foreignObject; outside a logo and a drawing, an element that embeds
+ *   an image or another document (img, a data: image included, picture,
+ *   source, video, audio, canvas, object, embed, iframe, svg image or
+ *   feImage, a use of another document); math or any MathML element, an svg desc anywhere, and
  *   inside svg any element but the drawing elements of SVG_ELEMENTS (the
  *   drawing elements an inlined logo may use); a meta http-equiv other than the
  *   skeleton's Content-Security-Policy, and, read from the raw text apart
@@ -139,14 +142,18 @@
  *   (no script, no reference outside the page), or an img whose src is a
  *   data: image under the survey's size cap; with survey.json beside the
  *   page, the same mark the survey gives (brandMark), and when it gives
- *   brandDefs, the logo defined once and never inlined again; anywhere on
- *   the page, a <use> that refers to anything but #brand-mark;
+ *   brandDefs, the logo defined once and never inlined again, with the
+ *   definition svg as a whole equal to brandDefs (with no survey.json beside
+ *   the page it holds only symbol#brand-mark); a second symbol#brand-mark
+ *   anywhere; anywhere on the page, a <use> that refers to anything but
+ *   #brand-mark;
  * - colour: the colour rule where a drawing's own checks do not reach: a
  *   <font> element anywhere; the HTML attributes color, bgcolor, text, link,
  *   vlink, alink, bordercolor and background on any element; an svg paint
  *   attribute (fill, stroke, stop-color, flood-color, lighting-color, color)
  *   outside a logo that is not none, currentColor, url(#id) of an element of
- *   this page or var() of a frame colour variable; a style attribute outside a
+ *   this page outside the logo definition (svg.brand-defs) or var() of a
+ *   frame colour variable; a style attribute outside a
  *   drawing's canvas that sets anything but --cols, --w or --h, or a raw
  *   colour. The top bar's FrontX mark is exempt from the paint rule only while
  *   it equals the mark of templates/proposal.html;
@@ -1414,6 +1421,9 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   if (defs.length > 1) add('mark', `${defs.length} brand definitions (svg.brand-defs); the logo is defined once`);
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
+  // A browser draws the first element with the id, so a second symbol#brand-mark, in the definition or elsewhere, can stand in for the logo.
+  const brandSymbols = find(root, (n) => n.tag === 'symbol' && n.attrs.id === 'brand-mark').length;
+  if (brandSymbols > 1) add('mark', `${brandSymbols} <symbol id="brand-mark"> on the page; the logo is defined once, in svg.brand-defs`);
   // The nodes the drawing checks read (drawn) and the logos, each checked on its own (logoParts): checkColours
   // reads every other style attribute and svg paint.
   const drawn = new Set();
@@ -1526,7 +1536,12 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       for (const t of n.children) if (typeof t === 'string' && words(t) > 16) add('drawing', `#${clip(d.attrs.id)}: a text of ${words(t)} words; drawings carry labels, not paragraphs`);
     }
   }
-  checkColours({ root, drawn, logoParts, firstById, add });
+  // The nodes of every logo definition, by one walk in document order (a parent comes before its children): a walk up
+  // the ancestors per paint reference would grow with references times depth.
+  const defNodes = new Set();
+  for (const n of walk(root)) if (defSet.has(n) || defNodes.has(n.parent)) defNodes.add(n);
+  checkEmbeds({ root, drawn, logoParts, add });
+  checkColours({ root, drawn, logoParts, firstById, defNodes, add });
   for (const list of noteLists) {
     if (!drawingIds.has(list.attrs['data-for'])) add('pins', `notes list for ${snippet(list.attrs['data-for'])} has no drawing`);
     for (const li of find(list, (n) => n.tag === 'li')) {
@@ -1910,9 +1925,14 @@ function checkBrandSymbol(defsSvg, survey, add) {
   const uses = find(defsSvg, (n) => n.tag === 'use').length;
   if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} allowed: a browser draws the target of each use, so uses of uses draw shapes without bound`);
   if (survey && 'brandDefs' in survey) {
-    const theirs = survey.brandDefs ? find(parseHtml(survey.brandDefs), (n) => n.tag === 'symbol')[0] : null;
+    // The whole definition svg is compared, not just the symbol: a gradient or a pattern beside the symbol would paint
+    // the page's svgs a colour of its own through url(#id).
+    const theirs = survey.brandDefs ? parseHtml(survey.brandDefs).children.find((c) => typeof c !== 'string') ?? null : null;
     if (!theirs) add('mark', 'survey.json defines no logo (brandDefs is null); remove svg.brand-defs and paste brandHtml');
-    else if (serialize(symbol) !== serialize(theirs)) add('mark', 'the logo definition differs from survey.json brandDefs; paste it as it is');
+    else if (serialize(defsSvg) !== serialize(theirs)) add('mark', 'the logo definition differs from survey.json brandDefs; paste it as it is');
+  } else {
+    const kids = defsSvg.children.filter((c) => typeof c !== 'string');
+    if (kids.length !== 1 || kids[0] !== symbol) add('mark', 'the logo definition (svg.brand-defs) holds more than <symbol id="brand-mark">; with no survey.json beside the page it holds only the symbol');
   }
 }
 
@@ -1944,12 +1964,19 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
   }
 }
 
-/** An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page, or var() of a frame colour variable. */
-function paintFits(value, firstById) {
+/**
+ * An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page outside the logo definition
+ * (svg.brand-defs, defNodes), or var() of a frame colour variable. The definition paints its own colours, so a paint
+ * server in it would give an svg outside the logo a colour of its own.
+ */
+function paintFits(value, firstById, defNodes) {
   const v = asciiTrim(value);
   if (/^(?:none|currentcolor)$/i.test(v)) return true;
   const url = PAINT_URL.exec(v);
-  if (url) return firstById.has(`#${url[2]}`);
+  if (url) {
+    const target = firstById.get(`#${url[2]}`);
+    return target !== undefined && !defNodes.has(target);
+  }
   const m = PAINT_VAR.exec(v);
   return m !== null && FRAME_COLOUR_VARS.includes(m[1]);
 }
@@ -1957,18 +1984,19 @@ function paintFits(value, firstById) {
 /**
  * The colour rule where a drawing's own checks do not reach: the frame and the drawing kit give every colour on the
  * page. <font> and the old HTML colour attributes are findings anywhere, inside drawings too. An svg paints only with
- * what paintFits allows; the logos are the exception (logoParts), each checked on its own terms where it is read. A
+ * what paintFits allows (a gradient or a pattern of the page is itself under the rule: stop-color, flood-color,
+ * lighting-color, and fill and stroke inside a pattern, marker, mask or filter); the logos are the exception (logoParts), each checked on its own terms where it is read. A
  * style attribute the drawing checks did not read (drawn) holds what one inside a drawing holds: --cols, --w and --h,
  * with no raw colour. Values are read decoded (attrs), findings quote them as written.
  */
-function checkColours({ root, drawn, logoParts, firstById, add }) {
+function checkColours({ root, drawn, logoParts, firstById, defNodes, add }) {
   for (const n of walk(root)) {
     const at = `<${clip(svgName(n.tag))}>`;
     if (n.ns === 'html' && n.tag === 'font') add('colour', `${at} sets a colour and type of its own; write the text without it, the frame gives the page its colours`);
     else if (n.ns === 'html') {
       for (const k of HTML_COLOUR_ATTRS) if (n.attrs[k] !== undefined) add('colour', `${at} carries ${k}=${snippet(asWritten(n, k))}, which paints a colour or a background of its own; remove it, the frame gives the page its colours`);
     } else if (n.ns === 'svg' && !logoParts.has(n)) {
-      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page or var() of a frame colour (var(--text))`);
+      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById, defNodes)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))`);
     }
     if (n.attrs.style !== undefined && !drawn.has(n)) {
       for (const decl of n.attrs.style.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -1977,6 +2005,23 @@ function checkColours({ root, drawn, logoParts, firstById, add }) {
         else if (RAW_COLOUR.test(rest.join(':'))) add('colour', `${at} raw colour in style ${snippet(decl)}`);
       }
     }
+  }
+}
+
+/** The elements that embed an image or another document; an svg image and feImage as the check reads them, lowercased. */
+const EMBEDS = new Set(['img', 'picture', 'source', 'video', 'audio', 'canvas', 'object', 'embed', 'iframe', 'image', 'feimage']);
+
+/**
+ * Outside a logo and a drawing a page embeds no image and no other document: no img (a data: image included),
+ * picture, source, video, audio, canvas, object, embed, iframe, svg image or feImage, and no use whose reference is
+ * not to this page. Inside a drawing (drawn) the drawing's own checks read them; a logo (logoParts) is checked on its
+ * own terms. A .d-logo outside a drawing is no logo the checks read, as for the colour rule, so it is held here too.
+ */
+function checkEmbeds({ root, drawn, logoParts, add }) {
+  for (const n of walk(root)) {
+    if (drawn.has(n) || logoParts.has(n)) continue;
+    const foreignUse = n.tag === 'use' && ['href', 'xlink:href'].some((k) => n.attrs[k] !== undefined && !n.attrs[k].startsWith('#'));
+    if (EMBEDS.has(n.tag) || foreignUse) add('external', `<${clip(n.tag)}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`);
   }
 }
 
