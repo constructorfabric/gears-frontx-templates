@@ -1257,6 +1257,44 @@ describe('the generated frame-look block', () => {
     expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'oklch(0.5 -0.1 100)' } }).css).toContain('--text: #636363;');
   });
 
+  it('rounds the rgb channels the way Chrome paints them', () => {
+    // Half channels are real look values (rgb(100% 50% 0%) holds 127.5), and the block carries bytes,
+    // so the rounding is the browser's, read off a headless Chromium canvas probe (the value painted
+    // into an sRGB canvas and read back with getImageData; fillStyle and getComputedStyle agree):
+    // 127.5 paints 128, 10.5 paints 11, 0.5 paints 1, 254.5 clips to 255. Round half up on the
+    // clamped channel, and the hex is never a broken fraction like #ff7f.800.
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'rgb(100% 50% 0%)' } }).css).toContain('--text: #ff8000;');
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(10.5 0 0)' } }).css).toContain('--text: #0b0000;');
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(10.5, 0, 0)' } }).css).toContain('--text: #0b0000;');
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(0.5 0 0)' } }).css).toContain('--text: #010000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'rgb(254.5 0 0)' } }).css).toContain('--text: #ff0000;');
+  });
+
+  it('clamps the hsl saturation where Chrome clamps it, and clips the channels it leaves open', () => {
+    // Read off headless Chromium (canvas fillStyle, getComputedStyle agreeing): a call whose
+    // saturation and lightness are both percentages clamps the saturation at 100%, so hsl(15 150% 50%)
+    // paints the #ff4000 of hsl(15 100% 50%); with a bare-number saturation or lightness the browser
+    // does not clamp it and paints the over-running channels clipped: hsl(15 150 50) is #ff2000 (the
+    // unclamped colour of hsl(15 150% 50%) with its blue channel clipped to 0), hsl(15 200 50) is
+    // #ff0000, and an out-of-range lightness still paints black or white (hsl(15 150 150) is white).
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150% 50%)' } }).css).toContain('--text: #ff4000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15, 150%, 50%)' } }).css).toContain('--text: #ff4000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 50)' } }).css).toContain('--text: #ff2000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150% 50)' } }).css).toContain('--text: #ff2000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 50%)' } }).css).toContain('--text: #ff2000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 200 50)' } }).css).toContain('--text: #ff0000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(15 150 150)' } }).css).toContain('--text: #ffffff;');
+  });
+
+  it('keeps the sign of a channel below zero through the sRGB transfer functions', () => {
+    // lin_sRGB of section 19 reads the threshold and the curve on |c| and keeps the sign: a display-p3
+    // channel of -0.5 linearizes to about -0.214, where a negative falling into the c / 12.92 branch
+    // would give -0.0387. The probe paints color(display-p3 -0.5 0.2 0.1) as #003b1d, which is the
+    // signed conversion followed by the channel clip into the sRGB gamut (the same #003b1d the fixed
+    // formulas give, so the probe and the spec agree); with the sign dropped the block carried #003518.
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'color(display-p3 -0.5 0.2 0.1)' } }).css).toContain('--text: #003b1d;');
+  });
+
   it('sends a translucent value of the new forms to the system colours with its group', () => {
     // An alpha below 1 (or 100%) resolves to no colour, whatever the form: the frame would paint it over
     // nothing, so the group it stands in falls back whole, with no frameFallback entry of its own.

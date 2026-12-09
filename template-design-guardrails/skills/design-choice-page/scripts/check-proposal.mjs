@@ -1293,9 +1293,18 @@ const FRAME_ANGLE = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
  * it: that is the stated mapping, no gamut mapping - the frame writes the nearest sRGB colour.
  */
 // sRGB's own transfer function, linear light to gamma-encoded (section 10.2, gam_sRGB in section 19),
-// and its inverse (lin_sRGB in section 19): display-p3 shares the curve (section 10.4).
-const frameGam = (c) => c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
-const frameLin = (c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+// and its inverse (lin_sRGB in section 19): display-p3 shares the curve (section 10.4). A channel may
+// leave the 0..1 window through zero (a display-p3 channel of -0.5), so both read the threshold and
+// the curve on |c| and keep the sign: lin_sRGB(-0.5) is -0.214, where a negative falling into the
+// c / 12.92 branch would give -0.0387, and gam_sRGB mirrors the same shape.
+const frameGam = (c) => {
+  const a = Math.abs(c);
+  return a <= 0.0031308 ? 12.92 * c : Math.sign(c) * (1.055 * a ** (1 / 2.4) - 0.055);
+};
+const frameLin = (c) => {
+  const a = Math.abs(c);
+  return a <= 0.04045 ? c / 12.92 : Math.sign(c) * ((a + 0.055) / 1.055) ** 2.4;
+};
 const frameByMatrix = (m, v) => [
   m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
   m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
@@ -1397,10 +1406,18 @@ function frameOpaqueColour(value) {
     const degrees = frameHueDegrees(h);
     if (!Number.isFinite(degrees)) return null;
     // 100% or 100 is the fully saturated colour and 50% or 50 the lightness of the "normal" colour
-    // (section 7); both are clamped to the 0..1 window the browser paints.
-    const sat = Math.max(0, Math.min(1, numPct(s, 100) / 100));
+    // (section 7). Lightness is clamped to 0..1 however it is written. The saturation is clamped only
+    // where the browser clamps it, read off headless Chromium (canvas fillStyle, getComputedStyle
+    // agreeing): a call whose saturation and lightness are both percentages clamps it at 100%
+    // (hsl(15 150% 50%) paints the colour of hsl(15 100% 50%)), while a bare-number saturation or
+    // lightness is used as it stands and the channels that over-run the window are clipped at paint
+    // (hsl(15 150 50) paints #ff2000, not the clamped #ff4000).
+    const pctForm = s.value.endsWith('%') && l.value.endsWith('%');
+    const sat = pctForm ? Math.max(0, Math.min(1, numPct(s, 100) / 100)) : numPct(s, 100) / 100;
     const light = Math.max(0, Math.min(1, numPct(l, 100) / 100));
-    return frameHslRgb(degrees, sat, light).map((c) => Math.round(c));
+    // A saturation over 1 paints channels outside 0..255; the browser clips them (section 15.1: an
+    // out-of-range sRGB channel is clamped), so the clip stands before the byte is written.
+    return frameHslRgb(degrees, sat, light).map((c) => Math.round(Math.max(0, Math.min(255, c))));
   }
   if (fn === 'oklab' || fn === 'oklch') {
     // 100% of L is 1.0, 100% of a and b is 0.4, 100% of C is 0.4 (section 9.4); L is clamped to
