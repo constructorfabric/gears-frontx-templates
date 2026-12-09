@@ -3632,11 +3632,13 @@ function entryOf(at) {
     if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.what}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`]);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.what}: an unfinished revision, removed before the record is read again`] };
   }
-  if (rec.kind === 'damaged') return damaged([rec.why]);
   // Once a revision exists declined.md decides nothing, but one that is a symbolic link or no regular file is still
-  // damage: the next publication of a refusal (mv -f onto it) would write where the link leads.
+  // damage: the next publication of a refusal (mv -f onto it) would write where the link leads. Read before any other
+  // return of a written-or-damaged highest revision, so a damaged record never hides a linked mark beside it.
   const mark = lstatOrNull(path.join(at, 'declined.md'));
-  if (mark && !mark.isFile()) return damaged([`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`]);
+  const badMarks = mark && !mark.isFile() ? [`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`] : [];
+  if (rec.kind === 'damaged') return damaged([rec.why, ...badMarks]);
+  if (badMarks.length) return damaged(badMarks);
   const { fields } = rec;
   const state = recordState(fields);
   // The revision before is the one one number below, exact at any length; r1 has none.

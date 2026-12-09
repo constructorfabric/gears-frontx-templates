@@ -3572,6 +3572,24 @@ describe('the read status of each file, calendar dates, publication over a link,
     expect(stateOf(page)).toBe('awaiting');
   });
 
+  it.skipIf(!canLink)('names a linked declined.md as its own finding beside a damaged highest record', () => {
+    const page = pageFolder();
+    const elsewhere = path.join(path.dirname(path.dirname(page)), 'elsewhere.md');
+    writeFileSync(elsewhere, 'x');
+    const kept = readFileSync(path.join(page, 'r2/CHOICE.md'));
+    const mark = 'declined.md: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
+    symlinkSync(elsewhere, path.join(page, 'declined.md'));
+    // r3 is a link to r2: the highest record is damaged, and the linked mark beside it is still reported.
+    symlinkSync('r2', path.join(page, 'r3'));
+    expect(run(page)).toEqual({ code: 1, lines: ['r3: [record] a symbolic link, not a revision folder', mark, 'state: damaged', '2 finding(s)'] });
+    rmSync(path.join(page, 'r3'));
+    // A highest record that cannot be read: CHOICE.md is a folder.
+    mkdirSync(path.join(page, 'r3'));
+    mkdirSync(path.join(page, 'r3/CHOICE.md'));
+    expect(run(page)).toEqual({ code: 1, lines: ['r3/CHOICE.md: [record] not a regular file; the record cannot be read', mark, 'state: damaged', '2 finding(s)'] });
+    expect(readFileSync(path.join(page, 'r2/CHOICE.md')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
+  });
+
   it.skipIf(!canLink)('never publishes through a linked revision or page folder, nor a temporary entry that is no file', () => {
     // The documented publication: check .<name>.tmp, and only when the check passes, mv -f it over its name.
     const publish = (tmpFile) => {
