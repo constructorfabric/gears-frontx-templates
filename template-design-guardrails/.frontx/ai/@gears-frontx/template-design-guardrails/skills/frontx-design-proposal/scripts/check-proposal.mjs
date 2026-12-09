@@ -2699,7 +2699,6 @@ function surveyShape(survey) {
 const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
 const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
 const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
-// Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
 /** The exact number of a revision name: a BigInt of its digits, never a Number, which rounds a suffix
  * past 2**53 - 1 and would read r9999999999999999 as the same revision as r10000000000000000, naming
  * the wrong folder the highest and the wrong one for removal. */
