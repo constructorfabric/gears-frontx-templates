@@ -15,7 +15,7 @@
  *   selectors escape the number, so the pin and its note light up.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -321,7 +321,8 @@ describe('survey-app.mjs on a top header app that styles itself', () => {
     const json = silent();
     expect(survey.main(['--project', app, '--json'], json.io)).toBe(0);
     expect(JSON.parse(json.out.join('\n')).screens).toHaveLength(2);
-    const file = path.join(tempDir(), 'r1', 'survey.json');
+    // The real path: the temp folder lies under a system link on macOS (/var), which --out refuses outside the working folder.
+    const file = path.join(realpathSync(tempDir()), 'r1', 'survey.json');
     const saved = silent();
     expect(survey.main(['--project', app, '--out', file], saved.io)).toBe(0);
     expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');

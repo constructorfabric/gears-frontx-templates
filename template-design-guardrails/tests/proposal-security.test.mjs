@@ -39,7 +39,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -452,6 +452,7 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     mkdirSync(path.join(copy, 'scripts'));
     mkdirSync(path.join(copy, 'templates'));
     cpSync(path.join(skill, 'scripts/survey-app.mjs'), path.join(copy, 'scripts/survey-app.mjs'));
+    cpSync(path.join(skill, 'scripts/link-guard.mjs'), path.join(copy, 'scripts/link-guard.mjs'));
     writeFileSync(path.join(copy, 'templates/proposal.html'), `${readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8')}\n${extra}\n`);
     const id = expected.error ? 'zoom' : 'mine';
     const svg = `<svg viewBox="0 0 1 1"><clipPath id="${id}"><rect width="1" height="1"/></clipPath><path d="M0 0" clip-path="url(#${id})"/></svg>`;
@@ -966,15 +967,29 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(result.lookSources.pageCss).toEqual([HOME_CSS]);
   });
 
+  // The temp folder lies under a system link on macOS (/var): these runs work from it, as a shell working there would
+  // (process.cwd() its real path, PWD as spelled), so the link rule lets that link pass as a parent of the working folder.
+  const fromTemp = (args, io) => {
+    const home = { cwd: process.cwd(), pwd: process.env.PWD };
+    process.chdir(tmpdir());
+    process.env.PWD = tmpdir();
+    try { return survey.main(args, io); } finally {
+      process.chdir(home.cwd);
+      if (home.pwd === undefined) delete process.env.PWD; else process.env.PWD = home.pwd;
+    }
+  };
+  /** The refusal of --out at the symbolic link `spelled`, the target itself or a folder on its path. */
+  const linkRefusal = (file, spelled) => `cannot write ${file}: ${spelled === file ? 'it is' : 'its path passes through'} a symbolic link (${spelled}), which --out does not follow; give its real path`;
+
   it('says it cannot write --out and exits 2, with no stack trace', () => {
     const root = writeProposalApp(tempDir());
     const out = silent();
-    expect(survey.main(['--project', root, '--out', path.join(root, 'index.html/survey.json')], out.io)).toBe(2);
+    expect(fromTemp(['--project', root, '--out', path.join(root, 'index.html/survey.json')], out.io)).toBe(2);
     expect(out.out).toHaveLength(1);
     expect(out.out[0]).toMatch(/^cannot write .+index\.html\/survey\.json: /);
   });
 
-  it.skipIf(process.platform === 'win32')('refuses to write --out through a symbolic link, the file or its folder, and exits 2', () => {
+  it.skipIf(process.platform === 'win32')('refuses to write --out through a symbolic link at the target or at its folder, names the link and exits 2', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     const target = path.join(outside, 'kept.json');
@@ -982,10 +997,10 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     mkdirSync(path.join(root, 'out'));
     symlinkSync(target, path.join(root, 'out/survey.json'));
     symlinkSync(outside, path.join(root, 'linked'));
-    for (const [rel, what] of [['out/survey.json', 'it is a symbolic link'], ['linked/survey.json', 'its folder is a symbolic link']]) {
+    for (const [rel, link] of [['out/survey.json', 'out/survey.json'], ['linked/survey.json', 'linked']]) {
       const out = silent();
-      expect(survey.main(['--project', root, '--out', path.join(root, rel)], out.io)).toBe(2);
-      expect(out.out).toEqual([`cannot write ${path.join(root, rel)}: ${what}`]);
+      expect(fromTemp(['--project', root, '--out', path.join(root, rel)], out.io)).toBe(2);
+      expect(out.out).toEqual([linkRefusal(path.join(root, rel), path.join(root, link))]);
     }
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
     expect(readdirSync(outside)).toEqual(['kept.json']);
@@ -997,15 +1012,15 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['the proposals folder', '.frontx/proposals', []],
     ['the .frontx folder, with the folders already made outside', '.frontx', ['proposals', 'proposals/team', 'proposals/team/r1']],
     ['the page folder', '.frontx/proposals/team', []],
-  ])('refuses --out when %s is a link out of the project, and writes nothing outside', (_, rel, made) => {
+  ])('refuses --out when %s, a middle level of its path, is a link, names it, and writes nothing outside', (_, rel, made) => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     for (const dir of made) mkdirSync(path.join(outside, dir));
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     symlinkSync(outside, path.join(root, rel));
     const out = silent();
-    expect(survey.main(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${path.join(root, PROPOSAL_OUT)}: its folder is a symbolic link`]);
+    expect(fromTemp(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], out.io)).toBe(2);
+    expect(out.out).toEqual([linkRefusal(path.join(root, PROPOSAL_OUT), path.join(root, rel))]);
     expect(readdirSync(outside, { recursive: true }).sort()).toEqual(made);
   });
 
@@ -1017,7 +1032,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     mkdirSync(path.dirname(file), { recursive: true });
     linkSync(target, file);
     for (let run = 0; run < 2; run += 1) {
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
       expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
       expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
     }
@@ -1036,7 +1051,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     writeFileSync(plain, 'old\n');
     for (let run = 0; run < 2; run += 1) {
       for (const file of [linked, plain]) {
-        expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+        expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
         expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
       }
       expect(readdirSync(path.join(outside, 'out')).sort()).toEqual(['linked.json', 'plain.json']);
@@ -1050,14 +1065,14 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const outside = path.join(tempDir(), 'survey.json');
     const mode = (file) => statSync(file).mode & 0o7777;
     for (const file of [inside, outside]) {
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
       // A new target: the mode any file made here gets.
       const plain = path.join(path.dirname(file), 'plain.txt');
       writeFileSync(plain, '');
       expect(mode(file)).toBe(mode(plain));
       // Not 0o600, the mode the new file is written with: only a copied mode shows that the bits were set.
       chmodSync(file, 0o640);
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
       expect(mode(file)).toBe(0o640);
       expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
     }
@@ -1070,7 +1085,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     chmodSync(file, 0o2644);
     // A system that does not let the owner set the setgid bit here has nothing to copy.
     if ((statSync(file).mode & 0o7777) !== 0o2644) ctx.skip();
-    expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
     expect(statSync(file).mode & 0o7777).toBe(0o644);
   });
 
@@ -1084,7 +1099,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const code = `const m = await import(${JSON.stringify(pathToFileURL(path.join(skill, 'scripts/survey-app.mjs')).href)});\n`
       + `const out = []; const status = m.main(['--project', ${JSON.stringify(root)}, '--out', ${JSON.stringify(file)}], { log: (l) => out.push(l), error: (l) => out.push(l) });\n`
       + 'process.stdout.write(JSON.stringify({ status, out }));';
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30_000 });
+    // Run from the temp folder, as a shell working there would (fromTemp above).
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: tmpdir(), env: { ...process.env, PWD: tmpdir() }, encoding: 'utf8', timeout: 30_000 });
     expect(run.signal, 'the survey did not end within 30 s').toBe(null);
     expect([run.status, run.stderr]).toEqual([0, '']);
     expect(JSON.parse(run.stdout)).toEqual({ status: 2, out: [`cannot write ${file}: it is not a regular file`] });
@@ -1094,56 +1110,45 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
   it('makes the folders of --out inside the project and writes the file', () => {
     const root = writeProposalApp(tempDir());
-    expect(survey.main(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], silent().io)).toBe(0);
+    expect(fromTemp(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], silent().io)).toBe(0);
     expect(JSON.parse(readFileSync(path.join(root, PROPOSAL_OUT), 'utf8')).project).toBe('.');
     expect(readdirSync(path.join(root, '.frontx/proposals/team/r1'))).toEqual(['survey.json']);
   });
 
-  // Only a case-insensitive volume (the macOS default) opens the same folder under another spelling; found once.
-  const caseRoot = (() => {
-    const dir = path.join(tempDir(), 'App');
-    mkdirSync(dir);
-    return existsSync(path.join(path.dirname(dir), 'app')) ? dir : null;
-  })();
-  it.skipIf(process.platform === 'win32' || !caseRoot)('finds the project on --out spelled in another case, and refuses a linked proposals folder', () => {
-    const root = writeProposalApp(caseRoot);
-    const outside = tempDir();
-    mkdirSync(path.join(root, '.frontx'));
-    symlinkSync(outside, path.join(root, '.frontx/proposals'));
-    const file = path.join(path.dirname(root), 'app', PROPOSAL_OUT);
-    const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${file}: its folder is a symbolic link`]);
-    expect(readdirSync(outside)).toEqual([]);
-  });
-
-  it.skipIf(process.platform === 'win32')('refuses --out through an outside link that leads back into the project, and writes nothing', () => {
+  it.skipIf(process.platform === 'win32')('refuses --out through a link at a middle level outside the project too, and writes nothing', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
-    mkdirSync(path.join(root, '.frontx'));
-    symlinkSync(path.join(root, '.frontx'), path.join(outside, 'in'));
-    const file = path.join(outside, 'in/proposals/team/r1/survey.json');
+    const elsewhere = tempDir();
+    symlinkSync(elsewhere, path.join(outside, 'in'));
+    const file = path.join(outside, 'in/r1/survey.json');
     const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${file}: it lies inside the project, but the project folder is not on its path`]);
-    expect(readdirSync(path.join(root, '.frontx'))).toEqual([]);
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([linkRefusal(file, path.join(outside, 'in'))]);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
-  it('lists the folders of a Windows path with its drive intact', () => {
-    expect(survey.foldersOf('C:\\proj\\.frontx\\proposals\\team\\r1\\survey.json', path.win32)).toEqual([
-      'C:\\', 'C:\\proj', 'C:\\proj\\.frontx', 'C:\\proj\\.frontx\\proposals', 'C:\\proj\\.frontx\\proposals\\team', 'C:\\proj\\.frontx\\proposals\\team\\r1',
-    ]);
-    expect(survey.foldersOf('/proj/out/survey.json', path.posix)).toEqual(['/', '/proj', '/proj/out']);
+  // macOS keeps the temp folder under /var, a link to /private/var: it passes as a parent of the working folder only.
+  it.skipIf(process.platform === 'win32' || realpathSync(tmpdir()) === tmpdir())('writes --out under the working folder when a parent of it is a system link (macOS /var), and refuses the same path from elsewhere', () => {
+    const root = writeProposalApp(tempDir());
+    const file = path.join(root, PROPOSAL_OUT);
+    const link = path.join(path.parse(tmpdir()).root, tmpdir().split(path.sep).filter(Boolean)[0]);
+    const refused = silent();
+    expect(survey.main(['--project', root, '--out', file], refused.io)).toBe(2);
+    expect(refused.out).toEqual([linkRefusal(file, link)]);
+    expect(existsSync(path.join(root, '.frontx'))).toBe(false);
+    for (const given of [file, path.relative(tmpdir(), file)]) {
+      expect(fromTemp(['--project', root, '--out', given], silent().io)).toBe(0);
+      expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
+    }
   });
 
-  it('leaves no temporary file when --out is a folder, and reports the rename error', () => {
+  it('refuses --out when it is a folder, and leaves no temporary file', () => {
     const root = writeProposalApp(tempDir());
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(file, { recursive: true });
     const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    // The codes a rename onto a folder gives on macOS, Linux and Windows: the accepted set, not one platform's.
-    expect(out.out[0]).toMatch(/^cannot write .+: E(ISDIR|PERM|NOTEMPTY|EXIST|ACCES).*rename/);
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${file}: it is not a regular file`]);
     expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
   });
 

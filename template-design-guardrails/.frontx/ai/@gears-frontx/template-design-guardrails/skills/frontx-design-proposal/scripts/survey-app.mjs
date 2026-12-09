@@ -112,13 +112,12 @@
  *
  * Output: a short readable list, then the JSON; with --json only the JSON;
  * with --out <file> the JSON is written to that file and the list is printed.
- * Inside the project every folder below the root is checked one at a time: a
- * symbolic link is refused, a missing folder is made, and the JSON goes to a
- * new file that is renamed onto the target, so it is never written through a
- * symbolic or a hard link. Outside the project (and above its root) the
- * folders are made as given, only the file and its own folder are refused
- * when they are a symbolic link, and the JSON goes to a new file renamed onto
- * the target as well, so no existing file is written through there either.
+ * The --out path follows the link rule of every record script (link-guard.mjs):
+ * a symbolic link at any level of it, the file included, is refused and named,
+ * so the real path is given instead; the only exception is the working folder
+ * and its parents. A missing folder is made, and the JSON goes to a new file
+ * that is renamed onto the target, so it is never written through a symbolic
+ * or a hard link.
  * Exit 0 everything resolved, 1 something unresolved (printed "unresolved":
  * the agent fills it by reading the files the list names, a skipped one only
  * as references/propose.md step 1 allows), 2 input error
@@ -129,6 +128,7 @@
 import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardPath } from './link-guard.mjs';
 
 const USAGE = `usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]
 
@@ -1290,7 +1290,6 @@ let skipped = [];
 let readRoots = [];
 const skip = (file, why) => { skipped.push({ file, why }); };
 const lexists = (file) => { try { lstatSync(file); return true; } catch { return false; } };
-const lisLink = (file) => { try { return lstatSync(file).isSymbolicLink(); } catch { return false; } };
 /** Whether a file is there; a link to nothing is listed under skipped and is not there. */
 const exists = (file) => {
   if (existsSync(file)) return true;
@@ -3082,64 +3081,26 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** The folders holding an absolute path, from the filesystem root down to its own folder; `p` is node:path or path.win32. */
-export function foldersOf(file, p = path) {
-  const up = [];
-  for (let dir = p.dirname(file); ; dir = p.dirname(dir)) {
-    up.unshift(dir);
-    if (p.dirname(dir) === dir) return up;
-  }
-}
-
 /**
- * Writes the JSON for --out; returns null, or why it could not. Below the project root every folder is project
- * content: each is checked with lstat one at a time, a symbolic link is refused, a missing folder is made on its own
- * (not with recursive, which follows links), and the text goes to a new file in the last folder (flag wx) that is
- * then renamed onto the target, so nothing is written through a symbolic or a hard link. The root is found on the
- * target's path by identity (device and inode), not by spelling, so a root under a system link (macOS /var) or
- * spelled in another case on a case-insensitive volume is still found. When it is not found but the deepest existing
- * folder of the target still lies inside the project by real path, the write is refused. Folders above the root and a
- * target outside the project come from the person's own argument: there only the file and its own folder are checked,
- * and the text goes to a new file renamed onto the target there too, so no existing file is ever written through.
- * The new file takes the permission bits (0o777, never setuid, setgid or sticky) of an existing target file, so a
- * private survey.json stays private; a new target gets the default mode, like any file the person makes. An existing
- * target that is neither a regular file nor a folder (a FIFO, a socket, a device) is refused.
+ * Writes the JSON for --out; returns null, or why it could not. The path is checked by the link rule of every record
+ * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
+ * named, so the person gives the real path; the only exception is the working folder and its parents (macOS /tmp and
+ * /var). A target that exists and is no regular file (a folder, a FIFO, a socket, a device) is refused too. Missing
+ * folders are then made, and the text goes to a new file in the last folder (flag wx) that is renamed onto the target,
+ * so nothing is written through a hard link either. The new file takes the permission bits (0o777, never setuid,
+ * setgid or sticky) of an existing target file, so a private survey.json stays private; a new target gets the default
+ * mode, like any file the person makes. Limit: the check and the write are not atomic, as in guardPath.
  */
-function writeOut(root, file, text) {
+function writeOut(given, text) {
   try {
-    const id = statSync(root, { bigint: true });
-    const folders = foldersOf(file);
-    let below = -1;
-    let deepest = null;
-    for (let i = 0; i < folders.length && below === -1; i += 1) {
-      let stat;
-      try { stat = statSync(folders[i], { bigint: true }); } catch { break; }
-      deepest = folders[i];
-      if (stat.dev === id.dev && stat.ino === id.ino) below = i + 1;
-    }
-    if (below === -1) {
-      const rel = deepest === null ? '..' : path.relative(realpathSync.native(root), realpathSync.native(deepest));
-      if (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return 'it lies inside the project, but the project folder is not on its path';
-      const link = lisLink(path.dirname(file)) ? 'its folder is a symbolic link' : lisLink(file) ? 'it is a symbolic link' : null;
-      if (link) return link;
-      mkdirSync(path.dirname(file), { recursive: true });
-    } else {
-      for (const dir of folders.slice(below)) {
-        let stat = null;
-        try { stat = lstatSync(dir); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-        if (!stat) mkdirSync(dir);
-        else if (stat.isSymbolicLink()) return 'its folder is a symbolic link';
-      }
-      if (lisLink(file)) return 'it is a symbolic link';
-    }
+    const { refusal, path: file, stat: target } = guardPath(given, { file: true });
+    if (refusal?.why === 'link') return `${refusal.at === file ? 'it is' : 'its path passes through'} a symbolic link (${refusal.spelled}), which --out does not follow; give its real path`;
+    if (refusal?.why === 'up') return `its path goes up (..) out of ${refusal.at}, a symbolic link or no folder, which --out does not follow; give its real path`;
+    if (refusal) return 'it is not a regular file';
+    mkdirSync(path.dirname(file), { recursive: true });
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}-${Date.now()}.tmp`);
-    let mode = null;
-    let target = null;
-    try { target = lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-    // A FIFO, a socket or a device would be replaced by the rename; a folder makes the rename fail on its own.
-    if (target && !target.isFile() && !target.isDirectory()) return 'it is not a regular file';
     // Only the permission bits: no setuid, setgid or sticky bit is ever copied.
-    if (target?.isFile()) mode = target.mode & 0o777;
+    const mode = target ? target.mode & 0o777 : null;
     let made = false;
     try {
       // Over an existing file the new one is private while it is written and takes the target's bits last, so a write
@@ -3168,7 +3129,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // JSON escapes the control characters below 0x20; the rest of HIDDEN is escaped too, so the printed JSON carries none raw.
   const json = JSON.stringify({ ...result, project: '.' }, null, 2).replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   if (opts.out) {
-    const problem = writeOut(root, path.resolve(opts.out), `${json}\n`);
+    const problem = writeOut(opts.out, `${json}\n`);
     if (problem) { error(`cannot write ${opts.out}: ${problem}`); return 2; }
   }
   if (opts.json) log(json);
