@@ -1229,14 +1229,14 @@ describe('the generated frame-look block', () => {
     expect(plan.fallback).toEqual([
       { group: 'secondary-surfaces', ratio: 4.1, why: 'text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met' },
     ]);
-    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff; --surface-edge: #767676;\n}');
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}');
     expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback })).toEqual([]);
     // The line is the edge when the block writes it (muted is in, so the secondary text group is included)
     // and it reaches 3:1 on the background: #8c8c8c is 3.4:1, #949494 is 3.03:1.
     for (const line of ['#8c8c8c', '#949494']) {
       const lined = check.frameLookPlan({ look: { ...look, muted: '#595959', line } });
       expect(lined.fallback, line).toEqual(plan.fallback);
-      expect(lined.css, line).toBe(`:root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff; --surface-edge: ${line};\n  --muted: #595959; --line: ${line};\n}`);
+      expect(lined.css, line).toBe(`:root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #595959; --line: ${line};\n  --surface-edge: ${line};\n}`);
       expect(blockFindings(withBlock(lined.css), { look: { ...look, muted: '#595959', line }, frameFallback: lined.fallback }), line).toEqual([]);
     }
     // Otherwise the text colour stands in: a line equal to the background would draw an edge nobody sees, a
@@ -1275,16 +1275,18 @@ describe('the generated frame-look block', () => {
     ]);
   });
 
-  it('sends a value whose conversion overflows to no colour, never to a NaN triple', () => {
-    // oklab of 1e200, and a channel of 1e999, overflow the conversion: the triple would serialise as
-    // #NaNNaNNaN and its contrast would read NaN, which no "ratio < 4.5" rejects - the group would stay
-    // included with an invalid colour. Every computed number is checked finite before it is compared or
-    // written, so the group goes to the system colours instead.
-    for (const value of ['oklab(0.5 1e200 0)', 'oklab(0.5 1e999 0)']) {
+  it('checks every computed number finite before it is compared or written: an overflow goes to the fallback', () => {
+    // A value that parses can still overflow in the conversion: oklab(0.5 1e200 0) reads Infinity and NaN
+    // through the matrices and 1e999 is an Infinity the parse keeps, so the channel serialised as
+    // #NaNNaNNaN and its ratio read NaN, which no comparison catches. Every computed triple and ratio is
+    // checked finite first: the group is never written and goes to the fallback, recorded like any failing
+    // one.
+    for (const value of ['oklab(0.5 1e200 0)', 'oklab(0.5 1e999 0)', 'oklch(0.5 1e200 0)', 'lab(50% 1e200 0)']) {
       const plan = check.frameLookPlan({ look: { bg: '#ffffff', text: value } });
       expect(plan.included, value).toEqual([]);
-      expect(plan.fallback, value).toEqual([]);
-      expect(plan.css, value).not.toContain('NaN');
+      expect(plan.css, value).toBe('');
+      expect(plan.fallback, value).toEqual([{ group: 'base', ratio: null, why: 'text resolves to no finite colour; the 4.5:1 minimum is not met' }]);
+      expect(blockFindings(fillSkeleton('.d-app {}'), { look: { bg: '#ffffff', text: value }, frameFallback: plan.fallback })).toEqual([]);
     }
   });
 
@@ -1294,7 +1296,7 @@ describe('the generated frame-look block', () => {
     // failing they take the same fallback as a filled group that fails: surfaces written as the background,
     // a frameFallback entry, and the edge. A lone surface, or a subtle left unresolved, is the same case.
     const FALLBACK = [{ group: 'secondary-surfaces', ratio: 4.1, why: 'text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met' }];
-    const CSS = ':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff; --surface-edge: #767676;\n}';
+    const CSS = ':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}';
     for (const look of [{ bg: '#ffffff', text: '#767676' }, { bg: '#ffffff', text: '#767676', surface: '#fafafa' }, { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: 'unresolved' }]) {
       const plan = check.frameLookPlan({ look });
       expect(plan.included, JSON.stringify(look)).toEqual(['base', 'secondary-surfaces']);
@@ -1456,7 +1458,7 @@ describe('the generated frame-look block', () => {
       const plan = check.frameLookPlan({ look: { bg: value, text: '#000000' } });
       // Black on this green passes (4.8:1), but the frame's default surfaces, 4% and 8% of the text into the
       // background, do not: the surfaces fall back to the background with the text colour as their edge.
-      expect(plan.css, value).toBe(':root {\n  --bg: #6a805d; --text: #000000;\n  --raise: #6a805d; --raise-2: #6a805d; --surface-edge: #000000;\n}');
+      expect(plan.css, value).toBe(':root {\n  --bg: #6a805d; --text: #000000;\n  --raise: #6a805d; --raise-2: #6a805d;\n  --surface-edge: #000000;\n}');
     }
     // hsl with the saturation and lightness as bare numbers is the modern form of section 7: "100% or
     // 100 is a fully-saturated, bright color", so hsl(120 100 50) is the lime the section's example
@@ -1556,6 +1558,113 @@ describe('the generated frame-look block', () => {
     ]);
     // The same decoy on a page whose block stands where it belongs leaves the page clean.
     expect(blockFindings(withBlock(FULL_CSS).replace('<html lang="en">', decoy), { look: FULL })).toEqual([]);
+  });
+
+  // The colour alignment of the two design skills (frontx-design-proposal and design-choice-page): the same
+  // tests stand in both test sets, so the two checkers read every input below the same way.
+  describe('the colour reading both design skills share', () => {
+    const findings = (page, survey = null) => check.checkPage(page, { survey }).findings;
+    const notAColour = (key, value) => findings(fillSkeleton(`.d-app { --d-${key}: ${value}; }`)).some((f) => f.startsWith(`[app-look] --d-${key} is not a colour`));
+
+    it('records a group whose conversion overflows in frameFallback, with a null ratio, never silently', () => {
+      // A value that parses but whose conversion overflows has no finite channel: the group is never written,
+      // and the record names it like a failing group, with the key that resolves to no finite colour.
+      for (const value of ['oklab(0.5 1e200 0)', 'oklch(0.5 1e200 0)', 'lab(50% 1e200 0)']) {
+        const base = check.frameLookPlan({ look: { bg: '#ffffff', text: value } });
+        expect(base, value).toMatchObject({ css: '', included: [], fallback: [{ group: 'base', ratio: null, why: 'text resolves to no finite colour; the 4.5:1 minimum is not met' }] });
+        // In the surfaces the fallback paints them with the background and draws the edge, as for a failing pair.
+        const look = { bg: '#ffffff', text: '#171717', surface: value, subtle: '#ededed' };
+        const surfaces = check.frameLookPlan({ look });
+        expect(surfaces.fallback, value).toEqual([{ group: 'secondary-surfaces', ratio: null, why: 'surface resolves to no finite colour; the 4.5:1 minimum is not met' }]);
+        expect(surfaces.css, value).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #171717;\n}');
+        expect(blockFindings(withBlock(surfaces.css), { look, frameFallback: surfaces.fallback }), value).toEqual([]);
+        expect(blockFindings(withBlock(surfaces.css), { look }), value).toHaveLength(1);
+      }
+      // An infinite channel the conversion clips is a colour, and a hue or a saturation that is no finite
+      // number names none: neither is an overflow of the conversion.
+      expect(check.frameLookPlan({ look: { bg: '#000000', text: 'color(srgb-linear 1e999 0 0)' } }).css).toContain('--text: #ff0000;');
+      expect(check.frameLookPlan({ look: { bg: '#000000', text: 'rgb(1e999 0 0)' } }).css).toContain('--text: #ff0000;');
+      for (const value of ['hsl(0 1e999 50)', 'hsl(0 50% 1e999%)', 'hsl(1e999 50% 50%)']) {
+        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+      }
+    });
+
+    it('refuses a percentage in the hue, in the look check and in the frame alike', () => {
+      // A hue is a number or an angle (CSS Color 4, 7, 9.3, 9.4), never a percentage.
+      for (const value of ['hsl(30% 50% 50%)', 'hsla(30% 50% 50% / 1)', 'hsl(30%, 50%, 50%)', 'oklch(50% 0.1 30%)', 'lch(50% 20 30%)']) {
+        expect(notAColour('bg', value), value).toBe(true);
+        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+      }
+      // The same hue as a number or an angle stays a colour.
+      for (const value of ['hsl(30 50% 50%)', 'hsl(30deg 50% 50%)', 'oklch(50% 0.1 30)', 'oklch(50% 0.1 30deg)', 'lch(50% 20 30deg)']) {
+        expect(notAColour('bg', value), value).toBe(false);
+      }
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'oklch(50% 0.1 30deg)' } }).css).toContain('--text: #944b40;');
+    });
+
+    it('reads the color-mix() interpolation method as CSS Color 4 and 5 write it', () => {
+      // in <rectangular space> | in <polar space> [shorter | longer | increasing | decreasing] hue: the hue
+      // method only after one of the four polar spaces (hsl, hwb, lch, oklch), and "hue" after the method.
+      const valid = [
+        'color-mix(in srgb, red, blue)', 'color-mix(in oklab, red 40%, blue)', 'color-mix(in oklch, red, blue)',
+        'color-mix(in oklch longer hue, red 40%, blue)', 'color-mix(in oklch longer hue, red, blue)', 'color-mix(in hsl shorter hue, red, blue)',
+        'color-mix(in lch increasing hue, red, blue)', 'color-mix(in hwb decreasing hue, red, blue)',
+      ];
+      const invalid = [
+        'color-mix(in longer, red, blue)', 'color-mix(in hue, red, blue)', 'color-mix(in shorter hue, red, blue)', 'color-mix(in, red, blue)',
+        'color-mix(in srgb longer hue, red, blue)', 'color-mix(in oklab longer hue, red, blue)', 'color-mix(in display-p3 increasing hue, red, blue)',
+        'color-mix(in oklch longer, red, blue)', 'color-mix(in oklch hue, red, blue)', 'color-mix(in oklch hue longer, red, blue)',
+        'color-mix(in oklch longer hue hue, red, blue)', 'color-mix(in oklch longer longer hue, red, blue)', 'color-mix(oklch longer hue, red, blue)',
+        'color-mix(in srgb, longer, blue)', 'color-mix(in srgb, red, hue)',
+      ];
+      for (const value of valid) expect(notAColour('ok', value), value).toBe(false);
+      for (const value of invalid) expect(notAColour('ok', value), value).toBe(true);
+      // A mix is no colour the frame paints: its group is left out whole, with nothing recorded.
+      expect(check.frameLookPlan({ look: { ...FULL, ok: 'color-mix(in oklch longer hue, red, blue)' } })).toMatchObject({ fallback: [] });
+      expect(check.frameLookPlan({ look: { ...FULL, ok: 'color-mix(in oklch longer hue, red, blue)' } }).included).not.toContain('status-ok');
+    });
+
+    it('resolves a CSS escape in a style attribute and checks what it spells', () => {
+      // A browser resolves the escape before it reads the declaration: one that spells a frame colour or
+      // color-scheme is named by what it sets, and one that spells neither is no finding.
+      const styled = (style) => blockFindings(withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`), { look: FULL });
+      expect(styled('--b\\67: red')).toEqual(['[frame-look] --b\\67: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('--note-te\\78t: red')).toEqual(['[frame-look] --note-te\\78t: red sets --note-text in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('color-sch\\65me: dark')).toEqual(['[frame-look] color-sch\\65me: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('font-family: a\\62 c')).toEqual([]);
+      expect(styled('--d-b\\67: red')).toEqual([]);
+    });
+
+    it('counts a why reason on a page written without spaces as the other minimums do', () => {
+      // A why comment of a language written without spaces is counted by its characters, as every other
+      // minimum of such a page is: ten characters are enough, four are not.
+      const page = (why) => fillSkeleton(`.d-app { --d-bg: #ffffff; /* why: ${why} */ }`).replace('<html lang="en">', '<html lang="ja">');
+      const about = (why) => findings(page(why), { look: { bg: '#fefefe' } }).filter((f) => f.startsWith('[app-look] --d-bg '));
+      expect(about('仕様書の配色ファイルを読んだ値')).toEqual([]);
+      expect(about('仕様書の')).toHaveLength(1);
+      expect(about('read from the theme file')).toEqual([]);
+      expect(about('the theme')).toHaveLength(1);
+      // On a page written with spaces the same unspaced reason is one word.
+      expect(findings(fillSkeleton('.d-app { --d-bg: #ffffff; /* why: 仕様書の配色ファイルを読んだ値 */ }'), { look: { bg: '#fefefe' } }).filter((f) => f.startsWith('[app-look] --d-bg '))).toHaveLength(1);
+    });
+
+    it('trims the app-look block of ASCII white space alone at its boundary', () => {
+      // A no-break space before the selector or after the closing brace is part of the rule to a browser,
+      // which then drops it: the block is no .d-app rule. ASCII white space folds away.
+      const shape = (appLook) => findings(fillSkeleton(appLook)).filter((f) => f.startsWith('[frame] the app-look block must be one .d-app'));
+      expect(shape('\u00a0.d-app { --d-bg: #ffffff; }')).toHaveLength(1);
+      expect(shape('.d-app { --d-bg: #ffffff; }\u00a0')).toHaveLength(1);
+      expect(shape(' \t.d-app { --d-bg: #ffffff; }\n ')).toEqual([]);
+    });
+
+    it('writes --surface-edge on its own last line of the block', () => {
+      const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
+      const plan = check.frameLookPlan({ look, colorScheme: 'light' });
+      expect(plan.css).toBe(':root {\n  color-scheme: light;\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}');
+      expect(blockFindings(withBlock(plan.css), { look, colorScheme: 'light', frameFallback: plan.fallback })).toEqual([]);
+      const lined = check.frameLookPlan({ look: { ...look, muted: '#595959', line: '#8c8c8c' } });
+      expect(lined.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #595959; --line: #8c8c8c;\n  --surface-edge: #8c8c8c;\n}');
+    });
   });
 });
 

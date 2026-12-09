@@ -904,8 +904,16 @@ const norm = (s) => s.replace(/\s+/g, ' ').trim();
 const asciiFold = (s) => asciiTrim(s.replace(/[ \t\n\f\r]+/g, ' '));
 /** The text with its ASCII white space ends taken off: the only ends a browser drops when it reads a value.
  * trim() would also take a no-break space, U+2028 or U+FEFF off, and a value with one of those inside ends is
- * invalid CSS the browser refuses, so a check must not trim it away. */
-const asciiTrim = (s) => s.replace(/^[ \t\n\f\r]+/, '').replace(/[ \t\n\f\r]+$/, '');
+ * invalid CSS the browser refuses, so a check must not trim it away. Trimmed by one pass over a character class,
+ * never by an anchored pattern over a long run (a /[ \t]+$/ match retries every start of a long run of spaces
+ * that a later character ends, and its work grows with the square of the run). */
+const asciiTrim = (v) => {
+  let a = 0;
+  let b = v.length;
+  while (a < b && isSpace(v[a])) a += 1;
+  while (b > a && isSpace(v[b - 1])) b -= 1;
+  return a === 0 && b === v.length ? v : v.slice(a, b);
+};
 
 /** Elements a browser shows as blocks of their own; every other element sits inside a line of text. */
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'plaintext', 'pre', 'search', 'section', 'summary', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp']);
@@ -1068,8 +1076,18 @@ const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab'
 /** The predefined RGB spaces the frame reads (CSS Color 4, section 10.1): srgb, its linear-light form
  * and display-p3. A color() in another space is no value the drawing can take. */
 const PREDEFINED_SPACES = new Set(['srgb', 'srgb-linear', 'display-p3']);
-/** The words color-mix() takes: "in", the colour spaces, the hue interpolation words. */
-const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
+/**
+ * The colour spaces color-mix() takes (CSS Color 4, 13.1: the rectangular ones and the polar ones). The
+ * words that are no space of their own ("in", "hue", the method words) are not here, so a first argument
+ * they name is refused.
+ */
+const COLOUR_SPACE_WORDS = new Set(['srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb']);
+/** The four polar colour spaces: the only ones a hue interpolation method may follow (CSS Color 4, 13.1). */
+const POLAR_SPACE_WORDS = new Set(['hsl', 'hwb', 'lch', 'oklch']);
+/** The hue interpolation method words; each stands beside "hue", as "longer hue" is written. */
+const HUE_METHOD_WORDS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+/** The words of a color-mix() first argument the token reader passes on: "in", "hue" and the method words. */
+const COLOUR_MIX_WORDS = new Set(['in', 'hue', ...HUE_METHOD_WORDS]);
 const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?/iy;
 /** A hex colour has 3, 4, 6 or 8 digits. */
 const COLOUR_HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})/iy;
@@ -1123,17 +1141,24 @@ const colourMixPart = (t) => {
 /** The channel positions an angle unit may stand in: the hue of hsl and hsla, of oklch and of lch, and
  * nowhere else (rgb(10deg 0 0) names no colour a browser paints, and neither does lab(50% 10deg 20)). */
 const ANGLE_CHANNELS = { hsl: [0], hsla: [0], oklch: [2], lch: [2] };
-/** Whether every angle-carrying number of a call stands in a channel that reads one. */
+/** Whether every angle-carrying number of a call stands in a channel that reads one, and no hue is a
+ * percentage: a hue is a number or an angle (CSS Color 4, 7, 9.3, 9.4), never a percentage, so
+ * oklch(50% 0.1 30%) and hsl(30% 50% 50%) are no colour. */
 const anglesFit = (fn, args) => {
   const at = ANGLE_CHANNELS[fn] ?? [];
   const channels = colourChannels(args);
-  return channels !== null && channels.every(([t, i]) => !isAngleNumber(t) || at.includes(i));
+  return channels !== null && channels.every(([t, i]) => (!isAngleNumber(t) || at.includes(i)) && !(at.includes(i) && t.kind === 'num' && t.value.endsWith('%')));
 };
 /** The argument shapes each colour function takes; anything else is no value the drawing can use. */
 const fitsColourCall = (fn, args) => {
   if (fn === 'color-mix') {
+    // The first argument: "in", a colour space, then nothing, or the hue interpolation words after one of
+    // the four polar spaces (CSS Color 4, 13.1: a rectangular space takes no hue method, and "in" and
+    // "hue" name no space of their own). What Chrome reads there.
+    const space = args[0];
+    const method = space.length === 4 && space[2].kind === 'word' && HUE_METHOD_WORDS.has(space[2].value) && space[3].kind === 'word' && space[3].value === 'hue';
     return args.length === 3
-      && args[0].length === 2 && args[0][0].kind === 'word' && args[0][0].value === 'in' && args[0][1].kind === 'word' && COLOUR_SPACE_WORDS.has(args[0][1].value)
+      && space.length >= 2 && space[0].kind === 'word' && space[0].value === 'in' && space[1].kind === 'word' && COLOUR_SPACE_WORDS.has(space[1].value) && (space.length === 2 || (method && POLAR_SPACE_WORDS.has(space[1].value)))
       && colourMixPart(args[1]) && colourMixPart(args[2])
       && args.flat().every((t) => !isAngleNumber(t));
   }
@@ -1199,7 +1224,9 @@ function readColourCall(v, fn, at, depth) {
         args[args.length - 1].push({ kind: 'fn', fn: word, args: nested.args });
         i = nested.end;
       } else {
-        if (!(word === 'none' || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || NAMED_COLOURS.has(word))) || (fn === 'color' && PREDEFINED_SPACES.has(word)))) return null;
+        // The words of a color-mix() first argument pass the token read and are held to their places by
+        // fitsColourCall, so "in hue" or a hue method after a rectangular space is refused there.
+        if (!(word === 'none' || (fn === 'color-mix' && (COLOUR_SPACE_WORDS.has(word) || COLOUR_MIX_WORDS.has(word) || NAMED_COLOURS.has(word))) || (fn === 'color' && PREDEFINED_SPACES.has(word)))) return null;
         args[args.length - 1].push({ kind: 'word', value: word });
       }
     } else return null;
@@ -1359,16 +1386,17 @@ const FRAME_D50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585];
 // Oklab to XYZ (D65) (section 19: OKLab_to_XYZ).
 const FRAME_OKLAB_TO_LMS = [[1, 0.3963377773761749, 0.2158037573099136], [1, -0.1055613458156586, -0.0638541728258133], [1, -0.0894841775298119, -1.2914855480194092]];
 const FRAME_LMS_TO_XYZ = [[1.2268798758459243, -0.5578149944602171, 0.2813910456659647], [-0.0405757452148008, 1.1122868032803170, -0.0717110580655164], [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816]];
-/** Whether a computed triple is three finite numbers: a conversion that overflows or divides by zero (oklab of
- * 1e200, a channel of 1e999) comes out NaN or Infinity, and a triple like that is no colour the frame paints -
- * it would serialise as #NaNNaNNaN and its contrast would read NaN, which no "< 4.5" rejects. */
-const finiteTriple = (t) => (Array.isArray(t) && t.length === 3 && t.every((c) => Number.isFinite(c)) ? t : null);
+/** Whether a triple is one the frame can paint and score with: every channel a finite number. A value
+ * that parses can still overflow in the conversion (oklab(0.5 1e200 0) reads Infinity and NaN through
+ * the matrices), and a channel like that serialises as #NaNNaNNaN and reads NaN for its ratio, which no
+ * comparison catches. Every computed number is checked finite before any comparison or serialisation: a
+ * group with one such colour is never written, and goes to the fallback like a group whose contrast
+ * fails, recorded in frameFallback with a null ratio. */
+const finiteTriple = (t) => t !== null && t.every((c) => Number.isFinite(c));
 /** Linear-light sRGB to the frame's own 8-bit sRGB triple: each channel clipped to 0..1, then
- * gamma-encoded, then scaled to a byte. A channel that is not a finite number (an overflow upstream) is no
- * colour: null, so the group the value stands in is left to the system colours. */
-const frameSrgbFromLinear = (lin) => lin.every(Number.isFinite)
-  ? lin.map((c) => Math.round(255 * frameGam(Math.max(0, Math.min(1, c)))))
-  : null;
+ * gamma-encoded, then scaled to a byte. An infinite channel clips like any other; a NaN one (an overflow
+ * upstream) stays NaN, and frameLookPlan records the group it stands in (finiteTriple). */
+const frameSrgbFromLinear = (lin) => lin.map((c) => Math.round(255 * frameGam(Math.max(0, Math.min(1, c)))));
 /** XYZ (D65) to 8-bit sRGB: to linear sRGB, then the clip and encode of frameSrgbFromLinear. */
 const frameSrgbFromXyz = (xyz) => frameSrgbFromLinear(frameByMatrix(FRAME_XYZ_TO_SRGB, xyz));
 /** Gamma-encoded display-p3 to sRGB: decode with sRGB's curve (section 10.4: the same transfer
@@ -1449,7 +1477,7 @@ function frameOpaqueColour(value) {
     // The hue is never a percentage (section 7); a bare number is degrees, an angle by its unit.
     if (h.value.endsWith('%')) return null;
     const degrees = frameHueDegrees(h);
-    if (!Number.isFinite(degrees)) return null;
+    if (!Number.isFinite(degrees) || !Number.isFinite(numPct(s, 100)) || !Number.isFinite(numPct(l, 100))) return null;
     // 100% or 100 is the fully saturated colour and 50% or 50 the lightness of the "normal" colour
     // (section 7). Lightness is clamped to 0..1 however it is written, and a negative saturation
     // clamps to 0 in every form, the grey its lightness names and not the inverted hue a negative
@@ -1528,9 +1556,7 @@ const sameTriple = (a, b) => a !== null && b !== undefined && b !== null && a.le
  */
 export function frameLookPlan(survey) {
   const look = survey !== null && typeof survey === 'object' && survey.look !== null && typeof survey.look === 'object' && !Array.isArray(survey.look) ? survey.look : {};
-  // Every triple is checked finite before it is compared or serialised: a conversion that overflows gives NaN
-  // or Infinity, and that is no colour - the group the value stands in is left out whole (the system colours).
-  const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : finiteTriple(frameOpaqueColour(value))]));
+  const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : frameOpaqueColour(value)]));
   // var name -> the 8-bit triple the block writes for it, for every group included so far.
   const written = new Map();
   // The surfaces-fallback edge colour, set only where that fallback runs (the surfaces painted with the
@@ -1574,15 +1600,21 @@ export function frameLookPlan(survey) {
       ]
       : group.keys.map((key, i) => [group.vars[i], colourOf.get(key)]));
     const pairs = group.name === 'secondary-text' && (included.has('secondary-surfaces') || scoredOnly.size) ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
-    // A ratio is read as under the minimum unless it is a finite number at or over it: a NaN ratio (a triple
-    // that should have been refused) must fail the pair, never pass it by failing the comparison.
-    const failing = pairs
-      .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(pairColour(fg, wrote), pairColour(bg, wrote)) }))
-      .filter((p) => !(p.ratio >= 4.5));
-    if (failing.length) {
-      // The whole group falls back, and the record says so: the lowest ratio of the failing pairs, each
-      // pair named with its own. The surfaces are the one group the block still writes here: the base
-      // pair passed, so the text reads on the background, and the block paints both surfaces with the
+    // Every colour the group writes or reads a pair on is checked finite first: a ratio is computed only from
+    // finite triples, and a NaN ratio never reads as a pass.
+    const broken = new Set(group.keys.filter((key, i) => !finiteTriple(wrote.get(group.vars[i]))));
+    const scored = pairs.map(([fg, bg]) => {
+      for (const key of [fg, bg]) if (!finiteTriple(pairColour(key, wrote))) broken.add(key);
+      const a = pairColour(fg, wrote), b = pairColour(bg, wrote);
+      return { fg, bg, ratio: finiteTriple(a) && finiteTriple(b) ? frameContrast(a, b) : NaN };
+    });
+    const failing = scored.filter((p) => p.ratio < 4.5);
+    if (broken.size || failing.length) {
+      // The whole group falls back, and the record says so: the colours no conversion could read first,
+      // then the failing pairs, the lowest ratio of the failing ones, each pair named with its own. A group
+      // with a colour no conversion could read is recorded with a null ratio. The surfaces are the one
+      // group the block still writes here: the base pair passed, so the text reads on the background, and
+      // the block paints both surfaces with the
       // background it computed to instead of leaving them to a default that could re-derive the failing
       // mix. The muted pairs read the painted surfaces, so the background is what they are scored on.
       // Painting them with the background merges them with the page, so the same fallback also writes
@@ -1594,11 +1626,15 @@ export function frameLookPlan(survey) {
         surfacesFellBack = true;
         included.add(group.name);
       }
-      const worst = failing.reduce((a, b) => (b.ratio < a.ratio ? b : a));
+      const worst = failing.length ? failing.reduce((a, b) => (b.ratio < a.ratio ? b : a)) : null;
+      const why = [
+        ...[...broken].map((key) => `${key} resolves to no finite colour`),
+        ...failing.map((p) => `${p.fg} on ${p.bg} is ${frameRatio(p.ratio).toFixed(1)}:1`),
+      ].join(', ');
       fallback.push({
         group: group.name,
-        ratio: frameRatio(worst.ratio),
-        why: `${failing.map((p) => `${p.fg} on ${p.bg} is ${frameRatio(p.ratio).toFixed(1)}:1`).join(', ')}; the 4.5:1 minimum is not met`,
+        ratio: worst === null ? null : frameRatio(worst.ratio),
+        why: `${why}; the 4.5:1 minimum is not met`,
       });
       continue;
     }
@@ -1623,11 +1659,11 @@ export function frameLookPlan(survey) {
   if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
   for (const group of FRAME_LOOK_GROUPS) {
     if (!included.has(group.name)) continue;
-    // The edge colour rides the surfaces group's line: it is written because that group fell back, and no
-    // other group or path writes it.
-    const edgeText = group.name === 'secondary-surfaces' && edge !== null ? ` --surface-edge: ${hex(edge)};` : '';
-    lines.push(`  ${group.vars.map((v) => `${v}: ${hex(written.get(v))};`).join(' ')}${edgeText}`);
+    lines.push(`  ${group.vars.map((v) => `${v}: ${hex(written.get(v))};`).join(' ')}`);
   }
+  // The edge colour stands on its own last line: it is written because the surfaces group fell back, and no
+  // other group or path writes it.
+  if (edge !== null) lines.push(`  --surface-edge: ${hex(edge)};`);
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
 }
 
@@ -1800,18 +1836,20 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   const look = block(root, 'style', 'app-look');
   if (look === null) add('frame', 'the app-look block is missing');
   else {
-    const body = withoutBlocks(look, '/*', '*/').trim();
+    // The ends are trimmed of ASCII white space alone (never with trim(), which strips a no-break space
+    // too): a block that opens or closes with one is a block whose selector a browser does not match.
+    const body = asciiTrim(withoutBlocks(look, '/*', '*/'));
     // In CSS a "{" or a "[" in a value, or a "(" its declaration does not close, opens a block that swallows the ";"
     // and the "}" after it, so every later declaration is lost while this check would still read it.
     const m = /^\.d-app\s*\{([^{}[]*)\}$/.exec(body);
     if (!m) add('frame', 'the app-look block must be one .d-app { --d-*: value; } rule, or an empty .d-app rule when the page has no look values');
     else {
-      for (const decl of m[1].split(';').map((d) => d.trim()).filter(Boolean)) {
+      for (const decl of m[1].split(';').map((d) => asciiTrim(d)).filter(Boolean)) {
         if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares ${snippet(decl)}; only --d-* properties belong there`);
         // No string may hold a ";", "(", "{" or "[", so the split above and the count below read the rule as CSS does:
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
-        const font = decl.slice(0, decl.indexOf(':')).trim() === '--d-font';
+        const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
         if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\w\s,'-]*$/.test(value) || decl.split("'").length % 2 === 0))) {
           add('frame', `app-look declares ${snippet(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
