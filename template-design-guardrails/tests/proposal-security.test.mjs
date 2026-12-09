@@ -1705,7 +1705,7 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
     ['{"brandDefs":5}', ['survey.json: [record] brandDefs is neither text nor null; write it with survey-app.mjs --out', NO_RECORD]],
     ['{"look":{"bg":1}}', ['survey.json: [record] look is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
     ['{"brandMark":{"kind":"svg"}}', ['survey.json: [record] brandMark of kind svg holds no svg text; write it with survey-app.mjs --out', NO_RECORD]],
-    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no src text; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no data: png, jpeg, gif or webp image in src; write it with survey-app.mjs --out', NO_RECORD]],
     ['{"variants":{"a":1}}', ['survey.json: [record] variants is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
     ['null', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out', NO_RECORD]],
   ])('reports a survey.json of the wrong shape (%s) as a record finding and still checks the page and CHOICE.md', (text, want) => {

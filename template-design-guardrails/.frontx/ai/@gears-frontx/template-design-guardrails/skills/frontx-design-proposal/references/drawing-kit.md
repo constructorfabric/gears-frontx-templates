@@ -73,6 +73,8 @@ The survey looks for the shell's logo in `src-app/app/layout` (the header, menu 
 - An image file of at most 16 KB (16384 bytes) is embedded as a `data:` URI in an `img` inside `d-logo`.
 - Fallback: when the shell has a logo the survey cannot use (it comes from a package, its SVG takes a value from code, the image is over the cap, the file cannot be found) the drawing keeps the accent square (`d-brand`); when the shell has no logo at all it draws initials (`d-brand d-brand--initials` with `d-mark`). In both cases `brandMark.why` says which and why, and the survey's list prints it on the Brand line.
 
+`brandMark` takes one of the shapes the survey writes, and the check refuses any other `kind`: `null`; `{"kind": "svg", "svg": "<svg ...>"}`, the cleaned inline logo; `{"kind": "raster", "src": "data:image/png;base64,..."}`, a `data:` URI of a `png`, `jpeg`, `gif` or `webp` image of at most 16384 decoded bytes (a relative or external `src` is no supported raster); `{"kind": "logo", "why": "..."}`, the accent square; `{"kind": "initials", "file": null, "why": "..."}`, the initials. The survey writes `file` and `why` beside each.
+
 The check accepts an `svg` or `img` only as the one child of `d-logo`: the `use` of `#brand-mark` when the page defines it once (one `svg.brand-defs` outside `main`, clean elements and attributes, the survey's own `brandDefs`), an inlined svg with the cleaned elements and attributes only (when the survey gives no `brandDefs`), an image only as a `data:` URI under the cap, and with `survey.json` beside the page only the survey's own mark; a logo inlined again where the survey defines it once, and a `d-brand--logo` brand without its `d-logo`, are findings.
 
 ## Blocks

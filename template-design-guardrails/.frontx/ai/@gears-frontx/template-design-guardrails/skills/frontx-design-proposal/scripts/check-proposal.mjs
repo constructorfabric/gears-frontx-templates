@@ -1043,7 +1043,7 @@ function appLookDeclarations(look) {
 // value, the one a browser reads in the declaration.
 // The fold around a comma is the same ASCII white space: \s would also fold a no-break space there.
 const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ');
-const enoughWhy = (why) => why !== null && words(why) >= 3;
+const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >= 3;
 
 // The kinds, the caps and the per-kind value check are the survey's own (O1-r2): the table, the caps
 // and lookValueFits are held by scripts/survey-app.mjs, the module that writes the records the kinds are
@@ -1115,21 +1115,16 @@ function checkFrameLook({ root, html, survey, add }) {
   // --backdrop) and paints with each, and the surfaces fallback writes --surface-edge, so a style
   // attribute that sets one would put a colour where the block is the only writer. The longer names stand
   // first, so --note-text is read whole, never as --note.
-  // A browser reads the attribute with the character references decoded (F1: a browser applies
-  // style="--b&#103;: red" as --bg: red, so the guard reads the attribute decoded the way it does), with
-  // comments gone and, for a standard property such as color-scheme, with the name case-insensitive;
-  // custom property names are case-sensitive, so --Bg is another variable and no finding. The comments are
-  // stripped first, or `/**/--bg: red` would hide the declaration from the guard. A backslash is refused
-  // without a match: a CSS escape such as \67 can spell a variable name or color-scheme the raw read
-  // would never see, so a style attribute that holds one is a finding of its own.
+  // A browser reads the attribute with comments gone, with the character references decoded and the CSS escapes
+  // resolved (a browser reads the attribute as CSS: for a standard property such as color-scheme the name case-
+  // insensitively; custom property names are case-sensitive, so --Bg is another variable and no finding), so
+  // style="--b&#103;: red" and style="--b\67: blue" set --bg as surely as --bg: red does. All three are resolved
+  // here before the names are matched; the comments are stripped first, or `/**/--bg: red` would hide the
+  // declaration from the guard.
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS].sort((a, b) => b.length - a.length).join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    if (decodeHtml(n.attrs.style).includes('\\')) {
-      add('frame-look', `${clip(n.attrs.style)} holds a CSS escape in a style attribute; write the declaration plainly, an escape can hide it from this check`);
-      continue;
-    }
-    const style = decodeHtml(n.attrs.style).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+    const style = decodeCss(decodeHtml(n.attrs.style).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' '));
     const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
     else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
@@ -1137,7 +1132,7 @@ function checkFrameLook({ root, html, survey, add }) {
 }
 
 /** Findings of the app-look block and the drawing kit variants against the survey the page was drawn from. */
-function checkAgainstSurvey({ look, drawings, survey, add }) {
+function checkAgainstSurvey({ look, drawings, survey, spaceless, add }) {
   if (look !== null && survey.look) {
     const declared = appLookDeclarations(look);
     for (const [key, value] of Object.entries(survey.look)) {
@@ -1145,12 +1140,12 @@ function checkAgainstSurvey({ look, drawings, survey, add }) {
       const mine = declared.get(name);
       if (value === 'unresolved') {
         if (!mine) add('app-look', `survey.json left ${clip(name)} unresolved; fill it from the files the survey names, with a reason comment (/* why: ... */)`);
-        else if (!enoughWhy(mine.why)) add('app-look', `${clip(name)} fills a value the survey left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
+        else if (!enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} fills a value the survey left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
       } else if (!mine) add('app-look', `${clip(name)} is missing; survey.json gives ${clip(value)}`);
-      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why)) add('app-look', `${clip(name)} is ${clip(mine.value)} but survey.json gives ${clip(value)}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
+      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is ${clip(mine.value)} but survey.json gives ${clip(value)}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
     }
     for (const [name, mine] of declared) {
-      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why)) add('app-look', `${clip(name)} is not in survey.json; give the reason in a comment beside it (/* why: ... */)`);
+      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is not in survey.json; give the reason in a comment beside it (/* why: ... */)`);
     }
   }
   const variants = survey.variants;
@@ -1507,7 +1502,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const text = norm(body.map((c) => (typeof c === 'string' ? c : textOf(c))).join(' '));
     if (words(text) > 40 || find(built, (n) => n.tag === 'li').length) add('built', 'the "Built from what the app already has" part is one short line; the full list of components goes to CHOICE.md (Reuses)');
   }
-  if (survey) checkAgainstSurvey({ look, drawings, survey, add });
+  if (survey) checkAgainstSurvey({ look, drawings, survey, spaceless: unspaced(root), add });
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
@@ -2686,9 +2681,17 @@ function surveyShape(survey) {
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {
+    // The mark shapes are the ones the survey writes and references/drawing-kit.md documents under "The brand
+    // mark"; an unknown kind is refused here, before any page comparison reads it. logo is the accent square the
+    // survey draws for a logo it cannot use.
     if (typeof mark !== 'object' || Array.isArray(mark) || typeof mark.kind !== 'string') wrong.push('brandMark is not an object with a kind');
+    else if (!['svg', 'raster', 'logo', 'initials'].includes(mark.kind)) wrong.push(`brandMark kind ${snippet(mark.kind)} is not a mark shape the survey writes (svg, raster, logo or initials)`);
     else if (mark.kind === 'svg' && typeof mark.svg !== 'string') wrong.push('brandMark of kind svg holds no svg text');
-    else if (mark.kind === 'raster' && typeof mark.src !== 'string') wrong.push('brandMark of kind raster holds no src text');
+    else if (mark.kind === 'raster') {
+      const src = typeof mark.src === 'string' ? mark.src : '';
+      if (!DATA_IMAGE.test(src)) wrong.push('brandMark of kind raster holds no data: png, jpeg, gif or webp image in src');
+      else if (Buffer.from(src.slice(src.indexOf(',') + 1), 'base64').length > RASTER_CAP) wrong.push(`brandMark of kind raster holds an image over the ${RASTER_CAP} byte cap`);
+    }
   }
   return wrong;
 }

@@ -1002,11 +1002,10 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(other, { look: FULL })).toEqual([]);
   });
 
-  it('reads a style attribute the way a browser decodes it, and refuses a CSS escape in one', () => {
+  it('reads a style attribute the way a browser decodes it, character references and CSS escapes alike', () => {
     // The guard read the raw attribute (F1): a browser applies style="--b&#103;: red" as --bg: red and
     // style="--b\67: blue" through the CSS escape, so the four inputs below were applied with no finding.
-    // The character references are decoded first; a backslash in a style attribute is a finding of its
-    // own, since an escape can hide a declaration from the read.
+    // The character references are decoded and the CSS escapes resolved before the names are matched.
     const cases = [
       [' style="--b&#103;: red"', '[frame-look] --b&#103;: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
       [' style="--bg&#58; red"', '[frame-look] --bg&#58; red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
@@ -1018,8 +1017,153 @@ describe('the generated frame-look block', () => {
     }
     const escape = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--b\\67: blue">');
     expect(blockFindings(escape, { look: FULL })).toEqual([
-      '[frame-look] --b\\67: blue holds a CSS escape in a style attribute; write the declaration plainly, an escape can hide it from this check',
+      '[frame-look] --b\\67: blue sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
+  });
+
+  it('takes every brandMark shape references/drawing-kit.md documents', () => {
+    // The shapes and their kinds are read from the paragraph under "The brand mark"; the documented
+    // placeholders ("<svg ...>", "data:image/png;base64,...") are filled with a real mark of that kind.
+    // Only the record is judged here, not the drawn brands.
+    const kit = readFileSync(path.join(skill, 'references/drawing-kit.md'), 'utf8');
+    const paragraph = kit.split('\n').find((l) => l.startsWith('`brandMark` takes one of the shapes')) ?? '';
+    const documented = [...paragraph.matchAll(/`(null|\{[^`]*\})`/g)].map((m) => JSON.parse(m[1]));
+    expect(documented.length, 'no shape read from references/drawing-kit.md').toBeGreaterThan(0);
+    const filled = {
+      svg: { file: 'the app logo component', why: 'the logo component of the app header, inlined without class', svg: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z"/></svg>' },
+      raster: { file: 'the app logo image', why: 'an image file of the app chrome, embedded', src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' },
+      logo: {},
+      initials: {},
+    };
+    for (const shape of documented) {
+      if (shape !== null) expect(filled[shape.kind], `no filled mark for the documented kind ${shape.kind}`).toBeTruthy();
+      const brandMark = shape === null ? null : { ...shape, ...filled[shape.kind] };
+      const found = check.checkTarget(make({ brandMark })).filter((f) => /^survey\.json: \[record\]/.test(f));
+      expect(found, `brandMark ${JSON.stringify(brandMark).slice(0, 60)}`).toEqual([]);
+    }
+  });
+
+  it('refuses a brandMark kind the survey does not write', () => {
+    const text = recordFindings({ brandMark: { kind: 'mark', svg: '<svg/>' } });
+    expect(text).toContain('survey.json: [record] brandMark kind "mark" is not a mark shape the survey writes (svg, raster, logo or initials)');
+    expect(text).toContain('write it with survey-app.mjs --out');
+  });
+
+  it('refuses a brandMark raster whose src is a relative or external address', () => {
+    for (const src of ['app/logo.png', 'https://example.com/logo.png']) {
+      expect(recordFindings({ brandMark: { kind: 'raster', src } })).toContain('survey.json: [record] brandMark of kind raster holds no data: png, jpeg, gif or webp image in src');
+    }
+  });
+
+  it('refuses a brandMark raster over the 16384 decoded byte cap', () => {
+    expect(recordFindings({ brandMark: { kind: 'raster', src: 'data:image/png;base64,' + 'A'.repeat(30000) } })).toContain('survey.json: [record] brandMark of kind raster holds an image over the 16384 byte cap');
+  });
+
+  // The colour alignment of the two design skills (frontx-design-proposal and design-choice-page): the same
+  // tests stand in both test sets, so the two checkers read every input below the same way.
+  describe('the colour reading both design skills share', () => {
+    const findings = (page, survey = null) => check.checkPage(page, { survey }).findings;
+    const notAColour = (key, value) => findings(fillSkeleton(`.d-app { --d-${key}: ${value}; }`)).some((f) => f.startsWith(`[app-look] --d-${key} is not a colour`));
+
+    it('records a group whose conversion overflows in frameFallback, with a null ratio, never silently', () => {
+      // A value that parses but whose conversion overflows has no finite channel: the group is never written,
+      // and the record names it like a failing group, with the key that resolves to no finite colour.
+      for (const value of ['oklab(0.5 1e200 0)', 'oklch(0.5 1e200 0)', 'lab(50% 1e200 0)']) {
+        const base = check.frameLookPlan({ look: { bg: '#ffffff', text: value } });
+        expect(base, value).toMatchObject({ css: '', included: [], fallback: [{ group: 'base', ratio: null, why: 'text resolves to no finite colour; the 4.5:1 minimum is not met' }] });
+        // In the surfaces the fallback paints them with the background and draws the edge, as for a failing pair.
+        const look = { bg: '#ffffff', text: '#171717', surface: value, subtle: '#ededed' };
+        const surfaces = check.frameLookPlan({ look });
+        expect(surfaces.fallback, value).toEqual([{ group: 'secondary-surfaces', ratio: null, why: 'surface resolves to no finite colour; the 4.5:1 minimum is not met' }]);
+        expect(surfaces.css, value).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #171717;\n}');
+        expect(blockFindings(withBlock(surfaces.css), { look, frameFallback: surfaces.fallback }), value).toEqual([]);
+        expect(blockFindings(withBlock(surfaces.css), { look }), value).toHaveLength(1);
+      }
+      // An infinite channel the conversion clips is a colour, and a hue or a saturation that is no finite
+      // number names none: neither is an overflow of the conversion.
+      expect(check.frameLookPlan({ look: { bg: '#000000', text: 'color(srgb-linear 1e999 0 0)' } }).css).toContain('--text: #ff0000;');
+      expect(check.frameLookPlan({ look: { bg: '#000000', text: 'rgb(1e999 0 0)' } }).css).toContain('--text: #ff0000;');
+      for (const value of ['hsl(0 1e999 50)', 'hsl(0 50% 1e999%)', 'hsl(1e999 50% 50%)']) {
+        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+      }
+    });
+
+    it('refuses a percentage in the hue, in the look check and in the frame alike', () => {
+      // A hue is a number or an angle (CSS Color 4, 7, 9.3, 9.4), never a percentage.
+      for (const value of ['hsl(30% 50% 50%)', 'hsla(30% 50% 50% / 1)', 'hsl(30%, 50%, 50%)', 'oklch(50% 0.1 30%)', 'lch(50% 20 30%)']) {
+        expect(notAColour('bg', value), value).toBe(true);
+        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+      }
+      // The same hue as a number or an angle stays a colour.
+      for (const value of ['hsl(30 50% 50%)', 'hsl(30deg 50% 50%)', 'oklch(50% 0.1 30)', 'oklch(50% 0.1 30deg)', 'lch(50% 20 30deg)']) {
+        expect(notAColour('bg', value), value).toBe(false);
+      }
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'oklch(50% 0.1 30deg)' } }).css).toContain('--text: #944b40;');
+    });
+
+    it('reads the color-mix() interpolation method as CSS Color 4 and 5 write it', () => {
+      // in <rectangular space> | in <polar space> [shorter | longer | increasing | decreasing] hue: the hue
+      // method only after one of the four polar spaces (hsl, hwb, lch, oklch), and "hue" after the method.
+      const valid = [
+        'color-mix(in srgb, red, blue)', 'color-mix(in oklab, red 40%, blue)', 'color-mix(in oklch, red, blue)',
+        'color-mix(in oklch longer hue, red 40%, blue)', 'color-mix(in oklch longer hue, red, blue)', 'color-mix(in hsl shorter hue, red, blue)',
+        'color-mix(in lch increasing hue, red, blue)', 'color-mix(in hwb decreasing hue, red, blue)',
+      ];
+      const invalid = [
+        'color-mix(in longer, red, blue)', 'color-mix(in hue, red, blue)', 'color-mix(in shorter hue, red, blue)', 'color-mix(in, red, blue)',
+        'color-mix(in srgb longer hue, red, blue)', 'color-mix(in oklab longer hue, red, blue)', 'color-mix(in display-p3 increasing hue, red, blue)',
+        'color-mix(in oklch longer, red, blue)', 'color-mix(in oklch hue, red, blue)', 'color-mix(in oklch hue longer, red, blue)',
+        'color-mix(in oklch longer hue hue, red, blue)', 'color-mix(in oklch longer longer hue, red, blue)', 'color-mix(oklch longer hue, red, blue)',
+        'color-mix(in srgb, longer, blue)', 'color-mix(in srgb, red, hue)',
+      ];
+      for (const value of valid) expect(notAColour('ok', value), value).toBe(false);
+      for (const value of invalid) expect(notAColour('ok', value), value).toBe(true);
+      // A mix is no colour the frame paints: its group is left out whole, with nothing recorded.
+      expect(check.frameLookPlan({ look: { ...FULL, ok: 'color-mix(in oklch longer hue, red, blue)' } })).toMatchObject({ fallback: [] });
+      expect(check.frameLookPlan({ look: { ...FULL, ok: 'color-mix(in oklch longer hue, red, blue)' } }).included).not.toContain('status-ok');
+    });
+
+    it('resolves a CSS escape in a style attribute and checks what it spells', () => {
+      // A browser resolves the escape before it reads the declaration: one that spells a frame colour or
+      // color-scheme is named by what it sets, and one that spells neither is no finding.
+      const styled = (style) => blockFindings(withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`), { look: FULL });
+      expect(styled('--b\\67: red')).toEqual(['[frame-look] --b\\67: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('--note-te\\78t: red')).toEqual(['[frame-look] --note-te\\78t: red sets --note-text in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('color-sch\\65me: dark')).toEqual(['[frame-look] color-sch\\65me: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
+      expect(styled('font-family: a\\62 c')).toEqual([]);
+      expect(styled('--d-b\\67: red')).toEqual([]);
+    });
+
+    it('counts a why reason on a page written without spaces as the other minimums do', () => {
+      // A why comment of a language written without spaces is counted by its characters, as every other
+      // minimum of such a page is: ten characters are enough, four are not.
+      const page = (why) => fillSkeleton(`.d-app { --d-bg: #ffffff; /* why: ${why} */ }`).replace('<html lang="en">', '<html lang="ja">');
+      const about = (why) => findings(page(why), { look: { bg: '#fefefe' } }).filter((f) => f.startsWith('[app-look] --d-bg '));
+      expect(about('仕様書の配色ファイルを読んだ値')).toEqual([]);
+      expect(about('仕様書の')).toHaveLength(1);
+      expect(about('read from the theme file')).toEqual([]);
+      expect(about('the theme')).toHaveLength(1);
+      // On a page written with spaces the same unspaced reason is one word.
+      expect(findings(fillSkeleton('.d-app { --d-bg: #ffffff; /* why: 仕様書の配色ファイルを読んだ値 */ }'), { look: { bg: '#fefefe' } }).filter((f) => f.startsWith('[app-look] --d-bg '))).toHaveLength(1);
+    });
+
+    it('trims the app-look block of ASCII white space alone at its boundary', () => {
+      // A no-break space before the selector or after the closing brace is part of the rule to a browser,
+      // which then drops it: the block is no .d-app rule. ASCII white space folds away.
+      const shape = (appLook) => findings(fillSkeleton(appLook)).filter((f) => f.startsWith('[frame] the app-look block must be one .d-app'));
+      expect(shape('\u00a0.d-app { --d-bg: #ffffff; }')).toHaveLength(1);
+      expect(shape('.d-app { --d-bg: #ffffff; }\u00a0')).toHaveLength(1);
+      expect(shape(' \t.d-app { --d-bg: #ffffff; }\n ')).toEqual([]);
+    });
+
+    it('writes --surface-edge on its own last line of the block', () => {
+      const look = { bg: '#ffffff', text: '#767676', surface: '#fafafa', subtle: '#f4f4f4' };
+      const plan = check.frameLookPlan({ look, colorScheme: 'light' });
+      expect(plan.css).toBe(':root {\n  color-scheme: light;\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}');
+      expect(blockFindings(withBlock(plan.css), { look, colorScheme: 'light', frameFallback: plan.fallback })).toEqual([]);
+      const lined = check.frameLookPlan({ look: { ...look, muted: '#595959', line: '#8c8c8c' } });
+      expect(lined.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #595959; --line: #8c8c8c;\n  --surface-edge: #8c8c8c;\n}');
+    });
   });
 });
 
