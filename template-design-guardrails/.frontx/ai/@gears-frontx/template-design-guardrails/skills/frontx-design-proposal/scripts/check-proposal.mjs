@@ -152,8 +152,8 @@
  *   vlink, alink, bordercolor and background on any element; an svg paint
  *   attribute (fill, stroke, stop-color, flood-color, lighting-color, color)
  *   outside a logo that is not none, currentColor, url(#id) of an element of
- *   this page outside the logo definition (svg.brand-defs) or var() of a
- *   frame colour variable; a style attribute outside a
+ *   this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or
+ *   var() of a frame colour variable; a style attribute outside a
  *   drawing's canvas that sets anything but --cols, --w or --h, or a raw
  *   colour. The top bar's FrontX mark is exempt from the paint rule only while
  *   it equals the mark of templates/proposal.html;
@@ -1434,6 +1434,10 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   }
   // The top bar's FrontX mark paints its own colours only while the comparison with the template holds.
   if (frontxMark) for (const p of walk(frontxMark)) logoParts.add(p);
+  // The nodes inside a .d-logo, by one walk in document order (a parent comes before its children): a walk up the
+  // ancestors per node would grow with the square of the nesting depth.
+  const inLogo = new Set();
+  for (const n of walk(root)) if (inLogo.has(n.parent) || hasClass(n.parent, 'd-logo')) inLogo.add(n);
   // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
   // The cap holds only inside svg.brand-defs: outside it a use refers to the logo defined once and nothing else, and
   // inside it a use refers only to an id of that same definition, so every link of a chain lies within the cap.
@@ -1460,7 +1464,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       const ids = once(idsIn, home, () => new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${n.attrs.id}`)));
       if (refs.length !== 1 || !ids.has(refs[0])) add('mark', `a <use> in the logo definition (svg.brand-defs) refers to ${shown}; a use there refers only to an id defined in that same definition`);
     } else if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${shown}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
-    else if (!isLogoPart(u)) add('mark', 'a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo');
+    else if (!inLogo.has(u)) add('mark', 'a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo');
     // What it draws may hold a use only inside the logo definition, where the cap holds every link of a chain.
     const target = refs.length === 1 ? firstById.get(refs[0]) : undefined;
     if (target && !defSet.has(target) && !defOf(target) && once(holdsUse, target, () => find(target, (n) => n.tag === 'use').length > 0)) add('mark', `a <use> refers to ${shown}, an element outside the logo definition (svg.brand-defs) that holds another <use>; uses of uses draw shapes without bound`);
@@ -1519,7 +1523,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     }
     for (const n of canvas ? walk(canvas) : []) {
       drawn.add(n);
-      if (isLogoPart(n)) continue;
+      if (inLogo.has(n)) continue;
       if (hasClass(n, 'd-logo')) {
         checkLogo(n, d.attrs.id, survey, add, brandSymbol);
         for (const p of walk(n)) logoParts.add(p);
@@ -1891,7 +1895,6 @@ function serialize(node) {
   const attrs = Object.entries(node.attrs).map(([k, v]) => ` ${k}="${v}"`).join('');
   return `<${node.tag}${attrs}>${node.children.map(serialize).join('')}</${node.tag}>`;
 }
-const isLogoPart = (n) => inside(n, (a) => hasClass(a, 'd-logo'));
 
 const BRAND_USE_NODE = serialize(parseHtml(BRAND_USE).children.find((c) => typeof c !== 'string'));
 
@@ -1965,17 +1968,17 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
 }
 
 /**
- * An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page outside the logo definition
- * (svg.brand-defs, defNodes), or var() of a frame colour variable. The definition paints its own colours, so a paint
- * server in it would give an svg outside the logo a colour of its own.
+ * An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page outside every logo (the
+ * logo definition svg.brand-defs, defNodes, and the logos the check reads, logoParts), or var() of a frame colour
+ * variable. A logo paints its own colours, so a paint server in it would give an svg outside the logo a colour of its own.
  */
-function paintFits(value, firstById, defNodes) {
+function paintFits(value, firstById, defNodes, logoParts) {
   const v = asciiTrim(value);
   if (/^(?:none|currentcolor)$/i.test(v)) return true;
   const url = PAINT_URL.exec(v);
   if (url) {
     const target = firstById.get(`#${url[2]}`);
-    return target !== undefined && !defNodes.has(target);
+    return target !== undefined && !defNodes.has(target) && !logoParts.has(target);
   }
   const m = PAINT_VAR.exec(v);
   return m !== null && FRAME_COLOUR_VARS.includes(m[1]);
@@ -1996,7 +1999,7 @@ function checkColours({ root, drawn, logoParts, firstById, defNodes, add }) {
     else if (n.ns === 'html') {
       for (const k of HTML_COLOUR_ATTRS) if (n.attrs[k] !== undefined) add('colour', `${at} carries ${k}=${snippet(asWritten(n, k))}, which paints a colour or a background of its own; remove it, the frame gives the page its colours`);
     } else if (n.ns === 'svg' && !logoParts.has(n)) {
-      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById, defNodes)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logo definition (svg.brand-defs) or var() of a frame colour (var(--text))`);
+      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById, defNodes, logoParts)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`);
     }
     if (n.attrs.style !== undefined && !drawn.has(n)) {
       for (const decl of n.attrs.style.split(';').map((s) => s.trim()).filter(Boolean)) {
