@@ -2870,8 +2870,8 @@ function surveyShape(survey) {
 // ENAMETOOLONG, a name no folder can hold). Any other error (EACCES on a folder without search permission) is thrown:
 // what the check cannot look at is never absent, so a written record behind it is never read as unfinished and removed.
 const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
-const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
-const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
+const lstatOrNull = (file) => { try { return lstatSync(inPlace(file)); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
+const isMissing = (file) => { try { lstatSync(inPlace(file)); return false; } catch (err) { return ABSENT.has(err.code); } };
 /** The exact number of a revision name: a BigInt of its digits, never a Number, which rounds a suffix
  * past 2**53 - 1 and would read r9999999999999999 as the same revision as r10000000000000000, naming
  * the wrong folder the highest and the wrong one for removal. */
@@ -2888,7 +2888,7 @@ const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants
 function readCapped(file, cap) {
   let fd;
   try {
-    fd = openSync(file, READ_FLAGS);
+    fd = openSync(inPlace(file), READ_FLAGS);
   } catch (err) {
     if (err?.code === 'ELOOP' || err?.code === 'EMLINK') return { why: 'link' };
     return { why: 'error', code: err?.code ?? 'error' };
@@ -3067,6 +3067,8 @@ function entryOf(at) {
     const below = prevName ? recordAt(at, prevName) : null;
     if (below?.kind === 'damaged') return damaged([below.why, ...badMarks]);
     if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`, ...badMarks]);
+    // A mark that is not valid beside it is damage first (the documented order): the folder is kept and reported.
+    if (badMarks.length) return damaged(badMarks);
     return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
@@ -3140,6 +3142,170 @@ function entry(pageFolder) {
     return damaged([`${clip(path.basename(path.resolve(pageFolder)))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
   }
 }
+
+// The marks of this bundle's offer flow (references/offer.md, references/record.md, "Marks"): their cells of the publish
+// table, and what to do instead in their rows.
+const MARK_INSTEAD = {
+  'no-record': 'a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md)',
+  skipped: 'a request to see the page drawn starts r1 (references/propose.md); a distinct request is judged by references/offer.md again',
+  offered: 'a reply that accepts starts r1 (references/propose.md); a refusal publishes declined.md',
+};
+const MARK_CELLS = {
+  'no-record': { 'mark-offered': { create: true, as: ['offered'] }, 'mark-skipped': { as: ['skipped'] } },
+  skipped: { 'mark-declined': { create: true, beside: 'offered.md', as: ['declined'] }, 'mark-offered': { create: true, as: ['skipped'] }, 'mark-skipped': { as: ['skipped'] } },
+  offered: { 'mark-declined': { create: true, as: ['declined'] }, 'mark-offered': { create: true, as: ['offered'] } },
+  selected: { 'mark-declined': { create: true, as: ['selected'] }, 'mark-offered': { create: true, as: ['selected'] }, 'mark-skipped': { as: ['selected'] } },
+};
+
+/**
+ * The decision fields (references/record.md, "Publishing", one list): Status, then every field under "Selection" and
+ * "Build hand-off", the fields the person's answer fills. A publication into a revision that already has a record fills
+ * an empty one ("none yet", or no value) and never changes a filled one; Status is filled once it is not "awaiting
+ * selection".
+ */
+const DECISION_FIELDS = ['Status', ...SELECTION_FIELDS];
+const isOpenField = (label, value) => value === undefined || value === '' || value === NONE_YET || (label === 'Status' && value === 'awaiting selection');
+
+// The damaged group: nothing is published over it, the same bytes neither, with its row's action.
+const DAMAGED_GROUP = {
+  damaged: 'report the findings with the folder\'s absolute path and ask the person what to do',
+  'page-missing': 'report it with the folder\'s absolute path and ask the person what to do; the page is never drawn again',
+  'lineage-broken': 'report the check\'s line with the folder\'s absolute path and ask the person what to do',
+};
+// What a publication is (references/record.md, "Publishing", its columns), named in a refusal.
+const COLUMN_WORDS = {
+  awaiting: 'a record awaiting selection',
+  selected: 'a selected record',
+  'declined-rec': 'a declined record',
+  'replaced-fb': 'a record replaced after feedback',
+  'replaced-st': 'a record replaced by its Status alone',
+  'mark-declined': 'declined.md',
+  'mark-offered': 'offered.md',
+  'mark-skipped': 'skipped.md',
+};
+const MARK_COLUMN = { 'declined.md': 'mark-declined', 'offered.md': 'mark-offered', 'skipped.md': 'mark-skipped' };
+// What to do instead of a refused publication, by the state of the page folder now.
+const INSTEAD = {
+  'no-record': 'a drawing starts r1 (references/propose.md); a refusal before it is a whole declined.md ("Record a refusal")',
+  declined: 'a request to see the page drawn starts r1 (references/propose.md); the refusal is never rewritten',
+  uncommitted: 'only the record of the unfinished highest revision, Status awaiting selection, is published, into that revision',
+  'replace-pending': 'finish the replacement first: the revision the highest one replaces gets Status replaced, its Status alone',
+  'record-findings': 'publish the highest revision\'s record again with every filled decision field as it is; a value only the person gives is asked again',
+  'revision-declined': 'a request to see a design again starts the next revision (references/revise.md); the declined revision is never reopened',
+  selected: 'a new request makes a new revision (references/revise.md); the chosen revision keeps its record',
+  awaiting: 'the answer, a refusal or the feedback is published into the highest revision\'s record',
+  replaced: 'make the next revision first (references/revise.md)',
+  ...MARK_INSTEAD,
+};
+/**
+ * The publish table (references/record.md, "Publishing"): per state of the page folder now, the publications it allows.
+ * A column not named is refused. `H`: only into the highest revision; `as`: the state the page folder must be in once the
+ * file lies in its place (page-findings counts as the row of its Status); `same`: only the same bytes; `create`: only when
+ * the file is not there yet, else the same bytes only; `beside`: only with that mark in the page folder; `statusOnly`:
+ * the revision the highest one replaces, its Status alone changed to replaced; `refuse`: what to do instead.
+ */
+const PUBLISH_CELLS = {
+  declined: { 'mark-declined': { create: true, as: ['declined'] } },
+  uncommitted: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
+  'replace-pending': { awaiting: { same: true }, 'replaced-st': { statusOnly: true, as: ['awaiting'] } },
+  'record-findings': {
+    awaiting: { H: true, as: ['awaiting', 'record-findings'] },
+    selected: { H: true, as: ['selected', 'page-findings', 'record-findings'] },
+    'declined-rec': { H: true, as: ['revision-declined', 'page-findings', 'record-findings'] },
+    'replaced-fb': { H: true, as: ['replaced', 'page-findings', 'record-findings'] },
+  },
+  'revision-declined': { 'declined-rec': { same: true } },
+  selected: { selected: { same: true } },
+  awaiting: {
+    awaiting: { same: true },
+    selected: { H: true, as: ['selected', 'page-findings'] },
+    'declined-rec': { H: true, as: ['revision-declined', 'page-findings'] },
+    'replaced-fb': { H: true, as: ['replaced', 'page-findings'] },
+  },
+};
+const cellOf = (state, column) => MARK_CELLS[state]?.[column] ?? PUBLISH_CELLS[state]?.[column] ?? null;
+// The row page-findings takes: the one of its Status.
+const ROW_OF_STATUS = { 'awaiting selection': 'awaiting', selected: 'selected', replaced: 'replaced' };
+
+// The one file entry() reads in place of another while a publication is weighed (asIf below); null otherwise.
+let override = null;
+const inPlace = (file) => (override && file === override.file ? override.tmp : file);
+
+/** The entry state of `pageFolder` as if `tmp` lay in place of `file`: an override of that one file, nothing written. */
+function asIf(pageFolder, file, tmp, top) {
+  override = { file, tmp };
+  try {
+    const { state } = entry(pageFolder);
+    return state === 'page-findings' ? ROW_OF_STATUS[recordAt(pageFolder, top).fields?.get('Status')] ?? state : state;
+  } finally {
+    override = null;
+  }
+}
+
+/**
+ * The publish check of a temporary file (references/record.md, "Publishing"): its state rule, before its content check.
+ * `folder` is the physical folder holding it (realpath), `name` its name. Returns the refusals, as `file: message`, or
+ * an empty list when the publication is allowed (the content check then runs as for any record file).
+ */
+function publishFindings(folder, name) {
+  const label = name.slice(1, -'.tmp'.length);
+  const isChoice = label === 'CHOICE.md';
+  const pageFolder = isChoice ? path.dirname(folder) : folder;
+  const rev = isChoice ? path.basename(folder) : null;
+  const dest = isChoice ? `${clip(path.basename(pageFolder))}/${clip(rev)}` : clip(path.basename(pageFolder));
+  const refuse = (text) => [`${label}: [record] ${dest}: ${text}`];
+  if (isChoice && !REVISION.test(rev)) return refuse('no revision folder; a record is published only into its revision folder (r1, r2, ...)');
+  const now = entry(pageFolder);
+  if (DAMAGED_GROUP[now.state]) return refuse(`the record is ${now.state}; nothing is published over it: ${DAMAGED_GROUP[now.state]}`);
+  const tmp = path.join(folder, name);
+  const file = path.join(folder, label);
+  const fresh = readCapped(tmp, CAPS[label]);
+  // A file the check cannot read is refused by the content check that follows.
+  if (fresh.why) return [];
+  const old = lstatOrNull(file) ? readCapped(file, CAPS[label]) : null;
+  // A retry of the same bytes: allowed outside the damaged group; the content check still runs and still reports.
+  if (old?.bytes?.equals(fresh.bytes)) return [];
+  const names = readdirSync(pageFolder).filter((n) => REVISION.test(n));
+  const top = names.length ? names.reduce((a, b) => (BigInt(b.slice(1)) > BigInt(a.slice(1)) ? b : a)) : null;
+  const highest = rev === top;
+  const fields = isChoice ? readFields(fresh.text) : null;
+  const status = fields?.get('Status');
+  const column = !isChoice ? MARK_COLUMN[label] : { 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
+  if (!column) return refuse(`its Status ${snippet(status ?? '')} names no publication (awaiting selection, selected, declined or replaced)`);
+  const said = `the record is ${now.state}`;
+  const row = now.state === 'page-findings' ? ROW_OF_STATUS[recordAt(pageFolder, top).fields?.get('Status')] ?? now.state : now.state;
+  const cell = cellOf(row, column);
+  const instead = INSTEAD[row] ?? INSTEAD[now.state];
+  if (isChoice && !highest && !cell?.statusOnly) return refuse(`${said}; ${clip(rev)} is below the highest revision ${clip(top)}, which takes no publication but its Status alone when the highest one replaces it (replace-pending)`);
+  // The repair rule: a record whose Status is unknown, missing or mixed takes no publication; a filled decision field
+  // never changes. The Status-only replacement is compared by bytes instead, below.
+  const written = isChoice ? recordAt(pageFolder, rev) : null;
+  if (written?.kind === 'written') {
+    const kind = recordState(written.fields);
+    if (kind === 'unknown' || kind === 'mixed') return refuse(`its record's Status is ${written.fields.has('Status') ? (kind === 'mixed' ? 'mixed with its decision fields' : 'unknown') : 'missing'}; nothing is published over it: ask the person`);
+    if (column !== 'replaced-st') {
+      const changed = DECISION_FIELDS.find((l) => !isOpenField(l, written.fields.get(l)) && fields.get(l) !== written.fields.get(l));
+      if (changed) return refuse(`${said}; ${changed} is ${snippet(written.fields.get(changed))} there and would change: a filled decision field never changes; ask the person`);
+    }
+  }
+  if (!cell || cell.refuse) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${cell?.refuse ?? instead}`);
+  if (cell.same) return refuse(`${said}; only the same bytes are published over it: ${instead}`);
+  if (cell.H && !highest) return refuse(`${said}; ${COLUMN_WORDS[column]} is published only into the highest revision ${clip(top)}`);
+  if (cell.create && old) return refuse(`${said}; ${label} is there already and is never rewritten: only the same bytes are published over it`);
+  if (cell.beside && !lstatOrNull(path.join(pageFolder, cell.beside))) return refuse(`${said}; ${label} is published here only beside ${cell.beside}: ${instead}`);
+  if (cell.statusOnly) {
+    if (recordAt(pageFolder, top).fields?.get('Replaces') !== rev) return refuse(`${said}; ${clip(rev)} is not the revision ${clip(top)} replaces`);
+    const want = old?.text === undefined ? null : old.text.replace(/^- Status:.*$/m, '- Status: replaced');
+    if (want === null || !Buffer.from(want).equals(fresh.bytes)) return refuse(`${said}; ${clip(rev)} becomes replaced by its Status alone: the Status line reads "- Status: replaced" and every other byte stays as it is`);
+  }
+  const after = asIf(pageFolder, file, tmp, top);
+  // The state it would leave may come from the file's own content: its findings follow the refusal.
+  if (after === 'damaged' || after === 'lineage-broken' || !cell.as.includes(after)) return [...refuse(`${said}; published, it would leave the record ${after}: ${instead}`), ...contentFindings(folder, name)];
+  return [];
+}
+
+/** The content check of a temporary file in its physical folder: a mark on its own, a record as its folder's CHOICE.md. */
+const contentFindings = (folder, name) => (name === TEMP_OF['CHOICE.md'] ? checkTarget(folder, { choice: name }) : markFindings(path.join(folder, name)));
 
 const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
@@ -3381,8 +3547,13 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings } = entry(target));
-    else if (mark) findings = markFindings(target);
-    else if (pending) findings = checkTarget(path.dirname(target), { choice: name });
+    else if (published) {
+      // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
+      // every message come from the real folder, whatever spelling reached it; the state rule first, then the content.
+      const folder = realpathSync(path.dirname(target));
+      const refusals = publishFindings(folder, name);
+      findings = refusals.length ? refusals : contentFindings(folder, name);
+    } else if (mark) findings = markFindings(target);
     else findings = checkTarget(target);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.

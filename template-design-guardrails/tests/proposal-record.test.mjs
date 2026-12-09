@@ -511,16 +511,19 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(partial.lines.slice(0, -1).every((l) => l.startsWith('CHOICE.md: '))).toBe(true);
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), recordIn(2, 'selected'));
     expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
-    for (const m of MARK_FILES) {
+    // A mark is weighed by the state of its page folder first: beside a revision awaiting selection none is published.
+    for (const m of MARK_FILES) expect(run(path.join(page, `.${m}.tmp`)).lines[0], m).toMatch(new RegExp(`^${m.replace('.', '\\.')}: \\[record\\] team-tasks: the record is awaiting; `));
+    // With no revision, the temporary marks are still no marks: the folder has no record.
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
+    expect(stateOf(page)).toBe('no-record');
+    // There a mark the publish table allows is checked when named: half of one is refused, the whole one is clean.
+    for (const m of ['offered.md', 'skipped.md']) {
       const temp = path.join(page, `.${m}.tmp`);
       expect(run(temp).code, m).toBe(1);
       writeFileSync(temp, MARK[m]);
       expect(run(temp), m).toEqual({ code: 0, lines: ['clean: 0 findings'] });
     }
-    // With no revision, the temporary marks are still no marks: the folder has no record.
-    rmSync(path.join(page, 'r1'), { recursive: true });
-    rmSync(path.join(page, 'r2'), { recursive: true });
-    expect(stateOf(page)).toBe('no-record');
   });
 
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
@@ -1186,12 +1189,13 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
     for (const make of [() => mkdirSync(pageFile), () => symlinkSync(path.join(example, 'r2/proposal.html'), pageFile)]) {
       rmSync(pageFile, { recursive: true, force: true });
       make();
-      const out = run(path.join(r2, '.CHOICE.md.tmp'));
-      expect(out.code).toBe(1);
+      // The command refuses the publication first: the page folder is damaged by the unreadable page.
+      expect(run(path.join(r2, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] team-tasks/r2: the record is damaged; nothing is published over it: report the findings with the folder\'s absolute path and ask the person what to do', '1 finding(s)'] });
+      const out = check.checkTarget(r2, { choice: '.CHOICE.md.tmp' });
       // The page is named unreadable, and the record is still read: every field it lacks is a finding.
-      expect(out.lines[0]).toBe(lstatSync(pageFile).isSymbolicLink() ? 'proposal.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder' : 'proposal.html: [record] not a regular file');
-      expect(out.lines).toContain('CHOICE.md: [choice] field "Status" is missing');
-      expect(out.lines.filter((l) => l.startsWith('CHOICE.md: ')).length).toBe(32);
+      expect(out[0]).toBe(lstatSync(pageFile).isSymbolicLink() ? 'proposal.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder' : 'proposal.html: [record] not a regular file');
+      expect(out).toContain('CHOICE.md: [choice] field "Status" is missing');
+      expect(out.filter((l) => l.startsWith('CHOICE.md: ')).length).toBe(32);
       // The page folder itself is damaged by the unreadable page, whatever its record holds.
       expect(stateOf(page)).toBe('damaged');
     }
@@ -1311,7 +1315,8 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     mkdirSync(path.join(page, 'skipped.md'));
     expect(run(path.join(page, '.skipped.md.tmp')).lines).toEqual(['skipped.md: [record] not a regular file; renaming .skipped.md.tmp over it would write through it, so the file is not published', '1 finding(s)']);
     rmSync(path.join(page, 'skipped.md'), { recursive: true });
-    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    // With no link and no folder there, the state rule decides: beside a revision awaiting selection no mark is published.
+    expect(run(path.join(page, '.skipped.md.tmp')).lines[0]).toMatch(/^skipped\.md: \[record\] team-tasks: the record is awaiting; skipped\.md is not published there: /);
     // The record of a revision: CHOICE.md a link beside its .CHOICE.md.tmp.
     const r2 = path.join(page, 'r2');
     writeFileSync(path.join(r2, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));

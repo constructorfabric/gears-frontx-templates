@@ -71,6 +71,7 @@ export const CASES = [
   { name: 'a neighbour of the working folder whose name starts the same, itself a link', links: [['work2', 'outside']], cwd: 'work', target: 'work2/app/{records}/tasks/r2/CHOICE.md', absolute: true, refused: { why: 'link', at: 'work2', named: 'work2' } },
   { name: 'the same neighbour reached with ".." from the working folder', links: [['work2', 'outside']], cwd: 'work', target: '../work2/app/{records}/tasks/r2/CHOICE.md', refused: { why: 'link', at: 'work2', named: '../work2' } },
   { name: 'a link before "..", where the kernel goes up from where the link leads', links: [['work/alias', 'outside/real']], cwd: 'work', target: `alias/../${R2}/CHOICE.md`, refused: { why: 'link', at: 'work/alias', named: 'alias' } },
+  { name: 'a component named "safe\\alias" that is a link: on POSIX a backslash is part of the name, never a separator', links: [['work/safe\\alias', `work/${R2}`]], cwd: 'work', target: 'safe\\alias/CHOICE.md', refused: { why: 'link', at: 'work/safe\\alias', named: 'safe\\alias' } },
   { name: 'a link given with a trailing slash', links: [['work/app/{records}/tasks/r4', `work/${R2}`]], cwd: 'work', target: 'app/{records}/tasks/r4/', refused: { why: 'link', at: 'work/app/{records}/tasks/r4', named: 'app/{records}/tasks/r4' } },
 
   // ".." out of a level that is no folder, or out of a link of the working folder.

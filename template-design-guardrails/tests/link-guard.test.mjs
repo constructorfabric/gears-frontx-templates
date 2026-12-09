@@ -147,10 +147,14 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
     const work = path.join(T, 'work');
     const linked = mainIn(work, ['Linked/Notes/.declined.md.tmp']);
     expect(linked.lines[0]).toBe('.declined.md.tmp: [record] the path to it passes through a symbolic link (Linked), which the check does not follow; give its real path');
-    const real = mainIn(work, ['real/Notes/.declined.md.tmp']);
-    expect(real).toEqual({ code: 0, lines: ['clean: 0 findings'] });
-    execFileSync('mv', ['-f', 'real/Notes/.declined.md.tmp', 'real/Notes/declined.md'], { cwd: work });
-    expect(readFileSync(path.join(work, 'real/Notes/declined.md'), 'utf8')).toBe(DECLINED);
+    // By its real path the state rule decides: with no record yet a refusal comes only after an offer (references/offer.md).
+    expect(mainIn(work, ['real/Notes/.declined.md.tmp']).lines[0]).toMatch(/^declined\.md: \[record\] Notes: the record is no-record; declined\.md is not published there: /);
+    const OFFERED = '# Offered\n\n- Date: 2026-12-08\n- Offer: "Want to see the Notes page drawn before it is built?"\n- Request: "Add a Notes page."\n';
+    writeFileSync(path.join(work, 'real/Notes/.offered.md.tmp'), OFFERED);
+    expect(mainIn(work, ['Linked/Notes/.offered.md.tmp']).lines[0]).toBe('.offered.md.tmp: [record] the path to it passes through a symbolic link (Linked), which the check does not follow; give its real path');
+    expect(mainIn(work, ['real/Notes/.offered.md.tmp'])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    execFileSync('mv', ['-f', 'real/Notes/.offered.md.tmp', 'real/Notes/offered.md'], { cwd: work });
+    expect(readFileSync(path.join(work, 'real/Notes/offered.md'), 'utf8')).toBe(OFFERED);
   });
 
   it('never lets r3, a link to r2, overwrite r2/CHOICE.md, and publishes the record by its real path', () => {
