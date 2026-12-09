@@ -38,9 +38,10 @@ export const MARK_TABLE = {
   'record-findings': REFUSED,
   'revision-declined': REFUSED,
   'page-findings-awaiting': REFUSED,
-  'page-findings-selected': { 'mark-offered': 'allowed:page-findings', 'mark-skipped': 'allowed:page-findings' },
+  // After a choice no offer mark is written, only the latest skip (references/offer.md, "After a choice").
+  'page-findings-selected': { 'mark-offered': 'refused', 'mark-skipped': 'allowed:page-findings' },
   'page-findings-replaced': REFUSED,
-  selected: { 'mark-offered': 'allowed:selected', 'mark-skipped': 'allowed:selected' },
+  selected: { 'mark-offered': 'refused', 'mark-skipped': 'allowed:selected' },
   awaiting: REFUSED,
   replaced: REFUSED,
 };

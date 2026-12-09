@@ -424,12 +424,21 @@ describe('the proposal step\'s record states (finding 10)', () => {
     expect(actionFor('offered', 'silence, or an unrelated request')).toContain('The offer stays outstanding and the build stays paused');
   });
 
-  it('a selected page: an interrupted build resumes, a small change follows No offer, a substantial request is judged again', () => {
+  it('a selected page: an interrupted build resumes, a small change follows No offer, a substantial request writes no offer mark', () => {
     expect(actionFor('selected', 'the build was started on the choice and stopped before it finished')).toContain('return the choice at once');
     expect(actionFor('selected', 'a small change to the page already built')).toContain('"No offer" rules apply and the choice is not reopened');
     const substantial = actionFor('selected', 'a substantial new design request');
-    expect(substantial).toContain('Judged by `references/offer.md` again');
+    expect(substantial).toContain('Judged by `references/offer.md`, "After a choice"');
+    expect(substantial).toContain('no `offered.md` or `declined.md` is written after a choice');
     expect(substantial).toContain('makes a new revision');
+    expect(substantial).toContain('publish `skipped.md` for that request, Reason `refused` with the person\'s words');
+    // offer.md says the same, and says plainly what the record no longer holds.
+    expect(offerMd).toContain('- **After a choice.**');
+    expect(offerMd).toContain('is not written to disk until there is an answer');
+    expect(offerMd).toContain('after an interrupted session, one repeated suggestion is possible');
+    expect(offerMd).not.toContain('an offer is outstanding while its `offered.md` lies in the page folder');
+    expect(recordMd).not.toContain('an outstanding offer is an `offered.md` with no `declined.md` beside it');
+    expect(recordMd).toContain('the words of an earlier refusal are gone');
   });
 
   // The model changed this claim: an unfinished revision is no longer resumed in place but removed whole and done again,

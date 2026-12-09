@@ -68,8 +68,8 @@ const NO_REVISION = { awaiting: 'no-revision', selected: 'no-revision', 'decline
 const DAMAGED_GROUP = Object.fromEntries(Object.keys(COLUMNS).map((c) => [c, 'damaged-group']));
 
 /**
- * The cells: layout, then column, then want. A want keyed by skill differs between them (149 has no refusal before r1,
- * and its marks beside a chosen revision serve a later request); `{ want, record }` publishes its own record.
+ * The cells: layout, then column, then want. A want keyed by skill differs between them (149 has no refusal before r1);
+ * `{ want, record }` publishes its own record. Beside a chosen revision neither skill takes declined.md.
  */
 export const TABLE = {
   'no-record': { ...NO_REVISION, 'mark-declined': { 149: 'refused', 155: 'allowed:declined' } },
@@ -83,9 +83,9 @@ export const TABLE = {
   'record-findings': { awaiting: 'allowed:awaiting', selected: 'allowed:selected', 'declined-rec': 'allowed:revision-declined', 'replaced-fb': 'allowed:replaced', 'replaced-st': 'L', 'mark-declined': 'refused' },
   'revision-declined': { awaiting: 'refused', selected: 'refused', 'declined-rec': 'same-only', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused' },
   'page-findings-awaiting': { awaiting: 'same-only', selected: 'allowed:page-findings', 'declined-rec': 'allowed:revision-declined', 'replaced-fb': 'allowed:page-findings', 'replaced-st': 'L', 'mark-declined': 'refused' },
-  'page-findings-selected': { awaiting: 'refused', selected: 'same-only', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': { 149: 'allowed:page-findings', 155: 'refused' } },
+  'page-findings-selected': { awaiting: 'refused', selected: 'same-only', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused' },
   'page-findings-replaced': { awaiting: 'refused', selected: 'refused', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused' },
-  selected: { awaiting: 'refused', selected: 'same-only', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': { 149: 'allowed:selected', 155: 'refused' } },
+  selected: { awaiting: 'refused', selected: 'same-only', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused' },
   awaiting: { awaiting: 'same-only', selected: 'allowed:selected', 'declined-rec': 'allowed:revision-declined', 'replaced-fb': 'allowed:replaced', 'replaced-st': 'L', 'mark-declined': 'refused' },
   replaced: { awaiting: 'refused', selected: 'refused', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused' },
 };

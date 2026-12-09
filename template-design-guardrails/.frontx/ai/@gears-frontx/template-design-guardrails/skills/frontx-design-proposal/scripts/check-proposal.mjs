@@ -2828,6 +2828,12 @@ const MARKS = {
   'declined.md': { heading: '# Declined', lines: [['Date', 'date'], ["Person's words", 'quoted']] },
   'skipped.md': { heading: '# Skipped', lines: [['Date', 'date'], ['Request', 'quoted'], ['Reason', 'quoted']] },
 };
+/**
+ * The Reason of a skipped.md, the closed list of references/record.md, "Marks": the "No offer" cases of
+ * references/offer.md, and "refused", the refusal of a later request on a chosen page, which also carries the
+ * person's words. A refusal is read from this value alone, never from free text.
+ */
+export const SKIP_REASONS = ['the person already gave the design', 'the change is small', 'refused'];
 const MARK_NAMES = Object.keys(MARKS);
 /**
  * A record file is published whole: written to ".<name>.tmp" in the same folder, checked, then renamed over <name>
@@ -3033,10 +3039,17 @@ function markTextFindings(kind, text) {
   const out = [];
   const first = text.split('\n').find((l) => l.trim() !== '');
   if (first?.trim() !== heading) out.push(`[record] does not start with the heading "${heading}"`);
+  const field = (label) => new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
   for (const [label, shape] of lines) {
-    const value = new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
+    const value = field(label);
     if (shape === 'date' && !isDate(value)) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
     if (shape === 'quoted' && !isQuoted(value)) out.push(`[record] "- ${label}:" is missing or not quoted word for word, in double quotes`);
+  }
+  if (kind === 'skipped.md') {
+    const reason = field('Reason');
+    const list = SKIP_REASONS.map((r) => `"${r}"`).join(', ');
+    if (isQuoted(reason) && !SKIP_REASONS.includes(reason.slice(1, -1))) out.push(`[record] "- Reason:" is ${snippet(reason.slice(1, -1))}, not one of ${list} (references/record.md, "Marks")`);
+    if (reason === '"refused"' && !isQuoted(field("Person's words"))) out.push('[record] "- Person\'s words:" is missing or not quoted word for word, in double quotes: a skip with Reason "refused" carries the refusal word for word');
   }
   return out;
 }
@@ -3185,11 +3198,15 @@ const MARK_INSTEAD = {
   skipped: 'a request to see the page drawn starts r1 (references/propose.md); a distinct request is judged by references/offer.md again',
   offered: 'a reply that accepts starts r1 (references/propose.md); a refusal publishes declined.md',
 };
+const AFTER_CHOICE = 'after a choice no offer or decline mark is written: a request the person wants drawn makes the next revision (references/revise.md), and a refusal or a small request is published as skipped.md (references/record.md, "Marks")';
 const MARK_CELLS = {
   'no-record': { 'mark-offered': { create: true, as: ['offered'] }, 'mark-skipped': { as: ['skipped'] } },
   skipped: { 'mark-declined': { create: true, beside: 'offered.md', as: ['declined'] }, 'mark-offered': { create: true, as: ['skipped'] }, 'mark-skipped': { as: ['skipped'] } },
   offered: { 'mark-declined': { create: true, as: ['declined'] }, 'mark-offered': { create: true, as: ['offered'] } },
-  selected: { 'mark-declined': { create: true, as: ['selected'] }, 'mark-offered': { create: true, as: ['selected'] }, 'mark-skipped': { as: ['selected'] } },
+  // After a choice no offer or decline mark is written (references/offer.md, "After a choice"): the suggestion stays in
+  // the conversation, and its answer is the next revision or the latest skipped.md. page-findings with Status selected
+  // takes these cells too.
+  selected: { 'mark-declined': { refuse: AFTER_CHOICE }, 'mark-offered': { refuse: AFTER_CHOICE }, 'mark-skipped': { as: ['selected'] } },
 };
 
 /**

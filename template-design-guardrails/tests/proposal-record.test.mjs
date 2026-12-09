@@ -398,6 +398,8 @@ describe('the table of references/record.md, "Entering again"', () => {
       'no-record: offered.md: anything else',
       'offered: declined.md: a refusal, or a wish to build at once (a reply that continues the pending build request declines the offer by omission)',
       'selected: skipped.md: a small change to the page already built (a fix, one more field, a text change)',
+      // After a choice a refused suggestion is the latest skip; no offer or decline mark is written there.
+      'selected: skipped.md: a substantial new design request',
     ]);
   });
 
@@ -1663,5 +1665,125 @@ describe('the record checks both design skills share', () => {
     const page = pageCopy();
     cpSync(path.join(team, 'CHOICE.selected.md'), choiceOf(page));
     expect(cli(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
+  });
+});
+
+describe('after a choice: no offer or decline mark, the latest skipped.md or the next revision (references/offer.md, "After a choice")', () => {
+  const AFTER_CHOICE = 'after a choice no offer or decline mark is written: a request the person wants drawn makes the next revision (references/revise.md), and a refusal or a small request is published as skipped.md (references/record.md, "Marks")';
+  const refused = (words, request = 'Add a board view of the tasks.') => `# Skipped\n\n- Date: 2026-12-09\n- Request: "${request}"\n- Reason: "refused"\n- Person's words: "${words}"\n`;
+  const OFFER_AGAIN = MARK['offered.md'].replace('Add a Tasks page.', 'Add a board view of the tasks.').replace('2026-12-08', '2026-12-09');
+  const DECLINE_AGAIN = MARK['declined.md'].replace('"Forget it."', '"No drawing, just build the board."').replace('2026-12-08', '2026-12-09');
+  /** Publishes `text` as `file` the documented way: its temporary file checked, renamed over it only when no line names it. */
+  const publishAs = (file, text) => {
+    const name = path.basename(file);
+    const temp = path.join(path.dirname(file), `.${name}.tmp`);
+    writeFileSync(temp, text);
+    const out = run(temp);
+    const mine = out.lines.filter((l) => l.startsWith(`${name}: `) || l.startsWith(`.${name}.tmp: `));
+    if (mine.length) rmSync(temp);
+    else renameSync(temp, file);
+    return mine;
+  };
+  /** The worked example up to a selected r1 the documented way: offered, accepted, r1 drawn, r1 selected. */
+  const toSelectedR1 = () => {
+    const root = fresh('after-choice');
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    cpSync(example, page, { recursive: true });
+    for (const n of ['CHOICE.selected.md', 'r2']) rmSync(path.join(page, n), { recursive: true });
+    rmSync(choice(page, 'r1'));
+    // r1 is drawn only after the offer is accepted: it waits outside the page folder until then.
+    const drawn = path.join(root, 'r1-drawn');
+    renameSync(path.join(page, 'r1'), drawn);
+    expect(stateOf(page)).toBe('no-record');
+    expect(publishAs(path.join(page, 'offered.md'), MARK['offered.md'])).toEqual([]);
+    expect(stateOf(page)).toBe('offered');
+    renameSync(drawn, path.join(page, 'r1'));
+    expect(stateOf(page)).toBe('uncommitted');
+    expect(publishAs(choice(page, 'r1'), recordIn(1, 'awaiting'))).toEqual([]);
+    expect(stateOf(page)).toBe('awaiting');
+    expect(publishAs(choice(page, 'r1'), recordIn(1, 'selected'))).toEqual([]);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
+    return page;
+  };
+  const refusalOf = (file) => [`${file}: [record] team-tasks: the record is selected; ${file} is not published there: ${AFTER_CHOICE}`];
+
+  it('refuses offered.md and declined.md after a choice, naming skipped.md and the next revision instead; the old offer stays as history', () => {
+    const page = toSelectedR1();
+    const before = readText(path.join(page, 'offered.md'));
+    expect(publishAs(path.join(page, 'offered.md'), OFFER_AGAIN)).toEqual(refusalOf('offered.md'));
+    expect(publishAs(path.join(page, 'declined.md'), DECLINE_AGAIN)).toEqual(refusalOf('declined.md'));
+    expect(readText(path.join(page, 'offered.md'))).toBe(before);
+    expect(existsSync(path.join(page, 'declined.md'))).toBe(false);
+    // The same with page findings beside the selected record: page-findings with Status selected takes the same cells.
+    rmSync(path.join(page, 'r1/survey.json'));
+    expect(stateOf(page)).toBe('page-findings');
+    const pf = (file) => [`${file}: [record] team-tasks: the record is page-findings; ${file} is not published there: ${AFTER_CHOICE}`];
+    expect(publishAs(path.join(page, 'offered.md'), OFFER_AGAIN)).toEqual(pf('offered.md'));
+    expect(publishAs(path.join(page, 'declined.md'), DECLINE_AGAIN)).toEqual(pf('declined.md'));
+  });
+
+  it('a refusal of the suggestion is the latest skipped.md with Reason refused and the words, round after round, with no lock', () => {
+    const page = toSelectedR1();
+    expect(publishAs(path.join(page, 'skipped.md'), refused('No drawing, just build the board.'))).toEqual([]);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
+    // A second round: the next refusal replaces the first, whose words are then gone.
+    const second = refused('Not now, add the filter as it is.', 'Add a filter by owner.');
+    expect(publishAs(path.join(page, 'skipped.md'), second)).toEqual([]);
+    expect(readText(path.join(page, 'skipped.md'))).toBe(second);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
+    // Still no offer mark, and a small change after it is a skip as before.
+    expect(publishAs(path.join(page, 'offered.md'), OFFER_AGAIN)).toEqual(refusalOf('offered.md'));
+    expect(publishAs(path.join(page, 'skipped.md'), MARK['skipped.md'])).toEqual([]);
+    expect(stateOf(page)).toBe('selected');
+  });
+
+  it('an agreement makes r2 through uncommitted, with no mark; a refusal after r2 is chosen is a skip again', () => {
+    const page = toSelectedR1();
+    cpSync(path.join(page, 'r1'), path.join(page, 'r2'), { recursive: true, filter: (src) => path.basename(src) !== 'CHOICE.md' });
+    for (const f of ['proposal.html', 'survey.json']) writeFileSync(path.join(page, 'r2', f), readText(path.join(example, 'r2', f)));
+    expect(stateOf(page)).toBe('uncommitted');
+    const r2 = set(readText(path.join(example, 'r2/CHOICE.md')), 'Request', '"Show the list as cards."');
+    expect(publishAs(choice(page, 'r2'), r2)).toEqual([]);
+    expect(stateOf(page)).toBe('replace-pending');
+    expect(publishAs(choice(page, 'r1'), set(recordIn(1, 'selected'), 'Status', 'replaced'))).toEqual([]);
+    expect(run(page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    expect(MARK_FILES.filter((m) => m !== 'offered.md' && existsSync(path.join(page, m)))).toEqual([]);
+    // r2 chosen: the next substantial request, refused, is the latest skip; an offer mark is still refused.
+    const chosen = SELECTION.reduce((t, l) => set(t, l, new RegExp(`^- ${l}: (.*)$`, 'm').exec(donor)[1]), set(r2, 'Status', 'selected'));
+    expect(publishAs(choice(page, 'r2'), chosen)).toEqual([]);
+    expect(stateOf(page)).toBe('selected');
+    expect(publishAs(path.join(page, 'skipped.md'), refused('Leave it as it is.'))).toEqual([]);
+    expect(publishAs(path.join(page, 'offered.md'), OFFER_AGAIN)).toEqual(refusalOf('offered.md'));
+    expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
+  });
+
+  it('holds the Reason of skipped.md to the closed list, and a refusal to its words', () => {
+    const page = path.join(fresh('skip-reason'), '.frontx/proposals/team-tasks');
+    mkdirSync(page, { recursive: true });
+    const mark = path.join(page, 'skipped.md');
+    const LIST = '"the person already gave the design", "the change is small", "refused"';
+    const WORDS = 'skipped.md: [record] "- Person\'s words:" is missing or not quoted word for word, in double quotes: a skip with Reason "refused" carries the refusal word for word';
+    const base = MARK['skipped.md'];
+    for (const [what, text, want] of [
+      ['refused, with the words', refused('No drawing, thanks.'), []],
+      ['refused, no words line', base.replace('"the change is small"', '"refused"'), [WORDS]],
+      ['refused, the words line empty', `${base.replace('"the change is small"', '"refused"')}- Person's words:\n`, [WORDS]],
+      ['refused, the words an empty quote', `${base.replace('"the change is small"', '"refused"')}- Person's words: ""\n`, [WORDS]],
+      ['a Reason outside the list', base.replace('"the change is small"', '"the person said no"'), [`skipped.md: [record] "- Reason:" is "the person said no", not one of ${LIST} (references/record.md, "Marks")`]],
+      ['a refusal in free text is not a refusal', base.replace('"the change is small"', '"refused, the person wants it built now"'), [`skipped.md: [record] "- Reason:" is "refused, the person wants it built now", not one of ${LIST} (references/record.md, "Marks")`]],
+      ['a small change, no words line', base, []],
+      ['the design given, no words line', base.replace('"the change is small"', '"the person already gave the design"'), []],
+    ]) {
+      writeFileSync(mark, text);
+      expect(run(mark).lines.slice(0, -1), what).toEqual(want);
+      expect(stateOf(page), what).toBe(want.length ? 'damaged' : 'skipped');
+    }
+  });
+
+  it('reads the list of Reasons from one constant, the one record.md writes once', () => {
+    const marks = readText(path.join(skill, 'references/record.md')).split('\n## Marks\n')[1];
+    const sentence = /Reason takes exactly one of these values, the closed list the check holds: ([^.]*)\./.exec(marks)[1];
+    expect([...sentence.matchAll(/`"([^"`]+)"`/g)].map((m) => m[1])).toEqual(check.SKIP_REASONS);
+    expect(marks.match(/closed list the check holds/g)).toHaveLength(1);
   });
 });
