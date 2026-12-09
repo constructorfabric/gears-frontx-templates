@@ -1281,7 +1281,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     // the inherited properties the plain object carries.
     const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
-    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}`);
+    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}${kind === 'font family list' ? " (a name that starts with a digit or a hyphen goes in single quotes: '2Font')" : ''}`);
   }
   // The generated frame-look block, reconstructed from the survey.json beside the page (or from nothing when
   // there is none): at most one, right after the frame block, equal to what the record generates. Placement is

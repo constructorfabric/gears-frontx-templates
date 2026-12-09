@@ -1209,12 +1209,13 @@ describe('the generated frame-look block', () => {
       // "-" and "_", and a "." inside quotes only; no empty name, no name of spaces alone, no two commas in a row.
       // The quote scan above guards the block as written; this rule guards the value, in the [frame] declaration
       // check and in the font list kind alike. Combining marks are no letters here, so a name that needs one is a finding.
+      // An unquoted name starts as a CSS identifier does (not a digit, a hyphen and a digit, or a lone hyphen); quoted, it may.
       const fontFindings = (value) => findings(fillSkeleton(`.d-app {\n  --d-font: ${value};\n}`)).filter((f) => f.startsWith('[frame]') || f.startsWith('[app-look] --d-font'));
-      const NOT_A_LIST = '[app-look] --d-font is not a font family list';
-      for (const value of ["'Inter', ui-sans-serif, system-ui, sans-serif", "'メイリオ', sans-serif", "'Font_2.1-x', sans-serif", "'Segoe UI', 'SF Pro Text', sans-serif", "'JetBrains Mono', 'SF Mono', monospace", "'Kitlinksecret', 'Fitting Font'", 'Segoe UI, sans-serif', 'Inter']) {
+      const NOT_A_LIST = "[app-look] --d-font is not a font family list (a name that starts with a digit or a hyphen goes in single quotes: '2Font')";
+      for (const value of ["'Inter', ui-sans-serif, system-ui, sans-serif", "'メイリオ', sans-serif", "'Font_2.1-x', sans-serif", "'Segoe UI', 'SF Pro Text', sans-serif", "'JetBrains Mono', 'SF Mono', monospace", "'Kitlinksecret', 'Fitting Font'", 'Segoe UI, sans-serif', 'Inter', "'2Font', sans-serif", "'-1x', sans-serif", '-x, sans-serif', 'Font2, sans-serif']) {
         expect(fontFindings(value), value).toEqual([]);
       }
-      for (const value of ["'', sans-serif", "'Inter', , sans-serif", 'Inter,, sans-serif', "'   ', sans-serif", '   , sans-serif', 'Font.1, sans-serif', "'Cafe\u0301', sans-serif", 'Inter,']) {
+      for (const value of ["'', sans-serif", "'Inter', , sans-serif", 'Inter,, sans-serif', "'   ', sans-serif", '   , sans-serif', 'Font.1, sans-serif', "'Cafe\u0301', sans-serif", 'Inter,', '2Font, sans-serif', '-1x, sans-serif', '-, sans-serif']) {
         expect(fontFindings(value), JSON.stringify(value)).toContain(NOT_A_LIST);
       }
       // With a quote in the value the [frame] declaration check reads the same rule.
@@ -1312,7 +1313,7 @@ describe('the app-look values compared with the record', () => {
     // A no-break or an ideographic space is no space of the font list rule either (fontFamilyList), so such a
     // value is also no font family list.
     for (const value of ['Inter\u00a0, sans-serif', 'Inter,\u00a0sans-serif', 'Inter\u3000,sans-serif']) {
-      expect(findings(value), JSON.stringify(value)).toEqual(['[app-look] --d-font is not a font family list', `[app-look] --d-font is ${JSON.stringify(value)} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
+      expect(findings(value), JSON.stringify(value)).toEqual(["[app-look] --d-font is not a font family list (a name that starts with a digit or a hyphen goes in single quotes: '2Font')", `[app-look] --d-font is ${JSON.stringify(value)} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
     }
   });
 });

@@ -452,9 +452,10 @@ export const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 30
 /**
  * The one rule for a font family list (--d-font): names split by commas, each unquoted or in single quotes, of
  * letters, digits, spaces, "-" and "_", and a "." inside quotes only; no empty name and no name of spaces alone.
- * Combining marks are no letters here, so a name that needs one is refused.
+ * Combining marks are no letters here, so a name that needs one is refused. An unquoted name must start as a CSS
+ * identifier does: not with a digit, a hyphen and a digit, or a lone hyphen (a browser drops such a list); quoted, it may.
  */
-export const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
+export const fontFamilyList = (v) => v.split(',').every((name) => /^[ \t\n\r\f]*(?:'(?! *')[\p{L}\p{Nd} ._-]+'|(?!-?\p{Nd}|-(?![\p{L}\p{Nd}_-]))[\p{L}\p{Nd}_-]+(?: +[\p{L}\p{Nd}_-]+)*)[ \t\n\r\f]*$/u.test(name));
 const SHAPES = {
   // #hex, a CSS named colour, or a colour function of the one grammar's shapes (colourFunction). CSS reads
   // names in any ASCII case (the kit writes currentColor), so the value is read in ASCII lower case; no other letter

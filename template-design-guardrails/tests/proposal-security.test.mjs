@@ -665,6 +665,28 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     for (const v of ['url(https://example.com/a.png)', 'a.b/c', '</style>', 'KITSECRET!RADIUS 1px', `${'1'.repeat(500)}.5`, `calc(${'1'.repeat(300)}px)`, longCalc, `var(--${'n'.repeat(63)})`, 'var(--a, 1px)']) expect(survey.kitValueFits(v), v.slice(0, 40)).toBe(false);
   });
 
+  // The kit value filter reads a font list by the one rule of the --d-font value (fontFamilyList): a kit --font-sans the
+  // rule takes is copied, one it refuses is hidden like any other kit value that fits no kind.
+  it('takes and drops a kit --font-sans by the same rule as the --d-font value', () => {
+    const taken = ["'メイリオ', sans-serif", "'Kitquoted 2.1', sans-serif", "'2Kitfont', sans-serif"];
+    const dropped = ['Kit.dotfont, sans-serif', 'Kitemptyfont,, sans-serif', "'', Kitemptyquote", '2Kitdigit, sans-serif', '-1Kitdash, sans-serif', '-, Kitlonedash'];
+    for (const v of [...taken, ...dropped]) expect(survey.kitValueFits(v), v).toBe(survey.fontFamilyList(v));
+    for (const v of taken) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of dropped) expect(survey.kitValueFits(v), v).toBe(false);
+    const read = (value) => {
+      const root = writeTopApp(tempDir());
+      const theme = path.join(root, 'node_modules/@gears-frontx/ui-kit/dist/theme.css');
+      writeFileSync(theme, `${readFileSync(theme, 'utf8')}\n:root, [data-theme='light'], [data-theme='dark'] { --font-sans: ${value}; }\n`);
+      return survey.survey(root);
+    };
+    for (const v of taken) {
+      const result = read(v);
+      expect(result.look.font, v).toBe(v);
+      expect(result.lookFrom.font, v).toBe('kit theme.css --font-sans');
+    }
+    for (const v of dropped) expect(JSON.stringify(read(v)), v).not.toMatch(/Kit(?:dotfont|emptyfont|emptyquote|digit|dash|lonedash)/);
+  });
+
   // A kit value that fits no look kind is never written, not even in Dropped: a var() name is text of the file too.
   it.skipIf(process.platform === 'win32')('writes no var() name from a hard-linked kit chunk, not even in Dropped', () => {
     const root = writeTopApp(tempDir());
