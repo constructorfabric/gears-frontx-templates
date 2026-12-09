@@ -152,9 +152,9 @@
  *   <font> element anywhere; the HTML attributes color, bgcolor, text, link,
  *   vlink, alink, bordercolor and background on any element; an svg paint
  *   attribute (fill, stroke, stop-color, flood-color, lighting-color, color)
- *   outside a logo that is not none, currentColor, url(#id) of an element of
- *   this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or
- *   var() of a frame colour variable; a style attribute outside a
+ *   outside the logos the checks read that is not none, currentColor, url(#id)
+ *   of an element of this page outside those logos, or var() of a frame
+ *   colour variable; a style attribute outside a
  *   drawing's canvas that sets anything but --cols, --w or --h, or a raw
  *   colour;
  * - text: a {{placeholder}}, TODO, REPLACE or <what goes here> left in the
@@ -2050,16 +2050,21 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   // A browser draws the first element with the id, so a second symbol#brand-mark, in the definition or elsewhere, can stand in for the logo.
   const brandSymbols = find(root, (n) => n.tag === 'symbol' && n.attrs.id === 'brand-mark').length;
   if (brandSymbols > 1) add('mark', `${brandSymbols} <symbol id="brand-mark"> on the page; the logo is defined once, in svg.brand-defs`);
-  // The nodes the drawing checks read (drawn) and the logos, each checked on its own (logoParts): checkColours
-  // reads every other style attribute and svg paint.
+  // The nodes the drawing checks read (drawn), and the one set of exempt regions (exempt): the nodes of the logos the
+  // logo checks read and matched, each checked on its own terms there. The colour and embed rules ask only this set: a
+  // node in it is exempt from both, and a paint url(#id) outside it points only at an element outside it. It is
+  // complete before checkEmbeds and checkColours run: the logo definition here, each .d-logo checkLogo reads in the
+  // drawing loop below.
   const drawn = new Set();
-  const logoParts = new Set();
+  const exempt = new Set();
   if (brandSymbol) {
     checkBrandSymbol(defs[0], survey, add);
-    for (const p of [defs[0], ...walk(defs[0])]) logoParts.add(p);
+    for (const p of [defs[0], ...walk(defs[0])]) exempt.add(p);
   }
   // The nodes inside a .d-logo, by one walk in document order (a parent comes before its children): a walk up the
-  // ancestors per node would grow with the square of the nesting depth.
+  // ancestors per node would grow with the square of the nesting depth. A structural question, not an exemption: the
+  // drawing loop skips what lies in a logo it reads, and a use stands only in a .d-logo. A .d-logo outside a drawing is
+  // in this set but no exempt region, so the colour and embed rules hold it.
   const inLogo = new Set();
   for (const n of walk(root)) if (inLogo.has(n.parent) || hasClass(n.parent, 'd-logo')) inLogo.add(n);
   // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
@@ -2150,7 +2155,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       if (inLogo.has(n)) continue;
       if (hasClass(n, 'd-logo')) {
         checkLogo(n, d.attrs.id, survey, add, brandSymbol);
-        for (const p of walk(n)) logoParts.add(p);
+        for (const p of walk(n)) exempt.add(p);
       }
       if (FORBIDDEN_IN_DRAWING.has(n.tag)) add('drawing', `#${clip(d.attrs.id)}: <${clip(n.tag)}> inside a drawing`);
       for (const c of classes(n)) if (!kitClasses.has(c)) add('drawing', `#${clip(d.attrs.id)}: class ${snippet(c)} is not in the drawing kit`);
@@ -2164,12 +2169,8 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
       for (const t of n.children) if (typeof t === 'string' && words(t) > 16) add('drawing', `#${clip(d.attrs.id)}: a text of ${words(t)} words; drawings carry labels, not paragraphs`);
     }
   }
-  // The nodes of every logo definition, by one walk in document order (a parent comes before its children): a walk up
-  // the ancestors per paint reference would grow with references times depth.
-  const defNodes = new Set();
-  for (const n of walk(root)) if (defSet.has(n) || defNodes.has(n.parent)) defNodes.add(n);
-  checkEmbeds({ root, drawn, logoParts, add });
-  checkColours({ root, drawn, logoParts, firstById, defNodes, add });
+  checkEmbeds({ root, drawn, exempt, add });
+  checkColours({ root, drawn, exempt, firstById, add });
   for (const list of noteLists) {
     if (!drawingIds.has(list.attrs['data-for'])) add('pins', `notes list for ${snippet(list.attrs['data-for'])} has no drawing`);
     for (const li of find(list, (n) => n.tag === 'li')) {
@@ -2591,17 +2592,17 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
 }
 
 /**
- * An svg paint value outside a logo: none, currentColor, url(#id) of an element of this page outside every logo (the
- * logo definition svg.brand-defs, defNodes, and the logos the check reads, logoParts), or var() of a frame colour
- * variable. A logo paints its own colours, so a paint server in it would give an svg outside the logo a colour of its own.
+ * An svg paint value outside the exempt regions: none, currentColor, url(#id) of an element of this page outside them
+ * (exempt), or var() of a frame colour variable. A logo paints its own colours, so a paint server in it would give an
+ * svg outside the logo a colour of its own.
  */
-function paintFits(value, firstById, defNodes, logoParts) {
+function paintFits(value, firstById, exempt) {
   const v = asciiTrim(value);
   if (/^(?:none|currentcolor)$/i.test(v)) return true;
   const url = PAINT_URL.exec(v);
   if (url) {
     const target = firstById.get(`#${url[2]}`);
-    return target !== undefined && !defNodes.has(target) && !logoParts.has(target);
+    return target !== undefined && !exempt.has(target);
   }
   const m = PAINT_VAR.exec(v);
   return m !== null && FRAME_COLOUR_VARS.includes(m[1]);
@@ -2611,18 +2612,18 @@ function paintFits(value, firstById, defNodes, logoParts) {
  * The colour rule where a drawing's own checks do not reach: the frame and the drawing kit give every colour on the
  * page. <font> and the old HTML colour attributes are findings anywhere, inside drawings too. An svg paints only with
  * what paintFits allows (a gradient or a pattern of the page is itself under the rule: stop-color, flood-color,
- * lighting-color, and fill and stroke inside a pattern, marker, mask or filter); the logos are the exception (logoParts), each checked on its own terms where it is read. A
+ * lighting-color, and fill and stroke inside a pattern, marker, mask or filter); the exempt regions are the exception (exempt), each logo checked on its own terms where it is read. A
  * style attribute the drawing checks did not read (drawn) holds what one inside a drawing holds: --cols, --w and --h,
  * with no raw colour. Values are read decoded (attrs), findings quote them as written.
  */
-function checkColours({ root, drawn, logoParts, firstById, defNodes, add }) {
+function checkColours({ root, drawn, exempt, firstById, add }) {
   for (const n of walk(root)) {
     const at = `<${clip(svgName(n.tag))}>`;
     if (n.ns === 'html' && n.tag === 'font') add('colour', `${at} sets a colour and type of its own; write the text without it, the frame gives the page its colours`);
     else if (n.ns === 'html') {
       for (const k of HTML_COLOUR_ATTRS) if (n.attrs[k] !== undefined) add('colour', `${at} carries ${k}=${snippet(asWritten(n, k))}, which paints a colour or a background of its own; remove it, the frame gives the page its colours`);
-    } else if (n.ns === 'svg' && !logoParts.has(n)) {
-      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById, defNodes, logoParts)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`);
+    } else if (n.ns === 'svg' && !exempt.has(n)) {
+      for (const k of SVG_PAINT_ATTRS) if (n.attrs[k] !== undefined && !paintFits(n.attrs[k], firstById, exempt)) add('colour', `${at} paints ${k}=${snippet(asWritten(n, k))}; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))`);
     }
     if (n.attrs.style !== undefined && !drawn.has(n)) {
       for (const decl of n.attrs.style.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -2640,12 +2641,12 @@ const EMBEDS = new Set(['img', 'picture', 'source', 'video', 'audio', 'canvas', 
 /**
  * Outside a logo and a drawing a page embeds no image and no other document: no img (a data: image included),
  * picture, source, video, audio, canvas, object, embed, iframe, svg image or feImage, and no use whose reference is
- * not to this page. Inside a drawing (drawn) the drawing's own checks read them; a logo (logoParts) is checked on its
- * own terms. A .d-logo outside a drawing is no logo the checks read, as for the colour rule, so it is held here too.
+ * not to this page. Inside a drawing (drawn) the drawing's own checks read them; an exempt region (exempt) is checked on
+ * its own terms. A .d-logo outside a drawing is no logo the checks read, as for the colour rule, so it is held here too.
  */
-function checkEmbeds({ root, drawn, logoParts, add }) {
+function checkEmbeds({ root, drawn, exempt, add }) {
   for (const n of walk(root)) {
-    if (drawn.has(n) || logoParts.has(n)) continue;
+    if (drawn.has(n) || exempt.has(n)) continue;
     const foreignUse = n.tag === 'use' && ['href', 'xlink:href'].some((k) => n.attrs[k] !== undefined && !n.attrs[k].startsWith('#'));
     if (EMBEDS.has(n.tag) || foreignUse) add('external', `<${clip(n.tag)}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`);
   }
