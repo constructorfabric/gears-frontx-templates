@@ -279,11 +279,18 @@ const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | pa
                     yet is "state: no-record", and a folder with neither a revision nor declined.md is no page-dir
   <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
                     <page-dir>/declined.md or <page-dir>/.declined.md.tmp: checks the refusal before any revision
+  --frame-look <revision-dir>
+                    Print only the frame-look block the revision folder's look.json (or an older survey.json)
+                    generates, with its real newlines, to copy into the page as it stands; exit 2 when the look
+                    record is missing or invalid
   --help            Print this message
 
 Exit 0 clean, 1 findings, 2 input error.`;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// A frame-look finding never prints the block: every printed finding escapes its control characters, newlines too, so
+// no page text can print a line of its own. The block is printed alone by the flag below, from the record only.
+const PRINT_BLOCK = 'print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands';
 const TEMPLATE = path.join(here, '../templates/proposal.html');
 const DRAW_CSS = path.join(here, '../templates/draw/draw.css');
 
@@ -437,9 +444,9 @@ const DOCTYPE = /<!doctype[\t\n\f\r ]+html[\t\n\f\r ]*>/iy;
 const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40));
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
-const clip = (value) => { const s = oneLine(String(value)); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
 /** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
-const clipEnds = (value) => { const s = oneLine(String(value)); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
+const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
 // A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
@@ -1521,6 +1528,7 @@ export function frameLookPlan(survey) {
   // The surfaces-fallback edge colour, set only where that fallback runs (the surfaces painted with the
   // background); null everywhere else, so the block carries no --surface-edge.
   let edge = null;
+  let surfacesFellBack = false;
   const hex = (triple) => `#${triple.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
   // The frame's own derived surface: a step of the text mixed into the background, in sRGB (4% of the
   // text for --raise, 8% for --raise-2), written as the #rrggbb it computes to.
@@ -1531,7 +1539,13 @@ export function frameLookPlan(survey) {
   for (const group of FRAME_LOOK_GROUPS) {
     // An incomplete group is left out whole: a value the record does not hold, left unresolved, or one that
     // resolves to no opaque colour. The template's system default applies, so there is no swap to record.
-    if (!group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null)) continue;
+    // The surfaces are the exception while the base is written: the frame's defaults for them are mixes of
+    // the base pair (the text 4% and 8% into the background), so those mixes are what the page paints and
+    // what is scored; failing ones fall back like a filled group that fails, passing ones leave the group
+    // out with nothing recorded.
+    const complete = group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null);
+    const defaults = !complete && group.name === 'secondary-surfaces' && included.has('base');
+    if (!complete && !defaults) continue;
     const unmet = (group.needs ?? []).filter((name) => !included.has(name));
     if (unmet.length) {
       fallback.push({ group: group.name, ratio: null, why: `left out with the ${unmet.join(' and ')} group, whose colour it is read against` });
@@ -1540,7 +1554,9 @@ export function frameLookPlan(survey) {
     // The colours this group's block line carries: the computed triple of each look value; a surface or a
     // subtle whose computed triple equals the background's is written as the derived step, so the block
     // still sets the surface off. Equality is decided on the triples, never on the record's text.
-    const wrote = new Map(group.name === 'secondary-surfaces'
+    const wrote = new Map(defaults
+      ? [[group.vars[0], derived(0.04)], [group.vars[1], derived(0.08)]]
+      : group.name === 'secondary-surfaces'
       ? [
         [group.vars[0], sameTriple(colourOf.get('surface'), colourOf.get('bg')) ? derived(0.04) : colourOf.get('surface')],
         [group.vars[1], sameTriple(colourOf.get('subtle'), colourOf.get('bg')) ? derived(0.08) : colourOf.get('subtle')],
@@ -1559,13 +1575,12 @@ export function frameLookPlan(survey) {
       // background it computed to instead of leaving them to a default that could re-derive the failing
       // mix. The muted pairs read the painted surfaces, so the background is what they are scored on.
       // Painting them with the background merges them with the page, so the same fallback also writes
-      // --surface-edge, the colour the frame draws their 1px separating edge with: the computed line
-      // colour the look gives, or the text colour the frame's own line defaults to when the record gives
-      // no line that resolves to a colour. No other path writes it.
+      // --surface-edge, the colour the frame draws their 1px separating edge with (chosen after the loop,
+      // once the secondary text group is decided). No other path writes it.
       if (group.name === 'secondary-surfaces') {
         written.set('--raise', colourOf.get('bg'));
         written.set('--raise-2', colourOf.get('bg'));
-        edge = colourOf.get('line') ?? written.get('--text');
+        surfacesFellBack = true;
         included.add(group.name);
       }
       const worst = failing.reduce((a, b) => (b.ratio < a.ratio ? b : a));
@@ -1576,8 +1591,17 @@ export function frameLookPlan(survey) {
       });
       continue;
     }
+    // Default mixes that pass are the frame's own: the group stays out of the block, with nothing recorded.
+    if (defaults) continue;
     included.add(group.name);
     for (const [name, triple] of wrote) written.set(name, triple);
+  }
+  // The edge is the look's line only when the block writes it (the secondary text group is included) and it
+  // reaches 3:1 against the background, the minimum for a part a person must see; otherwise it is the text
+  // colour, which passed 4.5:1 there. A line equal to the background would draw an edge no one sees.
+  if (surfacesFellBack) {
+    const line = included.has('secondary-text') ? written.get('--line') : undefined;
+    edge = line !== undefined && line !== null && frameContrast(line, written.get('--bg')) >= 3 ? line : written.get('--text');
   }
   const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
   const lines = [];
@@ -1609,7 +1633,7 @@ function checkFrameLook({ root, html, survey, add }) {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
     const vars = plan.css.match(/--[\w-]+(?=:)/g) ?? [];
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${vars.join(', ')}, each value the opaque #rrggbb colour the record's look value computes to${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}. The one the record generates:\n${plan.css}`);
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${vars.join(', ')}, each value the opaque #rrggbb colour the record's look value computes to${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}; ${PRINT_BLOCK}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
@@ -1634,7 +1658,7 @@ function checkFrameLook({ root, html, survey, add }) {
     // characters a browser treats as white space in CSS. A wider fold would let a block that puts another
     // character there (a no-break space between the selector and the brace, say) pass, while the browser
     // drops the rule it stands in.
-    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own. The one the record generates:\n${plan.css}`);
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -3836,19 +3860,15 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
 }
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
-// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal. U+000A stays: the
-// finding that prints the generated frame-look block is copied from the terminal into the page as CSS (references/propose.md,
-// step 6), so the block's newlines print as they are - the check's own output, never a quote of the page. Every newline
-// the page carries is escaped where the page is quoted (snippet, clip below).
+// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal, newlines too: no
+// page or record text can print a line of its own. A frame-look finding never prints the block; the --frame-look mode
+// prints it alone (frameLookOutput below).
 /** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
 const SVG_ONLY_AGAIN = 'an svg on a proposal page holds only drawing elements (the full rule is in the first svg finding above)';
-const forTerminal = (s) => s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-/** A page value quoted inside one finding line: a newline, a carriage return or a tab of the page is printed
- * escaped, so a quote of the page never breaks the finding into lines of its own. */
-const oneLine = (s) => s.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
@@ -3905,8 +3925,41 @@ function upThroughLink(given) {
   return realOf(raw) !== realOf(path.resolve(given));
 }
 
+/**
+ * The --frame-look mode: the frame-look block the revision folder's look record generates (look.json, or survey.json
+ * when the folder holds no look.json, as the check reads it), built by frameLookPlan only after the check's own shape
+ * check passes. The output is that CSS alone (computed #rrggbb values and a color-scheme line, never record text), so
+ * it prints with its real newlines. A record that is missing, a link, over the cap, unreadable, not JSON or of the wrong
+ * shape, or one that generates no block, is an input error.
+ */
+function frameLookOutput(raw) {
+  const dir = path.resolve(raw);
+  const fail = (why) => ({ code: 2, text: `--frame-look: ${why}` });
+  if (upThroughLink(raw) || linkRefusal(dir)) return fail('the revision folder is reached through a symbolic link');
+  const dirStat = lstatOrNull(dir);
+  if (!dirStat?.isDirectory()) return fail('a revision folder holding look.json expected');
+  const name = lstatOrNull(path.join(dir, 'look.json')) || !lstatOrNull(path.join(dir, 'survey.json')) ? 'look.json' : 'survey.json';
+  const file = path.join(dir, name);
+  if (!lstatOrNull(file)) return fail(`${name} is missing`);
+  const read = readCapped(file, CAPS[name]);
+  if (read.why) return fail(`${name} cannot be read (${read.why === 'link' ? 'a symbolic link' : read.why === 'over' ? 'over the cap' : read.why === 'not a file' ? 'not a regular file' : clip(read.code)})`);
+  let survey;
+  try { survey = JSON.parse(read.text); } catch { return fail(`${name} is not valid JSON`); }
+  if (surveyShape(survey).length) return fail(`${name} is not a valid look record; check the revision folder for its findings`);
+  const { css } = frameLookPlan(survey);
+  if (css === '') return fail('the look record generates no frame-look block; the page carries none');
+  return { code: 0, text: css };
+}
+
 export function main(argv, { log = console.log, error = console.error } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(USAGE); return 0; }
+  if (argv[0] === '--frame-look') {
+    if (argv.length !== 2 || argv[1].startsWith('--')) { error(`--frame-look takes one revision folder\n\n${USAGE}`); return 2; }
+    let code, text;
+    try { ({ code, text } = frameLookOutput(argv[1])); } catch (err) { code = 2; text = `--frame-look: the revision folder cannot be read (${clip(err?.code ?? 'error')})`; }
+    if (code) error(forTerminal(text)); else log(text);
+    return code;
+  }
   const unknown = argv.filter((a) => a.startsWith('--'));
   if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   const target = path.resolve(argv[0]);
@@ -3935,6 +3988,10 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
     // name beside it must be missing or a regular file.
     const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
+    // The file to publish is itself a regular file: mv -f of a folder or another kind of entry would put that entry in the
+    // record's place.
+    const self = published && !refused ? lstatOrNull(target) : null;
+    if (self && !self.isFile()) refused = `${clip(name)}: [record] not a regular file, so it is not published`;
     const over = published && !refused ? lstatOrNull(published) : null;
     if (over && !over.isFile()) refused = `${path.basename(published)}: ${over.isSymbolicLink() ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }

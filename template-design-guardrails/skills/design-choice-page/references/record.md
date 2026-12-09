@@ -36,7 +36,7 @@ node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>/.CHOICE.md.tmp"   
 node "$S/scripts/check-proposal.mjs" "$R/<page-id>/.declined.md.tmp"            # a refusal before any revision
 ```
 
-The first may name findings of the shown page, which stays as it is; no finding may name CHOICE.md. The second must be clean. Either check refuses the file when the name it would be renamed over is a symbolic link or not a regular file, since `mv -f` would write through it: that is damage, reported and asked about. Then `mv -f` the file over its name and check the page folder again.
+The first may name findings of the shown page, which stays as it is; no finding may name CHOICE.md. The second must be clean. Either check refuses the file when it is itself a symbolic link or not a regular file, when the name it would be renamed over is a symbolic link or not a regular file, or when its path up to the record folder passes through a symbolic link (a revision folder or a page folder that is a link), since `mv -f` would write through it into another record: that is damage, reported and asked about. Then `mv -f` the file over its name and check the page folder again.
 
 | # | State | Matches | Request at hand | Action |
 |---|---|---|---|---|
