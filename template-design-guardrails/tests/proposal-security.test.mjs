@@ -1653,7 +1653,17 @@ describe('check-proposal.mjs on a page it cannot finish', () => {
     chmodSync(file, 0o000);
     locked.push(file);
     const out = silent();
-    expect(check.main([file], out.io)).toBe(1);
+    // Run from the temp folder, as a shell working there would: a link above it (macOS /var) is then a parent of the
+    // working folder, which the link rule lets pass.
+    const home = { cwd: process.cwd(), pwd: process.env.PWD };
+    process.chdir(dir);
+    process.env.PWD = dir;
+    try {
+      expect(check.main([file], out.io)).toBe(1);
+    } finally {
+      process.chdir(home.cwd);
+      if (home.pwd === undefined) delete process.env.PWD; else process.env.PWD = home.pwd;
+    }
     // A page the check cannot read is named by its read status (fileStatus "unreadable"), not by an uncaught error.
     expect(out.out[0]).toBe('proposal.html: [record] cannot be read (EACCES)');
   });

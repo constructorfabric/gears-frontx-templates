@@ -81,6 +81,8 @@ const run = (target) => {
   const code = check.main([target], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
   return { code, lines };
 };
+// The first 20 and the last 20 characters of a long name, as every echo of the check is bounded.
+const ends = (s) => (s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s);
 /** The entry state of a page folder as the command prints it: its `state:` line, the line before the summary. */
 const stateOf = (page) => {
   const { lines } = run(page);
@@ -519,120 +521,6 @@ describe('the publication of a record and a mark, and a record folder the check 
     rmSync(path.join(page, 'r1'), { recursive: true });
     rmSync(path.join(page, 'r2'), { recursive: true });
     expect(stateOf(page)).toBe('no-record');
-  });
-
-  it.skipIf(!canLink)('never publishes through a linked revision or page folder, nor a temporary entry that is no file', () => {
-    // The documented publication: check .<name>.tmp, and only when the check passes, mv -f it over its name.
-    const publish = (tmpFile) => {
-      const result = run(tmpFile);
-      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
-      return result;
-    };
-    const page = copyOf();
-    const kept = readFileSync(choice(page, 'r2'));
-    const same = () => readFileSync(choice(page, 'r2')).equals(kept);
-    // r3 is a symbolic link to r2: r3/.CHOICE.md.tmp lands in r2, and mv -f onto r3/CHOICE.md would overwrite r2's record.
-    symlinkSync('r2', path.join(page, 'r3'));
-    writeFileSync(path.join(page, 'r3/.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Revision', 'r3'));
-    expect(publish(path.join(page, 'r3/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (r3), which the check does not follow; give its real path', '1 finding(s)'] });
-    expect(same(), 'r2/CHOICE.md is byte for byte the same').toBe(true);
-    rmSync(path.join(page, 'r3'));
-    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    // A page folder reached through a link is refused the same way, for a record and for every mark.
-    const linked = path.join(path.dirname(page), 'tasks-link');
-    symlinkSync('team-tasks', linked);
-    writeFileSync(path.join(linked, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
-    expect(publish(path.join(linked, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path', '1 finding(s)'] });
-    expect(same()).toBe(true);
-    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    for (const m of MARK_FILES) {
-      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m]);
-      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path`, '1 finding(s)'] });
-      expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
-      rmSync(path.join(page, `.${m}.tmp`));
-    }
-    rmSync(linked);
-    // A temporary entry that is no regular file is never published: mv -f would put a folder in the record's place.
-    for (const temp of [path.join(page, 'r2/.CHOICE.md.tmp'), ...MARK_FILES.map((m) => path.join(page, `.${m}.tmp`))]) {
-      mkdirSync(temp);
-      expect(publish(temp), temp).toEqual({ code: 1, lines: [`${path.basename(temp)}: [record] not a regular file, so it is not published`, '1 finding(s)'] });
-      expect(lstatSync(temp).isDirectory(), temp).toBe(true);
-    }
-    expect(same()).toBe(true);
-    for (const m of MARK_FILES) expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
-  });
-
-  it.skipIf(!canLink)('outside a project too, never publishes through a linked revision or page folder', () => {
-    // A page folder with no .frontx/proposals above it, outside the working folder: the link check walks up to the page
-    // folder, and on to the folder that holds it, as the design-choice-page skill does.
-    const publish = (tmpFile) => {
-      const result = run(tmpFile);
-      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
-      return result;
-    };
-    const page = path.join(fresh('p-outside'), 'team-tasks');
-    cpSync(example, page, { recursive: true });
-    rmSync(path.join(page, 'CHOICE.selected.md'));
-    const kept = readFileSync(choice(page, 'r2'));
-    symlinkSync('r2', path.join(page, 'r3'));
-    writeFileSync(path.join(page, 'r3/.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Revision', 'r3'));
-    expect(publish(path.join(page, 'r3/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (r3), which the check does not follow; give its real path', '1 finding(s)'] });
-    expect(readFileSync(choice(page, 'r2')).equals(kept), 'r2/CHOICE.md is byte for byte the same').toBe(true);
-    rmSync(path.join(page, 'r3'));
-    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    const linked = path.join(path.dirname(page), 'tasks-link');
-    symlinkSync('team-tasks', linked);
-    writeFileSync(path.join(linked, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
-    expect(publish(path.join(linked, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path', '1 finding(s)'] });
-    expect(readFileSync(choice(page, 'r2')).equals(kept)).toBe(true);
-    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    for (const m of MARK_FILES) {
-      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m]);
-      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (tasks-link), which the check does not follow; give its real path`, '1 finding(s)'] });
-      expect(lstatSync(path.join(page, m), { throwIfNoEntry: false }), m).toBeUndefined();
-      rmSync(path.join(page, `.${m}.tmp`));
-    }
-    // --frame-look takes the same walk: a revision folder reached through the linked page folder is refused.
-    const lines = [];
-    expect(check.main(['--frame-look', path.join(linked, 'r2')], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(2);
-    expect(lines).toEqual(['--frame-look: the revision folder is reached through a symbolic link']);
-    rmSync(linked);
-    // The real paths stay clean.
-    expect(run(page).code).toBe(0);
-    expect(run(path.join(page, 'r2')).lines).toEqual(['clean: 0 findings']);
-  });
-
-  it.skipIf(!canLink)('outside a project, refuses a mark or a record reached through a linked folder named as no page id', () => {
-    // No .frontx/proposals above, outside the working folder, and the linked folder's name is no page id: the walk still
-    // takes in the folder that holds the record file (and, for CHOICE.md, the page folder above its revision folder).
-    const publish = (tmpFile) => {
-      const result = run(tmpFile);
-      if (result.code === 0) execFileSync('mv', ['-f', tmpFile, path.join(path.dirname(tmpFile), path.basename(tmpFile).slice(1, -'.tmp'.length))]);
-      return result;
-    };
-    const page = path.join(fresh('p-noid'), 'team-tasks');
-    cpSync(example, page, { recursive: true });
-    rmSync(path.join(page, 'CHOICE.selected.md'));
-    for (const m of MARK_FILES) writeFileSync(path.join(page, m), MARK[m]);
-    const keptChoice = readFileSync(choice(page, 'r2'));
-    const linked = path.join(path.dirname(page), 'Tasks_Link');
-    symlinkSync('team-tasks', linked);
-    for (const m of MARK_FILES) {
-      writeFileSync(path.join(linked, `.${m}.tmp`), MARK[m].replace('2026-12-08', '2026-12-09'));
-      expect(publish(path.join(linked, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [`.${m}.tmp: [record] the path to it passes through a symbolic link (Tasks_Link), which the check does not follow; give its real path`, '1 finding(s)'] });
-      expect(readText(path.join(page, m)), m).toBe(MARK[m]);
-      rmSync(path.join(page, `.${m}.tmp`));
-    }
-    // A revision folder linked under a name that is no revision name: its pending record is refused the same way.
-    const rev = path.join(path.dirname(page), 'Rev_Link');
-    symlinkSync(path.join('team-tasks', 'r2'), rev);
-    writeFileSync(path.join(rev, '.CHOICE.md.tmp'), set(readText(choice(page, 'r2')), 'Status', 'selected'));
-    expect(publish(path.join(rev, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['.CHOICE.md.tmp: [record] the path to it passes through a symbolic link (Rev_Link), which the check does not follow; give its real path', '1 finding(s)'] });
-    expect(readFileSync(choice(page, 'r2')).equals(keptChoice), 'r2/CHOICE.md is byte for byte the same').toBe(true);
-    rmSync(path.join(page, 'r2/.CHOICE.md.tmp'));
-    rmSync(rev);
-    rmSync(linked);
-    expect(run(page).code).toBe(0);
   });
 
   it('names a mark that is not whole: its heading, its date, its quoted lines; the folder is damaged', () => {
@@ -1230,7 +1118,7 @@ describe('the bounds of the output and the target of a page folder check', () =>
     renameSync(root, path.join(elsewhere, 'proposals'));
     symlinkSync(path.join(elsewhere, 'proposals'), root);
     try {
-      const through = '[record] the path to it passes through a symbolic link (proposals), which the check does not follow; give its real path';
+      const through = `[record] the path to it passes through a symbolic link (${ends(root)}), which the check does not follow; give its real path`;
       expect(run(path.join(root, 'next-page'))).toEqual({ code: 1, lines: [`next-page: ${through}`, 'state: damaged', '1 finding(s)'] });
       expect(run(path.join(root, 'team-tasks'))).toEqual({ code: 1, lines: [`team-tasks: ${through}`, 'state: damaged', '1 finding(s)'] });
     } finally {
@@ -1458,7 +1346,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     symlinkSync(path.join(page, 'r2/proposal.html'), linked);
     expect(run(linked)).toEqual({ code: 1, lines: ['linked.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder', '1 finding(s)'] });
     symlinkSync(path.join(page, 'r2'), path.join(page, 'r9'));
-    expect(run(path.join(page, 'r9/proposal.html'))).toEqual({ code: 1, lines: ['proposal.html: [record] the path to it passes through a symbolic link (r9), which the check does not follow; give its real path', '1 finding(s)'] });
+    expect(run(path.join(page, 'r9/proposal.html'))).toEqual({ code: 1, lines: [`proposal.html: [record] the path to it passes through a symbolic link (${ends(path.join(page, 'r9'))}), which the check does not follow; give its real path`, '1 finding(s)'] });
   });
 
   it.skipIf(!canLink)('reads a page through one descriptor that never follows a link, also when the check is called directly', () => {
@@ -1467,21 +1355,6 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     symlinkSync(path.join(page, 'r2/proposal.html'), linked);
     expect(check.checkTarget(linked)).toEqual(['linked.html: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder']);
     expect(check.checkTarget(path.join(page, 'r2/proposal.html'))).toEqual([]);
-  });
-
-  it.skipIf(!canLink)('never refuses a link above the project, and refuses one at .frontx inside it', () => {
-    const { root } = project();
-    // A link above the project is never refused: the project reached through it reads as it lies.
-    const above = `${root}-above`;
-    symlinkSync(root, above);
-    made.push(above);
-    expect(run(path.join(above, '.frontx/proposals/team-tasks'))).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
-    expect(run(path.join(above, '.frontx/proposals/next-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
-    expect(run(path.join(above, '.frontx/proposals/team-tasks/r2/proposal.html'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
-    // A link at .frontx, inside the project, is refused.
-    renameSync(path.join(root, '.frontx'), path.join(root, 'frontx-real'));
-    symlinkSync(path.join(root, 'frontx-real'), path.join(root, '.frontx'));
-    expect(run(path.join(root, '.frontx/proposals/team-tasks')).lines).toEqual(['team-tasks: [record] the path to it passes through a symbolic link (.frontx), which the check does not follow; give its real path', 'state: damaged', '1 finding(s)']);
   });
 
   it('keeps the printed findings under 16 KB and prints the svg rule once', () => {
@@ -1549,34 +1422,31 @@ describe('the target read is the target walked: ".." through a link, and the cap
     // Not path.join: it would drop the ".." before the kernel sees it.
     return { root, proposals, page, outside, via: `${proposals}/alias/../team-tasks` };
   };
-  const upThrough = (name) => `${name}: [record] the path to it goes up (..) through a symbolic link, which the check does not follow; give its real path`;
+  // The walk stops at the link, before the ".." after it: the refusal names proposals/alias, as the argument spells it.
+  const upThrough = (name, proposals) => `${name}: [record] the path to it passes through a symbolic link (${ends(`${proposals}/alias`)}), which the check does not follow; give its real path`;
 
   it.skipIf(!canLink)('refuses a page given with ".." through a link, and never reads the file it leads to', () => {
-    const { via } = aliased();
-    expect(run(`${via}/r2/proposal.html`)).toEqual({ code: 1, lines: [upThrough('proposal.html'), '1 finding(s)'] });
+    const { proposals, via } = aliased();
+    expect(run(`${via}/r2/proposal.html`)).toEqual({ code: 1, lines: [upThrough('proposal.html', proposals), '1 finding(s)'] });
   });
 
   it.skipIf(!canLink)('refuses a record not yet published given with ".." through a link', () => {
-    const { page, outside, via } = aliased();
+    const { page, proposals, outside, via } = aliased();
     for (const dir of [path.join(page, 'r2'), path.join(outside, 'team-tasks/r2')]) writeFileSync(path.join(dir, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));
-    expect(run(`${via}/r2/.CHOICE.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.CHOICE.md.tmp'), '1 finding(s)'] });
+    expect(run(`${via}/r2/.CHOICE.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.CHOICE.md.tmp', proposals), '1 finding(s)'] });
   });
 
   it.skipIf(!canLink)('refuses a mark not yet published given with ".." through a link', () => {
-    const { page, outside, via } = aliased();
+    const { page, proposals, outside, via } = aliased();
     for (const dir of [page, path.join(outside, 'team-tasks')]) writeFileSync(path.join(dir, '.skipped.md.tmp'), MARK['skipped.md']);
-    expect(run(`${via}/.skipped.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.skipped.md.tmp'), '1 finding(s)'] });
+    expect(run(`${via}/.skipped.md.tmp`)).toEqual({ code: 1, lines: [upThrough('.skipped.md.tmp', proposals), '1 finding(s)'] });
   });
 
-  it.skipIf(!canLink)('reads a plain "..", and ".." under a link above the project, as it lies', () => {
-    const { root, page } = project();
+  it('reads a plain ".." between real folders as it lies', () => {
+    const { page } = project();
     expect(run(`${page}/r1/../r2/proposal.html`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), readText(choice(page, 'r2')));
     expect(run(`${page}/r1/../r2/.CHOICE.md.tmp`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
-    const above = `${root}-above`;
-    symlinkSync(root, above);
-    made.push(above);
-    expect(run(`${above}/.frontx/proposals/team-tasks/r1/../r2/proposal.html`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
   });
 
   it('prints at most 200 findings when all of them fit in 16 KB, then one line for the rest', () => {

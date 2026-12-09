@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import './replace-or-fail.mjs';
 import { FILES, writeProposalApp, writeTopApp } from './proposal-fixture.mjs';
 
@@ -42,6 +42,11 @@ const tempDir = (name) => {
   return dir;
 };
 afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+// main refuses a symbolic link on the path outside the working folder and its parents, and the temp folder may lie
+// under one (macOS /var): these checks run from the temp folder, as a shell working there would (PWD as spelled).
+const home = { cwd: process.cwd(), pwd: process.env.PWD };
+beforeAll(() => { process.chdir(tmpdir()); process.env.PWD = tmpdir(); });
+afterAll(() => { process.chdir(home.cwd); if (home.pwd === undefined) delete process.env.PWD; else process.env.PWD = home.pwd; });
 
 const skeleton = readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8');
 const APP_LOOK = '{{APP_LOOK: paste the CSS block that scripts/survey-app.mjs prints}}';
