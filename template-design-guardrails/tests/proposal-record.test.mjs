@@ -1312,7 +1312,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     // A mark published by mv -f onto a planted link would write where it leads.
     writeFileSync(path.join(page, '.skipped.md.tmp'), MARK['skipped.md']);
     symlinkSync(outside, path.join(page, 'skipped.md'));
-    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link; renaming .skipped.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link; renaming .skipped.md.tmp over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published', '1 finding(s)'] });
     rmSync(path.join(page, 'skipped.md'));
     mkdirSync(path.join(page, 'skipped.md'));
     expect(run(path.join(page, '.skipped.md.tmp')).lines).toEqual(['skipped.md: [record] not a regular file; renaming .skipped.md.tmp over it would not put the file in its place, so the file is not published', '1 finding(s)']);
@@ -1324,7 +1324,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     writeFileSync(path.join(r2, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));
     rmSync(choice(page, 'r2'));
     symlinkSync(outside, choice(page, 'r2'));
-    expect(run(path.join(r2, '.CHOICE.md.tmp')).lines).toEqual(['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)']);
+    expect(run(path.join(r2, '.CHOICE.md.tmp')).lines).toEqual(['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published', '1 finding(s)']);
     expect(readText(outside)).toBe('kept');
   });
 
@@ -1705,6 +1705,7 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
     expect(run(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
     return page;
   };
+  const REFUSED_BEFORE_R1 = '[record] Reason "refused" in a page folder with no revision folder: a skip is refused only after a choice; a refusal before the first revision is published as declined.md (references/record.md, "Record a refusal")';
   const refusalOf = (file) => [`${file}: [record] team-tasks: the record is selected; ${file} is not published there: ${AFTER_CHOICE}`];
 
   it('refuses offered.md and declined.md after a choice, naming skipped.md and the next revision instead; the old offer stays as history', () => {
@@ -1763,12 +1764,14 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
     const mark = path.join(page, 'skipped.md');
     const LIST = '"the person already gave the design", "the change is small", "refused"';
     const WORDS = 'skipped.md: [record] "- Person\'s words:" is missing or not quoted word for word, in double quotes: a skip with Reason "refused" carries the refusal word for word';
+    // This page folder has no revision folder, so every refused skip here also carries that finding (the test below).
+    const NO_CHOICE = `skipped.md: ${REFUSED_BEFORE_R1}`;
     const base = MARK['skipped.md'];
     for (const [what, text, want] of [
-      ['refused, with the words', refused('No drawing, thanks.'), []],
-      ['refused, no words line', base.replace('"the change is small"', '"refused"'), [WORDS]],
-      ['refused, the words line empty', `${base.replace('"the change is small"', '"refused"')}- Person's words:\n`, [WORDS]],
-      ['refused, the words an empty quote', `${base.replace('"the change is small"', '"refused"')}- Person's words: ""\n`, [WORDS]],
+      ['refused, with the words', refused('No drawing, thanks.'), [NO_CHOICE]],
+      ['refused, no words line', base.replace('"the change is small"', '"refused"'), [WORDS, NO_CHOICE]],
+      ['refused, the words line empty', `${base.replace('"the change is small"', '"refused"')}- Person's words:\n`, [WORDS, NO_CHOICE]],
+      ['refused, the words an empty quote', `${base.replace('"the change is small"', '"refused"')}- Person's words: ""\n`, [WORDS, NO_CHOICE]],
       ['a Reason outside the list', base.replace('"the change is small"', '"the person said no"'), [`skipped.md: [record] "- Reason:" is "the person said no", not one of ${LIST} (references/record.md, "Marks")`]],
       ['a refusal in free text is not a refusal', base.replace('"the change is small"', '"refused, the person wants it built now"'), [`skipped.md: [record] "- Reason:" is "refused, the person wants it built now", not one of ${LIST} (references/record.md, "Marks")`]],
       ['a small change, no words line', base, []],
@@ -1778,6 +1781,20 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
       expect(run(mark).lines.slice(0, -1), what).toEqual(want);
       expect(stateOf(page), what).toBe(want.length ? 'damaged' : 'skipped');
     }
+  });
+
+  it('takes no skip with Reason refused in a page folder with no revision folder, naming declined.md instead', () => {
+    // No choice was made there, so the refusal is the offer's: declined.md (references/record.md, "Record a refusal").
+    const page = path.join(fresh('refused-before-r1'), '.frontx/proposals/team-tasks');
+    mkdirSync(page, { recursive: true });
+    const words = refused('No drawing, thanks.');
+    expect(publishAs(path.join(page, 'skipped.md'), words)).toEqual([
+      'skipped.md: [record] team-tasks: the record is no-record; published, it would leave the record damaged: a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md)',
+      `.skipped.md.tmp: ${REFUSED_BEFORE_R1}`,
+    ]);
+    expect(existsSync(path.join(page, 'skipped.md'))).toBe(false);
+    writeFileSync(path.join(page, 'skipped.md'), words);
+    expect(run(page)).toEqual({ code: 1, lines: [`skipped.md: ${REFUSED_BEFORE_R1}`, 'state: damaged', '1 finding(s)'] });
   });
 
   it('reads the list of Reasons from one constant, the one record.md writes once', () => {

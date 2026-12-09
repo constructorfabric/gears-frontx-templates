@@ -178,7 +178,9 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '0b95251cf1484bace4966e5f6bcffa8133e5b0a511681852e2f96b1df2652f58';
+  // The frame pin moved when the frame took the design-choice-page skill's text: the declaration order of
+  // .ans-out pre and the place of the surfaces-edge comment (329880166480..., from 0b95251cf148...).
+  const FRAME_PIN = '329880166480438408df060a76831e9616a57be3df492ad53dc2403d18b16d0f';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -988,42 +990,31 @@ describe('the generated frame-look block', () => {
     expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
     const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
     expect(blockFindings(drawing, { look: FULL })).toEqual([]);
-    // A browser reads the attribute as CSS: the property name case-insensitively, the comments gone.
-    // Custom property names are the exception: --Bg names another variable, so it is no finding.
+    // A browser reads the property name of a standard property case-insensitively. Custom property names are
+    // the exception: --Bg names another variable, so it is no finding.
     const upper = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="COLOR-SCHEME:dark">x</p>');
     expect(blockFindings(upper, { look: FULL })).toEqual([
       '[frame-look] COLOR-SCHEME:dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
-    const commented = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="/**/--bg: red">');
-    expect(blockFindings(commented, { look: FULL })).toEqual([
-      '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // A backslash escapes the next character, so \/ is a slash that opens no comment: a browser applies
-    // --bg: red here, and the strip must not take it for the inside of a comment.
-    const escaped = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x:\\/*; --bg: red; */">');
-    expect(blockFindings(escaped, { look: FULL })).toEqual([
-      '[frame-look] --x:\\/*; --bg: red; */ sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // The same escape inside a quoted string: "\/*" is a string holding /*, no comment, and --bg: red after it applies.
-    const quoted = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style=\'--x: "\\/*"; --bg: red; --y: "*/"\'>');
-    expect(blockFindings(quoted, { look: FULL })).toEqual([
-      '[frame-look] --x: "\\/*"; --bg: red; --y: "*/" sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    // A comment never closed runs to the end of the attribute: what comes before it still applies, what follows it does not.
-    const unclosed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--bg: red; /* never closed">');
-    expect(blockFindings(unclosed, { look: FULL })).toEqual([
-      '[frame-look] --bg: red; /* never closed sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
-    const swallowed = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--x: 1; /* --bg: red">');
-    expect(blockFindings(swallowed, { look: FULL })).toEqual([]);
-    const other =withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
+    const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
     expect(blockFindings(other, { look: FULL })).toEqual([]);
+    // A browser reads the attribute as CSS, with comments gone and escapes resolved, and each value below once set
+    // --bg past a guard that parsed it. A backslash or "/*" anywhere in the attribute is a finding on its own.
+    const banned = (style) => `[frame-look] ${style} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`;
+    const styled = (style) => withBlock(FULL_CSS).replace('<div class="topbar">', style.includes('"') ? `<div class="topbar" style='${style}'>` : `<div class="topbar" style="${style}">`);
+    for (const style of ['/**/--bg: red', '--x:\\/*; --bg: red; */', '--x: "/*"; --bg: red; --y: "*/"', '--x: "\\/*"; --bg: red; --y: "*/"', '--bg: red; /* never closed', '--x: 1; /* --bg: red']) {
+      expect(blockFindings(styled(style), { look: FULL }), style).toEqual([banned(style)]);
+    }
+    // An ordinary value, with no backslash and no "/*", is read as before: a slash or "*/" alone is no comment.
+    for (const style of ['font: 12px/1.5 serif; --d-bg: #ffffff', '--x: "*/"; width: calc(10px / 2)']) {
+      expect(blockFindings(styled(style), { look: FULL }), style).toEqual([]);
+    }
   });
 
-  it('reads a style attribute the way a browser decodes it, character references and CSS escapes alike', () => {
-    // The guard read the raw attribute (F1): a browser applies style="--b&#103;: red" as --bg: red and
-    // style="--b\67: blue" through the CSS escape, so the four inputs below were applied with no finding.
-    // The character references are decoded and the CSS escapes resolved before the names are matched.
+  it('reads a style attribute with its character references decoded, as a browser does', () => {
+    // The guard read the raw attribute (F1): a browser applies style="--b&#103;: red" as --bg: red, so the
+    // inputs below were applied with no finding. The character references are decoded before the names are
+    // matched; a CSS escape is refused outright (the colour block's escape test).
     const cases = [
       [' style="--b&#103;: red"', '[frame-look] --b&#103;: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
       [' style="--bg&#58; red"', '[frame-look] --bg&#58; red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set'],
@@ -1033,10 +1024,6 @@ describe('the generated frame-look block', () => {
       const page = withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar"${attr}>`);
       expect(blockFindings(page, { look: FULL }), attr).toEqual([want]);
     }
-    const escape = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--b\\67: blue">');
-    expect(blockFindings(escape, { look: FULL })).toEqual([
-      '[frame-look] --b\\67: blue sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
-    ]);
   });
 
   it('takes every brandMark shape references/drawing-kit.md documents', () => {
@@ -1152,15 +1139,13 @@ describe('the generated frame-look block', () => {
       }
     });
 
-    it('resolves a CSS escape in a style attribute and checks what it spells', () => {
-      // A browser resolves the escape before it reads the declaration: one that spells a frame colour or
-      // color-scheme is named by what it sets, and one that spells neither is no finding.
+    it('refuses a CSS escape in a style attribute, whatever it spells', () => {
+      // A browser resolves the escape before it reads the declaration, so the guard does not decode it: a
+      // backslash anywhere in the attribute is the finding, in a property name or a value alike.
       const styled = (style) => blockFindings(withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${style}">`), { look: FULL });
-      expect(styled('--b\\67: red')).toEqual(['[frame-look] --b\\67: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('--note-te\\78t: red')).toEqual(['[frame-look] --note-te\\78t: red sets --note-text in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('color-sch\\65me: dark')).toEqual(['[frame-look] color-sch\\65me: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame\'s colours are set']);
-      expect(styled('font-family: a\\62 c')).toEqual([]);
-      expect(styled('--d-b\\67: red')).toEqual([]);
+      for (const style of ['--b\\67: blue', '--note-te\\78t: red', 'color-sch\\65me: dark', 'font-family: a\\62 c', '--d-b\\67: red']) {
+        expect(styled(style), style).toEqual([`[frame-look] ${style} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`]);
+      }
     });
 
     it('counts a why reason on a page written without spaces as the other minimums do', () => {

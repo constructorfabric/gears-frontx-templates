@@ -12,39 +12,39 @@
   system colour (Canvas, CanvasText, Highlight, HighlightText), a reference
   to another frame variable, currentColor, transparent, or a fixed
   color-mix of --text with --bg or transparent (the window shadow, the
-  dialog backdrop and the line the kept rows carry). The page's frame-look
-  style fills these variables from the app's look in survey.json when it has
-  one; on the defaults the frame renders in the system scheme set by
-  color-scheme: light dark, deliberately plainer. The status colours and the
-  surfaces derive from the base pair (--bg, --text), so a page with no look
-  still reads as one scheme and a partial look never mixes app and system
-  colours. The surfaces derive from the base pair too (4% and 8% of the text
-  mixed into the background), so on a page with no look or a complete look
-  they stay distinct from the background and the path steps, changed marks
-  and thumbnails painted on them stay visible: a group the look record's
+  dialog backdrop, the line the kept rows carry and the derived surfaces).
+  The page's frame-look style fills these variables from the app's look
+  in survey.json when it has one; on the defaults the frame renders in the
+  system scheme set by color-scheme: light dark, deliberately plainer. The
+  status colours and the surfaces derive from the base pair (--bg, --text),
+  so a page with no look still reads as one scheme and a partial look never
+  mixes app and system colours. The surfaces mix 4% and 8% of the text into
+  the background, so on a page with no look or a complete look they stay
+  distinct from the background and the path steps, changed marks and
+  thumbnails painted on them stay visible: a group the look record's
   contrast leaves out is painted by the frame-look block itself, with the
   background the passed base pair wrote, so no default ever re-derives the
-  failing mix. With the surfaces written equal to the background, that
-  fallback alone also sets --surface-edge (the look's line, or the text
-  colour), and the frame separates those surfaces from the page with a 1px
-  edge in it: an inset edge on the path steps and the changed marks, an
-  outline on the thumbnails, the strip clip and the picked card, whose
-  accent ring and the other boxes' shadows are kept. Every status foreground
-  is painted on the
-  soft fill its pair
+  failing mix. Painting the surfaces with the background merges them with
+  the page, so the same fallback also writes --surface-edge, the colour the
+  block draws their 1px separating edge with (the look's line, or the text
+  colour): the path steps, change marks, thumbnails, strip cells and the
+  picked card carry an inset shadow or an outline in var(--surface-edge,
+  transparent), which paints nothing on a page whose surfaces keep their
+  own colours. Every status foreground is painted on the soft fill its pair
   is scored on (.mark--new on --warn-soft, the removed row's heading on
   --danger-soft), so what the page paints is what the look's contrast
   checked. GrayText is never used for essential text. Actions (selection,
   radio controls, focus, the Copy button) use --accent with --on-accent
-  text; a picked card keeps the neutral --raise-2 background and is marked by its
-  accent border and an inset accent ring, a cue that holds when the fill cannot.
-  --info and the other status colours carry information only: chips,
-  disclaimers and the mapping's change marks. Note marks are inverse text
-  markers (--note is --text on --note-text, itself --bg), set apart by their
-  number, outline and leader line, never by a hue of their own. Font stacks,
-  type steps, border widths and the button, badge and card shapes are the
-  FrontX UI Kit's, copied as plain values because the page loads no kit CSS.
-  The agent fills sections and never restyles this.
+  text; a picked card takes the neutral --raise-2 background with an accent
+  border and a 2px inset accent ring, a cue that does not lean on the fill:
+  where --raise-2 equals --bg the fill alone shows nothing. --info and the
+  other status colours carry information only: chips, disclaimers and the
+  mapping's change marks. Note marks are inverse text markers (--note is
+  --text on --note-text, itself --bg), set apart by their number, outline
+  and leader line, never by a hue of their own. Font stacks, type steps,
+  border widths and the button, badge and card shapes are the FrontX UI Kit's,
+  copied as plain values because the page loads no kit CSS. The agent fills
+  sections and never restyles this.
 */
 :root {
   color-scheme: light dark;
@@ -77,6 +77,12 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .sec > h2 + .takeaway { font-size: 0.9375rem; line-height: 1.375rem; color: var(--muted); margin: -6px 0 16px; }
 .ask strong { color: var(--link); }
 .disclaimer, .request { margin: 12px 0 14px; padding: 8px 12px; border-left: 3px solid var(--info); background: var(--info-soft); border-radius: 0 6px 6px 0; color: var(--text); }
+/* The 1px edge the surfaces fallback separates its fill with: --surface-edge is written by the frame-look
+   block only there, so the fallback to transparent paints nothing on a page whose surfaces keep colours of
+   their own. Drawn as an inset shadow where the fill is the element's own background (the step cells and the
+   change marks), as an outline where a scaled copy of a drawing or the accent ring covers the element's
+   inside (the thumbnails, the strip cells, the picked card); neither changes the layout, and neither
+   collides with an outline or shadow the element already carries. */
 .changed { background: var(--raise); box-shadow: inset 0 0 0 1px var(--surface-edge, transparent); border-radius: var(--radius); padding: 10px 14px; max-width: none; }
 .request { font-size: 1rem; line-height: 1.5rem; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 32px; }
@@ -288,17 +294,13 @@ main { padding-top: 28px; }
 .picks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .pick { display: inline-flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; background: var(--bg); }
 .pick:hover { border-color: var(--accent); }
-/* A picked card keeps its cue when the look's subtle equals the background and --raise-2 fills nothing:
-   the accent border and the inset accent ring mark it, never a fill change alone. The 1px edge in
-   --surface-edge (the surfaces fallback's line, transparent outside it) draws just outside that border:
-   the card has no outline of its own, and the ring's box-shadow is kept. */
 .pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); background: var(--raise-2); outline: 1px solid var(--surface-edge, transparent); }
 .pick input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .pick--card .small { display: block; margin-top: 4px; }
 .ans-note textarea { display: block; width: 100%; font: inherit; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); resize: vertical; }
 .ans-note textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 .ans-out { border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); padding: 12px 14px; }
-.ans-out pre { margin: 0 0 12px; white-space: pre-wrap; font: inherit; user-select: all; overflow-wrap: anywhere; }
+.ans-out pre { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: all; }
 .ans-actions { display: flex; align-items: center; gap: 12px; }
 .btn-primary { font: inherit; font-weight: 500; height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .btn-primary:hover { filter: brightness(0.92); }

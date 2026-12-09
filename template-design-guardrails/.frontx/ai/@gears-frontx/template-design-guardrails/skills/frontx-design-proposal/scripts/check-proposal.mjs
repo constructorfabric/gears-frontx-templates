@@ -1123,17 +1123,21 @@ function checkFrameLook({ root, html, survey, add }) {
   // --backdrop) and paints with each, and the surfaces fallback writes --surface-edge, so a style
   // attribute that sets one would put a colour where the block is the only writer. The longer names stand
   // first, so --note-text is read whole, never as --note.
-  // A browser reads the attribute with comments gone, with the character references decoded and the CSS escapes
-  // resolved (a browser reads the attribute as CSS: for a standard property such as color-scheme the name case-
-  // insensitively; custom property names are case-sensitive, so --Bg is another variable and no finding), so
-  // style="--b&#103;: red" and style="--b\67: blue" set --bg as surely as --bg: red does. All three are resolved
-  // here before the names are matched; the comments are stripped first, or `/**/--bg: red` would hide the
-  // declaration from the guard. The strip reads as a browser does: a backslash and the character after it are
-  // one escape and never open a comment, so `--x:\/*; --bg: red; */` keeps --bg: red.
+  // A browser reads the attribute with the character references decoded, so style="--b&#103;: red" sets --bg as
+  // surely as --bg: red does; the guard reads the value decoded the same way. A browser then reads it as CSS, with
+  // comments gone and CSS escapes resolved, so `--b\67: blue` or `/**/--bg: red` would set --bg too. A style
+  // attribute needs neither, so a backslash or "/*" anywhere in the decoded value is a finding on its own, with no
+  // parsing, and the names are matched only in a value that holds neither. A standard property such as
+  // color-scheme is matched case-insensitively; custom property names are case-sensitive, so --Bg is another
+  // variable and no finding.
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS].sort((a, b) => b.length - a.length).join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const style = decodeCss(decodeHtml(n.attrs.style).replace(/\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === '\\' ? m : ' ')));
+    const style = decodeHtml(n.attrs.style);
+    if (style.includes('\\') || style.includes('/*')) {
+      add('frame-look', `${clip(n.attrs.style)} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`);
+      continue;
+    }
     const m = frameVarRe.exec(style);
     if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
     else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
@@ -3075,7 +3079,13 @@ function markFindings(file) {
   if (read.why === 'not a file') return result('unreadable', [`${name}: [record] not a regular file`]);
   if (read.why === 'over' || stat.size > CAPS[kind]) return result('unreadable', [`${name}: [record] ${read.size ?? stat.size} bytes, over the ${CAPS[kind]} byte cap; it is not read`]);
   if (read.why) return result('unreadable', [`${name}: [record] cannot be read (${clip(read.code)})`]);
-  return result('read', markTextFindings(kind, read.text).map((f) => `${name}: ${f}`));
+  const found = markTextFindings(kind, read.text);
+  // A skip with Reason "refused" is the refusal after a choice (references/record.md, "Record a refusal"): in a page
+  // folder with no revision folder no choice was made, so the refusal there is declined.md.
+  if (kind === 'skipped.md' && /^- Reason:[ \t]*"refused"[ \t]*$/m.test(read.text) && !readdirSync(path.dirname(file)).some((n) => REVISION.test(n))) {
+    found.push('[record] Reason "refused" in a page folder with no revision folder: a skip is refused only after a choice; a refusal before the first revision is published as declined.md (references/record.md, "Record a refusal")');
+  }
+  return result('read', found.map((f) => `${name}: ${f}`));
 }
 
 const damaged = (findings) => ({ state: 'damaged', findings });
@@ -3617,9 +3627,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   const pageFolder = kind === 'page';
   try {
     const over = published && !refused && !failed ? guardPath(published, { file: true }).refusal : null;
-    // A link there would be replaced by the rename, so the name would stop being the file it was; a folder there would
-    // take the file inside it (references/record.md, "Why links are refused").
-    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would ${over.why === 'link' ? 'replace the link itself, so the name would stop being the file it was' : 'not put the file in its place'}, so the file is not published`;
+    // A link to a file there would be replaced by the rename itself, a link to a folder there would take the file inside
+    // it on mv -f, and so would a folder there (references/record.md, "Why links are refused").
+    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; ${over.why === 'link' ? `renaming ${clip(name)} over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published` : `renaming ${clip(name)} over it would not put the file in its place, so the file is not published`}`;
   } catch (err) { failed = err; }
   if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   let findings;

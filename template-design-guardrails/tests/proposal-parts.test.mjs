@@ -178,6 +178,14 @@ describe('the page checks both design skills share', () => {
       expect(found(withTransform(bad), 'mark'), bad).toEqual([`[mark] the logo definition (svg.brand-defs) carries transform=${JSON.stringify(bad)}, which points outside the page or runs code`]);
     }
     expect(found(withTransform(`translate(${'1.5 '.repeat(40)}x)`), 'mark')).toHaveLength(1);
+    // A long value that is certainly bad is refused fast as well: 8000 numbers in every separator form, then a broken
+    // separator at the end. An ambiguous number pattern would not finish it in practice; the linear one takes milliseconds.
+    const long = `matrix(${'1.5, -.5 .5-1e-5 '.repeat(2000)}1.5,,1)`;
+    const start = performance.now();
+    const refused = found(withTransform(long), 'mark');
+    expect(performance.now() - start, 'milliseconds to refuse the long value').toBeLessThan(1000);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatch(/^\[mark\] the logo definition \(svg\.brand-defs\) carries transform="matrix\(1\.5, -\.5 /);
   });
 
   it('lets a use draw only the logo: #brand-mark inside a .d-logo, or an id of the logo definition inside it', () => {
