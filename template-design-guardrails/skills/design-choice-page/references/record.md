@@ -121,7 +121,7 @@ In the table, "refused" is exit 1 with a finding that names the physical destina
 | 12 | `awaiting` | the same bytes only | H: allowed -> selected, page-findings | H: allowed -> revision-declined, page-findings | H: allowed -> replaced, page-findings | refused | refused |
 | 13 | `replaced` | refused (make the next revision first) | refused | refused | refused | refused | refused |
 
-Every CHOICE.md into L is refused, except `replaced-st` in `replace-pending`; a CHOICE.md outside a revision folder is refused too (a record goes into its revision folder, made first: rows 1 and 2 reach a record only through `uncommitted`). A record with an unknown, missing or mixed Status is refused in every column.
+Every CHOICE.md into L is refused, except `replaced-st` in `replace-pending`; a CHOICE.md outside a revision folder is refused too (a record goes into its revision folder, made first: rows 1 and 2 reach a record only through `uncommitted`). A record with an unknown, missing or mixed Status is refused in every column, except a retry of the same bytes.
 
 Limits. Only the final replacement (the rename) is atomic. Validation and replacement are separate operations. A change to the destination, the temporary file or the path after the check is not caught. Concurrent publication into the same page folder is not supported. A power loss can still lose a write, which the record does not cover.
 
