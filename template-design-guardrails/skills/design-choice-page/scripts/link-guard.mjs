@@ -21,7 +21,10 @@ import path from 'node:path';
 // nothing on the path from here on exists for the caller, and nothing can be read or written through it either.
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EACCES']);
 
-const componentsOf = (abs) => abs.slice(path.parse(abs).root.length).split(/[\\/]/).filter((c) => c !== '' && c !== '.');
+// The separators of the platform the check runs on: on POSIX a backslash is a character of a name ("safe\alias" is one
+// component, which may be a link), so only "/" splits; Windows takes both.
+const SEPARATORS = path.sep === '\\' ? /[\\/]/ : /\//;
+const componentsOf = (abs) => abs.slice(path.parse(abs).root.length).split(SEPARATORS).filter((c) => c !== '' && c !== '.');
 const sameFolder = (a, b) => { try { const x = statSync(a, { bigint: true }); const y = statSync(b, { bigint: true }); return x.dev === y.dev && x.ino === y.ino; } catch { return false; } };
 
 /**
@@ -54,7 +57,7 @@ export function guardPath(given, { cwd, file = false } = {}) {
   const absolute = path.isAbsolute(raw);
   const root = absolute ? path.parse(raw).root : path.parse(base).root;
   // The walk starts at the root: a relative argument is first walked through the working folder's components.
-  const tokens = [...(absolute ? [] : componentsOf(base).map((c) => ({ c, mine: false }))), ...raw.slice(absolute ? root.length : 0).split(/[\\/]/).map((c) => ({ c, mine: true }))];
+  const tokens = [...(absolute ? [] : componentsOf(base).map((c) => ({ c, mine: false }))), ...raw.slice(absolute ? root.length : 0).split(SEPARATORS).map((c) => ({ c, mine: true }))];
   const stack = []; // { name, link, dir, missing }
   let spelled = '';
   let gone = false;

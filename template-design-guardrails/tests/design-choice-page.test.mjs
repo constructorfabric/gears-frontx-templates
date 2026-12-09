@@ -2817,6 +2817,11 @@ describe('the publication of a record, a refusal, and a record folder the check 
     expect(partial.lines.slice(0, -1).every((l) => l.startsWith('CHOICE.md: '))).toBe(true);
     writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), recordOf(2, 'selected'));
     expect(run(path.join(page, 'r2/.CHOICE.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    // A refusal is weighed by the state of its page folder first: beside a revision awaiting selection it is not published.
+    expect(run(path.join(page, '.declined.md.tmp')).lines[0]).toMatch(/^declined\.md: \[record\] team-tasks: the record is awaiting; /);
+    // With no revision it is checked when named: half of one is refused, the whole one is clean.
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
     expect(run(path.join(page, '.declined.md.tmp')).code).toBe(1);
     writeFileSync(path.join(page, '.declined.md.tmp'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n');
     expect(run(path.join(page, '.declined.md.tmp'))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
@@ -3599,11 +3604,12 @@ describe('the read status of each file, calendar dates, publication over a link,
     for (const make of [() => mkdirSync(path.join(rev, 'proposal.html')), () => symlinkSync(path.join(example, 'r2/proposal.html'), path.join(rev, 'proposal.html'))]) {
       rmSync(path.join(rev, 'proposal.html'), { recursive: true, force: true });
       make();
-      const { lines } = run(path.join(rev, '.CHOICE.md.tmp'));
-      expect(lines[0]).toMatch(/^proposal\.html: \[record\] (?:not a regular file|a symbolic link)/);
-      expect(lines).toContain('CHOICE.md: [choice] field "Status" is missing');
-      expect(lines.filter((l) => l.startsWith('CHOICE.md: '))).toHaveLength(CHOICE_TMP_LINES);
+      // The command refuses the publication first: the page folder is damaged by the unreadable page.
+      expect(run(path.join(rev, '.CHOICE.md.tmp'))).toEqual({ code: 1, lines: ['CHOICE.md: [record] team-tasks/r2: the record is damaged; nothing is published over it: report the findings with the folder\'s absolute path and ask the person what to do', '1 finding(s)'] });
       const found = check.checkTarget(rev, { choice: '.CHOICE.md.tmp' });
+      expect(found[0]).toMatch(/^proposal\.html: \[record\] (?:not a regular file|a symbolic link)/);
+      expect(found).toContain('CHOICE.md: [choice] field "Status" is missing');
+      expect(found.filter((l) => l.startsWith('CHOICE.md: '))).toHaveLength(CHOICE_TMP_LINES);
       expect(found.fileStatus['proposal.html']).toBe('unreadable');
       expect(found.fileStatus['CHOICE.md']).toBe('read');
       expect(stateOf(page)).toBe('damaged');
@@ -3661,10 +3667,14 @@ describe('the read status of each file, calendar dates, publication over a link,
     const found = check.checkTarget(path.join(page, 'r2'));
     expect(performance.now() - started).toBeLessThan(2000);
     expect(found).toContain('CHOICE.md: [choice] "Person\'s words" must be the person\'s reply quoted word for word, in double quotes, once selected');
+    // A refusal before any revision: the page folder holds no revision.
+    rmSync(path.join(page, 'r1'), { recursive: true });
+    rmSync(path.join(page, 'r2'), { recursive: true });
     const mark = path.join(page, '.declined.md.tmp');
     writeFileSync(mark, `# Declined\n\n- Date: 2026-12-08\n- Person's words: ${quote}\n`);
     started = performance.now();
-    expect(run(mark).lines).toEqual(['.declined.md.tmp: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes', '1 finding(s)']);
+    // Published, the broken refusal would leave the page folder damaged: refused, with the finding that makes it so.
+    expect(run(mark).lines).toEqual(['declined.md: [record] team-tasks: the record is no-record; published, it would leave the record damaged: a drawing starts r1 (references/propose.md); a refusal before it is a whole declined.md ("Record a refusal")', '.declined.md.tmp: [record] "- Person\'s words:" is missing or not the refusal quoted word for word, in double quotes', '2 finding(s)']);
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
