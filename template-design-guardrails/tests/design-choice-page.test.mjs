@@ -794,9 +794,15 @@ describe('the look keys and values of the drawing kit', () => {
       ['bg', '#f1f5f9', true], ['surface', '#fff', true], ['text', 'white', true], ['muted', 'rgb(240, 245, 249)', true],
       ['subtle', 'rgba(240, 245, 249, 0.5)', true], ['line', 'rgb(240 245 249 / 50%)', true], ['accent', 'hsl(210deg, 50%, 50%)', true],
       ['accent-text', 'oklch(0.5 0.1 250)', true], ['ok', 'color-mix(in oklab, #f1f5f9 70%, #0f172a)', true],
-      // An angle unit reads only in a hue position: the hue of hsl and hsla, the h of oklch.
-      ['ok', 'hsl(0.5turn, 100%, 50%)', true], ['ok', 'oklch(0.7 0.1 200deg)', true],
+      // An angle unit reads only in a hue position: the hue of hsl and hsla, of oklch and of lch.
+      ['ok', 'hsl(0.5turn, 100%, 50%)', true], ['ok', 'oklch(0.7 0.1 200deg)', true], ['ok', 'lch(52.2% 72.2 50deg)', true],
       ['ok', 'rgb(10deg 0 0)', false], ['ok', 'hsl(10 20deg 30deg)', false], ['ok', 'oklch(0.7deg 0.1 200)', false], ['ok', 'color-mix(in srgb, red 10deg, blue)', false],
+      ['ok', 'lab(50% 10deg 20)', false], ['ok', 'color(srgb 10deg 0 0)', false],
+      // Lab, LCH, Oklab and OkLCh take the modern space form only (no legacy comma form), and color()
+      // takes the predefined spaces the frame reads.
+      ['ok', 'lab(52.2% 40.1 59.5)', true], ['ok', 'lch(52.2% 72.2 50)', true], ['ok', 'oklab(0.5 0.1 0.1)', true],
+      ['ok', 'color(display-p3 1 0 0)', true], ['ok', 'color(srgb 1 0 0 / 50%)', true],
+      ['ok', 'lab(52.2%, 40.1, 59.5)', false], ['ok', 'color(a98-rgb 1 0 0)', false], ['ok', 'color(srgb 1 0)', false],
       // The legacy comma form takes its three channels of one shape (all percentages or all numbers), and no none.
       ['ok', 'rgb(100%, 0, 0)', false], ['ok', 'hsl(none, 0%, 50%)', false], ['ok', 'rgb(0, 0, 0 / 1)', false], ['ok', 'hsl(210, 50, 50)', false],
       // White space is trimmed at the ASCII ends only: a trailing no-break space is invalid CSS a browser drops.
@@ -889,7 +895,7 @@ describe('the generated frame-look block', () => {
   const FULL_CSS = ':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f5f5f5; --raise-2: #ededed;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}';
   // The differs finding prints the block the record generates (bounded: the record's validated look values,
   // each capped), so the finding carries it and the test reads it whole.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the look record carries them, with no comment of its own. The one the record generates:\n${planCss}`;
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own. The one the record generates:\n${planCss}`;
   /** The filled skeleton with one frame-look block (or one with extra attributes) after the frame block. */
   const withBlock = (css, attrs = '') => fillSkeleton('.d-app {}')
     .replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look"${attrs}>\n${css}\n</style>`);
@@ -920,7 +926,7 @@ describe('the generated frame-look block', () => {
 
   it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
-      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value as the look record carries it. The one the record generates:\n${FULL_CSS}`,
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the opaque #rrggbb colour the record's look value computes to. The one the record generates:\n${FULL_CSS}`,
     ]);
     // With no look values at all the page has no frame-look block.
     expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
@@ -944,8 +950,9 @@ describe('the generated frame-look block', () => {
     const unresolved = check.frameLookPlan({ look: { ...FULL, 'ok-soft': 'unresolved' } });
     expect(unresolved.included).not.toContain('status-ok');
     expect(unresolved.fallback).toEqual([]);
-    // A value the checker cannot resolve to an opaque colour does the same: alpha, currentColor, transparent.
-    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'oklch(0.5 0.1 200)']) {
+    // A value the checker cannot resolve to an opaque colour does the same: alpha, currentColor,
+    // transparent, color-mix, var().
+    for (const value of ['rgb(4 120 87 / 0.5)', 'currentColor', 'transparent', 'color-mix(in srgb, red, blue)', 'var(--brand)']) {
       expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
     }
     // A page that fills the incomplete groups anyway differs from what the record generates.
@@ -1114,8 +1121,7 @@ describe('the generated frame-look block', () => {
       expect(plan.included, value).not.toContain('status-ok');
       expect(plan.fallback.find((e) => e.group === 'status-ok'), value).toBeUndefined();
     }
-    // The same shapes that a browser paints stay: an angle in the hue, comma or space form alike. An oklch
-    // hue is still no colour the frame reads a triple from, so it stays a left-out group without a claim.
+    // The same shapes that a browser paints stay: an angle in the hue, comma or space form alike.
     for (const value of ['hsl(10deg 20% 30%)', 'hsl(210deg, 50%, 30%)', 'hsl(0.5turn, 100%, 20%)', 'rgb(4, 120, 87)', 'rgba(4, 120, 87, 1)', 'rgb(50% 25% 10)']) {
       expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included, value).toContain('status-ok');
     }
@@ -1134,22 +1140,44 @@ describe('the generated frame-look block', () => {
     }
   });
 
-  it('writes no surface or subtle equal to bg, whose derived default sets the surface off', () => {
+  it('writes a surface or a subtle equal to bg as the derived step, decided on the computed triples', () => {
+    // The block is data: what the pair is scored on is what the block writes. A surface whose computed
+    // triple equals the background's is written as the frame's derived step itself, 4% of the text mixed
+    // into the bg for --raise and 8% for --raise-2, as the #rrggbb that computes to.
     const same = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff' } });
     expect(same.included).toContain('secondary-surfaces');
-    expect(same.css).not.toContain('--raise:');
+    expect(same.css).toContain('--raise: #f6f6f6;');
     expect(same.css).toContain('--raise-2: #ededed;');
     expect(blockFindings(withBlock(same.css), { look: { ...FULL, surface: '#ffffff' } })).toEqual([]);
     const subtleSame = check.frameLookPlan({ look: { ...FULL, subtle: '#ffffff' } });
-    expect(subtleSame.css).not.toContain('--raise-2:');
+    expect(subtleSame.css).toContain('--raise-2: #ececec;');
     expect(subtleSame.css).toContain('--raise: #f5f5f5;');
-    // Equal is read as a browser reads equal: the same colour in another notation is equal too.
+    // Equal is read as the computed triples read equal: the same colour in another notation is equal too.
     const notation = check.frameLookPlan({ look: { ...FULL, surface: '#FFFFFF' } });
-    expect(notation.css).not.toContain('--raise:');
-    // Both surfaces at the background: the group is included and writes no line at all.
+    expect(notation.css).toContain('--raise: #f6f6f6;');
+    const spaced = check.frameLookPlan({ look: { ...FULL, surface: 'hsl(0 0% 100%)' } });
+    expect(spaced.css).toContain('--raise: #f6f6f6;');
+    // Both surfaces at the background: both carry the derived step.
     const both = check.frameLookPlan({ look: { ...FULL, surface: '#ffffff', subtle: '#ffffff' } });
     expect(both.included).toContain('secondary-surfaces');
-    expect(both.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}');
+    expect(both.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #f6f6f6; --raise-2: #ececec;\n  --muted: #595959; --line: #d4d4d4;\n  --ok: #047857; --ok-soft: #ecfdf5;\n  --warn: #92400e; --warn-soft: #fef3c7;\n  --info: #1d4ed8; --info-soft: #eff6ff;\n  --danger: #b91c1c; --danger-soft: #fef2f2;\n  --accent: #7c3aed; --on-accent: #ffffff;\n}');
+  });
+
+  it('scores every pair on exactly the colour the block writes', () => {
+    // text #727272 on white is 4.8:1, on the derived step it writes (4% of the text into the bg) it is
+    // under the minimum: the pair is scored on the written colour, not on the record's own value, and the
+    // group falls back with that ratio. Scored on the record's surface text (the bg itself, 4.8:1) the
+    // group would be included and nothing written.
+    const look = { ...FULL, text: '#727272', surface: '#ffffff', subtle: '#ffffff' };
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toContain('base');
+    expect(plan.included).not.toContain('secondary-surfaces');
+    expect(plan.fallback).toEqual([
+      { group: 'secondary-surfaces', ratio: 4.3, why: 'text on subtle is 4.3:1; the 4.5:1 minimum is not met' },
+      { group: 'status-info', ratio: 4.4, why: 'text on info-soft is 4.4:1; the 4.5:1 minimum is not met' },
+    ]);
+    const record = { look, frameFallback: plan.fallback };
+    expect(blockFindings(withBlock(plan.css), record)).toEqual([]);
   });
 
   it('falls back with the base group, and the record names every group it takes with it', () => {
@@ -1177,7 +1205,8 @@ describe('the generated frame-look block', () => {
 
   it('reads a hex alpha as no colour, and a fully opaque 8 digit hex as one', () => {
     // 4 and 8 digit hex carry alpha: #04785780 paints over nothing, and #0788 is the 4 digit shape of the
-    // same translucent colour. #047857ff is fully opaque and stays.
+    // same translucent colour. #047857ff is fully opaque and stays - written as the opaque #rrggbb the
+    // block carries, never the record's text.
     for (const value of ['#04785780', '#0788']) {
       const plan = check.frameLookPlan({ look: { ...FULL, ok: value } });
       expect(plan.included, value).not.toContain('status-ok');
@@ -1185,7 +1214,57 @@ describe('the generated frame-look block', () => {
     }
     const opaque = check.frameLookPlan({ look: { ...FULL, ok: '#047857ff' } });
     expect(opaque.included).toContain('status-ok');
-    expect(opaque.css).toContain('--ok: #047857ff;');
+    expect(opaque.css).toContain('--ok: #047857;');
+  });
+
+  it('resolves the CSS Color 4 forms to the sRGB colour the spec gives, and writes it as #rrggbb', () => {
+    // The leaf colour of the spec's own worked example (CSS Color 4, section 2, "Color Terminology"):
+    // one colour stated in four notations, so every path of the resolver must land on one triple, the
+    // conversion run by the formulas of section 19 (XYZ_to_lin_sRGB, lin_P3_to_XYZ, D50_to_D65,
+    // Lab_to_XYZ, OKLab_to_XYZ) and each channel clipped into the sRGB gamut.
+    const leaf = ['lch(51.2345% 21.2 130)', 'lab(51.2345% -13.6271 16.2401)', 'color(srgb 0.41587 0.503670 0.36664)', 'color(display-p3 0.43313 0.50108 0.37950)'];
+    for (const value of leaf) {
+      const plan = check.frameLookPlan({ look: { bg: value, text: '#000000' } });
+      expect(plan.css, value).toBe(':root {\n  --bg: #6a805d; --text: #000000;\n}');
+    }
+    // hsl with the saturation and lightness as bare numbers is the modern form of section 7: "100% or
+    // 100 is a fully-saturated, bright color", so hsl(120 100 50) is the lime the section's example
+    // hsl(120deg 100% 50%) names.
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(120 100 50)' } }).css).toContain('--text: #00ff00;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'hsl(120deg 100% 50%)' } }).css).toContain('--text: #00ff00;');
+    // The OkLCh values of sRGB blue and yellow that section 7 states, the hue standing where a hue
+    // belongs, as the third channel. The section's triples are rounded to three decimals, so the
+    // nearest sRGB colour the resolver computes from them is a byte off the pure hue.
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'oklch(0.452 0.313 264.1)' } }).css).toContain('--text: #0100ff;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'oklch(0.968 0.211 109.8)' } }).css).toContain('--text: #ffff01;');
+    // A lab() colour of the section 9.3 examples, and a color(srgb-linear) red: linear light with no
+    // gamma to undo (section 10.3).
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'lab(52.2345% 40.1645 59.9971)' } }).css).toContain('--text: #c65d06;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'color(srgb-linear 1 0 0)' } }).css).toContain('--text: #ff0000;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'color(srgb 0.41587 0.503670 0.36664)' } }).css).toContain('--text: #6a805d;');
+  });
+
+  it('clips an out-of-sRGB colour channel by channel into the gamut the frame paints', () => {
+    // The stated mapping, no gamut mapping: convert by the CSS Color 4 formulas, then clip each channel
+    // to 0..1. color(display-p3 1.0844 0.43 0.1) is the out-of-gamut colour of the spec's own example
+    // (section 2: it is out of gamut for a display that covers display-p3 and no more); oklch(1 0.4 30)
+    // leaves the sRGB gamut in every direction but red.
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'color(display-p3 1.0844 0.43 0.1)' } }).css).toContain('--text: #ff5e00;');
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'oklch(1 0.4 30)' } }).css).toContain('--text: #ff3306;');
+    // Parse-time clamps the spec states: Lab lightness over 100 clamps to white (section 9.3), a
+    // negative chroma clamps to 0 and the colour reads as the grey its lightness names (section 9.4).
+    expect(check.frameLookPlan({ look: { bg: '#000000', text: 'lab(150% 0 0)' } }).css).toContain('--text: #ffffff;');
+    expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'oklch(0.5 -0.1 100)' } }).css).toContain('--text: #636363;');
+  });
+
+  it('sends a translucent value of the new forms to the system colours with its group', () => {
+    // An alpha below 1 (or 100%) resolves to no colour, whatever the form: the frame would paint it over
+    // nothing, so the group it stands in falls back whole, with no frameFallback entry of its own.
+    for (const value of ['oklch(0.7 0.1 200 / 0.5)', 'lab(50% 40 59 / 50%)', 'color(srgb 1 0 0 / 0.5)', 'color(display-p3 1 0 0 / 50%)']) {
+      const plan = check.frameLookPlan({ look: { ...FULL, ok: value } });
+      expect(plan.included, value).not.toContain('status-ok');
+      expect(plan.fallback.find((e) => e.group === 'status-ok'), value).toBeUndefined();
+    }
   });
 
   it('anchors the placement at the frame block the page parses, not at a lookalike in the text', () => {
