@@ -454,10 +454,10 @@ describe('the page checks both design skills share', () => {
       expect(found(svg(good), 'colour'), good).toEqual([]);
     }
     for (const bad of ['magenta', '#f0f', 'rgb(255, 0, 255)', 'url(#nowhere)', 'url(#f1-grad) red', 'url(https://example.com/a.svg#f1-grad)', 'var(--text, red)', 'var(--d-accent)', 'var(--Text)', 'inherit', '']) {
-      expect(found(svg(bad), 'colour'), bad).toEqual([`[colour] <rect> paints ${k}=${JSON.stringify(bad)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`]);
+      expect(found(svg(bad), 'colour'), bad).toEqual([`[colour] <rect> paints ${k}=${JSON.stringify(bad)}; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))`]);
     }
     // The value is read decoded, as a browser reads it.
-    expect(found(svg('&#109;agenta'), 'colour')).toEqual([`[colour] <rect> paints ${k}="&#109;agenta"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`]);
+    expect(found(svg('&#109;agenta'), 'colour')).toEqual([`[colour] <rect> paints ${k}="&#109;agenta"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))`]);
   });
 
   it('holds a style attribute outside a drawing to what one inside holds: --cols, --w and --h, with no raw colour', () => {
@@ -489,7 +489,7 @@ describe('the page checks both design skills share', () => {
     }
     throw new Error(`no look record in ${rel}`);
   };
-  const PAINT = (tag, k, v) => `[colour] <${tag}> paints ${k}=${JSON.stringify(v)}; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))`;
+  const PAINT = (tag, k, v) => `[colour] <${tag}> paints ${k}=${JSON.stringify(v)}; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))`;
   const EMBEDS = (tag) => `[external] <${tag}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`;
   const RED = '<linearGradient id="g"><stop offset="0" stop-color="#ff0000"/></linearGradient>';
   const PNG_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -512,15 +512,28 @@ describe('the page checks both design skills share', () => {
     expect(found(inMain(page, '<svg aria-hidden="true"><linearGradient id="g"><stop offset="0" stop-color="var(--accent)"/></linearGradient><rect width="5" height="5" fill="url(#g)"/></svg>'), 'colour')).toEqual([]);
   });
 
-  // A drawn .d-logo paints the app's own colours as the definition does, so paint outside a logo reaches neither.
-  it('lets a paint url(#id) outside a logo point at no element of a drawing\'s .d-logo either', () => {
-    const page = example('team-tasks/r1');
-    const logo = `<span class="d-logo"><svg viewBox="0 0 1 1">${RED}<rect width="1" height="1" fill="url(#g)"/></svg></span>`;
-    const withLogo = page.replace(/(class="canvas[^"]*"[^>]*>)/, `$1${logo}`);
-    expect(withLogo).not.toBe(page);
-    // The logo paints itself with its gradient: no colour finding.
-    expect(found(withLogo, 'colour')).toEqual([]);
-    expect(found(inMain(withLogo, '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>'), 'colour')).toEqual([PAINT('rect', 'fill', 'url(#g)')]);
+  // One set of exempt regions, the nodes of the logos the checks read and matched, answers both questions: a node in it
+  // paints the app's own colours, and a paint url(#id) outside it points only at an element outside it.
+  it.each([
+    ['the logo definition (svg.brand-defs)', 'docs-redesign/r1', (page) => changed(page, '</symbol></svg>', `</symbol>${RED}</svg>`)],
+    ['a drawing\'s .d-logo inline svg', 'team-tasks/r1', (page) => page.replace(/(class="canvas[^"]*"[^>]*>)/, `$1<span class="d-logo"><svg viewBox="0 0 1 1">${RED}<rect width="1" height="1" fill="url(#g)"/></svg></span>`)],
+  ])('names a paint url(#id) from outside that reaches a paint server inside an exempt region: %s', (_, rel, withServer) => {
+    const page = example(rel);
+    const served = withServer(page);
+    expect(served).not.toBe(page);
+    // Inside the region the gradient paints the app's own colour: no colour finding.
+    expect(found(served, 'colour')).toEqual([]);
+    expect(found(inMain(served, '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>'), 'colour')).toEqual([PAINT('rect', 'fill', 'url(#g)')]);
+  });
+
+  // A .d-logo outside a drawing is no logo the checks read, so it is no exempt region: a raw colour in it is a finding,
+  // and a paint server in it is under the paint rule and may be referenced as any element outside the logos.
+  it('holds a .d-logo outside a drawing to the colour rule like any svg of the page', () => {
+    const page = example('docs-redesign/r1');
+    const outside = (stop) => `<span class="d-logo"><svg aria-hidden="true"><linearGradient id="g"><stop offset="0" stop-color="${stop}"/></linearGradient></svg></span>`;
+    const fill = '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>';
+    expect(found(inMain(inMain(page, outside('var(--accent)')), fill), 'colour')).toEqual([]);
+    expect(found(inMain(inMain(page, outside('#ff0000')), fill), 'colour')).toEqual([PAINT('stop', 'stop-color', '#ff0000')]);
   });
 
   // The drawing loop and the use check ask whether a node lies in a .d-logo: the answer comes from one set, made by one
@@ -632,10 +645,10 @@ describe('the page checks both design skills share', () => {
     expect(found(painted, 'mark')).toEqual([]);
     // The same svg outside a logo is held to the rule.
     expect(found(changed(page, '</main>', '<p><svg aria-hidden="true"><path d="M10 10h12v12H10z" fill="#ff6a00"/></svg></p></main>'), 'colour'))
-      .toEqual(['[colour] <path> paints fill="#ff6a00"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))']);
+      .toEqual(['[colour] <path> paints fill="#ff6a00"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))']);
     // A .d-logo outside a drawing is no logo the drawing checks read, so its svg is held to the rule as well.
     expect(found(changed(page, '</main>', '<p><span class="d-logo"><svg aria-hidden="true"><path d="M0 0h1v1H0z" fill="red"/></svg></span></p></main>'), 'colour'))
-      .toEqual(['[colour] <path> paints fill="red"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))']);
+      .toEqual(['[colour] <path> paints fill="red"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))']);
   });
 
   // Text is scanned for control characters decoded too, as a browser shows it (post-audit section 7, item 3): a control
@@ -673,14 +686,22 @@ describe('the FrontX mark of the top bar and the colour rule', () => {
     expect(urls).toBe(16);
     const inBody = colour(page.replace('</main>', `<p>${recoloured}</p></main>`));
     expect(inBody).toHaveLength(raw + urls);
-    expect(inBody).toContain('[colour] <path> paints fill="url(#fxm-cyan)"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))');
-    expect(inBody).toContain('[colour] <path> paints fill="#FF0000"; outside a logo an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos (svg.brand-defs, a .d-logo in a drawing) or var() of a frame colour (var(--text))');
+    expect(inBody).toContain('[colour] <path> paints fill="url(#fxm-cyan)"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))');
+    expect(inBody).toContain('[colour] <path> paints fill="#FF0000"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))');
     // Beside the compared mark in the top bar, but not the node the comparison reads.
     const svg = /<svg[\s\S]*<\/svg>/.exec(recoloured)[0];
     const beside = colour(page.replace(mark, `${mark}<span>${svg}</span>`));
     expect(beside).toHaveLength(raw + urls);
     // An untouched copy outside the compared part is no exemption either.
     expect(colour(page.replace('</main>', `<p>${mark}</p></main>`))).toHaveLength(raw + urls);
+  });
+
+  // The compared mark is an exempt region as the logos of the shared checks are: a paint server inside it, reached by
+  // url(#id) from outside, is a finding.
+  it('names a paint url(#id) from outside that reaches a paint server inside the compared mark', () => {
+    expect(mark).toContain('id="fxm-cyan"');
+    expect(colour(page.replace('</main>', '<p><svg aria-hidden="true"><rect width="5" height="5" fill="url(#fxm-cyan)"/></svg></p></main>')))
+      .toEqual(['[colour] <rect> paints fill="url(#fxm-cyan)"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))']);
   });
 
   it('loses the exemption when the comparison with the template fails', () => {
