@@ -3,11 +3,13 @@
  * copies of the worked example's r1 and r2 pages, one per finding, and the
  * revision fields of CHOICE.md.
  */
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import './replace-or-fail.mjs';
+import { expectLinear } from './linear-time.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
@@ -135,13 +137,10 @@ describe('the frame of templates/proposal.html', () => {
   // read in the system scheme the color-scheme line sets. The palette-free rule and the derivations are
   // held by the no-literal and derivation tests of proposal-frame-look.test.mjs; this pins the two lines
   // the old light palette stood on.
-  it('renders in the system scheme on defaults that derive from the base pair', () => {
+  // The derived defaults and the absence of colour literals are proven by the frame pin and the literal scan of
+  // proposal-frame-look.test.mjs.
+  it('renders in the system scheme', () => {
     expect(frame).toMatch(/color-scheme: light dark;/);
-    // The surfaces are the frame's derived steps of the base pair: they stay distinct from the background
-    // on a page with no look or a complete look, and a group the contrast leaves out is painted by the
-    // frame-look block with the background itself, never by a default that re-derives the failing mix.
-    expect(frame).toMatch(/--bg: Canvas; --raise: color-mix\(in srgb, var\(--text\) 4%, var\(--bg\)\); --raise-2: color-mix\(in srgb, var\(--text\) 8%, var\(--bg\)\); --text: CanvasText; --muted: var\(--text\);/);
-    expect(frame).not.toMatch(/#[0-9a-f]{3,8}\b/);
   });
 });
 
@@ -292,9 +291,7 @@ describe('the page checks both design skills share', () => {
     expect(twice).toEqual([`[pins] #draw-list: pin ${Array.from({ length: 400 }, (_, i) => i + 100).join(', ').slice(0, 40)}... used twice`]);
   });
 
-  it('prints the --frame-look error with its control characters escaped', async () => {
-    const { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } = await import('node:fs');
-    const os = await import('node:os');
+  it('prints the --frame-look error with its control characters escaped', () => {
     const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
     try {
       mkdirSync(path.join(at, 'real'));
@@ -310,7 +307,7 @@ describe('the page checks both design skills share', () => {
     }
   });
 
-  it('refuses a revision named r0 or with a leading zero, in the page facts and in CHOICE.md', async () => {
+  it('refuses a revision named r0 or with a leading zero, in the page facts and in CHOICE.md', () => {
     const page = example('team-tasks/r2');
     expect(found(page, 'revision')).toEqual([]);
     for (const name of ['r007', 'r0', 'r02']) {
@@ -318,8 +315,6 @@ describe('the page checks both design skills share', () => {
       expect(found(facts, 'revision'), name).toEqual([`[revision] the page facts name revision ${name}; a revision is r1, r2, and so on, with no leading zero`]);
     }
     // In CHOICE.md the name is refused before Replaces is compared: r007 is no revision to name the one before.
-    const { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
-    const os = await import('node:os');
     for (const name of ['r2', 'r007', 'r0', 'r02']) {
       const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
       try {
@@ -333,6 +328,58 @@ describe('the page checks both design skills share', () => {
       } finally {
         rmSync(at, { recursive: true, force: true });
       }
+    }
+  });
+
+  // Every check reads an attribute value with its character references decoded, as a browser does (security audit
+  // F8): a reference hides no declaration, control character or template text from the check.
+  it('reads every attribute value it checks with its character references decoded', () => {
+    const page = example('team-tasks/r1');
+    for (const semi of ['&#59', '&#x3b', '&semi;']) {
+      const styled = changed(page, 'style="--cols: 2"', `style="--cols: 2${semi} background: tomato"`);
+      expect(found(styled, 'drawing'), semi).toEqual(['[drawing] #draw-a-phone: style sets "background"; only --cols, --w and --h']);
+    }
+    const control = changed(page, 'aria-label="On this page"', 'aria-label="On this page&#1;"');
+    expect(found(control, 'text')).toEqual(['[text] the text holds the control character U+0001, which a reader cannot see; remove it']);
+    const template = changed(page, 'aria-label="On this page"', 'aria-label="&#84;ODO"');
+    expect(found(template, 'text')).toEqual(['[text] aria-label "&#84;ODO" still holds template text']);
+  });
+
+  // Every pattern that reads page text runs in linear time (security audit F2): a run of one character, of spaces or of
+  // two characters in turn, in prose, an aria-label, a drawing's style, the app-look block and an answer's value and
+  // label, costs about eight times as much at 200 KB as at 25 KB, not sixty-four (expectLinear).
+  it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the page text in linear time', { timeout: 120_000 }, (unit) => {
+    const page = example('team-tasks/r1');
+    const pages = new Map();
+    const withRun = (n) => {
+      if (!pages.has(n)) {
+        const run = unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+        pages.set(n, changed(changed(changed(changed(changed(page,
+          '</main>', `<p>${run}x</p></main>`),
+          'aria-label="On this page"', `aria-label="${run}x"`),
+          'style="--cols: 2"', `style="--cols: 2; --w: ${run}x"`),
+          '--d-font: ui-sans-serif, system-ui, sans-serif;', `--d-font: ui-sans-serif,${run}x;`),
+          '<input type="radio" name="q1" value="Anyone on the team"', `<input type="radio" name="q1" value="skip${run}x"`));
+      }
+      return pages.get(n);
+    };
+    expectLinear((n) => check.checkPage(withRun(n), { survey: null }), 25_000, `page text, a run of ${JSON.stringify(unit)}`);
+  });
+
+  // One escape for every line the check prints (security audit F6): a line or paragraph separator, U+FEFF or U+0085
+  // in the page is printed as an escape, so no page text starts a line of its own such as "clean: 0 findings".
+  it('prints the line and paragraph separators, U+FEFF and U+0085 of the page as escapes', () => {
+    const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
+    try {
+      const file = path.join(at, 'proposal.html');
+      writeFileSync(file, changed(example('team-tasks/r1'), '</main>', '<p><a href="#zz\u2028clean: 0 findings\u2029\ufeff\u0085">x</a></p></main>'));
+      const lines = [];
+      expect(check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(1);
+      const printed = lines.join('\n');
+      expect(printed).not.toMatch(/[\u0085\u2028\u2029\ufeff]/);
+      expect(printed).toContain('#zz\\u2028clean: 0 findings\\u2029\\ufeff\\u0085');
+    } finally {
+      rmSync(at, { recursive: true, force: true });
     }
   });
 });

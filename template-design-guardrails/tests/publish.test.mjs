@@ -140,8 +140,9 @@ function publish({ layout: name, steps, state: givenState, H: givenH, file, into
   // Nothing was written: the check never writes, and the refused file is not published.
   expect(snapshot(page)).toEqual(before);
   if (kind === 'same-only' || kind === 'create-exists' || kind === 'damaged-group') {
-    // The same bytes again: allowed outside the damaged group (its content still checked), refused inside it.
-    if (!existsSync(target)) return;
+    // The same bytes again: allowed outside the damaged group (its content still checked), refused inside it. Only a
+    // damaged-group cell may have no file there to repeat (a mark not yet published); any other skip is a failure.
+    if (!existsSync(target)) { expect(kind, `${file} is not there to publish again`).toBe('damaged-group'); return; }
     writeFileSync(tmp, readFileSync(target));
     const again = run(tmp);
     if (kind === 'damaged-group') expect(again.lines[0]).toMatch(new RegExp(`^${esc(head)}`));
@@ -162,6 +163,16 @@ describe('the publish table, cell by cell', () => {
 
   it('covers every shared cell: each row of the table against each shared column', () => {
     for (const row of Object.keys(TABLE)) expect(Object.keys(TABLE[row]).sort(), row).toEqual(Object.keys(COLUMNS).sort());
+  });
+
+  // Each row in full, the shared table and this skill's own mark table together: every column but the cells the skill
+  // lists as absent on purpose (OWN.ABSENT_CELLS), so a cell dropped from either table is noticed.
+  it('covers every cell of every row, the shared table and the skill\'s own, but the cells listed as absent', () => {
+    for (const row of rows) {
+      const given = Object.keys(ALL_COLUMNS).filter((column) => tables.some((t) => t[row]?.[column] !== undefined));
+      const absent = OWN?.ABSENT_CELLS?.[row] ?? [];
+      expect(given.sort(), row).toEqual(Object.keys(ALL_COLUMNS).filter((column) => !absent.includes(column)).sort());
+    }
   });
 
   it.each(cells)('%s', (_, c) => publish(c));

@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { expectLinear } from './linear-time.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
@@ -500,6 +501,34 @@ describe('the publication of a record and a mark, and a record folder the check 
     return page;
   };
 
+  // In this skill a page folder lies in .frontx/proposals (security audit F4): a mark in a page folder named by a page
+  // id elsewhere is refused, and every mark name is.
+  // Each mark of this skill names a label on more than one line (security audit F5).
+  it('names a label that stands on more than one line in offered.md and skipped.md', () => {
+    const dir = fresh('twice');
+    const cases = [
+      ['offered.md', MARK['offered.md'].replace('- Request:', '- Offer: "Shall I draw it?"\n- Request:'), 'Offer'],
+      ['skipped.md', `${MARK['skipped.md']}- Reason: "refused"\n`, 'Reason'],
+      ['skipped.md', `${MARK['skipped.md']}- Person's words: "no"\n- Person's words: "yes"\n`, "Person's words"],
+    ];
+    for (const [name, text, label] of cases) {
+      writeFileSync(path.join(dir, name), text);
+      expect(run(path.join(dir, name)).lines, label).toContain(`${name}: [record] "- ${label}:" stands on more than one line; write it once`);
+    }
+  });
+
+  it('refuses to publish a mark into a page folder outside .frontx/proposals', () => {
+    const page = path.join(fresh('pub'), 'loose/team-tasks');
+    mkdirSync(page, { recursive: true });
+    for (const m of MARK_FILES) {
+      writeFileSync(path.join(page, `.${m}.tmp`), MARK[m]);
+      expect(run(path.join(page, `.${m}.tmp`)), m).toEqual({ code: 1, lines: [
+        `${m}: [record] team-tasks: not in .frontx/proposals; a mark is published only into a page folder there (.frontx/proposals/<page-id>)`,
+        '1 finding(s)',
+      ] });
+    }
+  });
+
   it('ignores a temporary record file or mark on entry and in a folder check, and checks one when it is named', () => {
     const page = copyOf();
     const half = (text) => text.slice(0, Math.floor(text.length / 2));
@@ -691,7 +720,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(existsSync(file)).toBe(true);
   });
 
-  it.skipIf(!canLink)('reads only an rN folder as a revision (the build.md one-liner layouts)', () => {
+  it.skipIf(!canLink)('reads only an rN folder as a revision: r01 is ignored, a file or a link named r3 is damaged', () => {
     const page = copyOf();
     // r10 after r9, never the text order, is proven in proposal-scripts.test.mjs through the lookup of build.md.
     // r01 is no revision name: ignored.
@@ -826,49 +855,49 @@ describe('the publication of a record and a mark, and a record folder the check 
     return page;
   };
 
-  it('reaches the expected row at every publication boundary of every transition, the marks included, and its recovery ends', () => {
-    const r2Record = readText(path.join(example, 'r2/CHOICE.md'));
-    const traces = [
-      // [name, staged folder, the file published (a revision or a mark), its text, the row at each boundary, the row recovery ends in]
-      ['offer', { r1: 'none' }, 'offered.md', () => MARK['offered.md'], ['no-record', 'no-record', 'offered'], ['no-record', 'no-record', 'offered']],
-      ['skip', { r1: 'none' }, 'skipped.md', () => MARK['skipped.md'], ['no-record', 'no-record', 'skipped'], ['no-record', 'no-record', 'skipped']],
-      ['decline before any offer', { r1: 'none' }, 'declined.md', () => MARK['declined.md'], ['no-record', 'no-record', 'declined'], ['no-record', 'no-record', 'declined']],
-      ['decline the offer', { r1: 'none', marks: ['offered.md'] }, 'declined.md', () => MARK['declined.md'], ['offered', 'offered', 'declined'], ['offered', 'offered', 'declined']],
-      ['skip after an offer', { r1: 'none', marks: ['offered.md'] }, 'skipped.md', () => MARK['skipped.md'], ['offered', 'offered', 'skipped'], ['offered', 'offered', 'skipped']],
-      ['skip again', { r1: 'none', marks: ['skipped.md'] }, 'skipped.md', () => MARK['skipped.md'].replace('Rename the Docs button.', 'Fix the Docs title.'), ['skipped', 'skipped', 'skipped'], ['skipped', 'skipped', 'skipped']],
-      ['make r1', { r1: 'unwritten' }, 'r1', () => recordIn(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['no-record', 'no-record', 'awaiting']],
-      ['make r1 after the offer', { r1: 'unwritten', marks: ['offered.md'] }, 'r1', () => recordIn(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['offered', 'offered', 'awaiting']],
-      ['answer r1', { r1: 'awaiting' }, 'r1', () => recordIn(1, 'selected'), ['awaiting', 'awaiting', 'selected'], ['awaiting', 'awaiting', 'selected']],
-      ['refuse after r1 was shown', { r1: 'awaiting', marks: ['offered.md'] }, 'r1', () => recordIn(1, 'declined'), ['awaiting', 'awaiting', 'revision-declined'], ['awaiting', 'awaiting', 'revision-declined']],
-      ['feedback on r1', { r1: 'awaiting' }, 'r1', () => readText(path.join(example, 'r1/CHOICE.md')), ['awaiting', 'awaiting', 'replaced'], ['awaiting', 'awaiting', 'replaced']],
-      ['skip a small change after the build', { r1: 'selected' }, 'skipped.md', () => MARK['skipped.md'], ['selected', 'selected', 'selected'], ['selected', 'selected', 'selected']],
-      ['make r2 after feedback', { r1: 'replaced-from-feedback', r2: 'edited' }, 'r2', () => r2Record, ['uncommitted', 'uncommitted', 'awaiting'], ['replaced', 'replaced', 'awaiting']],
-      ['make r2 over a selected r1', { r1: 'selected', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show the list as cards."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['selected', 'selected', 'awaiting']],
-      ['make r2 over a declined r1', { r1: 'declined', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show me a design after all."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['revision-declined', 'revision-declined', 'awaiting']],
-    ];
-    for (const [name, staged, target, text, rows, ends] of traces) {
-      BOUNDARIES.forEach((at, i) => {
-        const page = stage(staged);
-        publish(target.endsWith('.md') ? path.join(page, target) : choice(page, target), text(), at);
-        expect(stateOf(page), `${name}, ${at}`).toBe(rows[i]);
-        const first = recover(page);
-        expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
-        // One recovery step for a row that does one (remove the unfinished revision, finish the pair), else none.
-        expect(first.steps, `${name}, ${at}, steps`).toBe(['uncommitted', 'replace-pending'].includes(rows[i]) ? 1 : 0);
-        expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
-      });
-    }
-    // The second half of a revise over an answered revision: r1 retired, stopped at each boundary.
-    for (const answer of ['selected', 'declined']) {
-      BOUNDARIES.forEach((at) => {
-        const page = stage({ r1: answer, r2: 'edited' });
-        writeFileSync(choice(page, 'r2'), r2Record);
-        publish(choice(page, 'r1'), set(recordIn(1, answer), 'Status', 'replaced'), at);
-        expect(stateOf(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
-        expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
-        expect(readText(choice(page, 'r1'))).toBe(set(recordIn(1, answer), 'Status', 'replaced'));
-      });
-    }
+  // Read when a test runs, not when the file is collected.
+  const r2Record = () => readText(path.join(example, 'r2/CHOICE.md'));
+  // One test per transition: a failure names its trace, and each stays far inside the time limit.
+  it.each([
+    // [name, staged folder, the file published (a revision or a mark), its text, the row at each boundary, the row recovery ends in]
+    ['offer', { r1: 'none' }, 'offered.md', () => MARK['offered.md'], ['no-record', 'no-record', 'offered'], ['no-record', 'no-record', 'offered']],
+    ['skip', { r1: 'none' }, 'skipped.md', () => MARK['skipped.md'], ['no-record', 'no-record', 'skipped'], ['no-record', 'no-record', 'skipped']],
+    ['decline before any offer', { r1: 'none' }, 'declined.md', () => MARK['declined.md'], ['no-record', 'no-record', 'declined'], ['no-record', 'no-record', 'declined']],
+    ['decline the offer', { r1: 'none', marks: ['offered.md'] }, 'declined.md', () => MARK['declined.md'], ['offered', 'offered', 'declined'], ['offered', 'offered', 'declined']],
+    ['skip after an offer', { r1: 'none', marks: ['offered.md'] }, 'skipped.md', () => MARK['skipped.md'], ['offered', 'offered', 'skipped'], ['offered', 'offered', 'skipped']],
+    ['skip again', { r1: 'none', marks: ['skipped.md'] }, 'skipped.md', () => MARK['skipped.md'].replace('Rename the Docs button.', 'Fix the Docs title.'), ['skipped', 'skipped', 'skipped'], ['skipped', 'skipped', 'skipped']],
+    ['make r1', { r1: 'unwritten' }, 'r1', () => recordIn(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['no-record', 'no-record', 'awaiting']],
+    ['make r1 after the offer', { r1: 'unwritten', marks: ['offered.md'] }, 'r1', () => recordIn(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['offered', 'offered', 'awaiting']],
+    ['answer r1', { r1: 'awaiting' }, 'r1', () => recordIn(1, 'selected'), ['awaiting', 'awaiting', 'selected'], ['awaiting', 'awaiting', 'selected']],
+    ['refuse after r1 was shown', { r1: 'awaiting', marks: ['offered.md'] }, 'r1', () => recordIn(1, 'declined'), ['awaiting', 'awaiting', 'revision-declined'], ['awaiting', 'awaiting', 'revision-declined']],
+    ['feedback on r1', { r1: 'awaiting' }, 'r1', () => readText(path.join(example, 'r1/CHOICE.md')), ['awaiting', 'awaiting', 'replaced'], ['awaiting', 'awaiting', 'replaced']],
+    ['skip a small change after the build', { r1: 'selected' }, 'skipped.md', () => MARK['skipped.md'], ['selected', 'selected', 'selected'], ['selected', 'selected', 'selected']],
+    ['make r2 after feedback', { r1: 'replaced-from-feedback', r2: 'edited' }, 'r2', () => r2Record(), ['uncommitted', 'uncommitted', 'awaiting'], ['replaced', 'replaced', 'awaiting']],
+    ['make r2 over a selected r1', { r1: 'selected', r2: 'edited' }, 'r2', () => set(r2Record(), 'Request', '"Show the list as cards."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['selected', 'selected', 'awaiting']],
+    ['make r2 over a declined r1', { r1: 'declined', r2: 'edited' }, 'r2', () => set(r2Record(), 'Request', '"Show me a design after all."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['revision-declined', 'revision-declined', 'awaiting']],
+  ])('reaches the expected row at every publication boundary of the transition "%s", the marks included, and its recovery ends', (name, staged, target, text, rows, ends) => {
+    BOUNDARIES.forEach((at, i) => {
+      const page = stage(staged);
+      publish(target.endsWith('.md') ? path.join(page, target) : choice(page, target), text(), at);
+      expect(stateOf(page), `${name}, ${at}`).toBe(rows[i]);
+      const first = recover(page);
+      expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
+      // One recovery step for a row that does one (remove the unfinished revision, finish the pair), else none.
+      expect(first.steps, `${name}, ${at}, steps`).toBe(['uncommitted', 'replace-pending'].includes(rows[i]) ? 1 : 0);
+      expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
+    });
+  });
+
+  // The second half of a revise over an answered revision: r1 retired, stopped at each boundary.
+  it.each(['selected', 'declined'])('reaches the expected row at every publication boundary of retiring a %s r1 in a revise, and its recovery ends', (answer) => {
+    BOUNDARIES.forEach((at) => {
+      const page = stage({ r1: answer, r2: 'edited' });
+      writeFileSync(choice(page, 'r2'), r2Record());
+      publish(choice(page, 'r1'), set(recordIn(1, answer), 'Status', 'replaced'), at);
+      expect(stateOf(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
+      expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
+      expect(readText(choice(page, 'r1'))).toBe(set(recordIn(1, answer), 'Status', 'replaced'));
+    });
   });
 
   it.skipIf(process.platform === 'win32')('bundle case 1: a copy of r<n> into r<n+1> stopped part way is unfinished, removed and done again', () => {
@@ -1303,7 +1332,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     const markRun = timed(() => run(page));
     expect(markRun.value.lines).toEqual(['declined.md: [record] "- Person\'s words:" is missing or not quoted word for word, in double quotes', 'state: damaged', '1 finding(s)']);
     expect(markRun.ms).toBeLessThan(2000);
-  }, 120_000);
+  });
 
   it.skipIf(!canLink)('refuses to publish a mark or a record over a link or a folder', () => {
     const { root, page } = project();
@@ -1533,6 +1562,52 @@ describe('the record checks both design skills share', () => {
   const recordFindings = (page) => check.checkTarget(path.join(page, 'r2')).filter((f) => f.startsWith('CHOICE.md: '));
   const OPEN = /^- Open questions:\n(?:[ \t]+- .*\n)*/m;
 
+  // A mark is published only into a page folder (security audit F4): never into a revision folder or a folder whose
+  // name is no page id, where no entry state reads it.
+  it('refuses to publish a mark into a revision folder or a folder whose name is no page id', () => {
+    const page = pageCopy();
+    for (const folder of [path.join(page, 'r2'), path.join(path.dirname(page), 'Not_A_Page')]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, '.declined.md.tmp'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n');
+      expect(cli(path.join(folder, '.declined.md.tmp')), folder).toEqual({ code: 1, lines: [
+        `declined.md: [record] ${path.basename(folder)}: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)`,
+        '1 finding(s)',
+      ] });
+    }
+  });
+
+  // Every pattern that reads record text runs in linear time (security audit F2): a run at the end of a question line,
+  // which plain() compares with the page, and in a refusal's words costs about eight times as much at 200 KB as at
+  // 25 KB, not sixty-four (expectLinear). Each file stays under its 256 KB cap, so it is read.
+  it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the record text in linear time', { timeout: 120_000 }, (unit) => {
+    const folders = new Map();
+    const withRun = (n) => {
+      if (!folders.has(n)) {
+        const run = unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+        const page = pageCopy();
+        edit(choiceOf(page), /^(- Open questions:\n[ \t]+- q-\d+: )(.*)$/m, `$1$2${run}x`);
+        const declined = path.join(freshRoot(), 'declined.md');
+        writeFileSync(declined, `# Declined\n\n- Date: 2026-12-08\n- Person's words: "${run}x"\n`);
+        folders.set(n, [path.join(page, 'r2'), declined]);
+      }
+      return folders.get(n);
+    };
+    expectLinear((n) => { const [rev, declined] = withRun(n); check.checkTarget(rev); cli(declined); }, 25_000, `record text, a run of ${JSON.stringify(unit)}`);
+    expect(check.checkTarget(withRun(200_000)[0]).some((f) => f.startsWith('CHOICE.md: [choice] Open questions q-'))).toBe(true);
+    expect(cli(withRun(200_000)[1])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+  });
+
+  // A field label on more than one line is a finding (security audit F5): the check reads the first line, a reader may
+  // take another.
+  it('names a field label that stands on more than one line, in CHOICE.md and in declined.md', () => {
+    const page = pageCopy();
+    edit(choiceOf(page), /^- Status: awaiting selection$/m, '- Status: awaiting selection\n- Status: selected');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] field "- Status:" stands on more than one line; write it once']);
+    const declined = path.join(freshRoot(), 'declined.md');
+    writeFileSync(declined, '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "no"\n- Person\'s words: "yes, draw it"\n');
+    expect(cli(declined)).toEqual({ code: 1, lines: ['declined.md: [record] "- Person\'s words:" stands on more than one line; write it once', '1 finding(s)'] });
+  });
+
   it('reads each question list as "- q-N: <text>" lines and compares them with the page, its note in brackets (items 19, 20, 25)', () => {
     const page = pageCopy();
     const original = readFileSync(choiceOf(page), 'utf8');
@@ -1642,7 +1717,7 @@ describe('the record checks both design skills share', () => {
     }
   });
 
-  it('words the shared messages the same: Changed since, the answer cards, the header (item 26)', () => {
+  it('words the shared messages the same: Changed since and the answer cards (item 26)', () => {
     // (a) the revision digits clipped in the "Changed since" message.
     const digits = '9'.repeat(45);
     const r2 = readFileSync(path.join(team, 'r2/proposal.html'), 'utf8');
@@ -1654,14 +1729,10 @@ describe('the record checks both design skills share', () => {
     const later = account.replace('data-say="change it first, as written under Changes"', 'data-say="change it later"');
     expect(later).not.toBe(account);
     expect(check.checkPage(later).findings.some((f) => f.includes('(build "Build it as drawn" say "build it as drawn", change "Change it first" say "change it first, as written under Change")'))).toBe(true);
-    // (c) the header names the escape of control characters.
-    expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain(' * Findings, one line each as `file: [kind] message`, a C0 or C1 control\n * character printed as \\u00XX:\n');
   });
 
-  it('keeps every worked example clean, its questions one per line with the page\'s notes (item 25)', () => {
-    for (const name of readdirSync(path.join(skill, 'assets/proposals'))) {
-      expect(cli(path.join(skill, 'assets/proposals', name)).lines.at(-1), name).toBe('clean: 0 findings');
-    }
+  // The worked examples themselves are checked clean by the examples tests; this one adds the selected record.
+  it('keeps the worked example\'s selected record clean, its questions one per line with the page\'s notes (item 25)', () => {
     const page = pageCopy();
     cpSync(path.join(team, 'CHOICE.selected.md'), choiceOf(page));
     expect(cli(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });

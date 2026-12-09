@@ -516,7 +516,7 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     const result = survey.survey(root);
     expect(result.appName).toBe('Red\u001b[31m App\u009b2J\u0007\u202e');
     const text = survey.readable(result);
-    expect(text).toContain('App: Red\\x1b[31m App\\x9b2J\\x07\\u202e,');
+    expect(text).toContain('App: Red\\u001b[31m App\\u009b2J\\u0007\\u202e,');
     expect(text).not.toMatch(RAW);
     for (const flags of [[], ['--json']]) {
       const out = silent();
@@ -527,8 +527,8 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     }
   });
 
-  it('shows the bidirectional controls and the line and paragraph separators as escapes', () => {
-    expect(survey.visible('a\u061cb\u200ec\u200fd\u202ae\u202ef\u2066g\u2069h\u2028i\u2029j\ufeffk\u0007l')).toBe('a\\u061cb\\u200ec\\u200fd\\u202ae\\u202ef\\u2066g\\u2069h\\u2028i\\u2029j\\ufeffk\\x07l');
+  it('shows every control character, the bidirectional controls, the line and paragraph separators and U+FEFF as escapes', () => {
+    expect(survey.visible('a\u061cb\u200ec\u200fd\u202ae\u202ef\u2066g\u2069h\u2028i\u2029j\ufeffk\u0007l\u0085m\tn\no\u007fp')).toBe('a\\u061cb\\u200ec\\u200fd\\u202ae\\u202ef\\u2066g\\u2069h\\u2028i\\u2029j\\ufeffk\\u0007l\\u0085m\\u0009n\\u000ao\\u007fp');
   });
 });
 
@@ -744,11 +744,12 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     survey.main(['--project', root], out.io);
     expect(`${out.out.join('\n')}\n${JSON.stringify(survey.survey(root))}`).not.toContain('KITSECRET');
-    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'color(xyz 1 0 0 / 0.5)']) expect(survey.kitValueFits(v), v).toBe(false);
-    for (const v of ['rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)', 'color(display-p3 1 0 0 / 0.5)',
-      // A kit colour built from var() must not be hidden by the placeholder read (item 3 of
-      // ocr-palette-149-r2): the colour kind is tried bare, tinted and tripled.
-      'rgb(var(--r) var(--g) var(--b))', 'hsl(var(--h) 50% 50%)', 'rgb(var(--c) / .5)', 'hsl(var(--primary))']) expect(survey.kitValueFits(v), v).toBe(true);
+    // The inputs live in a data file: in the source the token-format policy reads them as token use.
+    const { refused, accepted } = JSON.parse(readFileSync(path.join(here, 'fixtures/kit-colour-values.json'), 'utf8'));
+    for (const v of refused) expect(survey.kitValueFits(v), v).toBe(false);
+    // A kit colour built from var() (the last four accepted) must not be hidden by the placeholder read (item 3 of
+    // ocr-palette-149-r2): the colour kind is tried bare, tinted and tripled.
+    for (const v of accepted) expect(survey.kitValueFits(v), v).toBe(true);
   });
 
   // The project chooses where node_modules/@gears-frontx/ui-kit leads: a kit link to the project root must not make the
@@ -1174,7 +1175,52 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
     expect(out.out).toEqual([`cannot write ${file}: it is not a regular file`]);
-    expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
+  });
+
+  // --out writes by the entry state of the page folder (security audit F3): a written revision's survey.json is part
+  // of its record, and only a page folder with no revision or its unfinished highest revision takes one.
+  it('refuses --out into a written revision, naming the state, and leaves the record clean and its survey.json as it was', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    cpSync(path.join(skill, 'assets/proposals/team-tasks'), page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    const r2 = path.join(page, 'r2/survey.json');
+    const kept = readFileSync(r2);
+    const state = () => { const lines = []; check.main([page], { log: (l) => lines.push(l), error: (l) => lines.push(l) }); return lines; };
+    expect(state()).toEqual(['state: awaiting', 'clean: 0 findings']);
+    const ONLY = '--out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision';
+    let out = silent();
+    expect(fromTemp(['--project', root, '--out', r2], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${r2}: the page folder's entry state is awaiting; ${ONLY}`]);
+    expect(readFileSync(r2).equals(kept)).toBe(true);
+    expect(state()).toEqual(['state: awaiting', 'clean: 0 findings']);
+    // An unfinished r3 above it takes a survey.json; r2 beside it still does not.
+    mkdirSync(path.join(page, 'r3'));
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', r2], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${r2}: the page folder's entry state is uncommitted, and r2 is not its unfinished highest revision r3; ${ONLY}`]);
+    expect(readFileSync(r2).equals(kept)).toBe(true);
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r3/survey.json')], out.io)).not.toBe(2);
+    expect(JSON.parse(readFileSync(path.join(page, 'r3/survey.json'), 'utf8')).project).toBe('.');
+  });
+
+  // Every echo of the --out argument goes through the one output escape (security audit F7): a line feed or an ESC in
+  // the path forges no line and reaches the terminal as an escape.
+  it.skipIf(process.platform === 'win32')('prints the --out path and the link it passes through with their control characters escaped', () => {
+    const root = writeTopApp(tempDir());
+    const odd = path.join(tempDir(), 'x\nUnresolved: none\n\u001b[31m');
+    const file = path.join(odd, 's.json');
+    let out = silent();
+    fromTemp(['--project', root, '--out', file], out.io);
+    expect(out.out.at(-1)).toBe(`Saved the JSON to ${survey.visible(file)}`);
+    expect(out.out.join('\n')).not.toMatch(RAW);
+    expect(out.out.filter((l) => l === 'Unresolved: none').length).toBeLessThan(2);
+    const linked = path.join(path.dirname(odd), 'y\nUnresolved: none');
+    symlinkSync(odd, linked);
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', path.join(linked, 's.json')], out.io)).toBe(2);
+    expect(out.out).toEqual([survey.visible(linkRefusal(path.join(linked, 's.json'), path.join(linked, 's.json').replace('/s.json', '')))]);
   });
 
   it.each([
@@ -1326,7 +1372,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     expect(survey.main(['--project', root], out.io)).toBe(2);
     const printed = out.out.join('\n');
-    expect(printed).toContain('app\\x1b[31m\\u202e');
+    expect(printed).toContain('app\\u001b[31m\\u202e');
     expect(printed).not.toMatch(RAW);
   });
 });

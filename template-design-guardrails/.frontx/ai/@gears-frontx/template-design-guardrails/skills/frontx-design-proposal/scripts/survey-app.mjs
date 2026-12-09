@@ -127,6 +127,7 @@
  */
 import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
 
@@ -1223,7 +1224,7 @@ export function sanitizeSvg(source) {
         }
         value = literal[1] ?? literal[2] ?? literal[3];
       }
-      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*([\d.]+)/.exec(value)?.[1]; continue; }
+      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*([\d.]+)/.exec(decodeEntities(value))?.[1]; continue; }
       if (DROPPED.test(attr)) { if (NAMED_DROP.test(attr)) removed.add(attr); continue; }
       if (!SVG_ATTRIBUTES.has(attr)) { removed.add(attr); continue; }
       if (!safeSvgValue(attr, value)) { removed.add(`${attr}="${value}"`); continue; }
@@ -1237,7 +1238,7 @@ export function sanitizeSvg(source) {
         if (!w || !h) return { error: 'the SVG has no viewBox and no width and height to make one' };
         attrs.unshift(['viewBox', `0 0 ${w} ${h}`]);
       }
-      if (!attrs.some(([n, v]) => n === 'aria-hidden' && v === 'true')) attrs.push(['aria-hidden', 'true']);
+      if (!attrs.some(([n, v]) => n === 'aria-hidden' && decodeEntities(v) === 'true')) attrs.push(['aria-hidden', 'true']);
     }
     // A use is counted below, once the ids the logo defines are known.
     if (SVG_SHAPES.has(name) && name !== 'use') shapes += 1;
@@ -3031,16 +3032,16 @@ export function survey(root) {
 }
 
 /**
- * Text as the terminal may show it: a control character other than newline
- * and tab (below 0x20, or 0x7f to 0x9f) is written as a visible escape such
- * as \x1b, so no project text can move the cursor or recolour the screen;
- * so is a bidirectional control, a line or paragraph separator and U+FEFF
- * (written as \u202e), so none can reorder or break how a line looks.
+ * Text as the terminal may show it, the one escape of every line the record scripts print: every control character
+ * (C0 with tab and line feed, DEL, C1 with U+0085), a bidirectional control, the line and paragraph separators U+2028
+ * and U+2029, and U+FEFF are written as a visible escape such as \u001b, so no text of a project, a page, a record or
+ * a path can move the cursor, recolour the screen, start a line of its own or reorder how a line looks. Text of more
+ * than one line is escaped line by line, where each line break is the script's own.
  */
-const HIDDEN = /(?![\t\n])[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/gu;
-export const visible = (s) => s.replace(HIDDEN, (c) => (c.charCodeAt(0) > 0xff ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
+const HIDDEN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/gu;
+export const visible = (s) => s.replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-/** The survey as a short list for the person at the terminal; any project text in it goes through visible(). */
+/** The survey as a short list for the person at the terminal; every line goes through visible(). */
 export function readable(result) {
   const c = result.chrome;
   const navWord = result.nav === 'side' ? 'side menu' : result.nav === 'top' ? 'top header' : result.nav;
@@ -3090,9 +3091,9 @@ export function readable(result) {
   // The frame-look block is built from these two record keys beside the look (references/drawing-kit.md, "The frame colours").
   out.push(`Frame colours: ${result.colorScheme === undefined ? 'no theme mode captured (the look holds no value the frame reads)' : `captured in the ${result.colorScheme} theme`}; the groups the look's contrast leaves out, the surfaces among them painted with the background and a --surface-edge edge in the look's line colour or the text colour (frameFallback): ${result.frameFallback ? result.frameFallback.map((f) => `${f.group}, ${f.why}`).join('; ') : 'none'}`);
   out.push('App-look CSS for the proposal page:');
-  out.push(result.appLookCss);
+  out.push(...result.appLookCss.split('\n'));
   out.push(result.unresolved.length ? `Unresolved: ${result.unresolved.join(', ')}; read the files named above (a skipped one only as references/propose.md step 1 allows) and fill each with a "why" comment` : 'Unresolved: none');
-  return visible(out.join('\n'));
+  return out.map(visible).join('\n');
 }
 
 function parseArgs(argv) {
@@ -3109,6 +3110,10 @@ function parseArgs(argv) {
   return opts;
 }
 
+// The entry states of the page folder above the --out folder in which --out may write: no revision yet, with no record
+// or only a mark (the rows of references/record.md, "Entering again", that start r1). Beside them only the unfinished
+// highest revision (uncommitted) takes a survey.json; a written revision's survey.json is part of its record.
+const OUT_STATES = new Set(['no-record', 'offered', 'declined', 'skipped']);
 /**
  * Writes the JSON for --out; returns null, or why it could not. The path is checked by the link rule of every record
  * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
@@ -3125,6 +3130,13 @@ function writeOut(given, text) {
     if (refusal?.why === 'link') return `${refusal.at === file ? 'it is' : 'its path passes through'} a symbolic link (${refusal.spelled}), which --out does not follow; give its real path`;
     if (refusal?.why === 'up') return `its path goes up (..) out of ${refusal.at}, a symbolic link or no folder, which --out does not follow; give its real path`;
     if (refusal) return 'it is not a regular file';
+    // The record state decides before anything is written (security audit F3), by entry() of check-proposal.mjs, the
+    // function its publish check uses: read with require, as check-proposal.mjs imports this file.
+    const revision = path.dirname(file);
+    const now = createRequire(import.meta.url)('./check-proposal.mjs').entry(path.dirname(revision));
+    if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(revision))) {
+      return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(revision)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
+    }
     mkdirSync(path.dirname(file), { recursive: true });
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}-${Date.now()}.tmp`);
     // Only the permission bits: no setuid, setgid or sticky bit is ever copied.
@@ -3148,22 +3160,23 @@ function writeOut(given, text) {
 
 export function main(argv, { log = console.log, error = console.error } = {}) {
   let opts;
-  try { opts = parseArgs(argv); } catch (err) { error(`${err.message}\n\n${USAGE}`); return 2; }
+  try { opts = parseArgs(argv); } catch (err) { error(`${visible(err.message)}\n\n${USAGE}`); return 2; }
   if (opts.help) { log(USAGE); return 0; }
   const root = path.resolve(opts.project);
-  if (!existsSync(root) || !statSync(root).isDirectory()) { error(`no such folder: ${opts.project}`); return 2; }
+  if (!existsSync(root) || !statSync(root).isDirectory()) { error(`no such folder: ${visible(opts.project)}`); return 2; }
   let result;
   try { result = survey(root); } catch (err) { error(`the survey could not read the project: ${visible(err.message)}`); return 2; }
-  // JSON escapes the control characters below 0x20; the rest of HIDDEN is escaped too, so the printed JSON carries none raw.
-  const json = JSON.stringify({ ...result, project: '.' }, null, 2).replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  // JSON escapes the control characters below 0x20 and its own lines break only between values; visible() escapes the
+  // rest of its list line by line, as a JSON escape, so the printed and the saved JSON carry none raw.
+  const json = JSON.stringify({ ...result, project: '.' }, null, 2).split('\n').map(visible).join('\n');
   if (opts.out) {
     const problem = writeOut(opts.out, `${json}\n`);
-    if (problem) { error(`cannot write ${opts.out}: ${problem}`); return 2; }
+    if (problem) { error(`cannot write ${visible(opts.out)}: ${visible(problem)}`); return 2; }
   }
   if (opts.json) log(json);
   else {
     log(readable(result));
-    if (opts.out) log(`Saved the JSON to ${opts.out}`);
+    if (opts.out) log(`Saved the JSON to ${visible(opts.out)}`);
     else log(`\n${json}`);
   }
   return result.unresolved.length ? 1 : 0;

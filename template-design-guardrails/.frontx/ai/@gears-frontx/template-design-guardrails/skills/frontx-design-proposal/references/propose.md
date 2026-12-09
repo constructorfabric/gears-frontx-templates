@@ -42,7 +42,7 @@ One command surveys the app and saves `survey.json` in the revision folder. Pick
 node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/r1/survey.json"
 ```
 
-It prints a short list (`--json` prints only the JSON instead); `--out` follows the link rule of `references/record.md` ("Entering again"): a symbolic link at any level of its path, the file included, is refused with the link named, so give the real path; the only exception is the working folder and its parents. The list holds:
+It prints a short list (`--json` prints only the JSON instead); `--out` follows the link rule of `references/record.md` ("Entering again"): a symbolic link at any level of its path, the file included, is refused with the link named, so give the real path; the only exception is the working folder and its parents. It writes only into a page folder with no revision yet (no record, or only an offer, decline or skip mark) or into its unfinished highest revision; in any other entry state it writes nothing and names the state, since a written revision's `survey.json` is part of its record. The list holds:
 
 - the screens the app shows: registered in `public/generated-packages.json`, in menu order, with route, label, source folder and the kit components each imports. Template examples, blank scaffolds and unregistered packages are listed apart as "not shown": never draw them;
 - the chrome: side menu or top header, where the header links sit, how the active link is marked (underline, pill or filled), the brand mark (the app's own logo, cleaned and ready to inline, which `brandHtml` carries with the app name, or the square or initials with the reason), and the phone header (a second row of links or a menu button), each with the file it was read from;

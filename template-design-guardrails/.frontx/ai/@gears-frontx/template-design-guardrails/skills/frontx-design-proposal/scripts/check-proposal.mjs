@@ -6,8 +6,9 @@
  *
  *   node check-proposal.mjs <proposal.html | revision-dir>
  *
- * Findings, one line each as `file: [kind] message`, a C0 or C1 control
- * character printed as \u00XX:
+ * Findings, one line each as `file: [kind] message`, every character of the
+ * one output escape (visible: a control character, a bidi control, U+2028,
+ * U+2029, U+FEFF) printed as \uXXXX:
  * - external: the page is not self-contained or runs code of its own: an
  *   attribute that holds a list of addresses (srcset, imagesrcset, ping,
  *   itemtype, profile, attributionsrc, archive), whatever it holds; an
@@ -286,7 +287,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, safeSvgValue, svgName, withoutBlocks } from './survey-app.mjs';
+import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, safeSvgValue, svgName, visible, withoutBlocks } from './survey-app.mjs';
 // The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
 // to what it generates, so the checker carries the same function under its own name.
 export { frameLookPlan };
@@ -471,6 +472,8 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+/** A look kind as a finding names it; a font family list carries the quote advice (a browser drops an invalid list). */
+const kindText = (kind) => (kind === 'font family list' ? `${kind} (a name that starts with a digit or a hyphen goes in single quotes: '2Font')` : kind);
 /** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
 const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
@@ -642,9 +645,11 @@ function parseHtml(html) {
       seen.add(t.tag);
     }
     const attrs = {};
-    // A browser keeps the first of two equal names. id, name, class and data-* values are compared later, so they are
-    // read as the browser and the page script read them: id="answer&#45;form" is the id answer-form. list stays raw.
-    for (const [k, v] of t.list) if (!(k in attrs)) attrs[k] = DECODED_ATTR.test(k) ? decodeHtml(v) : v;
+    // A browser keeps the first of two equal names. Every check reads a value as the browser and the page script read
+    // it, with its character references decoded: id="answer&#45;form" is the id answer-form, and style="--w: 1&#59
+    // background: red" sets background. attrs holds the decoded values; list stays raw, for the address scan and the
+    // svg value check, which decode once themselves.
+    for (const [k, v] of t.list) if (!(k in attrs)) attrs[k] = decodeHtml(v);
     const child = { tag: t.tag, ns, attrs, list: t.list, children: [], parent: node, depth: node.depth + 1, prelude };
     if (!HEAD_PRELUDE.has(t.tag) || ns !== 'html') prelude = false;
     node.children.push(child);
@@ -687,8 +692,6 @@ function parseHtml(html) {
 const HTML_ENTITIES = { amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", colon: ':', lpar: '(', rpar: ')', sol: '/', bsol: '\\', Tab: '\t', NewLine: '\n', nbsp: '\u00a0', num: '#', period: '.', comma: ',', semi: ';', equals: '=' };
 /** The ones a browser also reads without ";", in an attribute only when no "=", letter or digit follows. */
 const LEGACY = new Set(['amp', 'AMP', 'lt', 'LT', 'gt', 'GT', 'quot', 'QUOT', 'nbsp']);
-/** The attributes whose values parseHtml keeps decoded in node.attrs. */
-const DECODED_ATTR = /^(?:id|name|class|data-.*)$/;
 /** An attribute value as the browser reads it: character references decoded where a browser decodes them, and no others. */
 const decodeHtml = (s) => s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]*))(;?)/g, (m, dec, hex, name, semi, at, all) => {
   if (name) {
@@ -700,10 +703,12 @@ const decodeHtml = (s) => s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-
   return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
 });
 /**
- * A link's href decoded once, for comparing a fragment with the ids, which parseHtml keeps decoded: href="#answer&#45;form"
- * goes to id="answer&#45;form". node.attrs.href stays raw for the URL scan. fragment is that without its leading "#".
+ * A link's href as parseHtml keeps it, decoded once, for comparing a fragment with the ids: href="#answer&#45;form"
+ * goes to id="answer&#45;form". The address scan reads node.list, raw. fragment is that without its leading "#".
  */
-const hrefOf = (a) => decodeHtml(a.attrs.href ?? '');
+const hrefOf = (a) => a.attrs.href ?? '';
+/** An attribute value as written (the first of equal names), for a finding to quote where the author wrote it; checks read attrs. */
+const asWritten = (n, k) => n.list.find(([name]) => name === k)?.[1];
 const fragment = (a) => hrefOf(a).replace(/^#/, '');
 /**
  * CSS text as the browser reads it: escapes decoded, so \75 rl( is url(. A hex escape ends with one CSS whitespace
@@ -811,7 +816,7 @@ function checkExternal({ html, template, root, tpl, add }) {
   const css = [];
   for (const n of walk(root)) {
     if (NOT_ALLOWED.has(n.tag)) add('external', `<${n.tag}> is not allowed`);
-    if (n.tag === 'meta' && n.attrs['http-equiv'] !== undefined && !tplMetas.has(serialize(n))) add('external', `<meta http-equiv=${snippet(n.attrs['http-equiv'])}> is not allowed; the page keeps only the skeleton's meta`);
+    if (n.tag === 'meta' && n.attrs['http-equiv'] !== undefined && !tplMetas.has(serialize(n))) add('external', `<meta http-equiv=${snippet(asWritten(n, 'http-equiv'))}> is not allowed; the page keeps only the skeleton's meta`);
     if (n.tag === 'title' && !(n.ns === 'html' && n.parent.tag === 'head')) add('external', 'a <title> outside the document head; the page has one title, in the head');
     if (n.tag === 'style') css.push(textOf(n));
     for (const [name, raw] of n.list) {
@@ -1048,7 +1053,8 @@ function appLookDeclarations(look) {
 // ends are trimmed of ASCII white space alone, so a value closed by a no-break space stays a different
 // value, the one a browser reads in the declaration.
 // The fold around a comma is the same ASCII white space: \s would also fold a no-break space there.
-const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/[ \t\n\f\r]*,[ \t\n\f\r]*/g, ', ');
+// After asciiFold a run of that white space is one space at most, so the comma fold reads at most one on each side.
+const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/ ?, ?/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/ ?, ?/g, ', ');
 const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >= 3;
 
 // The kinds, the caps and the per-kind value check are the survey's own (O1-r2): the table, the caps
@@ -1079,7 +1085,7 @@ function checkFrameLook({ root, html, survey, add }) {
     const vars = plan.css.match(/--[\w-]+(?=:)/g) ?? [];
     add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${vars.join(', ')}, each value the opaque #rrggbb colour the record's look value computes to${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}; ${PRINT_BLOCK}`);
   } else {
-    const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
+    const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${decodeHtml(v)}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
     // Read on the parsed nodes (F2): the frame-look block's own opening tag, however it is spelled (<STYLE
     // id='frame-look'>, id=frame-look), starts where the frame block's closing tag ends, with only white space
@@ -1127,14 +1133,14 @@ function checkFrameLook({ root, html, survey, add }) {
   const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS, ...FRAME_DERIVED_VARS].sort((a, b) => b.length - a.length).join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
-    const style = decodeHtml(n.attrs.style);
+    const style = n.attrs.style;
     if (style.includes('\\') || style.includes('/*')) {
-      add('frame-look', `${clip(n.attrs.style)} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`);
+      add('frame-look', `${clip(asWritten(n, 'style'))} holds a backslash or "/*" in a style attribute; a style attribute carries no CSS escape and no comment`);
       continue;
     }
     const m = frameVarRe.exec(style);
-    if (m) add('frame-look', `${clip(n.attrs.style)} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
-    else if (frameSchemeRe.test(style)) add('frame-look', `${clip(n.attrs.style)} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
+    if (m) add('frame-look', `${clip(asWritten(n, 'style'))} sets ${m[1]} in a style attribute; the frame-look block is the only place the frame's colours are set`);
+    else if (frameSchemeRe.test(style)) add('frame-look', `${clip(asWritten(n, 'style'))} sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`);
   }
 }
 
@@ -1216,7 +1222,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     // The attributes too, the exact set and values: media="print" or type="text/plain" keeps a browser from using
     // a block whose text is the skeleton's.
     if (mine !== null) {
-      const attrsOf = (r) => (find(r, (n) => n.tag === tag && n.attrs.id === id)[0]?.list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
+      const attrsOf = (r) => (find(r, (n) => n.tag === tag && n.attrs.id === id)[0]?.list ?? []).map(([k, v]) => `${k}="${decodeHtml(v)}"`).sort().join(' ');
       const [have, want] = [attrsOf(root), attrsOf(tpl)];
       if (have !== want) add('frame', `the ${id} block has the attributes ${clip(have)}; templates/proposal.html gives it ${want} and nothing else, as an attribute changes how a browser reads the block`);
     }
@@ -1281,7 +1287,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     // the inherited properties the plain object carries.
     const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
-    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kind}${kind === 'font family list' ? " (a name that starts with a digit or a hyphen goes in single quotes: '2Font')" : ''}`);
+    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kindText(kind)}`);
   }
   // The generated frame-look block, reconstructed from the survey.json beside the page (or from nothing when
   // there is none): at most one, right after the frame block, equal to what the record generates. Placement is
@@ -1396,7 +1402,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   if (uses.length > logos + BRAND_USE_CAP) add('mark', `the page holds ${uses.length} <use> elements, more than the ${logos + BRAND_USE_CAP} its logos and the logo definition need (one in each .d-logo, ${BRAND_USE_CAP} in svg.brand-defs): a browser draws the target of each use`);
   // The element a use draws is the first one with its id, as a browser finds it.
   const firstById = new Map();
-  for (const n of find(root, (x) => x.attrs.id !== undefined)) if (!firstById.has(`#${decodeHtml(n.attrs.id)}`)) firstById.set(`#${decodeHtml(n.attrs.id)}`, n);
+  for (const n of find(root, (x) => x.attrs.id !== undefined)) if (!firstById.has(`#${n.attrs.id}`)) firstById.set(`#${n.attrs.id}`, n);
   // Each subtree is walked once, however many uses refer to it: per use the walk would grow with the square of the page.
   const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
   const idsIn = new Map();
@@ -1406,11 +1412,11 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   const defSet = new Set(defs);
   const defOf = (node) => { for (let n = node.parent; n; n = n.parent) if (defSet.has(n)) return n; return undefined; };
   for (const u of uses) {
-    const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => decodeHtml(u.attrs[k]));
+    const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => u.attrs[k]);
     const shown = refs.length ? refs.map((r) => snippet(r)).join(' and ') : 'nothing';
     const home = defOf(u);
     if (home) {
-      const ids = once(idsIn, home, () => new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${decodeHtml(n.attrs.id)}`)));
+      const ids = once(idsIn, home, () => new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${n.attrs.id}`)));
       if (refs.length !== 1 || !ids.has(refs[0])) add('mark', `a <use> in the logo definition (svg.brand-defs) refers to ${shown}; a use there refers only to an id defined in that same definition`);
     } else if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${shown}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
     else if (!isLogoPart(u)) add('mark', 'a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo');
@@ -1564,7 +1570,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
-      if (!optionIds.includes(fragment(link))) add('overview', `recommendation link ${clip(link.attrs.href)} is not an option`);
+      if (!optionIds.includes(fragment(link))) add('overview', `recommendation link ${clip(asWritten(link, 'href'))} is not an option`);
     }
   }
   // With options the overview and the recommendation each mark the recommended option once, and every mark on the
@@ -1616,8 +1622,10 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
 }
 
 // A ready answer that defers the decision instead of making it.
-// "Skip" alone defers; "Skip the confirmation step" is a real answer.
-const NOT_DECIDED = /\b(?:not (?:yet )?decided|undecided|decide later|no answer|not sure|don'?t know|no preference|tbd|to be decided)\b|^\s*skip(?:ped)?\s*[.!]?\s*$/i;
+// "Skip" alone defers; "Skip the confirmation step" is a real answer. The skip form is read on the trimmed text with
+// an anchored pattern, linear on a long run of spaces (security audit F2).
+const DEFERS = /\b(?:not (?:yet )?decided|undecided|decide later|no answer|not sure|don'?t know|no preference|tbd|to be decided)\b/i;
+const notDecided = (text) => DEFERS.test(text) || /^skip(?:ped)?\s*[.!]?$/i.test(asciiTrim(text));
 /** The words the page's scripts write, from the answer form's data-phrase-*, and the places each must keep for the script to fill. */
 const PHRASES = { choose: ['{subject}', '{letter}', '{name}'], answer: ['{subject}', '{answer}'], questions: [], changes: ['{changes}'], none: [], copied: [], failed: [], 'wide-part': [] };
 const DESIGN_PICKS = [{ value: 'build', name: 'Build it as drawn', say: 'build it as drawn' }, { value: 'change', name: 'Change it first', say: 'change it first, as written under Changes' }];
@@ -1652,7 +1660,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   for (const [key, places] of Object.entries(PHRASES)) {
     const words = norm(form.attrs[`data-phrase-${key}`] ?? '');
     if (!words) { if (!english) add('answer', `the answer form has no words in data-phrase-${key}: the script writes them, so give them in the page's language`); continue; }
-    if (!english && words === norm(tplForm?.attrs[`data-phrase-${key}`] ?? '')) add('answer', `data-phrase-${key} keeps the skeleton's English ${snippet(decodeHtml(words))} on a page not in English; write it in the page's language`);
+    if (!english && words === norm(tplForm?.attrs[`data-phrase-${key}`] ?? '')) add('answer', `data-phrase-${key} keeps the skeleton's English ${snippet(words)} on a page not in English; write it in the page's language`);
     for (const place of places) if (!words.includes(place)) add('answer', `data-phrase-${key} leaves out ${place}, the place the script fills in`);
   }
   const groups = find(form, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q'));
@@ -1660,7 +1668,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   // An input's type as a browser reads it: entities decoded, ASCII letters in any case (type="RADIO" and type="radi&#111;"
   // are radios of their group). Copy answer reads the checked radio of each group, so an input of an answer group that
   // is no radio (a checkbox matches :checked too) is refused, never passed over.
-  const inputType = (n) => decodeHtml(n.attrs.type ?? '').replace(/[A-Z]+/g, (x) => x.toLowerCase());
+  const inputType = (n) => (n.attrs.type ?? '').replace(/[A-Z]+/g, (x) => x.toLowerCase());
   for (const g of groups) {
     for (const n of find(g, (x) => x.tag === 'input' && inputType(x) !== 'radio')) add('answer', `the answer group ${snippet(g.attrs['data-q'] ?? '')} holds an <input type=${snippet(inputType(n))} name=${snippet(n.attrs.name ?? '')}>, which is not a radio: a ready answer is a radio, and Copy answer reads only the radios`);
   }
@@ -1709,10 +1717,10 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     const sug = picks.filter((p) => p.suggested);
     if (sug.length !== 1) add('answer', `"Which option?" marks ${sug.length} options suggested; exactly one, the recommended one`);
     else {
-      if (!oneChecked(picks, sug[0])) add('answer', `the suggested option ${clip(sug[0].input.attrs.value)} is not the one checked`);
+      if (!oneChecked(picks, sug[0])) add('answer', `the suggested option ${clip(asWritten(sug[0].input, 'value'))} is not the one checked`);
       const rec = find(root, (n) => hasClass(n, 'opt-link') && hasClass(n, 'recommended') && /^#option-[a-z]$/.test(hrefOf(n)))[0];
       const letter = rec ? hrefOf(rec).slice(-1).toUpperCase() : null;
-      if (letter && sug[0].input.attrs.value !== letter) add('answer', `the suggested option ${clip(sug[0].input.attrs.value)} is not the recommended option ${clip(letter)}`);
+      if (letter && sug[0].input.attrs.value !== letter) add('answer', `the suggested option ${clip(asWritten(sug[0].input, 'value'))} is not the recommended option ${clip(letter)}`);
     }
   }
 
@@ -1739,7 +1747,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     for (const p of picks) {
       const say = norm(p.input.attrs['data-say'] ?? '');
       if (wordsFor(say, spaceless) < 5) add('answer', `the answer ${snippet(p.text)} of question ${clip(n)} has ${say ? 'a data-say of fewer than five words' : 'no data-say'}; write the full sentence the copied answer carries`);
-      if (NOT_DECIDED.test(p.text) || NOT_DECIDED.test(p.input.attrs.value ?? '')) add('answer', `the answer ${snippet(p.text)} of question ${clip(n)} is a "not decided" placeholder; offer real answers and pick the suggested one`);
+      if (notDecided(p.text) || notDecided(p.input.attrs.value ?? '')) add('answer', `the answer ${snippet(p.text)} of question ${clip(n)} is a "not decided" placeholder; offer real answers and pick the suggested one`);
     }
     const li = itemOf.get(n);
     if (!find(li, (x) => hasClass(x, 'why') && wordsFor(textOf(x), spaceless) >= 3).length) add('answer', `open question ${clip(n)} gives no reason for its suggested answer (.why)`);
@@ -2050,7 +2058,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
       else {
         const links = find(changed, (x) => x.tag === 'a');
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
-        for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${clip(a.attrs.href)}, which does not exist`);
+        for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${clip(asWritten(a, 'href'))}, which does not exist`);
       }
     } else if (changed && named) add('revision', 'r1 has no "Changed since" line');
   }
@@ -2157,7 +2165,7 @@ function checkStory({ main, how, english, add }) {
   }
   for (const story of find(main, (n) => n.tag === 'ol' && hasClass(n, 'story'))) {
     const holder = [...ancestors(story)].find((a) => a.tag === 'section' && (hasClass(a, 'screen') || hasClass(a, 'option')));
-    const name = `the storyboard ${snippet(story.attrs['aria-label'] ?? '')}`;
+    const name = `the storyboard ${snippet(asWritten(story, 'aria-label') ?? '')}`;
     if (!holder) add('storyboard', `${name} sits outside a screen, an option or the design`);
     if (inside(story, (a) => a.tag === 'details')) add('storyboard', `${name} is inside a disclosure`);
     if (!norm(story.attrs['aria-label'] ?? '')) add('storyboard', 'a storyboard (ol.story) without an aria-label naming what it shows');
@@ -2365,14 +2373,14 @@ function checkText({ root, add }) {
   for (const n of [root, ...walk(root)]) {
     if (n.tag === 'script' || n.tag === 'style') continue;
     for (const c of n.children) if (typeof c === 'string') scan(c);
-    for (const [, v] of n.list ?? []) scan(v);
+    for (const [, v] of n.list ?? []) scan(decodeHtml(v));
   }
   if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${[...controls].join(', ')}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);
   for (const n of walk(root)) {
     // A placeholder written as <what goes here> is read as an element a browser shows as nothing.
     if (n.ns === 'html' && !HTML_ELEMENTS.has(n.tag) && !NO_SUCH_ELEMENT.has(n.tag) && !NOT_ALLOWED.has(n.tag)) add('text', `<${clip(n.tag)}${n.list.length ? ` ${clip(n.list.map(([k]) => k).join(' '))}` : ''}> is not an HTML element, so a browser shows nothing for it; write the text it stands for, or escape "<" as &lt;`);
     const label = n.attrs['aria-label'];
-    if (label && /<[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}>|\bREPLACE\b|\bTODO\b|\{\{/.test(label)) add('text', `aria-label ${snippet(label)} still holds template text`);
+    if (label && /<[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}>|\bREPLACE\b|\bTODO\b|\{\{/.test(label)) add('text', `aria-label ${snippet(asWritten(n, 'aria-label'))} still holds template text`);
   }
 }
 
@@ -2419,7 +2427,7 @@ function checkLinksAndIds({ root, byId, add }) {
   for (const n of walk(root)) if (n.attrs.id) seen.set(n.attrs.id, (seen.get(n.attrs.id) ?? 0) + 1);
   for (const [id, count] of seen) if (count > 1) add('ids', `id ${snippet(id)} is used ${count} times`);
   for (const a of find(root, (n) => n.tag === 'a' && /^#./.test(hrefOf(n)))) {
-    if (!byId.has(fragment(a))) add('links', `a link to ${clip(a.attrs.href)}, which the page does not have`);
+    if (!byId.has(fragment(a))) add('links', `a link to ${clip(asWritten(a, 'href'))}, which the page does not have`);
   }
   for (const table of find(root, (n) => n.tag === 'table' && ['mapping', 'paths-tbl', 'addresses'].some((c) => hasClass(n, c)))) {
     for (const cell of find(table, (n) => (n.tag === 'td' || n.tag === 'th') && inside(n, (a) => a.tag === 'tbody'))) {
@@ -2605,6 +2613,13 @@ const FIELD_RULES = [
   [['Menu place', 'Data fields', 'Kit gaps'], 'none yet', 'filled', 'none yet', 'none yet', 'filled', 'none yet'],
 ];
 
+/**
+ * How many "- <label>:" lines a record or a mark holds. The check reads the first; a label on more than one line is a
+ * finding (security audit F5), as a reader may take another of its values.
+ */
+const labelLines = (text, label) => text.split('\n').filter((l) => l.startsWith(`- ${label}:`)).length;
+const TWICE = (label) => `"- ${label}:" stands on more than one line; write it once`;
+
 function readFields(text) {
   const fields = new Map();
   for (const label of CHOICE_FIELDS) {
@@ -2685,8 +2700,15 @@ function fieldsOfLines(text) {
   }).filter(([, label]) => label !== null);
 }
 
-// A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count.
-const plain = (s) => norm(s).toLowerCase().replace(/[\s?.!:;,]+$/, '');
+// A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count. The tail
+// is trimmed by a backward loop, linear on a long run (security audit F2).
+const PLAIN_TAIL = /[\s?.!:;,]/;
+const plain = (s) => {
+  const t = norm(s).toLowerCase();
+  let end = t.length;
+  while (end > 0 && PLAIN_TAIL.test(t[end - 1])) end -= 1;
+  return t.slice(0, end);
+};
 
 /**
  * Findings for CHOICE.md against the options of its page. `options` null means the page is missing: nothing is
@@ -2710,6 +2732,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   }));
   for (const label of CHOICE_FIELDS) {
     const listed = QUESTION_LISTS.includes(label) ? linesUnder(text, label).length : 0;
+    if (labelLines(text, label) > 1) add(`field ${TWICE(label)}`, label);
     if (!fields.has(label)) add(`field ${snippet(label)} is missing`, label);
     else if (QUESTION_LISTS.includes(label) && fields.get(label) === '' && !listed) add(`field ${snippet(label)} is empty; write "none", or one "- q-N: <text>" line per question under it`, label);
     else if (QUESTION_LISTS.includes(label) && fields.get(label) !== '' && (fields.get(label) !== 'none' || listed)) add(`field ${snippet(label)} is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it`, label);
@@ -2875,7 +2898,7 @@ function surveyShape(survey) {
       // A legacy "unresolved" stands until the page fills it with a reason (checkAgainstSurvey);
       // every other value must fit the kind of the property the drawing kit defines.
       if (!Object.hasOwn(LOOK_KINDS, key)) wrong.push(`look.${clip(key)} is not a property the drawing kit defines`);
-      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${LOOK_KINDS[key]}`);
+      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${kindText(LOOK_KINDS[key])}`);
     }
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
@@ -3055,6 +3078,7 @@ function markTextFindings(kind, text) {
   const first = text.split('\n').find((l) => l.trim() !== '');
   if (first?.trim() !== heading) out.push(`[record] does not start with the heading "${heading}"`);
   const field = (label) => new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
+  for (const label of [...lines.map(([l]) => l), ...(kind === 'skipped.md' ? ["Person's words"] : [])]) if (labelLines(text, label) > 1) out.push(`[record] ${TWICE(label)}`);
   for (const [label, shape] of lines) {
     const value = field(label);
     if (shape === 'date' && !isDate(value)) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
@@ -3138,7 +3162,7 @@ function entryOf(at) {
     if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`, ...badMarks]);
     // A mark that is not valid beside it is damage first (the documented order): the folder is kept and reported.
     if (badMarks.length) return damaged(badMarks);
-    return { state: 'uncommitted', findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
+    return { state: 'uncommitted', top, findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
   // that is no real folder) is damaged like a wrong Revision: kept and reported, never published again, since a
@@ -3196,9 +3220,10 @@ function entryOf(at) {
 
 /**
  * The entry state (the row of references/record.md, "Entering again", that applies; main prints it as "state: <name>")
- * and its findings; a check that cannot finish names the folder damaged, never clean or without a record.
+ * and its findings, with `top`, the unfinished highest revision, in the uncommitted row; a check that cannot finish
+ * names the folder damaged, never clean or without a record. survey-app.mjs --out writes by it.
  */
-function entry(pageFolder) {
+export function entry(pageFolder) {
   try {
     const at = path.resolve(pageFolder);
     const found = entryOf(at);
@@ -3336,6 +3361,10 @@ function publishFindings(folder, name) {
   const dest = isChoice ? `${clip(path.basename(pageFolder))}/${clip(rev)}` : clip(path.basename(pageFolder));
   const refuse = (text) => [`${label}: [record] ${dest}: ${text}`];
   if (isChoice && !REVISION.test(rev)) return refuse('no revision folder; a record is published only into its revision folder (r1, r2, ...)');
+  // A mark is published only into a page folder (security audit F4): one named by a page id, never a revision folder or
+  // another folder, where no entry state reads it.
+  if (!isChoice && !PAGE_ID.test(path.basename(pageFolder))) return refuse('no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)');
+  if (!isChoice && !(path.basename(path.dirname(pageFolder)) === 'proposals' && path.basename(path.dirname(path.dirname(pageFolder))) === '.frontx')) return refuse('not in .frontx/proposals; a mark is published only into a page folder there (.frontx/proposals/<page-id>)');
   const now = entry(pageFolder);
   if (DAMAGED_GROUP[now.state]) return refuse(`the record is ${now.state}; nothing is published over it: ${DAMAGED_GROUP[now.state]}`);
   const tmp = path.join(folder, name);
@@ -3402,10 +3431,10 @@ const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.base
  * link found, as the argument spells it (a ".." by the folder it leaves), and a request for the real path.
  */
 function linkRefusalText(name, { why, at, spelled }, target) {
-  const where = clipEnds(forTerminal(spelled));
+  const where = clipEnds(visible(spelled));
   if (why === 'link' && at === target) return `${clip(name)}: ${LINK_REFUSAL}`;
   if (why === 'link') return `${clip(name)}: [record] the path to it passes through a symbolic link (${where}), which the check does not follow; give its real path`;
-  if (why === 'up') return `${clip(name)}: [record] the path to it goes up (..) out of ${clipEnds(forTerminal(at))}, a symbolic link or no folder, which the check does not follow; give its real path`;
+  if (why === 'up') return `${clip(name)}: [record] the path to it goes up (..) out of ${clipEnds(visible(at))}, a symbolic link or no folder, which the check does not follow; give its real path`;
   return `${clip(name)}: [record] not a regular file, so it is not published`;
 }
 
@@ -3527,16 +3556,15 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   return done();
 }
 
-// A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
-// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal, newlines too: no
-// page or record text can print a line of its own. A frame-look finding never prints the block; the --frame-look mode
+// A finding quotes the page and the record, and an error quotes an argument, so each goes through visible(): a control
+// character (ESC, BEL, a newline), a bidi control (which reorders what the terminal shows), a line or paragraph separator
+// and U+FEFF are escaped before they reach the terminal, and no page or record text can print a line of its own. A frame-look finding never prints the block; the --frame-look mode
 // prints it alone (frameLookOutput below).
 /** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
 const SVG_ONLY_AGAIN = 'an svg on a proposal page holds only drawing elements (the full rule is in the first svg finding above)';
-const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page
@@ -3608,11 +3636,11 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     if (argv.length !== 2 || argv[1].startsWith('--')) { error(`--frame-look takes one revision folder\n\n${USAGE}`); return 2; }
     let code, text;
     try { ({ code, text } = frameLookOutput(argv[1])); } catch (err) { code = 2; text = `--frame-look: the revision folder cannot be read (${clip(err?.code ?? 'error')})`; }
-    if (code) error(forTerminal(text)); else log(text);
+    if (code) error(visible(text)); else log(text);
     return code;
   }
   const unknown = argv.filter((a) => a.startsWith('--'));
-  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(visible(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
   // The argument is walked as given, ".." included (guardPath): once it passes, its resolved path names the same place
   // for the kernel, so the check reads that path.
   const target = path.resolve(argv[0]);
@@ -3642,7 +3670,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // it on mv -f, and so would a folder there (references/record.md, "Why links are refused").
     if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; ${over.why === 'link' ? `renaming ${clip(name)} over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published` : `renaming ${clip(name)} over it would not put the file in its place, so the file is not published`}`;
   } catch (err) { failed = err; }
-  if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
+  if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(visible(argv[0]))}`); return 2; }
   let findings;
   let state = null;
   try {
@@ -3669,7 +3697,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   let bytes = 0;
   let svgRule = false;
   for (const f of findings) {
-    let line = forTerminal(f);
+    let line = visible(f);
     if (line.includes(SVG_ONLY)) { if (svgRule) line = line.replaceAll(SVG_ONLY, SVG_ONLY_AGAIN); svgRule = true; }
     const size = Buffer.byteLength(line) + 1;
     if (shown === FINDINGS_SHOWN || bytes + size > BYTES_SHOWN) break;

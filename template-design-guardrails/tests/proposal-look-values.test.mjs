@@ -68,6 +68,7 @@ describe('the typed look-value check on survey.json', () => {
   it('keeps the worked example\'s real look clean, and names one value that fits no kind', () => {
     expect(recordFindings(saved.look)).toEqual([]);
     expect(recordFindings({ ...saved.look, bg: 'notacolour' })).toContain('survey.json: [record] look.bg is not a colour');
+    expect(recordFindings({ ...saved.look, font: '2Font, sans-serif' })).toContain("survey.json: [record] look.font is not a font family list (a name that starts with a digit or a hyphen goes in single quotes: '2Font')");
   });
 
   it('names a look key the drawing kit does not define, and reads constructor and __proto__ as plain names', () => {

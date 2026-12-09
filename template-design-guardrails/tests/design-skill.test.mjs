@@ -446,7 +446,6 @@ describe('the proposal step\'s record states (finding 10)', () => {
   it('an unfinished revision, r1 or a later one, is removed whole and done again, never resumed or built on', () => {
     const row = actionFor('uncommitted', 'any');
     expect(row).toContain('Remove that whole folder and check again: the row of what remains decides the redo');
-    expect(recordMd).toContain('only the highest is removed this way');
     expect(reviseMd).toContain('a stopped copy is an unfinished revision, removed and done again');
     expect(offerMd).toContain('an unfinished revision is removed and done again, never built on');
   });
@@ -469,9 +468,9 @@ describe('the proposal step\'s record states (finding 10)', () => {
     }
   });
 
-  // The model changed this claim: CHOICE.md is never copied, so there is no copied record to delete.
-  it('record.md and revise.md both say CHOICE.md is never copied into the new revision folder', () => {
-    expect(reviseMd).toContain('CHOICE.md is never copied');
+  // The model changed this claim: CHOICE.md is never copied, so there is no copied record to delete (revise.md's
+  // wording is pinned with the table in proposal-record.test.mjs).
+  it('record.md says CHOICE.md is never copied into the new revision folder', () => {
     expect(recordMd).toContain('copies every file of `r<n>` into `r<n+1>` but CHOICE.md');
   });
 

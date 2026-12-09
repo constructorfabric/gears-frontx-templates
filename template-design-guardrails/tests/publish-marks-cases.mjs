@@ -45,3 +45,12 @@ export const MARK_TABLE = {
   awaiting: REFUSED,
   replaced: REFUSED,
 };
+
+/**
+ * The cells the table leaves out on purpose, by row: publish.test.mjs checks every other cell of every row is given.
+ * skipped-offered is the state skipped with an offer beside it: it holds only the two cells the offer changes (a decline
+ * is allowed, a second offer exists already); every other column is the skipped row's.
+ */
+export const ABSENT_CELLS = {
+  'skipped-offered': ['awaiting', 'selected', 'declined-rec', 'replaced-fb', 'replaced-st', 'mark-skipped'],
+};

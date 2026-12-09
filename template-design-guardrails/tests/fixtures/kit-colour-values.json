@@ -1,0 +1,4 @@
+{
+  "refused": ["color(/Users/owner/secrets.txt)", "rgb(a.b/c)", "color(srgb etc/passwd)", "color-mix(in srgb, secret-word, red)", "color(xyz 1 0 0 / 0.5)"],
+  "accepted": ["rgb(0 0 0 / 50%)", "hsl(210deg 40% 50%)", "oklch(0.7 0.1 200 / 0.5)", "color-mix(in srgb, red 40%, #fff)", "color-mix(in oklab, var(--primary) 40%, transparent)", "color(display-p3 1 0 0 / 0.5)", "rgb(var(--r) var(--g) var(--b))", "hsl(var(--h) 50% 50%)", "rgb(var(--c) / .5)", "hsl(var(--primary))"]
+}

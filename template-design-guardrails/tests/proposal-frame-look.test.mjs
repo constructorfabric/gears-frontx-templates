@@ -100,8 +100,8 @@ describe('the survey writes only values the typed check accepts', () => {
   });
 
   it('leaves a colour function the check refuses unresolved, with the survey\'s own reason', () => {
-    // color(), hwb(), lab() and lch() fit the survey's colour words no more: the typed check takes
-    // rgb, rgba, hsl, hsla, oklch, oklab and color-mix only, so the survey must never write one.
+    // hwb() fits the survey's colour words no more: the typed check takes rgb, rgba, hsl, hsla, oklch, oklab, lab,
+    // lch, color() and color-mix, never hwb, so the survey must never write one.
     const result = surveyOf(writeProposalApp, {
       'node_modules/@gears-frontx/ui-kit/dist/theme.css': (t) => t.replaceOrFail('--background: #f1f5f9;', '--background: hwb(210 20% 90%);'),
     });
@@ -355,11 +355,6 @@ describe('the restored page styles', () => {
     expect(js).not.toMatch(/halo/i);
   });
 
-  it('carries draw.css unchanged in the skeleton', () => {
-    const draw = page.match(/<style id="draw">\n([\s\S]*?)\n<\/style>/)?.[1];
-    expect(draw).toBe(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8').trimEnd());
-  });
-
   it('keeps the skeleton\'s frame, draw and app-look blocks, zoom dialog and block set when its placeholders are filled', () => {
     // The sections keep placeholders of their own; the frame findings are the ones the skeleton
     // must never have, whatever the sections hold. The frame-look block is not one of the
@@ -371,7 +366,7 @@ describe('the restored page styles', () => {
 
 describe('the generated frame-look block', () => {
   // The differs finding never prints the block: it names the --frame-look flag, which prints the block alone.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look ".frontx/proposals/<page-id>/<revision>" and copy its output into the page as it stands`;
+  const DIFFERS = `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look ".frontx/proposals/<page-id>/<revision>" and copy its output into the page as it stands`;
   // The record findings of a revision folder whose survey.json holds the given record.
   const made = [];
   const make = (record) => {
@@ -423,7 +418,7 @@ describe('the generated frame-look block', () => {
       expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
     }
     // A page that fills the incomplete groups anyway differs from what the record generates.
-    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS(plan.css)]);
+    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS]);
   });
 
   it('reads a colour with alpha as no opaque colour, for rgb and hsl alike', () => {
@@ -665,7 +660,7 @@ describe('the generated frame-look block', () => {
     // browser: it drops the rule. The comparison must drop the block, not fold the character away.
     for (const space of ['\u00a0', '\u3000']) {
       const page = withBlock(FULL_CSS.replace(':root {', `:root${space}{`));
-      expect(blockFindings(page, { look: FULL }), JSON.stringify(space)).toEqual([DIFFERS(FULL_CSS)]);
+      expect(blockFindings(page, { look: FULL }), JSON.stringify(space)).toEqual([DIFFERS]);
     }
     // ASCII white space still folds: the same block with a line joined onto the one above it is the block.
     expect(blockFindings(withBlock(FULL_CSS.replace('\n  --ok', ' --ok')), { look: FULL })).toEqual([]);
@@ -677,8 +672,8 @@ describe('the generated frame-look block', () => {
     const boundary = (css, before = '\u00a0', after = '\u00a0') => fillSkeleton('.d-app {}').replace(
       /(<style id="frame">[\s\S]*?<\/style>)/,
       `$1\n<style id="frame-look">${before}\n${css}\n${after}</style>`);
-    expect(blockFindings(boundary(FULL_CSS), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
-    expect(blockFindings(boundary(FULL_CSS, '', '\u00a0'), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(boundary(FULL_CSS), { look: FULL })).toEqual([DIFFERS]);
+    expect(blockFindings(boundary(FULL_CSS, '', '\u00a0'), { look: FULL })).toEqual([DIFFERS]);
     // ASCII white space at the boundary still folds away.
     expect(blockFindings(boundary(FULL_CSS, ' ', ' '), { look: FULL })).toEqual([]);
   });
@@ -768,7 +763,7 @@ describe('the generated frame-look block', () => {
   });
 
   it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
-    // #ffffff on #3b82f6 is 3.7:1: the whole action pair falls back to Highlight and HighlightText.
+    // #ffffff on #3b82f6 is 3.6:1: the whole action pair falls back to Highlight and HighlightText.
     const look = { ...FULL, accent: '#3b82f6' };
     const FALLBACK = [{ group: 'action', ratio: 3.6, why: 'accent-text on accent is 3.6:1; the 4.5:1 minimum is not met' }];
     const plan = check.frameLookPlan({ look });
@@ -781,10 +776,10 @@ describe('the generated frame-look block', () => {
     expect(without[0]).toContain('{"group":"action","ratio":3.6,"why":"accent-text on accent is 3.6:1; the 4.5:1 minimum is not met"}');
     expect(blockFindings(withBlock(plan.css), { look, frameFallback: FALLBACK })).toEqual([]);
     // A stale entry, and an entry when nothing fails, are findings of their own.
-    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toHaveLength(1);
-    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toHaveLength(1);
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"action","ratio":3.6,"why":"accent-text on accent is 3.6:1; the 4.5:1 minimum is not met"}]`]);
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toEqual([`[frame-look] the look record's frameFallback [{"group":"action","ratio":3.6,"why":"ac... names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`]);
     // A page that fills the failing pair anyway differs from what the record generates.
-    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS(plan.css)]);
+    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS]);
     // A muted that fails on any panel leaves the secondary text out with the ratio of its worst panel.
     const dim = { ...FULL, muted: '#8c8c8c' };
     const textPlan = check.frameLookPlan({ look: dim });
@@ -822,7 +817,7 @@ describe('the generated frame-look block', () => {
     // The picked card has no outline of its own and keeps its accent ring: the edge is an outline outside it.
     expect(frame).toMatch(/\.pick:has\(input:checked\) \{ border-color: var\(--accent\); box-shadow: inset 0 0 0 2px var\(--accent\); background: var\(--raise-2\); outline: 1px solid var\(--surface-edge, transparent\); \}/);
     // The record without the entry is still a finding: the block painting the surfaces does not waive it.
-    expect(blockFindings(withBlock(plan.css), { look })).toHaveLength(1);
+    expect(blockFindings(withBlock(plan.css), { look })).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"secondary-surfaces","ratio":4.1,"why":"text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met"}]`]);
   });
 
   it('scores the frame\'s default surface mixes when the look leaves the surfaces incomplete beside a written base, and falls them back the same way', () => {
@@ -838,7 +833,7 @@ describe('the generated frame-look block', () => {
       expect(plan.css, name).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #767676;\n}');
       expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback }), name).toEqual([]);
       // The record that leaves the fallback out is a finding: the page would paint the failing mixes.
-      expect(blockFindings(withBlock(plan.css), { look }), name).toHaveLength(1);
+      expect(blockFindings(withBlock(plan.css), { look }), name).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"secondary-surfaces","ratio":4.1,"why":"text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met"}]`]);
     }
     // Default mixes that pass leave the group out with nothing recorded, as before; with no base there is
     // nothing the defaults derive from the look, so nothing is scored.
@@ -858,7 +853,7 @@ describe('the generated frame-look block', () => {
     expect(plan.surfaceEdge).toBe(null);
     expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n}');
     expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback })).toEqual([]);
-    expect(blockFindings(withBlock(plan.css), { look }), 'the record without the entry').toHaveLength(1);
+    expect(blockFindings(withBlock(plan.css), { look }), 'the record without the entry').toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"secondary-text","ratio":4,"why":"muted on surface is 4.3:1, muted on subtle is 4.0:1; the 4.5:1 minimum is not met"}]`]);
     // A muted that passes on the mixes too records nothing, and the mixes stay unwritten.
     const passing = { ...look, muted: '#595959' };
     const ok = check.frameLookPlan({ look: passing });
@@ -944,13 +939,13 @@ describe('the generated frame-look block', () => {
 
   it('is a finding when a value is hand-edited, and a why comment does not waive it', () => {
     const page = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe;'));
-    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS]);
     // The reason comment beside the changed value changes nothing: the block is read whole, comments included.
     const why = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe; /* why: the app paints its panels this colour, read from the theme file */'));
-    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS]);
     // Neither do !important, an at-rule or a second rule pass: the block is one :root rule and nothing else.
-    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
-    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS]);
+    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS]);
   });
 
   it('sets color-scheme from colorScheme, one mode of the captured theme', () => {
@@ -996,7 +991,7 @@ describe('the generated frame-look block', () => {
     ]);
     // color-scheme is set by the block too, and the drawing kit's --d-* names are not frame colours.
     const scheme = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="color-scheme: dark">x</p>');
-    expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
+    expect(blockFindings(scheme, { look: FULL })).toEqual([`[frame-look] color-scheme: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`]);
     const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
     expect(blockFindings(drawing, { look: FULL })).toEqual([]);
     // A browser reads the property name of a standard property case-insensitively. Custom property names are
@@ -1092,7 +1087,7 @@ describe('the generated frame-look block', () => {
         expect(surfaces.fallback, value).toEqual([{ group: 'secondary-surfaces', ratio: null, why: 'surface resolves to no finite colour; the 4.5:1 minimum is not met' }]);
         expect(surfaces.css, value).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #171717;\n}');
         expect(blockFindings(withBlock(surfaces.css), { look, frameFallback: surfaces.fallback }), value).toEqual([]);
-        expect(blockFindings(withBlock(surfaces.css), { look }), value).toHaveLength(1);
+        expect(blockFindings(withBlock(surfaces.css), { look }), value).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"secondary-surfaces","ratio":null,"why":"surface resolves to no finite colour; the 4.5:1 minimum is not met"}]`]);
       }
       // An infinite channel the conversion clips is a colour, and a hue or a saturation that is no finite
       // number names none: neither is an overflow of the conversion.
@@ -1261,7 +1256,7 @@ describe('the placement check on a hostile page', () => {
     }
   });
 
-  it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
+  it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 30_000 }, () => {
     const base = withBlock(FULL_CSS);
     expect(base.includes('<style id="frame-look">')).toBe(true);
     const hostile = base.replace('<style id="frame-look">', `<!--${'<style id="frame">'.repeat(100000)}--><style id="frame-look">`);

@@ -314,13 +314,9 @@ describe('the frame for the rendered check and the hover notes', () => {
     expect(frame).toMatch(/\.flow \[data-start=""\]::before \{ content: "Start"; \}/);
   });
 
-  it('has a motion guard, and its status colours carry no colour of their own', () => {
+  // The status colours' derivation from the base pair is proven in proposal-frame-look.test.mjs.
+  it('has a motion guard', () => {
     expect(frame).toMatch(/prefers-reduced-motion: reduce/);
-    // The status colours derive from the base pair (var(--text) on var(--bg)); a look pair under 4.5:1
-    // is not repaired but left to the system colours, recorded in survey.json frameFallback. The old
-    // literal-palette contrast read (each status hex at 4.5:1 on white) has no literals left to read.
-    for (const name of ['--ok', '--warn', '--info', '--danger']) expect(frame).toMatch(new RegExp(`\\${name}: var\\(--text\\);`));
-    for (const name of ['--ok-soft', '--warn-soft', '--info-soft', '--danger-soft']) expect(frame).toMatch(new RegExp(`\\${name}: var\\(--bg\\);`));
   });
 });
 
