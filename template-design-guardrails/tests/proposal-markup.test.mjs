@@ -115,7 +115,7 @@ describe('check-proposal.mjs reads markup the way a browser does', () => {
     ['a nested comment', `<!--<!-->${IMG}-->`, OUT],
     ['a template', `<template>${IMG}</template>`, OUT],
     ['an svg link', `<svg><a href="${R}"><text>x</text></a></svg>`, `<a href="${R}"> points outside the page`],
-    ['an svg fill', `<svg><rect fill="url(${R}x#p)"/></svg>`, `url(${R}x#p) points outside the page`],
+    ['an svg fill', `<svg><rect fill="url(${R}x#p)"/></svg>`, `url("${R}x#p") points outside the page`],
   ])('reports markup hidden with %s', (_, html, message) => expectOne(atEnd(html), message));
 });
 
@@ -251,7 +251,7 @@ describe('check-proposal.mjs fails closed on markup it cannot read', () => {
     ['a Kelvin sign in strike', `<svg><stri\u212ae></stri\u212ae><rect fill="url(${R}x#p)"/></svg>`],
   ])('reports %s, and the url() after it', (_, html) => {
     const found = findings(atEnd(html));
-    expect(found.filter((f) => f === `[external] url(${R}x#p) points outside the page`), found.join('\n')).toHaveLength(1);
+    expect(found.filter((f) => f === `[external] url("${R}x#p") points outside the page`), found.join('\n')).toHaveLength(1);
     expect(found.filter((f) => f.includes(SVG_ONLY)).length, found.join('\n')).toBeGreaterThan(0);
   });
 
@@ -427,17 +427,17 @@ describe('check-proposal.mjs reads the app-look block wherever a declaration sta
     ['the whole rule on one line', '.d-app { --d-bg: #fff; --d-text: #111; }', []],
     ['the whole rule on one line with no spaces', '.d-app{--d-bg:#fff;--d-text:#111}', []],
     ['a value the survey does not list on the selector line', '.d-app { --d-line: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', [`[app-look] --d-line is not in survey.json; ${why}`]],
-    ['a different value on the selector line', '.d-app { --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
+    ['a different value on the selector line', '.d-app { --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is "#000" but survey.json gives #fff; use the survey value or ${why}`]],
     // A reason comment covers the declaration it follows on its line, or the one declaration of its line.
-    ['two declarations and one reason after both', '.d-app {\n  --d-bg: #000; --d-line: red; /* why: the brand colours of the shell */\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
+    ['two declarations and one reason after both', '.d-app {\n  --d-bg: #000; --d-line: red; /* why: the brand colours of the shell */\n  --d-text: #111;\n}', [`[app-look] --d-bg is "#000" but survey.json gives #fff; use the survey value or ${why}`]],
     ['two declarations and one reason between them', '.d-app {\n  --d-bg: #000; /* why: the brand colours of the shell */ --d-line: red;\n  --d-text: #111;\n}', [`[app-look] --d-line is not in survey.json; ${why}`]],
     ['one declaration after its reason', '.d-app {\n  /* why: the brand colours of the shell */ --d-line: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
     // A comment that spans lines hides nothing after its end; a reason comment counts on the line where it starts.
-    ['a declaration after a comment that spans two lines', '.d-app {\n  /* a note\n  */ --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
+    ['a declaration after a comment that spans two lines', '.d-app {\n  /* a note\n  */ --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is "#000" but survey.json gives #fff; use the survey value or ${why}`]],
     ['a reason comment that spans two lines', '.d-app {\n  --d-line: red; /* why: the brand colours\n  of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
     // The last declaration before "}" needs no ";" in CSS, so it is compared like any other.
     ['the last declaration with no ";"', '.d-app {\n  --d-bg: #fff;\n  --d-text: #111\n}', []],
-    ['the last declaration with no ";" and another value', '.d-app {\n  --d-bg: #fff;\n  --d-text: #000\n}', [`[app-look] --d-text is #000 but survey.json gives #111; use the survey value or ${why}`]],
+    ['the last declaration with no ";" and another value', '.d-app {\n  --d-bg: #fff;\n  --d-text: #000\n}', [`[app-look] --d-text is "#000" but survey.json gives #111; use the survey value or ${why}`]],
     ['the last declaration with no ";" and a reason after it', '.d-app {\n  --d-bg: #fff;\n  --d-text: #000 /* why: the shell sets its own text colour */\n}', []],
     ['a value with a function, closed within its declaration', '.d-app {\n  --d-line: rgb(1, 2, 3); /* why: the brand colours of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
   ])('%s', (_, css, expected) => {
@@ -448,7 +448,7 @@ describe('check-proposal.mjs reads the app-look block wherever a declaration sta
     ['on one line', '.d-app { --d-bg: #fff; } .d-app { --d-text: #111; }'],
     ['on two lines', '.d-app {\n  --d-bg: #fff;\n} .d-app { --d-bg: #000; --d-text: #111; }'],
   ])('still refuses two rules %s', (_, css) => {
-    expect(lookFindings(css)).toContain('[frame] the app-look block must be one .d-app { --d-*: value; } rule');
+    expect(lookFindings(css)).toContain('[frame] the app-look block must be one .d-app { --d-*: value; } rule, or an empty .d-app rule when the page has no look values');
   });
 
   // In CSS a "{" in a value opens a block that runs to the "}" of the rule, so every declaration after it is lost.
@@ -456,25 +456,25 @@ describe('check-proposal.mjs reads the app-look block wherever a declaration sta
     ['a value the survey gives', '.d-app {\n  --d-bg:{#000;\n  --d-text: #111;\n}'],
     ['a value the survey does not list', '.d-app {\n  --d-bg: #fff;\n  --d-x:{red;\n  --d-text: #111;\n}'],
   ])('refuses a "{" inside the rule, before %s', (_, css) => {
-    expect(lookFindings(css)).toContain('[frame] the app-look block must be one .d-app { --d-*: value; } rule');
+    expect(lookFindings(css)).toContain('[frame] the app-look block must be one .d-app { --d-*: value; } rule, or an empty .d-app rule when the page has no look values');
   });
 
   // A "[" opens a block the same way, and so does a "(" that its own declaration does not close: the ";" and the "}"
   // after it are swallowed.
   const reason = ' /* why: the brand colours of the shell */';
   it.each([
-    ['a "["', `.d-app {\n  --d-x: [red;${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, '[frame] the app-look block must be one .d-app { --d-*: value; } rule'],
+    ['a "["', `.d-app {\n  --d-x: [red;${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, '[frame] the app-look block must be one .d-app { --d-*: value; } rule, or an empty .d-app rule when the page has no look values'],
     ['a "(" left open', `.d-app {\n  --d-x: (red;${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, '[frame] app-look declares "--d-x: (red" with a "(" it does not close; a browser would lose the rest of the rule'],
     ['a "(" closed only in a later declaration', `.d-app {\n  --d-x: (red;${reason}\n  --d-bg: #fff);\n  --d-text: #111;\n}`, '[frame] app-look declares "--d-x: (red" with a "(" it does not close; a browser would lose the rest of the rule'],
-    ['a "(" whose ")" is inside a string', `.d-app {\n  --d-x: ( ")";${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, '[frame] app-look declares "--d-x: ( ")"" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name'],
-    ['a "(" whose ")" is escaped', `.d-app {\n  --d-x: (\\);${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, '[frame] app-look declares "--d-x: (\\)" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name'],
+    ['a "(" whose ")" is inside a string', `.d-app {\n  --d-x: ( ")";${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, `[frame] app-look declares ${JSON.stringify('--d-x: ( ")"')} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`],
+    ['a "(" whose ")" is escaped', `.d-app {\n  --d-x: (\\);${reason}\n  --d-bg: #fff;\n  --d-text: #111;\n}`, `[frame] app-look declares ${JSON.stringify('--d-x: (\\)')} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`],
   ])('refuses %s inside the rule', (_, css, expected) => {
     expect(lookFindings(css)).toContain(expected);
   });
 
   // A quoted string could hide a ";" or a "(" from the split at ";", so a value has no double quote or backslash, and
   // single quotes only in --d-font, in pairs in a font list.
-  const quoteFinding = (decl) => `[frame] app-look declares "${decl}" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`;
+  const quoteFinding = (decl) => `[frame] app-look declares ${JSON.stringify(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`;
   it.each([
     ['a ";" and an unclosed "(" after a string', `--d-x: "a;--d-y: " (;`, ['--d-x: "a', '--d-y: " (']],
     ['a ";" and a "(" inside a string', `--d-x: ";--d-y: (";`, ['--d-x: "', '--d-y: ("']],

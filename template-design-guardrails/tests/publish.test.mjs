@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CASES, COLUMNS, LAYOUTS, TABLE, USERS } from './publish-cases.mjs';
+import { CASES, COLUMNS, LAYOUTS, TABLE, TITLE } from './publish-cases.mjs';
 
 // The skill: where it lies, its name in the shared table, its record folder, its look file and its own mark cells.
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,8 +37,9 @@ afterAll(() => { for (const dir of made) rmSync(dir, { recursive: true, force: t
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A record from its recipe (publish-cases.mjs); in a revision other than r2, its Revision and Replaces follow it. */
-function record({ from, set = {}, drop = [] }, rev) {
+function record({ from, set = {}, drop = [], title = null }, rev) {
   let text = BASES[from];
+  if (title !== null) text = text.replace(/^# .*$/m, title);
   const auto = rev && from !== 'r1' && rev !== 'r2' && /^r\d+$/.test(rev) ? { Revision: rev, Replaces: `r${Number(rev.slice(1)) - 1}` } : {};
   for (const [label, value] of Object.entries({ ...auto, ...set })) text = text.replace(new RegExp(`^- ${esc(label)}:.*$`, 'm'), value === '' ? `- ${label}:` : `- ${label}: ${value}`);
   for (const label of drop) text = text.replace(new RegExp(`^- ${esc(label)}:.*\\n`, 'm'), '');
@@ -200,7 +201,7 @@ describe.skipIf(!canLink)('the physical destination decides, whatever spelling r
     const other = path.join(T, RECORDS, 'other-page');
     mkdirSync(other);
     symlinkSync(path.join(page, 'r2'), path.join(other, 'r3'));
-    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), record({ from: 'selected', set: { Users: USERS } }, 'r2'));
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), record({ from: 'selected', title: TITLE }, 'r2'));
     const spelled = path.join(other, 'r3');
     const relative = mainIn(spelled, ['.CHOICE.md.tmp']);
     expect(mainIn(spelled, [`${spelled}/.CHOICE.md.tmp`])).toEqual(relative);
@@ -217,7 +218,7 @@ describe.skipIf(!canLink)('the physical destination decides, whatever spelling r
     ]);
     symlinkSync('r2', path.join(page, 'r3'));
     expect(stateOf(page)).toBe('awaiting');
-    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), record({ from: 'selected', set: { Users: USERS } }, 'r2'));
+    writeFileSync(path.join(page, 'r2/.CHOICE.md.tmp'), record({ from: 'selected', title: TITLE }, 'r2'));
     expect(run(path.join(page, 'r2/.CHOICE.md.tmp')).lines[0]).toBe('CHOICE.md: [record] team-tasks/r2: the record is awaiting; r2 is below the highest revision r5, which takes no publication but its Status alone when the highest one replaces it (replace-pending)');
     // From physical r2, ../r5 reaches the highest revision without the link: r5's state decides, and it takes the answer.
     writeFileSync(path.join(page, 'r5/.CHOICE.md.tmp'), record({ from: 'selected' }, 'r5'));

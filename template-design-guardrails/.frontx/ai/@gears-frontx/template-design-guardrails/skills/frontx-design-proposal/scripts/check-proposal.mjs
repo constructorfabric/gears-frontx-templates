@@ -26,7 +26,7 @@
  *   iframe, object, embed, link, base, frame, applet, portal, SVG animation
  *   or foreignObject; math or any MathML element, an svg desc anywhere, and
  *   inside svg any element but the drawing elements of SVG_ELEMENTS (the
- *   survey's logo list); a meta http-equiv other than the
+ *   drawing elements an inlined logo may use); a meta http-equiv other than the
  *   skeleton's Content-Security-Policy, and, read from the raw text apart
  *   from the tree, any meta tag but the skeleton's three or a second
  *   http-equiv attribute outside comments and the text of style and script blocks; a title outside the head; a template; a comment
@@ -57,7 +57,10 @@
  *   survey.json, or fills a value the survey left unresolved, without a
  *   reason in a comment beside it (a "why:" comment that starts on the same line, three
  *   words or more; comments are read as CSS reads them, across lines, and the last
- *   declaration before "}" needs no ";");
+ *   declaration before "}" needs no ";"); every --d-* declaration of the block,
+ *   with no survey.json beside the page too, must name a property the drawing kit
+ *   defines and hold a value that fits the property's kind, and a why comment
+ *   waives only the agreement with survey.json, never that check;
  * - variants (when survey.json lies beside the page): an app window, its
  *   navigation, a phone header or the brand without the drawing kit classes
  *   survey.json names (variants), unless the element says why in data-why;
@@ -130,7 +133,8 @@
  * - mark: the app's logo in a .d-logo is the one exception to the img and
  *   svg rule: a use of the logo defined once (<svg><use href="#brand-mark">
  *   with one svg.brand-defs holding symbol#brand-mark of clean elements and
- *   attributes), an svg of the survey's clean elements and attributes only
+ *   attributes, checked over the whole definition svg, within the 16-<use>
+ *   cap), an svg of the survey's clean elements and attributes only
  *   (no script, no reference outside the page), or an img whose src is a
  *   data: image under the survey's size cap; with survey.json beside the
  *   page, the same mark the survey gives (brandMark), and when it gives
@@ -144,9 +148,9 @@
  * - thumbnail: a .mini anywhere that does not point at a full drawing (a
  *   zoom, a missing id, or a drawing inside a disclosure);
  * - map: with more than one screen no map; a map node without its thumbnail
- *   or name, or pointing at no screen, or a thumbnail (data-mini-of) showing a
- *   drawing outside the screen the node links; a screen with no map node, or
- *   more than one; no line saying what the arrows mean;
+ *   or name, or pointing at no screen, or a thumbnail (data-mini-of) showing
+ *   a drawing outside the screen the node links; a screen with no map node, or more
+ *   than one; no line saying what the arrows mean;
  * - chips: a state other than accepted, proposed or open; a chip whose text
  *   is not its state; a chip repeating the state its head or section heading
  *   already gives; an open chip that does not link to an open question;
@@ -258,19 +262,20 @@
  * characters are escaped before they reach the terminal.
  *
  * A survey.json beside the page that is not an object, or whose look,
- * variants, brandDefs or brandMark has the wrong shape, is a record finding
- * and is not used; the rest of the page and CHOICE.md are still checked. A
- * survey.json, CHOICE.md or, in a revision folder, the page itself that is a
- * symbolic link is a record finding and is not read: the record is the files in
- * the revision folder itself. A symbolic link at any level of the target's
- * path (the target, a temporary file to publish, every folder above them) is
- * refused, never read, except the working folder and its parents
- * (link-guard.mjs; the path is walked as given, ".." included). The check and
- * the mv -f after it are not atomic: a link swapped in between is not caught.
- * Only a path that is
- * not there is missing: a lookup
- * the system refuses (a folder without search permission) names the record
- * damaged, never unfinished.
+ * variants, brandDefs or brandMark has the wrong shape, or whose look names a
+ * property the drawing kit does not define or holds a value that does not fit
+ * the property's kind (a legacy "unresolved" stands until the page fills it),
+ * is a record finding and is not used; the rest of the page and CHOICE.md are
+ * still checked. A survey.json, CHOICE.md or, in a revision folder, the page
+ * itself that is a symbolic link is a record finding and is not read: the
+ * record is the files in the revision folder itself. A symbolic link at any
+ * level of the target's path (the target, a temporary file to publish, every
+ * folder above them) is refused, never read, except the working folder and its
+ * parents (link-guard.mjs; the path is walked as given, ".." included). The
+ * check and the mv -f after it are not atomic: a link swapped in between is
+ * not caught. Only a path that is not there is missing: a lookup the system
+ * refuses (a folder without search permission) names the record damaged,
+ * never unfinished.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
  *
@@ -298,10 +303,10 @@ const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | pa
   --frame-look <revision-dir>
                     Print only the frame-look block the revision folder's survey.json generates, with its real
                     newlines, to copy into the page as it stands; exit 2 when survey.json is missing or invalid
+  --help            Print this message
 
 A symbolic link at any level of the path given is refused, except the working folder and its parents: give the real
 path of a page outside the working folder reached through a system link (macOS /tmp, /var).
-  --help            Print this message
 
 Exit 0 clean, 1 findings, 2 input error.`;
 
@@ -311,7 +316,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PRINT_BLOCK = 'print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands';
 const TEMPLATE = path.join(here, '../templates/proposal.html');
 const DRAW_CSS = path.join(here, '../templates/draw/draw.css');
-const TEMPLATE_CHOICE = path.join(here, '../templates/CHOICE.md');
 
 const SECTION_ORDER = ['head', 'asked', 'problem', 'map', 'flow', 'overview', 'place', 'how', 'mapping', 'paths', 'addresses', 'built', 'data', 'states', 'recommendation', 'questions', 'glossary', 'answer'];
 const REQUIRED_SECTIONS = ['head', 'asked', 'how', 'answer'];
@@ -327,11 +331,11 @@ const ARROW_REFS = { rarr: '\u2192', rightarrow: '\u2192', RightArrow: '\u2192',
 const GARBLED = /[\u00c3\u00c2\u00e2][\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]|\ufffd/;
 const UNFILLED = /&lt;[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}&gt;|\bREPLACE\b|\bTODO\b/;
 /**
- * An address written with a named part, `/?screen=<route>`, `/?screen=tasks;route=<id>` or `/tasks/<id>`: the form
+ * An address written with a named part, `/tasks/<id>`, `/docs/<doc>;tab=open` or `/list/<page>;q=<term>`: the form
  * the app's links take (references/page-parts.md, the addresses), not a placeholder left. It starts with "/" at the
  * start of a word, every named part is one word in angle brackets, and it holds no space. After a named part comes a
  * separator ("/", "?", "=", ...) or the end of the address, never a letter, a digit or another bracket. After a ";"
- * comes only a name=value part (`;route=<id>`, `;tab=open`), so text after a ";" that is no such part
+ * comes only a name=value part (`;tab=open`, `;q=limits`), so text after a ";" that is no such part
  * (`<route>;TODO`) is not taken in. The address ends at a boundary (a space, the end of the text, or closing
  * punctuation), so text glued to it (`<route>TODO`, `<route><REPLACE>`) is not taken in either. A match starts only
  * where a word starts and no address part holds a space, so no two tries cover the same text and the scan stays
@@ -467,8 +471,7 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
-// An argument the command echoes (a path, an option): the same bound, its first 20 and its last 20 characters, so the
-// missing name at the end of a long path stays in view.
+/** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
 const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
@@ -628,14 +631,14 @@ function parseHtml(html) {
     flush(lt);
     i = textStart = t.end;
     if (t.odd !== null) unread.push(`markup the check cannot read: the name ${snippet(t.odd)} holds a character outside printable ASCII; write tag and attribute names in plain ASCII: ${snippet(html, lt)}`);
-    if (NO_SUCH_ELEMENT.has(t.tag)) unread.push(`<${clip(svgName(t.tag))}> is not allowed: a proposal page has no math and no svg ${t.tag === 'desc' || t.tag === 'foreignobject' ? 'description or embedded HTML' : 'formula'}; ${SVG_ONLY}`);
+    if (NO_SUCH_ELEMENT.has(t.tag)) unread.push(`<${svgName(t.tag)}> is not allowed: a proposal page has no math and no svg ${t.tag === 'desc' || t.tag === 'foreignobject' ? 'description or embedded HTML' : 'formula'}; ${SVG_ONLY}`);
     else if (node.ns === 'svg' && !SVG_ELEMENTS.has(t.tag)) unread.push(`<svg> holds <${clip(t.tag)}>; ${SVG_ONLY}: ${snippet(html, lt)}`);
     if (node.ns !== 'html' && BREAKOUT.has(t.tag)) {
       while (node.ns !== 'html') popTo(node.parent); // the browser leaves svg or math here
     }
     const ns = node.ns === 'html' ? (FOREIGN.has(t.tag) ? t.tag : 'html') : node.ns;
     if (ns === 'html' && (t.tag === 'html' || t.tag === 'head' || t.tag === 'body')) {
-      if (seen.has(t.tag)) unread.push(`markup the check cannot read: a second <${clip(t.tag)}> start tag, which a browser does not open again (it adds the attributes of a second <html> or <body> to the first): ${snippet(html, lt)}`);
+      if (seen.has(t.tag)) unread.push(`markup the check cannot read: a second <${t.tag}> start tag, which a browser does not open again (it adds the attributes of a second <html> or <body> to the first): ${snippet(html, lt)}`);
       seen.add(t.tag);
     }
     const attrs = {};
@@ -806,7 +809,7 @@ function checkExternal({ html, template, root, tpl, add }) {
   const facts = factsOf(root);
   const css = [];
   for (const n of walk(root)) {
-    if (NOT_ALLOWED.has(n.tag)) add('external', `<${clip(n.tag)}> is not allowed`);
+    if (NOT_ALLOWED.has(n.tag)) add('external', `<${n.tag}> is not allowed`);
     if (n.tag === 'meta' && n.attrs['http-equiv'] !== undefined && !tplMetas.has(serialize(n))) add('external', `<meta http-equiv=${snippet(n.attrs['http-equiv'])}> is not allowed; the page keeps only the skeleton's meta`);
     if (n.tag === 'title' && !(n.ns === 'html' && n.parent.tag === 'head')) add('external', 'a <title> outside the document head; the page has one title, in the head');
     if (n.tag === 'style') css.push(textOf(n));
@@ -838,7 +841,7 @@ function checkExternal({ html, template, root, tpl, add }) {
       const address = urlStripped(m[1]);
       const left = outside.get(m[1]) ?? 0;
       if (left) outside.set(m[1], left - 1);
-      if (!address.startsWith('#') && !DATA_IMAGE.test(address)) add('external', `url(${clip(m[1])}) points outside the page${left ? '' : ' (comments are read as CSS)'}`);
+      if (!address.startsWith('#') && !DATA_IMAGE.test(address)) add('external', `url(${snippet(m[1])}) points outside the page${left ? '' : ' (comments are read as CSS)'}`);
     }
     for (const [re, name] of CSS_LOADS) if (re.test(text)) add('external', `${name} is not allowed`);
   }
@@ -913,15 +916,11 @@ const countBy = (nodes, key) => {
   return map;
 };
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
-/**
- * ASCII white space folded (U+0009, U+000A, U+000C, U+000D, U+0020): the characters a browser treats as
- * white space in CSS. Used for the frame-look block comparison, where a wider fold would let a block that
- * puts another character there (a no-break space between the selector and the brace, say) pass, while the
- * browser drops the rule it stands in. norm itself stays the wider fold for prose comparisons. The ends
- * are trimmed of the ASCII white space alone, never with JavaScript's trim(): trim strips a no-break
- * space too, and a block that opens or closes with one is a block whose rule a browser drops.
- */
-const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, '');
+/** White space as a browser reads it in CSS, folded the way norm folds: for comparisons with CSS the page carries.
+ * Only ASCII white space is white space here, at the ends too: trim() would also take a no-break space off, and a
+ * block that opens with one (U+00A0 after the opening tag) drops the rule in a browser while a trimmed comparison
+ * would read it as the block. */
+const asciiFold = (s) => asciiTrim(s.replace(/[ \t\n\f\r]+/g, ' '));
 
 /** Elements a browser shows as blocks of their own; every other element sits inside a line of text. */
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hgroup', 'hr', 'html', 'legend', 'li', 'listing', 'main', 'menu', 'nav', 'ol', 'optgroup', 'option', 'p', 'plaintext', 'pre', 'search', 'section', 'summary', 'table', 'tbody', 'td', 'template', 'tfoot', 'th', 'thead', 'title', 'tr', 'ul', 'xmp']);
@@ -1078,7 +1077,8 @@ function checkFrameLook({ root, html, survey, add }) {
   if (plan.css === '') {
     if (mine !== null) add('frame-look', 'the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record');
   } else if (mine === null) {
-    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${[...plan.included.flatMap((name) => FRAME_LOOK_GROUPS.find((g) => g.name === name).vars), ...(plan.surfaceEdge === null ? [] : ['--surface-edge'])].join(', ')}${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}, each value the computed #rrggbb of what the record carries; ${PRINT_BLOCK}`);
+    const vars = plan.css.match(/--[\w-]+(?=:)/g) ?? [];
+    add('frame-look', `the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting ${vars.join(', ')}, each value the opaque #rrggbb colour the record's look value computes to${plan.colorScheme === null ? '' : `, with color-scheme: ${plan.colorScheme}`}; ${PRINT_BLOCK}`);
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${v}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
@@ -1096,9 +1096,11 @@ function checkFrameLook({ root, html, survey, add }) {
       placed = placementRe.exec(html) !== null;
     }
     if (!placed) add('frame-look', 'the frame-look block does not stand right after the frame block; place it between the frame and the draw block');
-    // The comparison folds ASCII white space only, so a character a browser does not read as white space in
-    // CSS (a no-break space, say) is a difference, never folded away.
-    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own; ${PRINT_BLOCK}`);
+    // The comparison folds ASCII white space only (U+0009, U+000A, U+000C, U+000D, U+0020): these are the
+    // characters a browser treats as white space in CSS. A wider fold would let a block that puts another
+    // character there (a no-break space between the selector and the brace, say) pass, while the browser
+    // drops the rule it stands in.
+    if (asciiFold(mine) !== asciiFold(plan.css)) add('frame-look', `the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`);
   }
   // The record names the groups the look's contrast leaves out: exactly the ones the reconstruction finds, with
   // their ratios and reasons, never a list of its own.
@@ -1138,9 +1140,8 @@ function checkFrameLook({ root, html, survey, add }) {
 }
 
 /** Findings of the app-look block and the drawing kit variants against the survey the page was drawn from. */
-function checkAgainstSurvey({ look, drawings, survey, spaceless, add }) {
+function checkAgainstSurvey({ look, declared, drawings, survey, spaceless, add }) {
   if (look !== null && survey.look) {
-    const declared = appLookDeclarations(look);
     for (const [key, value] of Object.entries(survey.look)) {
       const name = `--d-${key}`;
       const mine = declared.get(name);
@@ -1148,7 +1149,7 @@ function checkAgainstSurvey({ look, drawings, survey, spaceless, add }) {
         if (!mine) add('app-look', `survey.json left ${clip(name)} unresolved; fill it from the files the survey names, with a reason comment (/* why: ... */)`);
         else if (!enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} fills a value the survey left unresolved; say where it was read in a comment beside it (/* why: ... */)`);
       } else if (!mine) add('app-look', `${clip(name)} is missing; survey.json gives ${clip(value)}`);
-      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is ${clip(mine.value)} but survey.json gives ${clip(value)}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
+      else if (!sameValue(mine.value, value) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is ${snippet(mine.value)} but survey.json gives ${clip(value)}; use the survey value or give the reason in a comment beside it (/* why: ... */)`);
     }
     for (const [name, mine] of declared) {
       if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is not in survey.json; give the reason in a comment beside it (/* why: ... */)`);
@@ -1185,15 +1186,16 @@ function checkAgainstSurvey({ look, drawings, survey, spaceless, add }) {
  * folder: { pageId, revision } of the revision folder the page lies in (a folder check), or null; the page facts
  * and the answer's subject then name that folder's page id and revision exactly.
  */
-export function checkPage(html, { survey = null, folder = null } = {}) {
+export function checkPage(html, { survey = null, folder = null, html: htmlText = null } = {}) {
+  const pageText = htmlText ?? html;
   const template = readFileSync(TEMPLATE, 'utf8');
   const kitClasses = drawClasses();
   const findings = [];
   const add = (kind, message) => findings.push(`[${kind}] ${message}`);
   // A raw NUL is reported before anything is read: a browser rewrites it by where it stands (U+FFFD in CSS and in
   // attribute values, dropped or replaced in text), so no later reading can be sure to see what a browser sees.
-  const nul = html.indexOf('\u0000');
-  if (nul !== -1) add('frame', `the page holds a raw NUL character (U+0000) on line ${html.slice(0, nul).split('\n').length}; a browser rewrites it by where it stands, so the check cannot read the page as a browser does: remove it`);
+  const nul = pageText.indexOf('\u0000');
+  if (nul !== -1) add('frame', `the page holds a raw NUL character (U+0000) on line ${pageText.slice(0, nul).split('\n').length}; a browser rewrites it by where it stands, so the check cannot read the page as a browser does: remove it`);
   const root = parseHtml(html);
   const tpl = parseHtml(template);
 
@@ -1236,20 +1238,20 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     // In CSS a "{" or a "[" in a value, or a "(" its declaration does not close, opens a block that swallows the ";"
     // and the "}" after it, so every later declaration is lost while this check would still read it.
     const m = /^\.d-app\s*\{([^{}[]*)\}$/.exec(body);
-    if (!m) add('frame', 'the app-look block must be one .d-app { --d-*: value; } rule');
+    if (!m) add('frame', 'the app-look block must be one .d-app { --d-*: value; } rule, or an empty .d-app rule when the page has no look values');
     else {
       for (const decl of m[1].split(';').map((d) => asciiTrim(d)).filter(Boolean)) {
-        if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares "${clip(decl)}"; only --d-* properties belong there`);
+        if (!/^--d-[\w-]+\s*:/.test(decl)) add('frame', `app-look declares ${snippet(decl)}; only --d-* properties belong there`);
         // No string may hold a ";", "(", "{" or "[", so the split above and the count below read the rule as CSS does:
         // no double quote or backslash, and single quotes only in --d-font, in pairs in a font list such as 'Inter', sans-serif.
         const value = decl.slice(decl.indexOf(':') + 1);
         const font = asciiTrim(decl.slice(0, decl.indexOf(':'))) === '--d-font';
         if (/["\\]/.test(decl) || (decl.includes("'") && (!font || !/^[\w\s,'-]*$/.test(value) || decl.split("'").length % 2 === 0))) {
-          add('frame', `app-look declares "${clip(decl)}" with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
+          add('frame', `app-look declares ${snippet(decl)} with a quote or a backslash; write values without double quotes or escapes, single quotes only in --d-font, in pairs around a font name`);
         }
         let depth = 0;
         for (const c of decl) depth = c === '(' ? depth + 1 : c === ')' ? Math.max(0, depth - 1) : depth;
-        if (depth) add('frame', `app-look declares "${clip(decl)}" with a "(" it does not close; a browser would lose the rest of the rule`);
+        if (depth) add('frame', `app-look declares ${snippet(decl)} with a "(" it does not close; a browser would lose the rest of the rule`);
       }
     }
   }
@@ -1269,13 +1271,14 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   // there is none): at most one, right after the frame block, equal to what the record generates. Placement is
   // read on the page text: a block after the draw block differs from one between the frame and the draw block
   // only there.
-  checkFrameLook({ root, html, survey, add });
+  checkFrameLook({ root, html: pageText, survey, add });
   // The zoom dialog the frame script enlarges a drawing into; the agent edits it to translate Close.
   const zoom = find(root, (n) => n.tag === 'dialog' && n.attrs.id === 'zoom')[0];
   if (!zoom) add('frame', 'no zoom dialog (dialog#zoom) with its #zoom-body: the frame script enlarges a drawing into it; keep it as templates/proposal.html has it, only Close in the page\'s language');
   else if (!find(zoom, (n) => n.attrs.id === 'zoom-body').length) add('frame', 'the zoom dialog (dialog#zoom) holds no #zoom-body, where the frame script puts the enlarged drawing; keep it as templates/proposal.html has it');
   for (const n of find(root, (x) => x.tag === 'style' || x.tag === 'script')) {
-    if (!['frame', 'frame-look', 'draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) add('frame', `an extra <${clip(n.tag)}> block${n.attrs.id ? ` (#${clip(n.attrs.id)})` : ''}`);
+    if (['frame', 'frame-look', 'draw', 'app-look', 'frame-js', 'answer-js'].includes(n.attrs.id)) continue;
+    add('frame', `an extra <${n.tag}> block${n.attrs.id ? ` (#${clip(n.attrs.id)})` : ''}`);
   }
 
   // placeholders
@@ -1291,7 +1294,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   const sections = main.children.filter((n) => typeof n !== 'string' && n.attrs.id && hasClass(n, 'sec'));
   const ids = sections.map((n) => n.attrs.id);
   for (const id of ids) if (!SECTION_ORDER.includes(id)) add('sections', `unknown section #${clip(id)}`);
-  for (const id of REQUIRED_SECTIONS) if (!ids.includes(id)) add('sections', `required section #${clip(id)} is missing`);
+  for (const id of REQUIRED_SECTIONS) if (!ids.includes(id)) add('sections', `required section #${id} is missing`);
   if (!ids.includes('map') && !ids.includes('overview')) add('sections', 'the page needs an overview, or a map of the screens');
   const known = ids.filter((id) => SECTION_ORDER.includes(id));
   const sorted = [...known].sort((a, b) => SECTION_ORDER.indexOf(a) - SECTION_ORDER.indexOf(b));
@@ -1541,7 +1544,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const text = norm(body.map((c) => (typeof c === 'string' ? c : textOf(c))).join(' '));
     if (words(text) > 40 || find(built, (n) => n.tag === 'li').length) add('built', 'the "Built from what the app already has" part is one short line; the full list of components goes to CHOICE.md (Reuses)');
   }
-  if (survey) checkAgainstSurvey({ look, drawings, survey, spaceless: unspaced(root), add });
+  if (survey) checkAgainstSurvey({ look, declared, drawings, survey, spaceless: unspaced(root), add });
   const rec = sectionById.get('recommendation');
   if (rec) {
     for (const link of find(rec, (n) => n.tag === 'a')) {
@@ -1611,7 +1614,7 @@ const DESIGN_PICKS = [{ value: 'build', name: 'Build it as drawn', say: 'build i
  */
 function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english, folder, add }) {
   for (const ask of find(root, (n) => hasClass(n, 'ask'))) {
-    if (!find(ask, (n) => n.tag === 'a' && hrefOf(n) === '#answer').length) add('answer', `the ask "${norm(textOf(ask)).slice(0, 50)}" does not link to the answer block (<a href="#answer">)`);
+    if (!find(ask, (n) => n.tag === 'a' && hrefOf(n) === '#answer').length) add('answer', `the ask ${snippet(norm(textOf(ask)).slice(0, 50))} does not link to the answer block (<a href="#answer">)`);
   }
   const spaceless = unspaced(root);
   const sec = sectionById.get('answer');
@@ -1684,7 +1687,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     if (!english && !withOptions) {
       for (const h of have) {
         const skeleton = DESIGN_PICKS.find((w) => w.value === h.value)?.say;
-        if (skeleton && h.say === skeleton) add('answer', `the card ${clip(h.value)}'s data-say keeps the skeleton's English "${skeleton}" on a page not in English; write it in the page's language`);
+        if (skeleton && h.say === skeleton) add('answer', `the card ${clip(h.value)}'s data-say keeps the skeleton's English ${snippet(skeleton)} on a page not in English; write it in the page's language`);
       }
     }
     const sug = picks.filter((p) => p.suggested);
@@ -1728,7 +1731,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
 
   // the changes, the text and the Copy button
   if (!find(form, (n) => n.tag === 'textarea' && n.attrs.name === 'changes' && inside(n, (a) => a.tag === 'label')).length) add('answer', 'no "Anything to change?" textarea (name="changes") inside its label');
-  for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${clip(id)}`);
+  for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${id}`);
 }
 
 /**
@@ -1779,14 +1782,14 @@ function checkClean(mark, at, add) {
  */
 const BRAND_USE_CAP = 16;
 
-/** The logo defined once: clean, within the survey's cap of <use> elements, and with survey.json beside the page the survey's own (brandDefs). */
+/** The logo defined once: clean, within the cap of <use> elements, and with survey.json beside the page the survey's own (brandDefs). */
 function checkBrandSymbol(defsSvg, survey, add) {
   // The whole definition svg is checked, not just the symbol's parent: a symbol nested in a
   // <g> would otherwise leave its siblings and the svg's own attributes unchecked.
   const symbol = find(defsSvg, (n) => n.tag === 'symbol' && n.attrs.id === 'brand-mark')[0];
   checkClean(defsSvg, 'the logo definition (svg.brand-defs)', add);
   const uses = find(defsSvg, (n) => n.tag === 'use').length;
-  if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound`);
+  if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} allowed: a browser draws the target of each use, so uses of uses draw shapes without bound`);
   if (survey && 'brandDefs' in survey) {
     const theirs = survey.brandDefs ? find(parseHtml(survey.brandDefs), (n) => n.tag === 'symbol')[0] : null;
     if (!theirs) add('mark', 'survey.json defines no logo (brandDefs is null); remove svg.brand-defs and paste brandHtml');
@@ -1816,7 +1819,7 @@ function checkLogo(logo, id, survey, add, brandSymbol = null) {
   if (want) {
     const theirs = want.kind === 'svg' ? want.svg : want.kind === 'raster' ? `<img src="${want.src}" alt="">` : null;
     const theirNode = theirs === null ? null : parseHtml(theirs).children.find((c) => typeof c !== 'string');
-    if (theirs === null) add('mark', `${at}: survey.json draws no logo (brandMark ${clip(want.kind)}); use its brandHtml`);
+    if (theirs === null) add('mark', `${at}: survey.json draws no logo (brandMark ${want.kind}); use its brandHtml`);
     else if (!theirNode) add('mark', `${at}: survey.json brandMark holds no element to compare with; run the survey again`);
     else if (serialize(mark) !== serialize(theirNode)) add('mark', `${at} differs from the mark survey.json gives (brandMark); paste its brandHtml as it is`);
   }
@@ -1947,7 +1950,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     used.add(key);
     if (!entryKeys.has(key)) add('glossary', `term ${snippet(key)} has no glossary entry (#term-${clip(key)})`);
     const sec = [...ancestors(t)].find((a) => hasClass(a, 'sec'));
-    if (['overview', 'map'].includes(sec?.attrs.id)) add('glossary', `term ${snippet(key)} is marked in #${clip(sec.attrs.id)}; the ${sec.attrs.id} says it in plain words, the section that draws it introduces the term`);
+    if (['overview', 'map'].includes(sec?.attrs.id)) add('glossary', `term ${snippet(key)} is marked in #${clip(sec.attrs.id)}; the ${clip(sec.attrs.id)} says it in plain words, the section that draws it introduces the term`);
     const mark = `${sec?.attrs.id}/${key}`;
     if (perSection.has(mark)) add('glossary', `term ${snippet(key)} is marked twice in #${clip(sec?.attrs.id)}; mark its first use only`);
     perSection.add(mark);
@@ -2191,7 +2194,7 @@ function checkGuarantees({ sections, add }) {
       for (const sentence of norm(flat(h)).match(/[^.!?]+[.!?]*/g) ?? []) {
         const said = sentence.replaceAll(MARK, '').replaceAll(PIN, '');
         if (GUARANTEE.test(said) && sentence.includes(PIN)) drawn = true;
-        if (GUARANTEE.test(said) && !sentence.includes(MARK)) add('guarantee', `#${clip(sec.attrs.id)}: "${norm(said).slice(0, 80)}" promises a guarantee; link the pin of what makes it true (a.pinref), or its open question`);
+        if (GUARANTEE.test(said) && !sentence.includes(MARK)) add('guarantee', `#${clip(sec.attrs.id)}: ${snippet(norm(said).slice(0, 80))} promises a guarantee; link the pin of what makes it true (a.pinref), or its open question`);
       }
     }
   }
@@ -2405,7 +2408,7 @@ function checkLinksAndIds({ root, byId, add }) {
   for (const table of find(root, (n) => n.tag === 'table' && ['mapping', 'paths-tbl', 'addresses'].some((c) => hasClass(n, c)))) {
     for (const cell of find(table, (n) => (n.tag === 'td' || n.tag === 'th') && inside(n, (a) => a.tag === 'tbody'))) {
       const count = words(proseOf(cell));
-      if (count > LABEL_MAX) add('label', `"${norm(proseOf(cell)).slice(0, 50)}" runs ${count} words in a table cell; ${LABEL_MAX} at most`);
+      if (count > LABEL_MAX) add('label', `${snippet(norm(proseOf(cell)).slice(0, 50))} runs ${count} words in a table cell; ${LABEL_MAX} at most`);
     }
   }
   const labelled = find(root, (n) => hasClass(n, 'canvas') || (n.tag === 'ol' && hasClass(n, 'notes')) || n.tag === 'table' || hasClass(n, 'map') || hasClass(n, 'flow') || hasClass(n, 'story'));
@@ -2653,6 +2656,19 @@ function linesUnder(text, label) {
   return out;
 }
 
+// The option lines ("- Option a: ...") as one field of the record, by the name a finding and the shown-field list use.
+const OPTION_LINES = 'Option lines';
+/** Each line of a record with the field it belongs to: a "- <label>:" line, and the "  - " lines right under it. */
+function fieldsOfLines(text) {
+  let at = null;
+  return text.split('\n').map((line) => {
+    const m = /^- ([^:]+):/.exec(line);
+    if (m) at = /^Option [a-z]$/.test(m[1]) ? OPTION_LINES : m[1];
+    else if (!/^[ \t]+- /.test(line)) at = null;
+    return [line, at];
+  }).filter(([, label]) => label !== null);
+}
+
 // A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count.
 const plain = (s) => norm(s).toLowerCase().replace(/[\s?.!:;,]+$/, '');
 
@@ -2662,7 +2678,9 @@ const plain = (s) => norm(s).toLowerCase().replace(/[\s?.!:;,]+$/, '');
  */
 export function checkChoice(text, { options = [], pageId, revision, parts = null, record = null, previous = null } = {}) {
   const findings = [];
-  const add = (message) => findings.push(`[choice] ${message}`);
+  // The fields each finding concerns (OPTION_LINES for the option lines), carried beside the findings as `fields`.
+  const carried = new Set();
+  const add = (message, ...labels) => { findings.push(`[choice] ${message}`); for (const l of labels) carried.add(l); };
   const fields = readFields(text);
   // Each question list: its "  - q-N: <text>" lines, read whatever the page says, as [id, text].
   const lists = new Map(QUESTION_LISTS.map((label) => {
@@ -2670,34 +2688,35 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
     for (const line of linesUnder(text, label)) {
       const m = /^q-(\d+):\s+(\S.*)$/.exec(line);
       if (m) items.push([m[1], m[2]]);
-      else add(`${label}: the line ${snippet(line.slice(0, 60))} is not "- q-N: <text>"`);
+      else add(`${label}: the line ${snippet(line.slice(0, 60))} is not "- q-N: <text>"`, label);
     }
     return [label, items];
   }));
   for (const label of CHOICE_FIELDS) {
     const listed = QUESTION_LISTS.includes(label) ? linesUnder(text, label).length : 0;
-    if (!fields.has(label)) add(`field ${snippet(label)} is missing`);
-    else if (QUESTION_LISTS.includes(label) && fields.get(label) === '' && !listed) add(`field ${snippet(label)} is empty; write "none", or one "- q-N: <text>" line per question under it`);
-    else if (QUESTION_LISTS.includes(label) && fields.get(label) !== '' && (fields.get(label) !== 'none' || listed)) add(`field ${snippet(label)} is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it`);
-    else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field ${snippet(label)} is empty; write "none" when there is nothing`);
+    if (!fields.has(label)) add(`field ${snippet(label)} is missing`, label);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) === '' && !listed) add(`field ${snippet(label)} is empty; write "none", or one "- q-N: <text>" line per question under it`, label);
+    else if (QUESTION_LISTS.includes(label) && fields.get(label) !== '' && (fields.get(label) !== 'none' || listed)) add(`field ${snippet(label)} is "none" with no lines under it, or empty with one "- q-N: <text>" line per question under it`, label);
+    else if (fields.get(label) === '' && !QUESTION_LISTS.includes(label)) add(`field ${snippet(label)} is empty; write "none" when there is nothing`, label);
   }
-  // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/?screen=<route>); field values may not.
+  // Inline code may name a placeholder on purpose (`<revision-dir>`), and so may an address form (/docs/<id>); field values may not.
   // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
   const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
-  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`);
-  if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`);
-  if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`);
+  const lineFields = fieldsOfLines(text);
+  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
+  if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`, 'Page id');
+  if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`, 'Revision');
   // In a revision folder the record names the page beside it, which is always proposal.html.
-  if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`);
+  if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`, 'Proposal');
   // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read
   // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
   const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
   const rev = revNo === undefined ? 0n : BigInt(revNo);
   // A revision is named as its folder is (r1, r2, ...): r0 or a leading zero (r007) names no revision.
-  if (revNo !== undefined && !REVISION.test(`r${revNo}`)) add(`Revision ${snippet(fields.get('Revision'))} names no revision: a revision is r1, r2, and so on, with no leading zero`);
+  if (revNo !== undefined && !REVISION.test(`r${revNo}`)) add(`Revision ${snippet(fields.get('Revision'))} names no revision: a revision is r1, r2, and so on, with no leading zero`, 'Revision');
   else if (rev && fields.has('Replaces')) {
     const want = rev > 1n ? `r${rev - 1n}` : 'none';
-    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${rev} replaces ${want}`);
+    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${clip(revNo)} replaces ${clip(want)}`, 'Replaces');
   }
   // Optional parts: each one considered, "added" or "not added" with its reason, and what the page has
   if (fields.has('Optional parts') && fields.get('Optional parts') !== '') {
@@ -2708,64 +2727,64 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
     }
     for (const [name, key] of OPTIONAL_PARTS) {
       const entry = said.get(name);
-      if (!entry) { add(`Optional parts does not say whether the ${name} was added ("${name}: added, <why>" or "${name}: not added, <why>")`); continue; }
-      if (entry.why.split(/\s+/).filter(Boolean).length < 3) add(`Optional parts: the ${name} needs its reason, three words or more`);
+      if (!entry) { add(`Optional parts does not say whether the ${name} was added ("${name}: added, <why>" or "${name}: not added, <why>")`, 'Optional parts'); continue; }
+      if (entry.why.split(/\s+/).filter(Boolean).length < 3) add(`Optional parts: the ${name} needs its reason, three words or more`, 'Optional parts');
       const was = name.endsWith('s') ? 'were' : 'was';
-      if (parts && key && entry.added !== parts[key]) add(`Optional parts says the ${name} ${was} ${entry.added ? '' : 'not '}added, but the page ${parts[key] ? 'has' : 'has no'} ${name}`);
+      if (parts && key && entry.added !== parts[key]) add(`Optional parts says the ${name} ${was} ${entry.added ? '' : 'not '}added, but the page ${parts[key] ? 'has' : 'has no'} ${name}`, 'Optional parts');
     }
   }
   const status = fields.get('Status');
-  if (status !== undefined && !STATUSES.includes(status)) add(`unknown Status ${snippet(status)}; one of ${STATUSES.join(', ')}`);
+  if (status !== undefined && !STATUSES.includes(status)) add(`unknown Status ${snippet(status)}; one of ${STATUSES.join(', ')}`, 'Status');
   const listed = [...text.matchAll(/^- Option ([a-z]): \S/gm)].map((m) => m[1]);
   const design = fields.get('Design');
-  if (design !== undefined && !['one', 'options'].includes(design)) add('Design is "one" or "options"');
-  if (design === 'options' && listed.length < 2) add('Design is "options" but fewer than two "- Option <letter>:" lines');
-  if (design === 'one' && listed.length) add('Design is "one" but option lines are listed');
-  if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
-  if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
+  if (design !== undefined && !['one', 'options'].includes(design)) add('Design is "one" or "options"', 'Design');
+  if (design === 'options' && listed.length < 2) add('Design is "options" but fewer than two "- Option <letter>:" lines', 'Design', OPTION_LINES);
+  if (design === 'one' && listed.length) add('Design is "one" but option lines are listed', 'Design', OPTION_LINES);
+  if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`, 'Design', OPTION_LINES);
+  if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options', 'Design', OPTION_LINES);
   if (record) {
     // Each option line starts with the option's name as the page's h3 gives it ("- Option a: Table. Best for: ...").
     for (const [, letter, rest] of text.matchAll(/^- Option ([a-z]): (.*)$/gm)) {
       const name = record.names.get(letter);
       const after = rest.slice(name?.length ?? 0, (name?.length ?? 0) + 1);
-      if (name && (rest.slice(0, name.length).toLowerCase() !== name.toLowerCase() || /[\p{L}\p{N}]/u.test(after))) add(`Option ${letter} does not start with the page's name for it, ${snippet(name)}`);
+      if (name && (rest.slice(0, name.length).toLowerCase() !== name.toLowerCase() || /[\p{L}\p{N}]/u.test(after))) add(`Option ${letter} does not start with the page's name for it, ${snippet(name)}`, OPTION_LINES);
     }
     const rec = fields.get('Recommended');
-    if (rec !== undefined && options.length && record.recommended && /^([a-z])\b/i.exec(rec)?.[1].toLowerCase() !== record.recommended) add(`Recommended ${snippet(rec.slice(0, 40))} does not start with the page's recommended option, ${clip(record.recommended)}`);
-    if (rec !== undefined && !options.length && !/^none\b/.test(rec)) add('Recommended is "none" with one design: the page recommends no option');
+    if (rec !== undefined && options.length && record.recommended && /^([a-z])\b/i.exec(rec)?.[1].toLowerCase() !== record.recommended) add(`Recommended ${snippet(rec.slice(0, 40))} does not start with the page's recommended option, ${clip(record.recommended)}`, 'Recommended');
+    if (rec !== undefined && !options.length && !/^none\b/.test(rec)) add('Recommended is "none" with one design: the page recommends no option', 'Recommended');
     // Open questions: a line per question of the page, in its order, the page's question with the part it touches in brackets
     // after it; Ready answers: a line per question of the answer block, its suggested answer marked "(suggested)".
     const ids = (xs) => clip(xs.map((q) => `q-${q}`).join(', ') || 'none');
     const open = lists.get('Open questions');
-    if (fields.has('Open questions') && open.map(([id]) => id).join() !== record.questions.join()) add(`Open questions lists ${ids(open.map(([id]) => id))}; the page asks ${ids(record.questions)}`);
+    if (fields.has('Open questions') && open.map(([id]) => id).join() !== record.questions.join()) add(`Open questions lists ${ids(open.map(([id]) => id))}; the page asks ${ids(record.questions)}`, 'Open questions');
     for (const [id, said] of open) {
       const asked = record.texts.get(id);
       if (asked === undefined) continue;
       const want = plain(asked);
       const have = norm(said).toLowerCase();
-      if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${clip(id)} is not the page's question ${snippet(asked)} (with the part it touches in brackets after it)`);
+      if (plain(have) !== want && !(have.startsWith(want) && /^[?.!:;,]*\s*\([^()]*\)$/.test(have.slice(want.length)))) add(`Open questions q-${clip(id)} is not the page's question ${snippet(asked)} (with the part it touches in brackets after it)`, 'Open questions');
       // The bracket carries the page's note on the part it touches word for word, and is absent when the page has no note.
       // A note with brackets in it is a page finding already.
       const touch = record.touches.get(id);
       const bracket = /\(([^()]*)\)$/.exec(norm(said))?.[1];
       // Empty brackets name no part, whatever the page's note: a finding of their own instead of a mismatch.
-      if (bracket !== undefined && !norm(bracket) && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note`);
-      else if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${clip(id)} does not end with the page's note on the part it touches, ${snippet(`(${touch})`)}, word for word`);
-      else if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with a note in brackets, but the page gives q-${clip(id)} no note on the part it touches`);
+      if (bracket !== undefined && !norm(bracket) && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with empty brackets; name the part the question touches in them, or drop them when the page gives no note`, 'Open questions');
+      else if (typeof touch === 'string' && !/[()]/.test(touch) && norm(bracket ?? '') !== touch) add(`Open questions q-${clip(id)} does not end with the page's note on the part it touches, ${snippet(`(${touch})`)}, word for word`, 'Open questions');
+      else if (touch === undefined && bracket !== undefined && plain(have) !== want && have.startsWith(want)) add(`Open questions q-${clip(id)} ends with a note in brackets, but the page gives q-${clip(id)} no note on the part it touches`, 'Open questions');
     }
     const ready = lists.get('Ready answers');
-    if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`);
+    if (fields.has('Ready answers') && ready.map(([id]) => id).join() !== record.answered.join()) add(`Ready answers list ${ids(ready.map(([id]) => id))}; the answer block of the page asks ${ids(record.answered)}`, 'Ready answers');
     for (const [id, said] of ready) {
       const have = norm(said).toLowerCase();
-      if (have.split('(suggested)').length !== 2) { add(`Ready answers q-${clip(id)} marks ${have.split('(suggested)').length - 1} answers "(suggested)"; exactly one`); continue; }
+      if (have.split('(suggested)').length !== 2) { add(`Ready answers q-${clip(id)} marks ${have.split('(suggested)').length - 1} answers "(suggested)"; exactly one`, 'Ready answers'); continue; }
       const sug = record.suggested.get(id);
       if (!sug) continue;
       // The label keeps its punctuation ("Yes!"), as in the whole-list comparison below; only case and whitespace are normalised.
       const mark = `${norm(sug).toLowerCase()} (suggested)`;
-      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) { add(`Ready answers q-${clip(id)} does not mark the page's suggested answer ${snippet(sug)} as "(suggested)"`); continue; }
+      if (!(have === mark || have.startsWith(`${mark},`) || have.endsWith(`, ${mark}`) || have.includes(`, ${mark},`))) { add(`Ready answers q-${clip(id)} does not mark the page's suggested answer ${snippet(sug)} as "(suggested)"`, 'Ready answers'); continue; }
       // The whole list as one string: an answer may hold ", " itself, so the list is never split.
       const all = record.answers.get(id);
-      if (all !== undefined && plain(have) !== plain(all)) add(`Ready answers q-${clip(id)} is not the page's answers ${snippet(all)}`);
+      if (all !== undefined && plain(have) !== plain(all)) add(`Ready answers q-${clip(id)} is not the page's answers ${snippet(all)}`, 'Ready answers');
     }
   }
   // Decisions cite open questions by id: each one a question of this page, or of the revision it replaces when that page is beside it.
@@ -2774,13 +2793,13 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   const known = new Set([...current, ...(previous?.questions ?? [])]);
   const decisions = fields.get('Decisions') ?? '';
   const openIds = new Set([...decisions.matchAll(/\bopen q-(\d+)\b/g)].map((m) => m[1]));
-  for (const id of openIds) if (!current.has(id)) add(`Decisions leave q-${clip(id)} open, which is no open question of this page; an open decision waits on a question the page asks`);
+  for (const id of openIds) if (!current.has(id)) add(`Decisions leave q-${clip(id)} open, which is no open question of this page; an open decision waits on a question the page asks`, 'Decisions');
   for (const id of new Set([...decisions.matchAll(/\bq-(\d+)\b/g)].map((m) => m[1]))) {
-    if (!openIds.has(id) && !known.has(id)) add(`Decisions cite q-${clip(id)}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`);
+    if (!openIds.has(id) && !known.has(id)) add(`Decisions cite q-${clip(id)}, which is no open question of this page${previous ? ` or of ${previous.revision}` : ''}`, 'Decisions');
   }
   const valid = design === 'one' ? ['design'] : listed;
   // A replaced revision keeps the option that was chosen, so the value is checked whenever it is given.
-  if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen ${snippet(fields.get('Chosen'))} is not one of ${clip(valid.join(', '))}`);
+  if (fields.has('Chosen') && fields.get('Chosen') !== NONE_YET && fields.get('Chosen') !== '' && !valid.includes(fields.get('Chosen').toLowerCase())) add(`Chosen ${snippet(fields.get('Chosen'))} is not one of ${clip(valid.join(', '))}`, 'Chosen');
   // One requirement table for every record state: what each Selection and Build hand-off field holds.
   const state = recordState(fields);
   if (state === 'mixed') add(mixedFinding(fields));
@@ -2790,11 +2809,11 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
       for (const label of labels) {
         const value = fields.get(label);
         if (value === undefined || value === '' || REQUIREMENTS[kind].fits(value)) continue;
-        add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]));
+        add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]), label);
       }
     }
   }
-  return findings;
+  return Object.defineProperty(findings, 'fields', { value: carried });
 }
 
 /** The largest file the check reads: a proposal page, its survey.json, its CHOICE.md, a mark. */
@@ -2819,9 +2838,9 @@ const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVISION = /^r[1-9]\d*$/;
 // The Revision line of templates/CHOICE.md before it is filled.
 const TEMPLATE_REVISION = '<r1, r2, ...>';
-let templateChoice = null;
-// Whether a record is byte for byte templates/CHOICE.md: a bare copy with nothing filled.
-const isBareTemplate = (bytes) => (templateChoice ??= readFileSync(TEMPLATE_CHOICE)).equals(bytes);
+// templates/CHOICE.md as the skill ships it, read once: a CHOICE.md equal to it byte for byte is an unfinished record.
+let choiceTemplateBytes = null;
+const choiceTemplate = () => (choiceTemplateBytes ??= readFileSync(path.join(here, '../templates/CHOICE.md')));
 
 /** What is wrong with the shape of a parsed survey.json where the check reads it; an empty list when nothing is. */
 function surveyShape(survey) {
@@ -2838,8 +2857,8 @@ function surveyShape(survey) {
     }
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
-  // The theme mode of the captured look: one value, and one the frame's frame-look block can set, so it
-  // stands only beside look values the frame reads.
+  // The theme mode of the captured look (palette design, section 2): one value, and one the frame's frame-look
+  // block can set, so it stands only beside look values the frame reads.
   const scheme = survey.colorScheme;
   if (scheme !== undefined && scheme !== null && !['light', 'dark'].includes(scheme)) wrong.push('colorScheme is neither "light" nor "dark"');
   if (['light', 'dark'].includes(scheme) && !FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => survey.look?.[k] !== undefined))) {
@@ -2919,12 +2938,15 @@ function readCapped(file, cap) {
 }
 
 /**
- * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap
- * whose Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or
- * with one byte for byte templates/CHOICE.md: unfinished, with `why`), `damaged` (a CHOICE.md that is
- * not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing,
- * empty, keeps the template's placeholder, names another revision or no revision name, or a revision
- * entry that is no real folder: kept and reported, never removed), or `missing`.
+ * What a revision folder's record is: `written` (a real folder holding a regular CHOICE.md under its cap whose
+ * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with one that is
+ * templates/CHOICE.md unchanged, byte for byte: unfinished, with `why` naming which), `damaged` (a CHOICE.md that is
+ * not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing, empty, names
+ * another revision or no revision name, one that keeps the template's placeholder Revision but differs from the
+ * template, or a revision entry that is no real folder: kept and reported, never removed), or `missing`. A readable
+ * record that is not the template byte for byte keeps its normal state: only a wrong or placeholder Revision makes it
+ * damaged, and every other error of a readable record is a finding of CHOICE.md (record-findings), never damage.
+ * "Lower" in the entry rules always means the next revision folder below that exists, whatever its number.
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
@@ -2950,12 +2972,15 @@ function recordAt(pageFolder, revision) {
   const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only a bare copy of the template is unfinished. A readable record that is not a byte copy of the
-  // template keeps its normal state, a written record; only a wrong or placeholder Revision damages it:
-  // the placeholder left in a filled record, another revision (also the r<n>/CHOICE.md an earlier revise
-  // step left in r<n+1> when it stopped between its copy and its delete), or no revision name.
-  if (named === TEMPLATE_REVISION && isBareTemplate(read.bytes)) return { kind: 'uncommitted', why: 'its CHOICE.md is a bare copy of templates/CHOICE.md' };
-  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : named === TEMPLATE_REVISION ? 'keeps the template\'s placeholder Revision but is no bare copy of templates/CHOICE.md, a written record' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
+  // Only the template itself, byte for byte, is an unfinished record. A readable record that is not the template
+  // keeps its normal state, whatever its Revision says: only a wrong or placeholder Revision makes it damaged,
+  // and every other error of it is a finding of CHOICE.md, never damage. Removing it could destroy a record, so
+  // it is kept and reported.
+  if (named === TEMPLATE_REVISION) {
+    if (read.bytes.equals(choiceTemplate())) return { kind: 'uncommitted', why: 'a CHOICE.md that is templates/CHOICE.md unchanged' };
+    return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] keeps the template's placeholder Revision but differs from templates/CHOICE.md; the record is kept and reported, never removed` };
+  }
+  const what = named === undefined ? 'has no "- Revision:" line' : named === '' ? 'has an empty Revision' : REVISION.test(named) ? `names Revision ${snippet(named)}, another revision` : `names Revision ${snippet(named)}, no revision folder name`;
   return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] ${what}; the record is kept and reported, never removed` };
 }
 
@@ -3174,6 +3199,14 @@ const MARK_CELLS = {
  */
 const DECISION_FIELDS = ['Status', ...SELECTION_FIELDS];
 const isOpenField = (label, value) => value === undefined || value === '' || value === NONE_YET || (label === 'Status' && value === 'awaiting selection');
+/**
+ * The fields of the shown revision (references/record.md, "Publishing", the second list): every field filled when the
+ * revision is published that is not a decision field, the option lines among them. None is filled at choice time. A
+ * publication into a revision that already has a record changes one only where the check names a finding in it.
+ */
+const SHOWN_FIELDS = [...CHOICE_FIELDS.filter((l) => !DECISION_FIELDS.includes(l)), OPTION_LINES];
+/** A shown field as compared: its value with the "  - " lines under it; the option lines all together. */
+const shownValue = (text, label) => (label === OPTION_LINES ? text.split('\n').filter((l) => /^- Option [a-z]:/.test(l)) : [readFields(text).get(label) ?? '', ...linesUnder(text, label)]).join('\n');
 
 // The damaged group: nothing is published over it, the same bytes neither, with its row's action.
 const DAMAGED_GROUP = {
@@ -3287,7 +3320,8 @@ function publishFindings(folder, name) {
   const instead = INSTEAD[row] ?? INSTEAD[now.state];
   if (isChoice && !highest && !cell?.statusOnly) return refuse(`${said}; ${clip(rev)} is below the highest revision ${clip(top)}, which takes no publication but its Status alone when the highest one replaces it (replace-pending)`);
   // The repair rule: a record whose Status is unknown, missing or mixed takes no publication; a filled decision field
-  // never changes. The Status-only replacement is compared by bytes instead, below.
+  // never changes, and a field of the shown revision changes only where it has a finding. The Status-only replacement is
+  // compared by bytes instead, below.
   const written = isChoice ? recordAt(pageFolder, rev) : null;
   if (written?.kind === 'written') {
     const kind = recordState(written.fields);
@@ -3295,6 +3329,10 @@ function publishFindings(folder, name) {
     if (column !== 'replaced-st') {
       const changed = DECISION_FIELDS.find((l) => !isOpenField(l, written.fields.get(l)) && fields.get(l) !== written.fields.get(l));
       if (changed) return refuse(`${said}; ${changed} is ${snippet(written.fields.get(changed))} there and would change: a filled decision field never changes; ask the person`);
+      // A field of the shown revision changes only to repair a finding the check names in the record as written.
+      const carried = checkTarget(folder).choiceFields;
+      const moved = SHOWN_FIELDS.find((l) => !carried.has(l) && shownValue(fresh.text, l) !== shownValue(old.text, l));
+      if (moved) return refuse(`${said}; ${moved} is ${snippet(shownValue(old.text, moved))} there and would change with no finding in it: a field of the shown revision changes only to repair a finding the check names in it`);
     }
   }
   if (!cell || cell.refuse) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${cell?.refuse ?? instead}`);
@@ -3337,24 +3375,33 @@ function linkRefusalText(name, { why, at, spelled }, target) {
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
  *
  * The returned array also carries `fileStatus`, a non-enumerable property (so callers and tests that compare the list of
- * findings see only the findings): an object mapping each file the check reads (the page, `survey.json`, `CHOICE.md`, the
- * page of the revision a record replaces) to `read`, `unreadable` (not a regular file, a symbolic link, over its cap, a
- * read error) or `missing`. Whether a file
- * could be read is taken from it, never from the text of a finding. The record is checked even when the page or the
- * survey cannot be read.
+ * findings see only the findings): an object mapping each file the check reads (the page, `survey.json`,
+ * `CHOICE.md`, the page of the revision a record replaces) to `read`, `unreadable` (not a regular file, a symbolic link,
+ * over its cap, a read error) or `missing`; the CHOICE.md key holds the temporary file when that is the one read.
+ * Whether a file could be read is taken from it, never from the text of a finding. A second non-enumerable property,
+ * `choiceFields`, is the set of CHOICE.md fields its findings name (OPTION_LINES for the option lines). The record is
+ * checked even when the page or the survey cannot be read.
  */
-export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
-  // main reads the path guardPath walked and passed, where a ".." names the same place for the kernel and for resolve.
-  target = path.resolve(target);
+export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
+  // The path given is walked as given (guardPath, ".." included); once it passes, its resolved path names the same place
+  // for the kernel, so the check reads that path.
+  const target = path.resolve(given);
   const out = [];
   const fileStatus = {};
-  const done = () => Object.defineProperty(out, 'fileStatus', { value: fileStatus });
+  // The CHOICE.md fields a finding of the record names (checkChoice), for the publish check's shown-field rule.
+  let choiceFields = new Set();
+  const done = () => Object.defineProperties(out, { fileStatus: { value: fileStatus }, choiceFields: { value: choiceFields } });
   const unreadable = (name, why) => { out.push(`${clip(name)}: ${why}`); fileStatus[name] = 'unreadable'; return null; };
+  // The target itself, a revision folder or a page given directly, and every folder above it, is read as it lies,
+  // never through a link: a link there would have the check read files elsewhere (the link rule, guardPath).
+  const walked = guardPath(given).refusal;
+  const refused = walked ? linkRefusalText(path.basename(target), walked, target) : null;
+  if (refused) { out.push(refused); fileStatus[fileOf(refused)] = 'unreadable'; return done(); }
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
   const pageName = path.basename(page);
-  // A record file, read only when it is a regular file under its cap.
-  // Read through one descriptor that never follows a link: the file read is the file whose kind and size are checked.
+  // A record file, read only when it is a regular file under its cap, through one descriptor that never follows a link:
+  // the file read is the file whose kind and size are checked.
   const load = (file, cap, name) => {
     const read = readCapped(file, cap);
     if (read.why === 'link') return unreadable(name, LINK_REFUSAL);
@@ -3364,8 +3411,8 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
     fileStatus[name] = 'read';
     return read.text;
   };
-  // In a revision folder the record is still read without its page, so a record beside a missing page is never taken as
-  // clean. A link that leads nowhere is still a link: it gets the refusal below, never "missing".
+  // A link that leads nowhere is still a link: it gets the refusal below, never "missing". In a revision folder the
+  // record is still read without its page, so a record beside a missing page is never taken as clean.
   const pageMissing = !existsSync(page) && !lstatOrNull(page);
   if (pageMissing) { out.push(`${clip(pageName)}: [record] missing`); fileStatus[pageName] = 'missing'; }
   if (pageMissing && !isDir) return done();
@@ -3430,7 +3477,11 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
           if (old !== null) previous = { revision: replaces, questions: checkPage(old, {}).record.questions };
         }
       }
-      if (text !== null) out.push(...checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record, previous }).map((f) => `CHOICE.md: ${f}`));
+      if (text !== null) {
+        const found = checkChoice(text, { options, pageId: path.basename(path.dirname(abs)), revision: path.basename(abs), parts, record, previous });
+        choiceFields = found.fields;
+        out.push(...found.map((f) => `CHOICE.md: ${f}`));
+      }
       if (text !== null && folder) out.push(...lineageFindings(path.dirname(abs), folder.revision, readFields(text)).map((f) => `CHOICE.md: ${f}`));
     }
   }
@@ -3438,12 +3489,14 @@ export function checkTarget(target, { choice: choiceName = 'CHOICE.md' } = {}) {
 }
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
-// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
+// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal, newlines too: no
+// page or record text can print a line of its own. A frame-look finding never prints the block; the --frame-look mode
+// prints it alone (frameLookOutput below).
 /** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
-const SVG_ONLY_AGAIN = 'an svg holds only drawing elements (the full rule is in the first svg finding above)';
+const SVG_ONLY_AGAIN = 'an svg on a proposal page holds only drawing elements (the full rule is in the first svg finding above)';
 const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
@@ -3529,9 +3582,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // mark on its own.
   const mark = markKind(name) !== null;
   const pending = name === TEMP_OF['CHOICE.md'];
-  // A record file not yet published (.<name>.tmp) is renamed over its name with mv -f, which writes through a link
-  // there: the file itself must be a regular file (mv -f of a folder would put it in the record's place), and the
-  // name beside it missing or a regular file.
+  // A record file not yet published (.<name>.tmp) is renamed over its name with mv -f: the file itself must be a regular
+  // file (mv -f of a folder would put it in the record's place), and the name beside it missing or a regular file, since
+  // the rename would replace a link there and put the file inside a folder there.
   const published = pending || (mark && name.startsWith('.')) ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
   let refused = null;
   let failed = null;
@@ -3546,7 +3599,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   const pageFolder = kind === 'page';
   try {
     const over = published && !refused && !failed ? guardPath(published, { file: true }).refusal : null;
-    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
+    // A link there would be replaced by the rename, so the name would stop being the file it was; a folder there would
+    // take the file inside it (references/record.md, "Why links are refused").
+    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would ${over.why === 'link' ? 'replace the link itself, so the name would stop being the file it was' : 'not put the file in its place'}, so the file is not published`;
   } catch (err) { failed = err; }
   if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   let findings;

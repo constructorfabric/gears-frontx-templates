@@ -6,8 +6,8 @@
  * the page folder again.
  *
  * A record recipe: `from` the record it starts from (`awaiting` r2/CHOICE.md, `selected` CHOICE.selected.md, `r1`
- * r1/CHOICE.md), `set` lines to replace (`- <label>: <value>`), `drop` lines to remove. `{look}` stands for the look
- * file of the skill (survey.json, look.json). A record written into a revision other than r2 also gets that Revision
+ * r1/CHOICE.md), `set` lines to replace (`- <label>: <value>`), `drop` lines to remove, `title` the heading line in place
+ * of the record's own. `{look}` stands for the look file of the skill (survey.json, look.json). A record written into a revision other than r2 also gets that Revision
  * and the Replaces of the revision before it, unless `set` names them.
  *
  * A want:
@@ -22,12 +22,15 @@
  */
 
 export const USERS = 'the team lead only';
+// The heading line of a record, which no field holds: a publication changes it so that its bytes differ from the record
+// there without touching a field (a shown field changes only to repair a finding, a filled decision field never).
+export const TITLE = '# Proposal record: Team tasks, published again';
 const RECORDS = {
   declined: { from: 'awaiting', set: { Status: 'declined', "Person's words": '"Forget it."', 'Selected on': '2026-12-08' } },
   replacedFb: { from: 'awaiting', set: { Status: 'replaced', "Person's words": '"Show me the cards too."' } },
 };
-// A publication changes Users, a field no decision fills, so it differs from the record there unless the cell says so.
-const changed = ({ from, set = {} }) => ({ from, set: { ...set, Users: USERS } });
+// A publication changes the heading line, so it differs from the record there unless the cell says so.
+const changed = ({ from, set = {} }) => ({ from, set, title: TITLE });
 export const DECLINED_MARK = '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n';
 const DECLINED_OTHER = '# Declined\n\n- Date: 2026-12-09\n- Person\'s words: "No drawing, thanks."\n';
 
@@ -88,9 +91,10 @@ export const TABLE = {
 };
 
 /**
- * The cases beside the table: the replace-pending Status-only replacement, and the repair rule in record-findings (an
+ * The cases beside the table: the replace-pending Status-only replacement, the repair rule in record-findings (an
  * empty decision field filled, a filled one changed, Recommended repaired as a field copied from the page, a Status
- * unknown, missing or mixed). Each: a layout (a name above, or its own steps with the state they make), the file
+ * unknown, missing or mixed), and the fields of the shown revision (one changed without a finding, one with a finding
+ * repaired, the choice-time fields filled with every shown field as it is). Each: a layout (a name above, or its own steps with the state they make), the file
  * published and the want, with `says` a part of the refusal.
  */
 export const CASES = [
@@ -101,6 +105,10 @@ export const CASES = [
   { name: 'record-findings: a filled decision field kept, a finding of another field repaired', steps: [['write', 'r2/CHOICE.md', { from: 'selected', drop: ['Purpose'] }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
   { name: 'record-findings: a wrong Recommended repaired, no decision field changed', steps: [['write', 'r2/CHOICE.md', { from: 'selected', set: { Recommended: 'a, the table' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
   { name: 'record-findings: a wrong Recommended repaired, Chosen changed with it', steps: [['write', 'r2/CHOICE.md', { from: 'selected', set: { Recommended: 'a, the table' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected', set: { Chosen: 'a' } }, want: 'refused', says: 'Chosen is "design" there and would change: a filled decision field never changes' },
+  { name: 'awaiting: a shown field changed without a finding', layout: 'awaiting', file: 'CHOICE.md', into: 'H', record: { from: 'selected', set: { Users: USERS } }, want: 'refused', says: 'Users is "team members and the team lead" there and would change with no finding in it: a field of the shown revision changes only to repair a finding the check names in it' },
+  { name: 'record-findings: a shown field with a finding repaired (Replaces)', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Replaces: 'none' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
+  { name: 'record-findings: a shown field with a finding repaired, another changed without one', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Replaces: 'none' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected', set: { Users: USERS } }, want: 'refused', says: 'Users is "team members and the team lead" there and would change with no finding in it' },
+  { name: 'awaiting: the choice-time fields filled, every shown field as it is', layout: 'awaiting', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
   { name: 'record-findings: a Status that is unknown', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Status: 'pending' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is unknown; nothing is published over it: ask the person" },
   { name: 'record-findings: a Status that is missing', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', drop: ['Status'] }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is missing; nothing is published over it: ask the person" },
   { name: 'record-findings: awaiting selection with Chosen filled (mixed)', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Chosen: 'design' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is mixed with its decision fields; nothing is published over it: ask the person" },

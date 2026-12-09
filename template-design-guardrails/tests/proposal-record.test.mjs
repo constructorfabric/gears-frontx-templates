@@ -637,7 +637,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     expect(readText(file)).toBe(set(written, 'Revision', 'r1'));
     // A written record that keeps the placeholder Revision: kept, never called missing.
     writeFileSync(file, set(written, 'Revision', placeholder));
-    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] keeps the template\'s placeholder Revision but is no bare copy of templates/CHOICE.md, a written record; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r2/CHOICE.md: [record] keeps the template\'s placeholder Revision but differs from templates/CHOICE.md; the record is kept and reported, never removed', 'state: damaged', '1 finding(s)']);
     expect(readText(file)).toBe(set(written, 'Revision', placeholder));
     // The copy an earlier revise step left (cp -R r1 r2, stopped before rm r2/CHOICE.md): r1's record, byte for byte.
     cpSync(choice(page, 'r1'), file);
@@ -1310,10 +1310,10 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     // A mark published by mv -f onto a planted link would write where it leads.
     writeFileSync(path.join(page, '.skipped.md.tmp'), MARK['skipped.md']);
     symlinkSync(outside, path.join(page, 'skipped.md'));
-    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link; renaming .skipped.md.tmp over it would write through it, so the file is not published', '1 finding(s)'] });
+    expect(run(path.join(page, '.skipped.md.tmp'))).toEqual({ code: 1, lines: ['skipped.md: [record] a symbolic link; renaming .skipped.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)'] });
     rmSync(path.join(page, 'skipped.md'));
     mkdirSync(path.join(page, 'skipped.md'));
-    expect(run(path.join(page, '.skipped.md.tmp')).lines).toEqual(['skipped.md: [record] not a regular file; renaming .skipped.md.tmp over it would write through it, so the file is not published', '1 finding(s)']);
+    expect(run(path.join(page, '.skipped.md.tmp')).lines).toEqual(['skipped.md: [record] not a regular file; renaming .skipped.md.tmp over it would not put the file in its place, so the file is not published', '1 finding(s)']);
     rmSync(path.join(page, 'skipped.md'), { recursive: true });
     // With no link and no folder there, the state rule decides: beside a revision awaiting selection no mark is published.
     expect(run(path.join(page, '.skipped.md.tmp')).lines[0]).toMatch(/^skipped\.md: \[record\] team-tasks: the record is awaiting; skipped\.md is not published there: /);
@@ -1322,7 +1322,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     writeFileSync(path.join(r2, '.CHOICE.md.tmp'), readText(choice(page, 'r2')));
     rmSync(choice(page, 'r2'));
     symlinkSync(outside, choice(page, 'r2'));
-    expect(run(path.join(r2, '.CHOICE.md.tmp')).lines).toEqual(['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would write through it, so the file is not published', '1 finding(s)']);
+    expect(run(path.join(r2, '.CHOICE.md.tmp')).lines).toEqual(['CHOICE.md: [record] a symbolic link; renaming .CHOICE.md.tmp over it would replace the link itself, so the name would stop being the file it was, so the file is not published', '1 finding(s)']);
     expect(readText(outside)).toBe('kept');
   });
 
@@ -1398,7 +1398,7 @@ describe('the first-stage review fixes: linear quotes, links, the output budget,
     const shown = lines.length - 2;
     expect(lines.at(-2)).toBe(`... and ${total - shown} more finding(s), not shown; fix these and check again`);
     expect(Buffer.byteLength(lines.slice(0, -2).map((l) => `${l}\n`).join(''))).toBeLessThanOrEqual(16 * 1024);
-    const rule = 'an svg on a proposal page holds only drawing elements (';
+    const rule = 'each closed by its own end tag';
     expect(lines.filter((l) => l.includes(rule))).toHaveLength(1);
     expect(lines.filter((l) => l.includes('the full rule is in the first svg finding above')).length).toBe(shown - 1);
   });

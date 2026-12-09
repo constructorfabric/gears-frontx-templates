@@ -31,7 +31,8 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 
 const temps = [];
 const tempDir = () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-'));
+  // The real path: checkTarget refuses a path through a link, and on macOS the temp folder lies under one (/var).
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'fx-proposal-'));
   temps.push(dir);
   return dir;
 };
@@ -184,7 +185,7 @@ describe('check-proposal.mjs on broken copies', () => {
 
   it.each([
     ['external', 'points outside the page', swap('</main>', '<img src="https://example.org/x.png"></main>')],
-    ['external', 'url(x.png)', swap('</main>', '<span style="background: url(x.png)"></span></main>')],
+    ['external', 'url("x.png")', swap('</main>', '<span style="background: url(x.png)"></span></main>')],
     ['frame', 'the draw block differs', swap('.d-app, .d-app * { box-sizing: border-box; }', '.d-app, .d-app * { box-sizing: content-box; }')],
     ['frame', 'only --d-* properties', swap('--d-nav-text: color-mix(in oklab, #f1f5f9 70%, #0f172a);', '--d-nav-text: color-mix(in oklab, #f1f5f9 70%, #0f172a); color: red;')],
     ['sections', 'required section #asked is missing', swap('<section class="sec" id="asked">', '<section class="sec" id="asked-x">')],
@@ -350,10 +351,10 @@ describe('check-proposal.mjs against the survey beside the page', () => {
   });
 
   it.each([
-    ['app-look', '--d-radius is 14px but survey.json gives 10px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px;\n')],
+    ['app-look', '--d-radius is "14px" but survey.json gives 10px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px;\n')],
     ['app-look', '--d-radius is missing', swap('  --d-radius: 10px;\n', '')],
     ['app-look', '--d-glow is not in survey.json', swap('  --d-radius: 10px;\n', '  --d-radius: 10px;\n  --d-glow: 4px;\n')],
-    ['app-look', '--d-radius is 14px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px; /* why: */\n')],
+    ['app-look', '--d-radius is "14px"', swap('  --d-radius: 10px;\n', '  --d-radius: 14px; /* why: */\n')],
     ['variants', 'the navigation lacks d-active--filled', swap('<nav class="d-side d-active--filled"><span class="d-brand d-brand--initials"><span class="d-mark">TH</span>Team Hub</span><span class="d-navlink">Home</span><span class="d-navlink">Docs</span><span class="d-navlink d-navlink--active">Tasks</span></nav>', '<nav class="d-side"><span class="d-brand d-brand--initials"><span class="d-mark">TH</span>Team Hub</span><span class="d-navlink">Home</span><span class="d-navlink">Docs</span><span class="d-navlink d-navlink--active">Tasks</span></nav>')],
     ['strip', 'starts with a side-by-side strip', page.replaceOrFail(/ {2}<div class="strip">[\s\S]*?<\/div>\n/, '')],
     ['strip', 'option #option-c has 0 strip cells', swap('data-strip-of="draw-c"', 'data-strip-of="draw-a"')],
@@ -377,7 +378,7 @@ describe('check-proposal.mjs against the survey beside the page', () => {
     const dir = path.join(tempDir(), 'team-tasks', 'r1');
     cpSync(path.join(example, 'r1'), dir, { recursive: true });
     writeFileSync(path.join(dir, 'survey.json'), JSON.stringify({ ...saved, look: { ...saved.look, radius: '4px' } }));
-    expect(check.checkTarget(dir)).toEqual(['proposal.html: [app-look] --d-radius is 10px but survey.json gives 4px; use the survey value or give the reason in a comment beside it (/* why: ... */)']);
+    expect(check.checkTarget(dir)).toEqual(['proposal.html: [app-look] --d-radius is "10px" but survey.json gives 4px; use the survey value or give the reason in a comment beside it (/* why: ... */)']);
   });
 });
 

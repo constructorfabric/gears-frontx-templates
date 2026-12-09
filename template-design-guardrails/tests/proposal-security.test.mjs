@@ -55,7 +55,10 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 
 const temps = [];
 const locked = [];
-const tempDir = () => { const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-sec-')); temps.push(dir); return dir; };
+// The real path: checkTarget refuses a path through a link, and on macOS the temp folder lies under one (/var).
+const tempDir = () => { const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'fx-proposal-sec-')); temps.push(dir); return dir; };
+// The temp folder as os.tmpdir() spells it, through the system link on macOS, for the tests of that link.
+const linkedTempDir = () => { const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-sec-')); temps.push(dir); return dir; };
 // Removing every project written below can take long on a loaded machine.
 afterAll(() => {
   for (const dir of locked) chmodSync(dir, 0o755);
@@ -1129,7 +1132,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
   // macOS keeps the temp folder under /var, a link to /private/var: it passes as a parent of the working folder only.
   it.skipIf(process.platform === 'win32' || realpathSync(tmpdir()) === tmpdir())('writes --out under the working folder when a parent of it is a system link (macOS /var), and refuses the same path from elsewhere', () => {
-    const root = writeProposalApp(tempDir());
+    const root = writeProposalApp(linkedTempDir());
     const file = path.join(root, PROPOSAL_OUT);
     const link = path.join(path.parse(tmpdir()).root, tmpdir().split(path.sep).filter(Boolean)[0]);
     const refused = silent();
@@ -1317,9 +1320,9 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   it.each([
     ['frame', 'an extra <script> block', swap('  --d-bg: #f1f5f9;', '  --d-bg: #f1f5f9; </STYLE><script>alert(document.domain)</script><style>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: URL(https://attacker.example/a.png)"></span>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: \\75 rl(https://attacker.example/a.png)"></span>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: &#117;rl(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: URL(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: \\75 rl(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: &#117;rl(https://attacker.example/a.png)"></span>')],
     ['external', 'image-set() is not allowed', atEnd('<span style="background: image-set(&quot;https://attacker.example/a.png&quot; 1x)"></span>')],
     ['external', 'image-set() is not allowed', atEnd('<span style="background: -webkit-image-set(&quot;a.png&quot; 1x)"></span>')],
     ['external', 'expression() is not allowed', atEnd('<span style="width: expression(alert(1))"></span>')],
@@ -1403,7 +1406,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
   });
 
   it.each([
-    ['url()', 'url(https://attacker.example/a.png)', 'url(https://attacker.example/a.png) points outside the page'],
+    ['url()', 'url(https://attacker.example/a.png)', 'url("https://attacker.example/a.png") points outside the page'],
     ['image-set()', 'image-set(&quot;a.png&quot; 1x)', 'image-set() is not allowed'],
     ['-webkit-image-set()', '-webkit-image-set(&quot;a.png&quot; 1x)', 'image-set() is not allowed'],
     ['image()', 'image(&quot;a.png&quot;)', 'image() is not allowed'],
@@ -1422,15 +1425,15 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   const WHY = '/* why: old url(https://example.com/a) was removed */';
   it.each([
-    ['a why: comment that names a url() in the app-look block', swap('<style id="app-look">', `<style id="app-look">\n${WHY}`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)']],
-    ['the same comment in a style attribute', atEnd(`<span style="${WHY} color: red"></span>`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)']],
-    ['a real url() beside the comment', swap('<style id="app-look">', `<style id="app-look">\n${WHY} .x { background: url(https://example.com/b); }`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)', '[external] url(https://example.com/b) points outside the page']],
-    ['a comment left open', swap('<style id="app-look">', '<style id="app-look">\n.x { color: red; } /* url(https://example.com/e)'), ['[external] url(https://example.com/e) points outside the page (comments are read as CSS)']],
+    ['a why: comment that names a url() in the app-look block', swap('<style id="app-look">', `<style id="app-look">\n${WHY}`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)']],
+    ['the same comment in a style attribute', atEnd(`<span style="${WHY} color: red"></span>`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)']],
+    ['a real url() beside the comment', swap('<style id="app-look">', `<style id="app-look">\n${WHY} .x { background: url(https://example.com/b); }`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)', '[external] url("https://example.com/b") points outside the page']],
+    ['a comment left open', swap('<style id="app-look">', '<style id="app-look">\n.x { color: red; } /* url(https://example.com/e)'), ['[external] url("https://example.com/e") points outside the page (comments are read as CSS)']],
     // A browser reads "/*" inside a string or a url() token as text: the url() between is real.
-    ['a url() between "/*" and "*/" in strings', swap('<style id="app-look">', '<style id="app-look">\n.a { content: "/*"; } .b { background: url(https://example.com/c); } .c { content: "*/"; }'), ['[external] url(https://example.com/c) points outside the page']],
-    ['a url() after a url() token that holds "/*"', swap('<style id="app-look">', '<style id="app-look">\n.a { background: url(/*); } .b { background: url(https://example.com/d); } .c { content: "*/"; }'), ['[external] url(/*) points outside the page', '[external] url(https://example.com/d) points outside the page']],
+    ['a url() between "/*" and "*/" in strings', swap('<style id="app-look">', '<style id="app-look">\n.a { content: "/*"; } .b { background: url(https://example.com/c); } .c { content: "*/"; }'), ['[external] url("https://example.com/c") points outside the page']],
+    ['a url() after a url() token that holds "/*"', swap('<style id="app-look">', '<style id="app-look">\n.a { background: url(/*); } .b { background: url(https://example.com/d); } .c { content: "*/"; }'), ['[external] url("/*") points outside the page', '[external] url("https://example.com/d") points outside the page']],
     // A backslash before CRLF in a string is one escaped newline: the "/*" after it stays in the string.
-    ['a url() after an escaped CRLF in a string that holds "/*"', swap('<style id="app-look">', `<style id="app-look">\n.a{content:"\\\r\n/*";background:url(https://example.com/x);/* end */}`), ['[external] url(https://example.com/x) points outside the page']],
+    ['a url() after an escaped CRLF in a string that holds "/*"', swap('<style id="app-look">', `<style id="app-look">\n.a{content:"\\\r\n/*";background:url(https://example.com/x);/* end */}`), ['[external] url("https://example.com/x") points outside the page']],
   ])('reads CSS comments as CSS in the load checks: %s', (_, html, expected) => {
     expect(findings(html).filter((f) => f.startsWith('[external]'))).toEqual(expected);
   });
@@ -1445,12 +1448,12 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['in an svg presentation attribute', '<svg><rect fill="url(https://attacker.example/a.png)"/></svg>'],
   ])('reads CSS %s', (_, html) => {
     const found = findings(atEnd(html));
-    expect(found.filter((f) => f === '[external] url(https://attacker.example/a.png) points outside the page'), found.join('\n')).toHaveLength(1);
+    expect(found.filter((f) => f === '[external] url("https://attacker.example/a.png") points outside the page'), found.join('\n')).toHaveLength(1);
   });
 
   it.each(['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'cursor'])('reads the presentation attribute %s as CSS on an HTML element too, so a url() there is seen whatever namespace the element has', (name) => {
     const found = findings(atEnd(`<span ${name}="url(https://attacker.example/a.png)">x</span>`));
-    expect(found.filter((f) => f === '[external] url(https://attacker.example/a.png) points outside the page'), found.join('\n')).toHaveLength(1);
+    expect(found.filter((f) => f === '[external] url("https://attacker.example/a.png") points outside the page'), found.join('\n')).toHaveLength(1);
   });
 
   it('reads src() as a CSS loader', () => {
@@ -1503,7 +1506,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     const look = /--d-bg:[^;]*;/.exec(page.slice(at))[0];
     const found = findings(page.slice(0, at) + page.slice(at).replaceOrFail(look, '--d-bg: url(\u0000#g);'));
     expect(found[0], found.join('\n')).toMatch(NUL_FINDING);
-    expect(found).toContain('[external] url(\u0000#g) points outside the page');
+    expect(found).toContain(`[external] url(${JSON.stringify('\u0000#g')}) points outside the page`);
   });
 
   it.each([
@@ -1599,7 +1602,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     // The page count names the uses beyond the cap too, as design-choice-page does: the two findings come together.
     expect(noRecord(defs(0))).toEqual([
       NO_RECORD,
-      '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound',
+      '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 allowed: a browser draws the target of each use, so uses of uses draw shapes without bound',
       '[mark] the page holds 22 <use> elements, more than the 21 its logos and the logo definition need (one in each .d-logo, 16 in svg.brand-defs): a browser draws the target of each use',
     ]);
   });

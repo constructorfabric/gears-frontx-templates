@@ -12,7 +12,7 @@
  * survey really writes, on the fixture apps and in the worked examples, all
  * pass unchanged.
  */
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -31,7 +31,8 @@ const saved = JSON.parse(readFileSync(path.join(example, 'survey.json'), 'utf8')
 
 const temps = [];
 const tempDir = (name) => {
-  const dir = mkdtempSync(path.join(tmpdir(), `fx-proposal-values-${name}-`));
+  // The real path: checkTarget refuses a path through a link, and on macOS the temp folder lies under one (/var).
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), `fx-proposal-values-${name}-`));
   temps.push(dir);
   return dir;
 };

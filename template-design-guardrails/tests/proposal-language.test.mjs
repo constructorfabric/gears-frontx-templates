@@ -140,7 +140,7 @@ describe('a page in the person\'s own language', () => {
     const page = german(read('account-settings/r1'));
     expect(findings(page)).toEqual([]);
     const found = findings(page.replaceOrFail(`value="${value}" data-say="${own}"`, `value="${value}" data-say="${english}"`));
-    expect(found).toEqual([`[answer] the card ${value}'s data-say keeps the skeleton's English "${english}" on a page not in English; write it in the page's language`]);
+    expect(found).toEqual([`[answer] the card ${value}'s data-say keeps the skeleton's English ${JSON.stringify(english.slice(0, 40))} on a page not in English; write it in the page's language`]);
   });
 
   it('lets a page in English leave the words to the scripts\' English', () => {

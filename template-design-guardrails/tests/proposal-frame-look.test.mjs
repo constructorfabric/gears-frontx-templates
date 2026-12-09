@@ -360,7 +360,7 @@ describe('the restored page styles', () => {
 
 describe('the generated frame-look block', () => {
   // The differs finding never prints the block: it names the --frame-look flag, which prints the block alone.
-  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the check computes them from the record, with no comment of its own; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`;
+  const DIFFERS = (planCss) => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`;
   // The record findings of a revision folder whose survey.json holds the given record.
   const made = [];
   const make = (record) => {
@@ -382,7 +382,7 @@ describe('the generated frame-look block', () => {
 
   it('is missing when the look fills groups, and unwelcome when the look fills none', () => {
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: FULL })).toEqual([
-      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the computed #rrggbb of what the record carries; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`,
+      `[frame-look] the frame-look block is missing; write the one the look record generates right after the frame block: one :root rule setting --bg, --text, --raise, --raise-2, --muted, --line, --ok, --ok-soft, --warn, --warn-soft, --info, --info-soft, --danger, --danger-soft, --accent, --on-accent, each value the opaque #rrggbb colour the record's look value computes to; print the block the record generates with node scripts/check-proposal.mjs --frame-look <revision folder> and copy its output into the page as it stands`,
     ]);
     // With no look values at all the page has no frame-look block.
     expect(blockFindings(fillSkeleton('.d-app {}'), null)).toEqual([]);
@@ -1234,7 +1234,7 @@ describe('the app-look values compared with the record', () => {
     const findings = (value) => check.checkPage(fillSkeleton(`.d-app { --d-font: ${value}; }`), { survey: { look: { font: 'Inter, sans-serif' } } }).findings.filter((f) => f.startsWith('[app-look]'));
     for (const value of ['Inter, sans-serif', 'Inter , sans-serif', 'Inter,sans-serif', 'Inter ,\tsans-serif']) expect(findings(value), JSON.stringify(value)).toEqual([]);
     for (const value of ['Inter\u00a0, sans-serif', 'Inter,\u00a0sans-serif', 'Inter\u3000,sans-serif']) {
-      expect(findings(value), JSON.stringify(value)).toEqual([`[app-look] --d-font is ${value} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
+      expect(findings(value), JSON.stringify(value)).toEqual([`[app-look] --d-font is ${JSON.stringify(value)} but survey.json gives Inter, sans-serif; use the survey value or give the reason in a comment beside it (/* why: ... */)`]);
     }
   });
 });

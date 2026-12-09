@@ -71,7 +71,7 @@ describe('a section of 120 words of prose', () => {
 describe('the reason beside a value that differs from the survey', () => {
   const page = (why) => edit(tasks, '  --d-radius: 10px;\n', `  --d-radius: 14px; /* why: ${why} */\n`);
   it('passes with three words', () => expect(findings(page('rounder card corners'), { survey })).toEqual([]));
-  it('fails with two words', () => expect(of(page('rounder corners'), 'app-look', '--d-radius is 14px', { survey })).toHaveLength(1));
+  it('fails with two words', () => expect(of(page('rounder corners'), 'app-look', '--d-radius is "14px"', { survey })).toHaveLength(1));
 });
 
 describe('the position cue past seven sections', () => {
