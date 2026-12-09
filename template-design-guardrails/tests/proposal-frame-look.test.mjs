@@ -831,6 +831,26 @@ describe('the generated frame-look block', () => {
     expect(check.frameLookPlan({ look: { text: '#767676' } })).toMatchObject({ included: [], fallback: [], surfaceEdge: null });
   });
 
+  it('scores muted on the passed default surface mixes the page paints, never writing them', () => {
+    // bg white, text #171717, no surface and no subtle: the default mixes pass under the text (#f6f6f6 and
+    // #ececec), and the page paints them. Muted #737373 is 4.7:1 on white but 4.3:1 and 4.0:1 on those
+    // mixes, so the secondary text falls back like any failing group and the block leaves it out.
+    const look = { bg: '#ffffff', text: '#171717', muted: '#737373', line: '#d4d4d4' };
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toEqual(['base']);
+    expect(plan.fallback).toEqual([{ group: 'secondary-text', ratio: 4, why: 'muted on surface is 4.3:1, muted on subtle is 4.0:1; the 4.5:1 minimum is not met' }]);
+    expect(plan.surfaceEdge).toBe(null);
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n}');
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback })).toEqual([]);
+    expect(blockFindings(withBlock(plan.css), { look }), 'the record without the entry').toHaveLength(1);
+    // A muted that passes on the mixes too records nothing, and the mixes stay unwritten.
+    const passing = { ...look, muted: '#595959' };
+    const ok = check.frameLookPlan({ look: passing });
+    expect(ok).toMatchObject({ included: ['base', 'secondary-text'], fallback: [], surfaceEdge: null });
+    expect(ok.css).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --muted: #595959; --line: #d4d4d4;\n}');
+    expect(blockFindings(withBlock(ok.css), { look: passing, frameFallback: ok.fallback })).toEqual([]);
+  });
+
   it('sets --surface-edge to the look\'s line in the surfaces fallback, and writes it nowhere else', () => {
     // bg white, text #767676, surface and subtle white, muted black, line #8c8c8c: the surfaces fall back
     // and are painted with the background, so the frame separates them from the page by an edge in the

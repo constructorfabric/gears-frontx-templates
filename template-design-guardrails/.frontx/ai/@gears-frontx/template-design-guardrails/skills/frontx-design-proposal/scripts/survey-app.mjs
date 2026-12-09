@@ -753,7 +753,9 @@ const finiteTriple = (t) => t !== null && t.every((c) => Number.isFinite(c));
  * #rrggbb the one resolver reads out of the record's value (A), and every pair is scored on exactly the
  * colour the block writes (C). A surfaces group the record leaves incomplete beside an included base is
  * scored on the template's default mixes (the text 4% and 8% into the background), the colours the page
- * then paints. The secondary surfaces are the one fallen-back group the block still
+ * then paints; mixes that pass are not written, but the muted pairs are scored on them as on supplied
+ * surfaces, so a muted under 4.5:1 on a default mix sends the secondary text to its fallback. The
+ * secondary surfaces are the one fallen-back group the block still
  * writes: the base pair passed, so the block paints --raise and --raise-2 with the background #rrggbb it
  * computed to, and the record still names the group in frameFallback. That fallback alone also sets one
  * more frame variable, --surface-edge: the look's line when the block writes it and it reaches 3:1 on the
@@ -776,7 +778,8 @@ export function frameLookPlan(survey) {
     // The surfaces are the one exception while the base is included: the template's defaults then derive
     // them from the written base pair (the text 4% and 8% into the background), so those mixes are what
     // the page paints and what is scored. A pair that fails sends the group to the same fallback as a
-    // complete group that fails; mixes that pass leave the group out with no record, as before.
+    // complete group that fails; mixes that pass leave the group out of the block with no record, and
+    // their computed values stay for scoring only, so muted is read on them as on supplied surfaces.
     const complete = group.keys.every((key) => look[key] !== undefined && look[key] !== 'unresolved' && colourOf.get(key) !== null);
     const defaultSurfaces = !complete && group.name === 'secondary-surfaces' && included.has('base');
     if (!complete && !defaultSurfaces) continue;
@@ -797,7 +800,9 @@ export function frameLookPlan(survey) {
       const at = group.keys.indexOf(key);
       return at === -1 ? (writtenBy.get(key) ?? colourOf.get(key)) : written[at];
     };
-    const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
+    // A surface colour stands for scoring whenever the page paints one the plan computed: the surfaces
+    // included (supplied, or the fallback's background) or the default mixes that passed.
+    const pairs = group.name === 'secondary-text' && writtenBy.has('surface') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
     // Every colour the group writes or reads a pair on is checked finite first (A): a ratio is computed
     // only from finite triples, and a NaN ratio never reads as a pass.
     const broken = new Set(group.keys.filter((key, i) => !finiteTriple(written[i])));
@@ -831,9 +836,11 @@ export function frameLookPlan(survey) {
       });
       continue;
     }
+    // The passed default mixes are kept for scoring the muted pairs, never written: the group stays out
+    // of `included`, so the block leaves --raise and --raise-2 to the frame's own derived defaults.
+    group.keys.forEach((key, i) => writtenBy.set(key, written[i]));
     if (defaultSurfaces) continue;
     included.add(group.name);
-    group.keys.forEach((key, i) => writtenBy.set(key, written[i]));
   }
   const scheme = typeof survey?.colorScheme === 'string' && ['light', 'dark'].includes(survey.colorScheme) ? survey.colorScheme : null;
   // The one edge the fallback draws: the surfaces stand written with the background (the group recorded
