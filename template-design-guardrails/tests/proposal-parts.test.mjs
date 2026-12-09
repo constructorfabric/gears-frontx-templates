@@ -144,3 +144,177 @@ describe('the frame of templates/proposal.html', () => {
     expect(frame).not.toMatch(/#[0-9a-f]{3,8}\b/);
   });
 });
+
+// The page alignment of the two design skills (frontx-design-proposal and design-choice-page): the same
+// tests stand in both test sets, so the two checkers read every page below the same way. The pages are the
+// skill's own worked examples, checked with no look record beside them.
+describe('the page checks both design skills share', () => {
+  const example = (rel) => readFileSync(path.join(skill, 'assets/proposals', rel, 'proposal.html'), 'utf8');
+  /** The page with one replacement, which must change it. */
+  const changed = (page, from, to) => {
+    const after = page.replace(from, to);
+    expect(after, `the replacement of ${from} changed nothing`).not.toBe(page);
+    return after;
+  };
+  const found = (page, kind) => check.checkPage(page, { survey: null }).findings.filter((f) => f.startsWith(`[${kind}]`));
+
+  it('takes a transform in a logo only as a whole list of calls, each with its count of numbers', () => {
+    const page = example('docs-redesign/r1');
+    expect(found(page, 'mark')).toEqual([]);
+    const withTransform = (value) => changed(page, '<path d="M10 10h12v12H10z"/></symbol>', `<path d="M10 10h12v12H10z" transform="${value}"/></symbol>`);
+    for (const bad of ['translate(1,2,3)', 'translate(garbage)', 'translate(1 2 3)', 'matrix(1,0,0,1,0)', 'rotate(1 2)', 'scale()', 'skewX(1px)', 'rotate(90', 'translate(1,,2)', 'translate(1) junk', 'junk translate(1)', 'translate(1,)', 'translate(1),,scale(2)']) {
+      expect(found(withTransform(bad), 'mark'), bad).toEqual([`[mark] the logo definition (svg.brand-defs) carries transform=${JSON.stringify(bad)}, which points outside the page or runs code`]);
+    }
+    for (const good of ['rotate(90)', 'rotate(45 5 5)', 'translate(1 2) scale(0.5) skewX(3)', 'matrix(1,0,0,1,-2.5,1e1)', 'translate(-.5,.5)', 'translate(1, 2),scale(2)', 'translate(1 , 2)  rotate(3)', 'translate(1)scale(2)', ' rotate(1) ']) {
+      expect(found(withTransform(good), 'mark'), good).toEqual([]);
+    }
+  });
+
+  it('lets a use draw only the logo: #brand-mark inside a .d-logo, or an id of the logo definition inside it', () => {
+    const page = example('docs-redesign/r1');
+    const inMain = (svg) => changed(page, '<main>', `<main>${svg}`);
+    expect(found(inMain('<svg aria-hidden="true"><symbol id="other"><path d="M0 0h1v1H0z"/></symbol><use href="#other"/></svg>'), 'mark'))
+      .toEqual(['[mark] a <use> refers to "#other"; a use on the page refers only to the logo defined once (href="#brand-mark")']);
+    expect(found(inMain('<svg aria-hidden="true"><use href="#brand-mark"/></svg>'), 'mark'))
+      .toEqual(['[mark] a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo']);
+    // Inside the definition a use refers to an id of that same definition, never to one outside it.
+    const DEFS = /<svg class="brand-defs"[\s\S]*?<\/symbol><\/svg>/;
+    const own = changed(page, DEFS, '<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark" viewBox="0 0 32 32" fill="currentColor"><circle id="dot" cx="8" cy="8" r="4"/><use href="#dot" x="16"/></symbol></svg>');
+    expect(found(own, 'mark')).toEqual([]);
+    const away = changed(changed(page, DEFS, '<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark" viewBox="0 0 32 32" fill="currentColor"><use href="#far"/></symbol></svg>'),
+      '<main>', '<main><svg aria-hidden="true"><symbol id="far"><path d="M0 0h1v1H0z"/></symbol></svg>');
+    expect(found(away, 'mark')).toEqual(['[mark] a <use> in the logo definition (svg.brand-defs) refers to "#far"; a use there refers only to an id defined in that same definition']);
+    // An element with the logo's id ahead of the definition holds a use: what every logo draws would draw another use.
+    const body = page.indexOf('<body>') + '<body>'.length;
+    const first = `${page.slice(0, body)}<svg aria-hidden="true" width="0" height="0"><g id="brand-mark"><use href="#brand-mark"/></g></svg>${page.slice(body)}`;
+    expect(found(first, 'mark').filter((f) => f.startsWith('[mark] a <use> refers to "#brand-mark", an element outside the logo definition (svg.brand-defs) that holds another <use>')).length).toBeGreaterThan(1);
+  });
+
+  it('counts the uses of the whole page, also when the logo definition is over its own cap', () => {
+    const page = example('docs-redesign/r1');
+    const logos = (page.match(/class="d-logo/g) ?? []).length;
+    // Eight levels of symbols in the definition, each drawing the next twice: 16 uses, then one more.
+    const levels = (extra) => Array.from({ length: 8 }, (_, k) => `<symbol id="s${k}">${`<use href="#s${k + 1}"/>`.repeat(k === 7 ? 2 + extra : 2)}</symbol>`).join('');
+    const defs = (extra) => changed(page, '<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/></symbol>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol>`);
+    expect(found(defs(-1), 'mark')).toEqual([]);
+    const over = found(defs(0), 'mark');
+    expect(over).toHaveLength(2);
+    expect(over[0]).toMatch(/^\[mark\] the logo definition \(svg\.brand-defs\) holds 17 <use> elements, more than the 16 /);
+    expect(over[1]).toBe(`[mark] the page holds ${logos + 17} <use> elements, more than the ${logos + 16} its logos and the logo definition need (one in each .d-logo, 16 in svg.brand-defs): a browser draws the target of each use`);
+  });
+
+  it('compares the option names decoded, as a browser shows them and as data-say is read', () => {
+    const page = example('team-tasks/r1');
+    expect(found(page, 'answer')).toEqual([]);
+    for (const name of ['Board &amp; status', 'Board &amp;amp; status', 'Board &#38; status']) {
+      const named = page.replaceAll('Board by status', name);
+      expect(named, name).not.toBe(page);
+      expect(found(named, 'answer'), name).toEqual([]);
+    }
+  });
+
+  it('holds the note on the part an open question touches to the "Label: text" form, with no round brackets', () => {
+    const page = example('team-tasks/r1');
+    expect(found(page, 'questions')).toEqual([]);
+    const note = (to) => found(changed(page, '<span class="small">Touches: Data it needs</span>', to), 'questions');
+    expect(note('<span class="small">Data it needs</span>')).toEqual(['[questions] open question 3 has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page\'s language)']);
+    expect(note('<span class="small">Touches:</span>')).toEqual(['[questions] open question 3 has a note on the part it touches with nothing after its label; name the part it touches after "Touches:" (the label in the page\'s language)']);
+    expect(note('<span class="small">Touches: Data it needs (mock)</span>')).toEqual(['[questions] open question 3 has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them']);
+    // The label is the page's own word in another language, and a question with no note has nothing to check.
+    expect(note('<span class="small">Betrifft: Daten</span>')).toEqual([]);
+    expect(note('')).toEqual([]);
+  });
+
+  it('names a note number listed twice in one drawing\'s notes list', () => {
+    const page = example('docs-redesign/r1');
+    const twice = '<li data-n="2"><b>Section select</b> The same filter as on a desktop, as one select.</li>\n';
+    expect(found(page, 'pins')).toEqual([]);
+    expect(found(changed(page, twice, twice + twice), 'pins')).toEqual(['[pins] #draw-list-phone: note 2 listed twice in its notes list']);
+  });
+
+  it('names an overview thumbnail that shows a drawing of another option, or one outside #design', () => {
+    const page = example('team-tasks/r1');
+    expect(found(page, 'overview')).toEqual([]);
+    const swapped = changed(changed(changed(page,
+      'href="#option-a"><span class="mini" data-mini-of="draw-a">', 'href="#option-a"><span class="mini" data-mini-of="draw-x">'),
+    'href="#option-b"><span class="mini" data-mini-of="draw-b">', 'href="#option-b"><span class="mini" data-mini-of="draw-a">'),
+    'href="#option-a"><span class="mini" data-mini-of="draw-x">', 'href="#option-a"><span class="mini" data-mini-of="draw-b">');
+    expect(found(swapped, 'overview')).toEqual([
+      '[overview] the thumbnail of #option-a shows "draw-b", which is not a drawing of #option-a',
+      '[overview] the thumbnail of #option-b shows "draw-a", which is not a drawing of #option-b',
+    ]);
+    const one = example('account-settings/r1');
+    expect(found(one, 'overview')).toEqual([]);
+    expect(found(changed(one, 'href="#design"><span class="mini" data-mini-of="draw-design">', 'href="#design"><span class="mini" data-mini-of="draw-place">'), 'overview'))
+      .toEqual(['[overview] the thumbnail of #design shows "draw-place", which is not a drawing of #design']);
+  });
+
+  it('takes a flow\'s grid numbers only as plain positive integers', () => {
+    const page = example('invite-teammate/r1');
+    expect(found(page, 'flow')).toEqual([]);
+    expect(found(changed(page, '<div class="flow" data-cols="3">', '<div class="flow" data-cols="03">'), 'flow')).toEqual(['[flow] data-cols="03"; a flow has 2, 3 or 4 columns']);
+    for (const bad of ['data-row="01" data-col="2"', 'data-row="1" data-col="02"', 'data-row="1.0" data-col="2"', 'data-row=" 1" data-col="2"', 'data-row="1e0" data-col="2"']) {
+      const got = found(changed(page, 'data-row="1" data-col="2"', bad), 'flow');
+      expect(got.length, bad).toBe(1);
+      expect(got[0], bad).toMatch(/^\[flow\] the box ".+" is off the grid: data-row 1 to 10, data-col 1 to 3$/);
+    }
+  });
+
+  it('lists at most ten page values in one finding, and cuts a joined list of values like one value', () => {
+    const page = example('team-tasks/r2');
+    const at = page.indexOf('</fieldset>', page.indexOf('data-q="option"'));
+    // Five thousand more option cards in the answer block, each value and data-say short enough to be echoed whole.
+    const cards = Array.from({ length: 5000 }, (_, i) => `<label><input type="radio" name="option" value="Z${i}" data-say="${'y'.repeat(40)}"> <b>N</b></label>`).join('');
+    const differ = found(page.slice(0, at) + cards + page.slice(at), 'answer').filter((f) => f.includes('the options of the answer block'));
+    expect(differ).toHaveLength(1);
+    expect(differ[0]).toContain(', and 4992 more)');
+    // Pins used twice in one drawing: the joined list is cut at 40 characters, as any echoed value is.
+    const pins = Array.from({ length: 400 }, (_, i) => `<span data-note="${i + 100}"></span><span data-note="${i + 100}"></span>`).join('');
+    const twice = found(page.replace(/(<figure class="drawing" id="draw-list"[^>]*>)/, `$1${pins}`), 'pins').filter((f) => f.endsWith('used twice'));
+    expect(twice).toEqual([`[pins] #draw-list: pin ${Array.from({ length: 400 }, (_, i) => i + 100).join(', ').slice(0, 40)}... used twice`]);
+  });
+
+  it('prints the --frame-look error with its control characters escaped', async () => {
+    const { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } = await import('node:fs');
+    const os = await import('node:os');
+    const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
+    try {
+      mkdirSync(path.join(at, 'real'));
+      const link = path.join(at, 'r\u001b[31m1‮');
+      symlinkSync(path.join(at, 'real'), link);
+      const errors = [];
+      expect(check.main(['--frame-look', link], { log: () => {}, error: (m) => errors.push(m) })).toBe(2);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain('r\\u001b[31m1\\u202e');
+      expect(errors[0].match(/[\u0000-\u001f\u007f-\u009f‮]/)).toBe(null);
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a revision named r0 or with a leading zero, in the page facts and in CHOICE.md', async () => {
+    const page = example('team-tasks/r2');
+    expect(found(page, 'revision')).toEqual([]);
+    for (const name of ['r007', 'r0', 'r02']) {
+      const facts = changed(page, 'revision <code>r2</code>', `revision <code>${name}</code>`);
+      expect(found(facts, 'revision'), name).toEqual([`[revision] the page facts name revision ${name}; a revision is r1, r2, and so on, with no leading zero`]);
+    }
+    // In CHOICE.md the name is refused before Replaces is compared: r007 is no revision to name the one before.
+    const { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
+    const os = await import('node:os');
+    for (const name of ['r2', 'r007', 'r0', 'r02']) {
+      const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
+      try {
+        cpSync(path.join(skill, 'assets/proposals/team-tasks'), path.join(at, 'team-tasks'), { recursive: true });
+        const file = path.join(at, 'team-tasks/r2/CHOICE.md');
+        if (name !== 'r2') writeFileSync(file, changed(readFileSync(file, 'utf8'), /^- Revision: r2$/m, `- Revision: ${name}`));
+        expect(check.checkTarget(path.join(at, 'team-tasks/r2')), name).toEqual(name === 'r2' ? [] : [
+          `CHOICE.md: [choice] Revision "${name}" is not the folder's "r2"`,
+          `CHOICE.md: [choice] Revision "${name}" names no revision: a revision is r1, r2, and so on, with no leading zero`,
+        ]);
+      } finally {
+        rmSync(at, { recursive: true, force: true });
+      }
+    }
+  });
+});

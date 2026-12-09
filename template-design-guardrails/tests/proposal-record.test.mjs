@@ -1241,9 +1241,10 @@ describe('the read status of each file, calendar dates, bounded echoes and map t
     const found = check.checkTarget(file);
     // The 400 pins with no note, the list of them used twice, and the 10 findings of the long values.
     expect(found.length).toBe(411);
-    // A list stops after 10 entries with "and N more", joined as the list is (L3: a space before "and" in a list of names).
-    expect(found).toContain(`proposal.html: [pins] #draw-list: pin ${many.slice(0, 10).map((_, i) => i + 100).join(', ')}, and 390 more used twice`);
-    expect(found.some((f) => f.startsWith(`proposal.html: [text] <what ${many.slice(0, 10).join(' ')} and 390 more> is not an HTML element`))).toBe(true);
+    // A list of page values is cut like one value: its first 40 characters, then "...".
+    const cut = (s) => `${s.slice(0, 40)}...`;
+    expect(found).toContain(`proposal.html: [pins] #draw-list: pin ${cut(many.map((_, i) => i + 100).join(', '))} used twice`);
+    expect(found.some((f) => f.startsWith(`proposal.html: [text] <what ${cut(many.join(' '))}> is not an HTML element`))).toBe(true);
     // No long value is echoed past the 40-character cut, and no line passes the longest fixed message by much.
     const out = run(file);
     for (const line of [...found, ...out.lines]) {

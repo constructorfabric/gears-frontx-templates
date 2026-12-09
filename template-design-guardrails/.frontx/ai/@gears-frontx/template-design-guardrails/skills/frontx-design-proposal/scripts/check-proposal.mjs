@@ -115,7 +115,8 @@
  *   design with no option fields; ids unique;
  * - overview: every option (or the one design) has exactly one overview link
  *   that holds its thumbnail and its name, the link's target exists, and the
- *   thumbnail's drawing exists; with options, the overview and the
+ *   thumbnail's drawing exists and is a drawing of that option (or of
+ *   #design); with options, the overview and the
  *   recommendation each mark exactly one link recommended
  *   (.opt-link.recommended), and every such mark names the same option;
  * - pins: every data-note in a drawing has a note, every note a pin, numbers
@@ -132,7 +133,8 @@
  *   (no script, no reference outside the page), or an img whose src is a
  *   data: image under the survey's size cap; with survey.json beside the
  *   page, the same mark the survey gives (brandMark), and when it gives
- *   brandDefs, the logo defined once and never inlined again;
+ *   brandDefs, the logo defined once and never inlined again; anywhere on
+ *   the page, a <use> that refers to anything but #brand-mark;
  * - text: a {{placeholder}}, TODO, REPLACE or <what goes here> left in the
  *   visible text or an aria-label (written as a tag, it is an element name
  *   that is not HTML, which a browser shows as nothing), garbled characters (UTF-8 read as another
@@ -199,10 +201,11 @@
  *   the script fills ({subject}, {letter}, {name}, {answer}, {changes});
  * - revision: in a folder check, page facts that do not name the folder's
  *   page id and revision exactly (the data-subject then names the folder's); from r2 on, no "Changed since r<n-1>:" line in the head, or
- *   one without links or with a link to nothing; in r1, such a line.
+ *   one without links or with a link to nothing; in r1, such a line; a
+ *   revision named r0 or with a leading zero (r007).
  * Optional parts (references/page-parts.md, "Optional parts"):
  * - flow: a flow outside #flow or more than one; a box off the grid
- *   (data-row, data-col) or two on one cell; a step that neither links a
+ *   (data-row, data-col, each a plain positive integer) or two on one cell; a step that neither links a
  *   drawing nor is marked outside the app (data-outside), or whose name is no
  *   screen of the map (without a map: not in the caption of the drawing it
  *   links); not exactly one start (data-start) or a start that is
@@ -235,9 +238,9 @@
  * For a revision folder also survey.json (missing is a finding) and CHOICE.md:
  * required fields, no <placeholder>, the optional parts each said added or not
  * added with a reason, and each matching the page (guarantees: added when a
- * promising sentence links a pin), a known Status, Replaces naming the previous
- * revision, the options matching the page, Chosen one of them whenever it is
- * given, and the selection and hand-off fields by one requirement table per
+ * promising sentence links a pin), a known Status, a Revision with no leading
+ * zero, Replaces naming the previous revision, the options matching the page,
+ * Chosen one of them whenever it is given, and the selection and hand-off fields by one requirement table per
  * record state (awaiting, selected, declined, and replaced after feedback, after
  * a selection or after a refusal; a mix of them is one finding); the revision
  * before it replaced, and a replaced selection or refusal followed by the
@@ -412,14 +415,15 @@ const headsEveryColumn = (table) => {
 };
 /**
  * The revision the top bar's page facts give: the second code (r<n>), else the words "revision r<n>".
- * The number is a BigInt of the digits, never a Number: a Number rounds a suffix past 2**53 - 1, and
- * r10000000000000000 would read as one revision with r9999999999999999 beside it.
+ * The digits come back as text: the caller refuses r0 and a leading zero (r007) before it reads them as a
+ * BigInt, never a Number: a Number rounds a suffix past 2**53 - 1, and r10000000000000000 would read as one
+ * revision with r9999999999999999 beside it.
  */
 const revisionOf = (meta) => {
   if (!meta) return null;
   const code = find(meta, (n) => n.tag === 'code').map((n) => norm(textOf(n)))[1];
   const m = /^r(\d+)$/.exec(code ?? '') ?? /revision\s+r(\d+)/i.exec(textOf(meta));
-  return m ? BigInt(m[1]) : null;
+  return m ? m[1] : null;
 };
 
 // The tokenizer below follows the HTML standard's tokenizer, and the parts of its tree builder that
@@ -466,8 +470,8 @@ const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.s
 const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
-// A list of page values a finding echoes, joined by ", " (or `sep`): its first LISTED entries, then how many more there are.
-const listOf = (xs, sep = ', ') => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(sep)}${sep}and ${xs.length - LISTED} more` : xs.join(sep));
+// A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
+const listOf = (xs) => (xs.length > LISTED ? `${xs.slice(0, LISTED).join(', ')}, and ${xs.length - LISTED} more` : xs.join(', '));
 
 /** The comment that opens at html[lt] ("<!--"), read as a browser reads it: { end, text, closed }; an unclosed one runs to the end of the page. */
 function readComment(html, lt) {
@@ -1158,16 +1162,16 @@ function checkAgainstSurvey({ look, drawings, survey, spaceless, add }) {
       const nav = w.children.find((c) => typeof c !== 'string' && (hasClass(c, 'd-side') || hasClass(c, 'd-top')));
       if (!phone && w.attrs['data-why'] === undefined) {
         const lack = missing(w, variants.window);
-        if (lack.length) add('variants', `#${clip(d.attrs.id)}: an app window without ${listOf(lack.map(clip))} (survey.json variants.window ${snippet(variants.window)})`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: an app window without ${clip(lack.join(', '))} (survey.json variants.window ${snippet(variants.window)})`);
       }
       if (nav && nav.attrs['data-why'] === undefined) {
         const want = phone ? variants.phone : variants.nav;
         const lack = missing(nav, want);
-        if (lack.length) add('variants', `#${clip(d.attrs.id)}: ${phone ? 'the phone header' : 'the navigation'} lacks ${listOf(lack.map(clip))} (survey.json variants.${phone ? 'phone' : 'nav'} ${snippet(want)}); or say why in data-why`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: ${phone ? 'the phone header' : 'the navigation'} lacks ${clip(lack.join(', '))} (survey.json variants.${phone ? 'phone' : 'nav'} ${snippet(want)}); or say why in data-why`);
       }
       for (const brand of find(w, (n) => hasClass(n, 'd-brand'))) {
         const lack = brand.attrs['data-why'] === undefined ? missing(brand, variants.brand) : [];
-        if (lack.length) add('variants', `#${clip(d.attrs.id)}: the brand lacks ${listOf(lack.map(clip))} (survey.json variants.brand ${snippet(variants.brand)})`);
+        if (lack.length) add('variants', `#${clip(d.attrs.id)}: the brand lacks ${clip(lack.join(', '))} (survey.json variants.brand ${snippet(variants.brand)})`);
         else if (brand.attrs['data-why'] === undefined && /\bd-brand--logo\b/.test(variants.brand) && !find(brand, (n) => hasClass(n, 'd-logo')).length) add('mark', `#${clip(d.attrs.id)}: the brand has no logo (.d-logo); paste survey.json brandHtml as it is`);
       }
     }
@@ -1362,12 +1366,37 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
   if (defs.length && inside(defs[0], (a) => a.tag === 'main')) add('mark', 'the logo definition (svg.brand-defs) sits right after <body>, outside main');
   if (defs.length === 1 && !brandSymbol) add('mark', 'svg.brand-defs holds no <symbol id="brand-mark">');
   if (brandSymbol) checkBrandSymbol(defs[0], survey, add);
-  // The whole page is counted too: one use for each logo (.d-logo) and the cap inside the logo definition, nothing
-  // more. A definition over its cap is named once, above; the page count names uses beyond it elsewhere.
-  const uses = find(root, (n) => n.tag === 'use').length;
+  // A browser draws the target of each <use>, so a chain of symbols using each other draws shapes without bound.
+  // The cap holds only inside svg.brand-defs: outside it a use refers to the logo defined once and nothing else, and
+  // inside it a use refers only to an id of that same definition, so every link of a chain lies within the cap.
+  // The whole page is counted too: one use for each logo (.d-logo) and the cap inside the definition, nothing more.
+  const uses = find(root, (n) => n.tag === 'use');
   const logos = find(root, (n) => hasClass(n, 'd-logo')).length;
-  const inDefs = defs.reduce((sum, d) => sum + find(d, (n) => n.tag === 'use').length, 0);
-  if (inDefs <= BRAND_USE_CAP && uses > logos + BRAND_USE_CAP) add('mark', `the page holds ${uses} <use> elements, more than the ${logos + BRAND_USE_CAP} its logos and the logo definition need (one in each .d-logo, ${BRAND_USE_CAP} in svg.brand-defs): a browser draws the target of each use`);
+  if (uses.length > logos + BRAND_USE_CAP) add('mark', `the page holds ${uses.length} <use> elements, more than the ${logos + BRAND_USE_CAP} its logos and the logo definition need (one in each .d-logo, ${BRAND_USE_CAP} in svg.brand-defs): a browser draws the target of each use`);
+  // The element a use draws is the first one with its id, as a browser finds it.
+  const firstById = new Map();
+  for (const n of find(root, (x) => x.attrs.id !== undefined)) if (!firstById.has(`#${decodeHtml(n.attrs.id)}`)) firstById.set(`#${decodeHtml(n.attrs.id)}`, n);
+  // Each subtree is walked once, however many uses refer to it: per use the walk would grow with the square of the page.
+  const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
+  const idsIn = new Map();
+  const holdsUse = new Map();
+  // The logo definition a node lies in, by one walk up its ancestors against the set of definitions: per use a walk per
+  // definition would grow with uses times definitions.
+  const defSet = new Set(defs);
+  const defOf = (node) => { for (let n = node.parent; n; n = n.parent) if (defSet.has(n)) return n; return undefined; };
+  for (const u of uses) {
+    const refs = ['href', 'xlink:href'].filter((k) => u.attrs[k] !== undefined).map((k) => decodeHtml(u.attrs[k]));
+    const shown = refs.length ? refs.map((r) => snippet(r)).join(' and ') : 'nothing';
+    const home = defOf(u);
+    if (home) {
+      const ids = once(idsIn, home, () => new Set(find(home, (n) => n.attrs.id !== undefined).map((n) => `#${decodeHtml(n.attrs.id)}`)));
+      if (refs.length !== 1 || !ids.has(refs[0])) add('mark', `a <use> in the logo definition (svg.brand-defs) refers to ${shown}; a use there refers only to an id defined in that same definition`);
+    } else if (refs.length !== 1 || refs[0] !== '#brand-mark') add('mark', `a <use> refers to ${shown}; a use on the page refers only to the logo defined once (href="#brand-mark")`);
+    else if (!isLogoPart(u)) add('mark', 'a <use> stands outside a logo (.d-logo) and the logo definition (svg.brand-defs); a use draws only the logo, inside a .d-logo');
+    // What it draws may hold a use only inside the logo definition, where the cap holds every link of a chain.
+    const target = refs.length === 1 ? firstById.get(refs[0]) : undefined;
+    if (target && !defSet.has(target) && !defOf(target) && once(holdsUse, target, () => find(target, (n) => n.tag === 'use').length > 0)) add('mark', `a <use> refers to ${shown}, an element outside the logo definition (svg.brand-defs) that holds another <use>; uses of uses draw shapes without bound`);
+  }
 
   // drawings and notes
   const drawings = find(main, (n) => n.tag === 'figure' && hasClass(n, 'drawing'));
@@ -1397,10 +1426,13 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
     const pinSet = new Set();
     const dup = new Set();
     for (const p of pins) (pinSet.has(p) ? dup : pinSet).add(p);
-    if (dup.size) add('pins', `#${clip(d.attrs.id)}: pin ${listOf([...dup].map(clip))} used twice`);
+    if (dup.size) add('pins', `#${clip(d.attrs.id)}: pin ${clip([...dup].join(', '))} used twice`);
     const list = notesFor.get(d.attrs.id);
     const notes = list ? find(list, (n) => n.tag === 'li').map((n) => n.attrs['data-n']) : [];
-    const noteSet = new Set(notes);
+    const noteSet = new Set();
+    const twice = new Set();
+    for (const n of notes) (noteSet.has(n) && n !== undefined ? twice : noteSet).add(n);
+    if (twice.size) add('pins', `#${clip(d.attrs.id)}: note ${clip([...twice].join(', '))} listed twice in its notes list`);
     for (const p of pinSet) if (!noteSet.has(p)) add('pins', `#${clip(d.attrs.id)}: pin ${clip(p)} has no note`);
     for (const n of notes) if (!pinSet.has(n)) add('pins', `#${clip(d.attrs.id)}: note ${clip(n)} has no pin`);
     const canvas = find(d, (n) => hasClass(n, 'canvas'))[0];
@@ -1453,6 +1485,11 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       const mini = find(link, (n) => hasClass(n, 'mini'))[0];
       if (!mini) add('overview', `the link to #${clip(target)} holds no thumbnail (.mini)`);
       else if (!drawingIds.has(mini.attrs['data-mini-of'])) add('overview', `the thumbnail of #${clip(target)} shows ${snippet(mini.attrs['data-mini-of'])}, which is not a drawing`);
+      else {
+        // The card of an option (or of #design) shows a drawing of that option: swapped thumbnails would show B under A's name.
+        const opt = optionNodes.find((o) => o.attrs.id === target);
+        if (opt && !find(opt, (n) => n.tag === 'figure' && hasClass(n, 'drawing') && n.attrs.id === mini.attrs['data-mini-of']).length) add('overview', `the thumbnail of #${clip(target)} shows ${snippet(mini.attrs['data-mini-of'])}, which is not a drawing of #${clip(target)}`);
+      }
       if (!find(link, (n) => hasClass(n, 'opt-name')).length) add('overview', `the link to #${clip(target)} holds no name (.opt-name)`);
     }
     const linksTo = countBy(links, hrefOf);
@@ -1519,7 +1556,7 @@ export function checkPage(html, { survey = null, folder = null } = {}) {
       if (count !== 1) add('overview', `#${clip(id)} marks ${count} options recommended (.opt-link.recommended); exactly one, the option the page suggests`);
     }
     const named = [...new Set(marks.map(hrefOf))];
-    if (named.length > 1) add('overview', `the recommended marks (.opt-link.recommended) name different options: ${listOf(named.map(clip))}; every mark names the one recommended option`);
+    if (named.length > 1) add('overview', `the recommended marks (.opt-link.recommended) name different options: ${clip(named.join(', '))}; every mark names the one recommended option`);
   }
   checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english, folder, add });
   checkViews({ how, screens, optionNodes, add });
@@ -1590,7 +1627,7 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
     return {
       input,
       text: label ? norm(proseOf(label, (n) => hasClass(n, 'tag') || hasClass(n, 'small'))) : '',
-      name: label ? norm(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] })) : '',
+      name: label ? norm(decodeHtml(textOf(find(label, (n) => n.tag === 'b')[0] ?? { children: [] }))) : '',
       suggested: !!label && find(label, (n) => hasClass(n, 'tag') && (english ? norm(textOf(n)) === 'suggested' : norm(textOf(n)) !== '')).length > 0,
       checked: input.attrs.checked !== undefined,
     };
@@ -1602,7 +1639,8 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   if (!optGroup) add('answer', 'no "Which option?" group (fieldset data-q="option")');
   else {
     const picks = picksOf(optGroup, 'option');
-    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: norm(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] })) })) : DESIGN_PICKS;
+    // The visible names decoded with the rules data-say is read by, so a name holding "&amp;" compares with its data-say.
+    const want = withOptions ? optionNodes.map((o) => ({ value: (o.attrs['data-option'] ?? '').toUpperCase(), name: norm(decodeHtml(textOf(find(o, (n) => n.tag === 'h3')[0] ?? { children: [] }))) })) : DESIGN_PICKS;
     const have = picks.map((p) => ({ value: p.input.attrs.value ?? '', name: p.name, say: norm(p.input.attrs['data-say'] ?? '') }));
     // On a page in another language the two cards of one design are named in that language: their values bind, a
     // name and a data-say. Copy answer writes the checked card's data-say, so every card carries one.
@@ -1638,6 +1676,10 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   const asked = new Set(blockQs.map((g) => g.attrs['data-q']));
   const itemOf = firstBy(items, (x) => x.attrs.id.slice(2));
   for (const n of pageQs) if (!asked.has(n)) add('answer', `open question ${clip(n)} is not in the answer block (fieldset data-q=${snippet(n)})`);
+  // CHOICE.md carries the note in round brackets, so a bracket inside it could not be told from the end of the record's.
+  for (const li of items) if (touchNote(li) === null) add('questions', `open question ${clip(li.attrs.id.slice(2))} has a note on the part it touches without a "Label: text" form; write it as "Touches: ..." (the label in the page's language)`);
+  for (const li of items) if (touchNote(li) === '') add('questions', `open question ${clip(li.attrs.id.slice(2))} has a note on the part it touches with nothing after its label; name the part it touches after "Touches:" (the label in the page's language)`);
+  for (const li of items) if (/[()]/.test(touchNote(li) ?? '')) add('questions', `open question ${clip(li.attrs.id.slice(2))} has round brackets in its note on the part it touches, which CHOICE.md cannot record; reword the note without them`);
   for (const g of blockQs) {
     const n = g.attrs['data-q'] ?? '';
     if (!itemOf.has(n)) { add('answer', `the answer block asks question ${snippet(n)}, which the open questions do not have (#q-${clip(n)})`); continue; }
@@ -1659,6 +1701,18 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   if (!find(form, (n) => n.tag === 'textarea' && n.attrs.name === 'changes' && inside(n, (a) => a.tag === 'label')).length) add('answer', 'no "Anything to change?" textarea (name="changes") inside its label');
   for (const id of ['answer-text', 'answer-copy', 'answer-state']) if (!find(form, (n) => n.attrs.id === id).length) add('answer', `the answer block has no #${clip(id)}`);
 }
+
+/**
+ * An open question's note on the part it touches: the first .small of li#q-N that is not its .why, without the label
+ * up to the first colon ("Touches:" in English, the page's own word in another language). Undefined when the question
+ * has no note; null when the note has no colon.
+ */
+const touchNote = (li) => {
+  const note = find(li, (x) => hasClass(x, 'small') && !hasClass(x, 'why'))[0];
+  if (!note) return undefined;
+  const m = /^[^:：]+[:：](.*)$/.exec(norm(textOf(note)));
+  return m ? norm(m[1]) : null;
+};
 
 /** text holds token whole: no letter, digit, "_" or "-" right before or after it. */
 const wholeToken = (text, token) => new RegExp(`(?<![\\w-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text);
@@ -1937,7 +1991,11 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   if (head) {
     const meta = topMeta;
     const changed = find(head, (n) => hasClass(n, 'changed'))[0];
-    const n = revisionOf(meta) ?? 1n;
+    const digits = revisionOf(meta);
+    // A revision is named as its folder is (r1, r2, ...): r0 or a leading zero (r007) names no revision.
+    const named = digits === null || REVISION.test(`r${digits}`);
+    if (!named) add('revision', `the page facts name revision r${clip(digits)}; a revision is r1, r2, and so on, with no leading zero`);
+    const n = named && digits !== null ? BigInt(digits) : 1n;
     const since = (text) => (english ? text.startsWith(`Changed since r${n - 1n}:`) : new RegExp(`(^|[^\\w])r${n - 1n}\\s*:`).test(text));
     if (n > 1n) {
       if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${n} needs the line "Changed since r${n - 1n}: ..." (.changed) in the head`);
@@ -1946,7 +2004,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
         for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${clip(a.attrs.href)}, which does not exist`);
       }
-    } else if (changed) add('revision', 'r1 has no "Changed since" line');
+    } else if (changed && named) add('revision', 'r1 has no "Changed since" line');
   }
   return { guarantees };
 }
@@ -1964,7 +2022,7 @@ function checkFlow({ flowSec, main, map, english, add }) {
   if (!flow || flows.length !== 1) add('flow', '#flow holds the page\'s one flow (div.flow)');
   if (!flow) return;
   const cols = Number(flow.attrs['data-cols'] ?? 3);
-  if (![2, 3, 4].includes(cols)) add('flow', `data-cols=${snippet(flow.attrs['data-cols'])}; a flow has 2, 3 or 4 columns`);
+  if (![2, 3, 4].includes(cols) || (flow.attrs['data-cols'] !== undefined && !/^[1-9]\d*$/.test(flow.attrs['data-cols']))) add('flow', `data-cols=${snippet(flow.attrs['data-cols'])}; a flow has 2, 3 or 4 columns`);
   const KINDS = ['flow-step', 'flow-decision', 'flow-end'];
   const nodes = find(flow, (n) => KINDS.some((k) => hasClass(n, k)));
   const edges = find(flow, (n) => hasClass(n, 'flow-edge'));
@@ -1975,8 +2033,10 @@ function checkFlow({ flowSec, main, map, english, add }) {
     const id = n.attrs.id;
     if (!id) { add('flow', `the box ${snippet(label(n))} has no id`); continue; }
     ids.set(id, n);
+    // Written as plain positive integers: Number() would read "02", " 2" or "2e0" as 2, and CSS grid lines would not.
+    const asWritten = /^[1-9]\d*$/.test(n.attrs['data-row'] ?? '') && /^[1-9]\d*$/.test(n.attrs['data-col'] ?? '');
     const row = Number(n.attrs['data-row']); const col = Number(n.attrs['data-col']);
-    if (!Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box ${snippet(label(n))} is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
+    if (!asWritten || !Number.isInteger(row) || row < 1 || row > 10 || !Number.isInteger(col) || col < 1 || col > cols) add('flow', `the box ${snippet(label(n))} is off the grid: data-row 1 to 10, data-col 1 to ${cols}`);
     else if (cells.has(`${row}/${col}`)) add('flow', `${snippet(label(n))} and ${snippet(label(cells.get(`${row}/${col}`)))} sit on one cell (row ${row}, column ${col})`);
     else cells.set(`${row}/${col}`, n);
   }
@@ -1992,7 +2052,7 @@ function checkFlow({ flowSec, main, map, english, add }) {
     const drawing = target && drawingById.get(target);
     if (!drawing) add('flow', `the step ${snippet(label(s))} links no drawing; link the drawing that shows it, or mark it outside the app (data-outside)`);
     if (!find(s, (n) => hasClass(n, 'flow-name')).length) add('flow', `the step ${snippet(label(s))} has no name (.flow-name)`);
-    else if (mapNames && !mapNames.has(label(s))) add('flow', `the step ${snippet(label(s))} is not a screen of the map (${listOf([...mapNames].map(clip))})`);
+    else if (mapNames && !mapNames.has(label(s))) add('flow', `the step ${snippet(label(s))} is not a screen of the map (${clip([...mapNames].join(', '))})`);
     else if (!mapNames && drawing) {
       const cap = find(drawing, (n) => n.tag === 'figcaption')[0];
       if (!cap || !norm(textOf(cap)).toLowerCase().includes(label(s).toLowerCase())) add('flow', `the step ${snippet(label(s))} is not the name of the drawing it links (#${clip(target)}'s caption); a page without a map names a step by its screen's drawing`);
@@ -2259,10 +2319,10 @@ function checkText({ root, add }) {
     for (const c of n.children) if (typeof c === 'string') scan(c);
     for (const [, v] of n.list ?? []) scan(v);
   }
-  if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${listOf([...controls])}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);
+  if (controls.size) add('text', `the text holds the control character${controls.size > 1 ? 's' : ''} ${[...controls].join(', ')}, which a reader cannot see; remove ${controls.size > 1 ? 'them' : 'it'}`);
   for (const n of walk(root)) {
     // A placeholder written as <what goes here> is read as an element a browser shows as nothing.
-    if (n.ns === 'html' && !HTML_ELEMENTS.has(n.tag) && !NO_SUCH_ELEMENT.has(n.tag) && !NOT_ALLOWED.has(n.tag)) add('text', `<${clip(n.tag)}${n.list.length ? ` ${listOf(n.list.map(([k]) => clip(k)), ' ')}` : ''}> is not an HTML element, so a browser shows nothing for it; write the text it stands for, or escape "<" as &lt;`);
+    if (n.ns === 'html' && !HTML_ELEMENTS.has(n.tag) && !NO_SUCH_ELEMENT.has(n.tag) && !NOT_ALLOWED.has(n.tag)) add('text', `<${clip(n.tag)}${n.list.length ? ` ${clip(n.list.map(([k]) => k).join(' '))}` : ''}> is not an HTML element, so a browser shows nothing for it; write the text it stands for, or escape "<" as &lt;`);
     const label = n.attrs['aria-label'];
     if (label && /<[a-zA-Z][a-zA-Z0-9 ,.'-]{0,60}>|\bREPLACE\b|\bTODO\b|\{\{/.test(label)) add('text', `aria-label ${snippet(label)} still holds template text`);
   }
@@ -2570,7 +2630,9 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
   const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
   const rev = revNo === undefined ? 0n : BigInt(revNo);
-  if (rev && fields.has('Replaces')) {
+  // A revision is named as its folder is (r1, r2, ...): r0 or a leading zero (r007) names no revision.
+  if (revNo !== undefined && !REVISION.test(`r${revNo}`)) add(`Revision ${snippet(fields.get('Revision'))} names no revision: a revision is r1, r2, and so on, with no leading zero`);
+  else if (rev && fields.has('Replaces')) {
     const want = rev > 1n ? `r${rev - 1n}` : 'none';
     if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${rev} replaces ${want}`);
   }
@@ -3154,7 +3216,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     if (argv.length !== 2 || argv[1].startsWith('--')) { error(`--frame-look takes one revision folder\n\n${USAGE}`); return 2; }
     let code, text;
     try { ({ code, text } = frameLookOutput(argv[1])); } catch (err) { code = 2; text = `--frame-look: the revision folder cannot be read (${clip(err?.code ?? 'error')})`; }
-    if (code) error(text); else log(text);
+    if (code) error(forTerminal(text)); else log(text);
     return code;
   }
   const unknown = argv.filter((a) => a.startsWith('--'));

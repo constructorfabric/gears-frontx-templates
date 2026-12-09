@@ -62,8 +62,11 @@ const METAS = "the page has meta tags other than the skeleton's";
 const UNREAD = 'markup the check cannot read';
 const IN_TEXT = (tag) => `markup inside the text of a <${tag}> block`;
 const SVG_ONLY = "an svg on a proposal page holds only drawing elements";
-/** An inline chart an agent would write: every element of the svg allow-list, fragment references only, named by aria-label. */
-const HONEST_SVG = `<svg viewBox="0 0 40 20" width="40" height="20" role="img" aria-label="Tasks done per week"><defs><linearGradient id="hs-lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0.2"/></linearGradient><radialGradient id="hs-rg"><stop offset="0" stop-color="currentColor"/></radialGradient><clipPath id="hs-clip"><rect width="40" height="20" rx="2"/></clipPath><mask id="hs-mask"><rect width="40" height="20" fill="currentColor"/></mask><symbol id="hs-dot" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></symbol></defs><g clip-path="url(#hs-clip)" mask="url(#hs-mask)"><rect x="2" y="8" width="6" height="12" fill="url(#hs-lg)"></rect><ellipse cx="20" cy="10" rx="3" ry="2" fill="url(&quot;#hs-rg&quot;)"/><line x1="0" y1="19" x2="40" y2="19" stroke="currentColor"/><polyline points="0,10 10,5 20,8" fill="none" stroke="currentColor"/><polygon points="30,2 34,8 26,8"/><path d="M0 0h1"/><use href="#hs-dot" x="36" y="2" width="2" height="2"/></g></svg>`;
+/**
+ * An inline chart an agent would write: every element of the svg allow-list, fragment references only, named by
+ * aria-label. A <use> apart: on the page it draws only the logo (href="#brand-mark", inside a .d-logo).
+ */
+const HONEST_SVG = `<svg viewBox="0 0 40 20" width="40" height="20" role="img" aria-label="Tasks done per week"><defs><linearGradient id="hs-lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0.2"/></linearGradient><radialGradient id="hs-rg"><stop offset="0" stop-color="currentColor"/></radialGradient><clipPath id="hs-clip"><rect width="40" height="20" rx="2"/></clipPath><mask id="hs-mask"><rect width="40" height="20" fill="currentColor"/></mask><symbol id="hs-dot" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></symbol></defs><g clip-path="url(#hs-clip)" mask="url(#hs-mask)"><rect x="2" y="8" width="6" height="12" fill="url(#hs-lg)"></rect><ellipse cx="20" cy="10" rx="3" ry="2" fill="url(&quot;#hs-rg&quot;)"/><line x1="0" y1="19" x2="40" y2="19" stroke="currentColor"/><polyline points="0,10 10,5 20,8" fill="none" stroke="currentColor"/><polygon points="30,2 34,8 26,8"/><path d="M0 0h1"/></g></svg>`;
 const COMMENT = 'a comment holds markup';
 const TITLE = 'a <title> outside the document head';
 
@@ -154,6 +157,10 @@ describe('check-proposal.mjs fails closed on markup it cannot read', () => {
 
   it('accepts an svg of every drawing element, each closed by its own end tag', () => {
     expect(findings(atEnd(HONEST_SVG))).toEqual([]);
+    // A use of the chart's own symbol is a use of something other than the logo.
+    const withUse = HONEST_SVG.replace('</g>', '<use href="#hs-dot" x="36" y="2" width="2" height="2"/></g>');
+    expect(withUse).not.toBe(HONEST_SVG);
+    expect(findings(atEnd(withUse))).toContain('[mark] a <use> refers to "#hs-dot"; a use on the page refers only to the logo defined once (href="#brand-mark")');
   });
 
   it('accepts every logo the survey cleans: its cleaner keeps the same svg elements the check allows', () => {

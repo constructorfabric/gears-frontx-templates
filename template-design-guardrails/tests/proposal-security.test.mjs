@@ -1472,7 +1472,8 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['xlink:href', '<svg><use xlink:href="#ho&#1;w"/></svg>'],
     ['src', '<span src="#ho&#1;w">x</span>'],
   ])('reports a control character a browser keeps in the address attribute %s', (name, html) => {
-    const found = findings(atEnd(html));
+    // A use of anything but the logo is a [mark] finding of its own (the page checks both design skills share).
+    const found = findings(atEnd(html)).filter((f) => f.startsWith('[external]'));
     expect(found, found.join('\n')).toEqual([`[external] <${html.match(/<(use|span)/)[1]} ${name}> holds a control character, which a browser keeps in the address; write the address without it`]);
   });
 
@@ -1595,7 +1596,12 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     const noRecord = (html) => check.checkPage(html).findings;
     const NO_RECORD = '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
     expect(noRecord(defs(-1))).toEqual([NO_RECORD]);
-    expect(noRecord(defs(0))).toEqual([NO_RECORD, '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound']);
+    // The page count names the uses beyond the cap too, as design-choice-page does: the two findings come together.
+    expect(noRecord(defs(0))).toEqual([
+      NO_RECORD,
+      '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound',
+      '[mark] the page holds 22 <use> elements, more than the 21 its logos and the logo definition need (one in each .d-logo, 16 in svg.brand-defs): a browser draws the target of each use',
+    ]);
   });
 
   it('accepts an https link to the tracker issue in the top bar\'s page facts only', () => {
