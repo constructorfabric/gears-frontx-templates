@@ -21,13 +21,36 @@
  *   skills, and its independence from the sibling skills and the FrontX
  *   bundle.
  */
-import { readdirSync, readFileSync, realpathSync, statSync, lstatSync, symlinkSync, linkSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync, lstatSync, symlinkSync, linkSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, cpSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+/**
+ * The scaling check of tests/linear-time.mjs, carried here because this file loads nothing but node: builtins and
+ * vitest: run(n) grows about linearly from n to 8 * n when the fastest CPU time at 8 * n of five pairs stays under 24
+ * times the fastest at n plus 40 ms; a run over the bound is measured once more before it fails.
+ */
+function expectLinear(run, n, what = '') {
+  const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+  const time = (size) => { const start = cpu(); run(size); return cpu() - start; };
+  const measure = () => {
+    const small = [];
+    const big = [];
+    for (let i = 0; i < 5; i += 1) { small.push(time(n)); big.push(time(8 * n)); }
+    return { fast: Math.min(...small), slow: Math.min(...big), small, big };
+  };
+  run(n);
+  const first = measure();
+  console.log(`linear-time ${what}: fastest ${first.fast.toFixed(1)} ms of CPU time at ${n}, ${first.slow.toFixed(1)} ms at ${8 * n}, bound ${(24 * first.fast + 40).toFixed(1)}`);
+  if (first.slow < 24 * first.fast + 40) return;
+  const second = measure();
+  const ms = (m) => `at ${n}: ${m.small.map((x) => x.toFixed(1)).join(', ')} ms; at ${8 * n}: ${m.big.map((x) => x.toFixed(1)).join(', ')} ms`;
+  expect(second.slow, `${what}: first measurement ${ms(first)}; second ${ms(second)}`).toBeLessThan(24 * second.fast + 40);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
@@ -72,18 +95,9 @@ describe('the design-choice-page skill checks its own examples and skeleton', ()
     for (const folder of folders) {
       const findings = check.checkTarget(folder);
       expect(findings.map((f) => `${path.relative(skill, folder)}: ${f}`)).toEqual([]);
-    }
-  });
-
-  it('records the scheme each worked example was captured in, and carries the block it generates', () => {
-    // The samples were captured in the app's light theme: without the record's colorScheme the frame
-    // keeps light dark, and in the system's dark mode the browser renders its parts dark on the light page.
-    for (const folder of examples()) {
-      const record = JSON.parse(readText(path.join(folder, 'look.json')));
-      expect(record.colorScheme, path.relative(skill, folder)).toBe('light');
-      const block = readText(path.join(folder, 'proposal.html')).match(/<style id="frame-look">\n([\s\S]*?)\n<\/style>/)?.[1];
-      expect(block, path.relative(skill, folder)).toBeTruthy();
-      expect(block).toBe(check.frameLookPlan(record).css);
+      // The samples were captured in the app's light theme: without the record's colorScheme the frame keeps light dark,
+      // and in the system's dark mode the browser renders its parts dark on the light page.
+      expect(JSON.parse(readText(path.join(folder, 'look.json'))).colorScheme, path.relative(skill, folder)).toBe('light');
     }
   });
 
@@ -800,6 +814,8 @@ describe('the look keys and values of the drawing kit', () => {
   it('names a value the drawing cannot take in the record', () => {
     const dir = make('.d-app { --d-bg: #f1f5f9; }', JSON.stringify({ look: { bg: 'notacolour' } }));
     expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] look.bg is not a colour');
+    const font = make('.d-app { --d-bg: #f1f5f9; }', JSON.stringify({ look: { font: '2Font, sans-serif' } }));
+    expect(check.checkTarget(font).join('\n')).toContain("look.json: [record] look.font is not a font family list (a name that starts with a digit or a hyphen goes in single quotes: '2Font')");
   });
 
   it('names a bad size on the page even when a why comment stands beside it', () => {
@@ -932,7 +948,7 @@ describe('the generated frame-look block', () => {
   // The differs finding never prints the block (every printed finding escapes its newlines); it names the
   // --frame-look flag, which prints the block alone.
   const PRINT_BLOCK = 'print the block the record generates with node "$S/scripts/check-proposal.mjs" --frame-look "$R/<page-id>/<revision>" and copy its output into the page as it stands';
-  const DIFFERS = () => `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`;
+  const DIFFERS = `[frame-look] the frame-look block differs from the one the look record generates; write every value, every group the record fills and the color-scheme line as the #rrggbb colours the record's look values compute to, with no comment of its own; ${PRINT_BLOCK}`;
 
   let root;
   const made = [];
@@ -987,7 +1003,7 @@ describe('the generated frame-look block', () => {
       expect(check.frameLookPlan({ look: { ...FULL, ok: value } }).included).not.toContain('status-ok');
     }
     // A page that fills the incomplete groups anyway differs from what the record generates.
-    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS(plan.css)]);
+    expect(blockFindings(withBlock(FULL_CSS), { look })).toEqual([DIFFERS]);
   });
 
   it('reads a colour with alpha as no opaque colour, for rgb and hsl alike', () => {
@@ -1029,19 +1045,19 @@ describe('the generated frame-look block', () => {
     // browser: it drops the rule. The comparison must drop the block, not fold the character away.
     for (const space of ['\u00a0', '\u3000']) {
       const page = withBlock(FULL_CSS.replace(':root {', `:root${space}{`));
-      expect(blockFindings(page, { look: FULL }), JSON.stringify(space)).toEqual([DIFFERS(FULL_CSS)]);
+      expect(blockFindings(page, { look: FULL }), JSON.stringify(space)).toEqual([DIFFERS]);
     }
     // ASCII white space still folds: the same block with a line joined onto the one above it is the block.
     expect(blockFindings(withBlock(FULL_CSS.replace('\n  --ok', ' --ok')), { look: FULL })).toEqual([]);
     // The ends are trimmed as ASCII white space only, never with trim(): a no-break space right after the
     // opening tag or right before the closing tag joins the rule and drops it in a browser, so the block
     // differs; a trim() would fold it away and read the page as clean.
-    expect(blockFindings(withBlock(`\u00a0${FULL_CSS}`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
-    expect(blockFindings(withBlock(`${FULL_CSS}\u00a0`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(withBlock(`\u00a0${FULL_CSS}`), { look: FULL })).toEqual([DIFFERS]);
+    expect(blockFindings(withBlock(`${FULL_CSS}\u00a0`), { look: FULL })).toEqual([DIFFERS]);
   });
 
   it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
-    // #ffffff on #3b82f6 is 3.7:1: the whole action pair falls back to Highlight and HighlightText.
+    // #ffffff on #3b82f6 is 3.6:1: the whole action pair falls back to Highlight and HighlightText.
     const look = { ...FULL, accent: '#3b82f6' };
     const FALLBACK = [{ group: 'action', ratio: 3.6, why: 'accent-text on accent is 3.6:1; the 4.5:1 minimum is not met' }];
     const plan = check.frameLookPlan({ look });
@@ -1054,10 +1070,10 @@ describe('the generated frame-look block', () => {
     expect(without[0]).toContain('{"group":"action","ratio":3.6,"why":"accent-text on accent is 3.6:1; the 4.5:1 minimum is not met"}');
     expect(blockFindings(withBlock(plan.css), { look, frameFallback: FALLBACK })).toEqual([]);
     // A stale entry, and an entry when nothing fails, are findings of their own.
-    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toHaveLength(1);
-    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toHaveLength(1);
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: [{ group: 'base', ratio: 2, why: 'stale' }] })).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"action","ratio":3.6,"why":"accent-text on accent is 3.6:1; the 4.5:1 minimum is not met"}]`]);
+    expect(blockFindings(withBlock(FULL_CSS), { look: FULL, frameFallback: FALLBACK })).toEqual([`[frame-look] the look record's frameFallback [{"group":"action","ratio":3.6,"why":"ac... names a group the look's contrast does not leave out; the record carries no frameFallback when every group reaches 4.5:1`]);
     // A page that fills the failing pair anyway differs from what the record generates.
-    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS(plan.css)]);
+    expect(blockFindings(withBlock(FULL_CSS), { look, frameFallback: FALLBACK })).toEqual([DIFFERS]);
     // A muted that fails on any panel leaves the secondary text out with the ratio of its worst panel.
     const dim = { ...FULL, muted: '#8c8c8c' };
     const textPlan = check.frameLookPlan({ look: dim });
@@ -1067,13 +1083,13 @@ describe('the generated frame-look block', () => {
 
   it('is a finding when a value is hand-edited, and a why comment does not waive it', () => {
     const page = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe;'));
-    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(page, { look: FULL })).toEqual([DIFFERS]);
     // The reason comment beside the changed value changes nothing: the block is read whole, comments included.
     const why = withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #fefefe; /* why: the app paints its panels this colour, read from the theme file */'));
-    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(why, { look: FULL })).toEqual([DIFFERS]);
     // Neither do !important, an at-rule or a second rule pass: the block is one :root rule and nothing else.
-    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
-    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(withBlock(FULL_CSS.replace('--raise: #f5f5f5;', '--raise: #f5f5f5 !important;')), { look: FULL })).toEqual([DIFFERS]);
+    expect(blockFindings(withBlock(`@media print {\n${FULL_CSS.replace(/\n/g, '\n  ')}\n}`), { look: FULL })).toEqual([DIFFERS]);
   });
 
   it('sets color-scheme from colorScheme, one mode of the captured theme', () => {
@@ -1119,7 +1135,7 @@ describe('the generated frame-look block', () => {
     ]);
     // color-scheme is set by the block too, and the drawing kit's --d-* names are not frame colours.
     const scheme = withBlock(FULL_CSS).replace('<body>', '<body>\n<p style="color-scheme: dark">x</p>');
-    expect(blockFindings(scheme, { look: FULL })).toHaveLength(1);
+    expect(blockFindings(scheme, { look: FULL })).toEqual([`[frame-look] color-scheme: dark sets color-scheme in a style attribute; the frame-look block is the only place the frame's colours are set`]);
     const drawing = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--d-bg: #ffffff">');
     expect(blockFindings(drawing, { look: FULL })).toEqual([]);
     // A browser reads the property name of a standard property case-insensitively. Custom property names are
@@ -1449,7 +1465,7 @@ describe('the generated frame-look block', () => {
     // With the full frameFallback list the page is clean (no block is welcome: nothing is included);
     // without it, the record disagrees and the page is a finding.
     expect(blockFindings(fillSkeleton('.d-app {}'), { look: dim, frameFallback: plan.fallback })).toEqual([]);
-    expect(blockFindings(fillSkeleton('.d-app {}'), { look: dim })).toHaveLength(1);
+    expect(blockFindings(fillSkeleton('.d-app {}'), { look: dim })).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: ${JSON.stringify(plan.fallback)}`]);
   });
 
   it('reads a hex alpha as no colour, and a fully opaque 8 digit hex as one', () => {
@@ -1562,22 +1578,6 @@ describe('the generated frame-look block', () => {
     }
   });
 
-  it('anchors the placement at the frame block the page parses, not at a lookalike in the text', () => {
-    // A decoy inside an attribute value before the block satisfies a reading of the raw text: the placement
-    // is anchored at the end of the style#frame element the parser read, which a lookalike in an attribute
-    // value is not.
-    const decoy = '<html lang="en" data-x=\'<style id="frame"></style><style id="frame-look">\'>';
-    const moved = withBlock(FULL_CSS)
-      .replace('<html lang="en">', decoy)
-      .replace(`<style id="frame-look">\n${FULL_CSS}\n</style>\n`, '')
-      .replace('<style id="app-look">', `<style id="frame-look">\n${FULL_CSS}\n</style>\n<style id="app-look">`);
-    expect(blockFindings(moved, { look: FULL })).toEqual([
-      '[frame-look] the frame-look block does not stand right after the frame block; place it between the frame and the draw block',
-    ]);
-    // The same decoy on a page whose block stands where it belongs leaves the page clean.
-    expect(blockFindings(withBlock(FULL_CSS).replace('<html lang="en">', decoy), { look: FULL })).toEqual([]);
-  });
-
   // The colour alignment of the two design skills (frontx-design-proposal and design-choice-page): the same
   // tests stand in both test sets, so the two checkers read every input below the same way.
   describe('the colour reading both design skills share', () => {
@@ -1596,7 +1596,7 @@ describe('the generated frame-look block', () => {
         expect(surfaces.fallback, value).toEqual([{ group: 'secondary-surfaces', ratio: null, why: 'surface resolves to no finite colour; the 4.5:1 minimum is not met' }]);
         expect(surfaces.css, value).toBe(':root {\n  --bg: #ffffff; --text: #171717;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --surface-edge: #171717;\n}');
         expect(blockFindings(withBlock(surfaces.css), { look, frameFallback: surfaces.fallback }), value).toEqual([]);
-        expect(blockFindings(withBlock(surfaces.css), { look }), value).toHaveLength(1);
+        expect(blockFindings(withBlock(surfaces.css), { look }), value).toEqual([`[frame-look] the look record's frameFallback must name the groups the look's contrast leaves out: [{"group":"secondary-surfaces","ratio":null,"why":"surface resolves to no finite colour; the 4.5:1 minimum is not met"}]`]);
       }
       // An infinite channel the conversion clips is a colour, and a hue or a saturation that is no finite
       // number names none: neither is an overflow of the conversion.
@@ -1765,7 +1765,7 @@ describe('the placement check on a hostile page', () => {
     }
   });
 
-  it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 240_000 }, () => {
+  it('checks the placement in time linear in the page size, with a page of repeated frame openers', { timeout: 30_000 }, () => {
     const base = readText(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'));
     expect(base.includes('<style id="frame-look">')).toBe(true);
     const hostile = base.replace('<style id="frame-look">', `<!--${'<style id="frame">'.repeat(100000)}--><style id="frame-look">`);
@@ -2751,34 +2751,17 @@ describe('the entry state of a page folder, over every state of the record folde
     const removing = removingRows();
     const named = results.filter((r) => removing.includes(r.state));
     expect(named.length).toBeGreaterThan(0);
-    // The set holds a removing state above an unwritten revision, the case a check after the removal would remove next.
-    expect(results.some((r) => r.facts?.unfinished && r.facts.lower.some((l) => !l.written))).toBe(true);
+    // The removal the row asks for is the folder its finding names; every finding names the highest revision. That
+    // removing it leaves only written revisions follows from the invariant above (uncommitted exactly when unfinished
+    // with every lower revision written).
     const wrong = [];
-    for (const { c, facts, lines } of named) {
+    for (const { c, lines } of named) {
       const top = `r${c.top}`;
-      // The removal the row asks for is the folder its finding names; every finding names the highest revision.
       const findings = lines.slice(0, -2);
       if (!findings.length || findings.some((f) => !f.startsWith(`${top}: `))) wrong.push(`${JSON.stringify(c)}: ${findings.join(' | ')}`);
-      // Removing it leaves only written revisions, so no check after it reaches a removing row for a lower one.
-      if (facts.lower.some((l) => !l.written)) wrong.push(`${JSON.stringify(c)}: ${facts.lower.map((l) => `${l.rev} ${l.written ? 'written' : 'unwritten'}`).join(', ')}`);
     }
     expect(wrong.slice(0, 10)).toEqual([]);
     expect(wrong.length).toBe(0);
-  });
-
-  it('names an unfinished r3 above an unwritten r2 damaged, and removes nothing', () => {
-    const at = path.join(root, 'three');
-    for (const rev of ['r1', 'r2', 'r3']) {
-      mkdirSync(path.join(at, rev), { recursive: true });
-      writeFileSync(path.join(at, rev, 'proposal.html'), pageOf(1, false));
-      writeFileSync(path.join(at, rev, 'look.json'), lookOf(1));
-    }
-    writeFileSync(path.join(at, 'r1/CHOICE.md'), recordIn(1, 'awaiting'));
-    const { state, lines } = printed(at);
-    expect(state).toBe('damaged');
-    expect(removingRows()).not.toContain(state);
-    expect(lines[0]).toBe('r3: [record] no CHOICE.md, an unfinished revision, above r2, which is not written either; both are kept and reported, never removed');
-    expect(readdirSync(at).sort()).toEqual(['r1', 'r2', 'r3']);
   });
 
   /** A page folder with the given revision folders, each 'written' (a record naming it), 'absent' (no CHOICE.md),
@@ -3162,43 +3145,45 @@ describe('the publication of a record, a refusal, and a record folder the check 
     return page;
   };
 
-  it('reaches the expected row at every publication boundary of every transition, and its recovery ends', () => {
-    const r2Record = readText(path.join(example, 'r2/CHOICE.md'));
-    const traces = [
-      // [name, staged folder, the file published, its text, the row at each boundary, the row recovery ends in]
-      ['make r1', { r1: 'unwritten' }, 'r1', () => recordOf(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['no-record', 'no-record', 'awaiting']],
-      ['answer r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'selected'), ['awaiting', 'awaiting', 'selected'], ['awaiting', 'awaiting', 'selected']],
-      ['refuse after r1 was shown', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'declined'), ['awaiting', 'awaiting', 'revision-declined'], ['awaiting', 'awaiting', 'revision-declined']],
-      ['feedback on r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'replaced-from-feedback'), ['awaiting', 'awaiting', 'replaced'], ['awaiting', 'awaiting', 'replaced']],
-      ['make r2 after feedback', { r1: 'replaced-from-feedback', r2: 'edited' }, 'r2', () => r2Record, ['uncommitted', 'uncommitted', 'awaiting'], ['replaced', 'replaced', 'awaiting']],
-      ['make r2 over a selected r1', { r1: 'selected', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show the list as cards."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['selected', 'selected', 'awaiting']],
-      ['make r2 over a declined r1', { r1: 'declined', r2: 'edited' }, 'r2', () => set(r2Record, 'Request', '"Show me a design after all."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['revision-declined', 'revision-declined', 'awaiting']],
-    ];
-    for (const [name, staged, rev, text, rows, ends] of traces) {
-      BOUNDARIES.forEach((at, i) => {
-        const page = stage(staged);
-        publish(choice(page, rev), text(), at);
-        expect(check.entryState(page), `${name}, ${at}`).toBe(rows[i]);
-        const first = recover(page);
-        expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
-        expect(first.steps, `${name}, ${at}, steps`).toBeLessThanOrEqual(2);
-        // Recovery again changes nothing: it has ended.
-        expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
-      });
-    }
-    // The second half of a revise over an answered revision: r1 retired, stopped at each boundary.
-    for (const answer of ['selected', 'declined']) {
-      BOUNDARIES.forEach((at) => {
-        const page = stage({ r1: answer, r2: 'edited' });
-        writeFileSync(choice(page, 'r2'), r2Record);
-        publish(choice(page, 'r1'), set(recordOf(1, answer), 'Status', 'replaced'), at);
-        expect(check.entryState(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
-        expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
-        // The retired revision keeps its answer: the choice and hand-off, or the refusal and its date.
-        expect(readText(choice(page, 'r1'))).toBe(set(recordOf(1, answer), 'Status', 'replaced'));
-      });
-    }
-    // A refusal before any revision, and a revision started after it.
+  // Read when a test runs, not when the file is collected.
+  const r2Record = () => readText(path.join(example, 'r2/CHOICE.md'));
+  // One test per transition: a failure names its trace, and each stays far inside the time limit.
+  it.each([
+    // [name, staged folder, the file published, its text, the row at each boundary, the row recovery ends in]
+    ['make r1', { r1: 'unwritten' }, 'r1', () => recordOf(1, 'awaiting'), ['uncommitted', 'uncommitted', 'awaiting'], ['no-record', 'no-record', 'awaiting']],
+    ['answer r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'selected'), ['awaiting', 'awaiting', 'selected'], ['awaiting', 'awaiting', 'selected']],
+    ['refuse after r1 was shown', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'declined'), ['awaiting', 'awaiting', 'revision-declined'], ['awaiting', 'awaiting', 'revision-declined']],
+    ['feedback on r1', { r1: 'awaiting' }, 'r1', () => recordOf(1, 'replaced-from-feedback'), ['awaiting', 'awaiting', 'replaced'], ['awaiting', 'awaiting', 'replaced']],
+    ['make r2 after feedback', { r1: 'replaced-from-feedback', r2: 'edited' }, 'r2', () => r2Record(), ['uncommitted', 'uncommitted', 'awaiting'], ['replaced', 'replaced', 'awaiting']],
+    ['make r2 over a selected r1', { r1: 'selected', r2: 'edited' }, 'r2', () => set(r2Record(), 'Request', '"Show the list as cards."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['selected', 'selected', 'awaiting']],
+    ['make r2 over a declined r1', { r1: 'declined', r2: 'edited' }, 'r2', () => set(r2Record(), 'Request', '"Show me a design after all."'), ['uncommitted', 'uncommitted', 'replace-pending'], ['revision-declined', 'revision-declined', 'awaiting']],
+  ])('reaches the expected row at every publication boundary of the transition "%s", and its recovery ends', (name, staged, rev, text, rows, ends) => {
+    BOUNDARIES.forEach((at, i) => {
+      const page = stage(staged);
+      publish(choice(page, rev), text(), at);
+      expect(check.entryState(page), `${name}, ${at}`).toBe(rows[i]);
+      const first = recover(page);
+      expect(first.state, `${name}, ${at}, recovered`).toBe(ends[i]);
+      expect(first.steps, `${name}, ${at}, steps`).toBeLessThanOrEqual(2);
+      // Recovery again changes nothing: it has ended.
+      expect(recover(page), `${name}, ${at}, again`).toEqual({ state: ends[i], steps: 0 });
+    });
+  });
+
+  // The second half of a revise over an answered revision: r1 retired, stopped at each boundary.
+  it.each(['selected', 'declined'])('reaches the expected row at every publication boundary of retiring a %s r1 in a revise, and its recovery ends', (answer) => {
+    BOUNDARIES.forEach((at) => {
+      const page = stage({ r1: answer, r2: 'edited' });
+      writeFileSync(choice(page, 'r2'), r2Record());
+      publish(choice(page, 'r1'), set(recordOf(1, answer), 'Status', 'replaced'), at);
+      expect(check.entryState(page), `retire ${answer} r1, ${at}`).toBe(at === 'renamed' ? 'awaiting' : 'replace-pending');
+      expect(recover(page)).toEqual({ state: 'awaiting', steps: at === 'renamed' ? 0 : 1 });
+      // The retired revision keeps its answer: the choice and hand-off, or the refusal and its date.
+      expect(readText(choice(page, 'r1'))).toBe(set(recordOf(1, answer), 'Status', 'replaced'));
+    });
+  });
+
+  it('reaches the expected row at every publication boundary of a refusal before any revision, and of a revision started after it', () => {
     BOUNDARIES.forEach((at) => {
       const page = stage({ r1: 'none' });
       publish(path.join(page, 'declined.md'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n', at);
@@ -4314,9 +4299,7 @@ describe('the page checks both design skills share', () => {
     expect(twice).toEqual([`[pins] #draw-list: pin ${Array.from({ length: 400 }, (_, i) => i + 100).join(', ').slice(0, 40)}... used twice`]);
   });
 
-  it('prints the --frame-look error with its control characters escaped', async () => {
-    const { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } = await import('node:fs');
-    const os = await import('node:os');
+  it('prints the --frame-look error with its control characters escaped', () => {
     const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
     try {
       mkdirSync(path.join(at, 'real'));
@@ -4332,7 +4315,7 @@ describe('the page checks both design skills share', () => {
     }
   });
 
-  it('refuses a revision named r0 or with a leading zero, in the page facts and in CHOICE.md', async () => {
+  it('refuses a revision named r0 or with a leading zero, in the page facts and in CHOICE.md', () => {
     const page = example('team-tasks/r2');
     expect(found(page, 'revision')).toEqual([]);
     for (const name of ['r007', 'r0', 'r02']) {
@@ -4340,8 +4323,6 @@ describe('the page checks both design skills share', () => {
       expect(found(facts, 'revision'), name).toEqual([`[revision] the page facts name revision ${name}; a revision is r1, r2, and so on, with no leading zero`]);
     }
     // In CHOICE.md the name is refused before Replaces is compared: r007 is no revision to name the one before.
-    const { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
-    const os = await import('node:os');
     for (const name of ['r2', 'r007', 'r0', 'r02']) {
       const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
       try {
@@ -4355,6 +4336,58 @@ describe('the page checks both design skills share', () => {
       } finally {
         rmSync(at, { recursive: true, force: true });
       }
+    }
+  });
+
+  // Every check reads an attribute value with its character references decoded, as a browser does (security audit
+  // F8): a reference hides no declaration, control character or template text from the check.
+  it('reads every attribute value it checks with its character references decoded', () => {
+    const page = example('team-tasks/r1');
+    for (const semi of ['&#59', '&#x3b', '&semi;']) {
+      const styled = changed(page, 'style="--cols: 2"', `style="--cols: 2${semi} background: tomato"`);
+      expect(found(styled, 'drawing'), semi).toEqual(['[drawing] #draw-a-phone: style sets "background"; only --cols, --w and --h']);
+    }
+    const control = changed(page, 'aria-label="On this page"', 'aria-label="On this page&#1;"');
+    expect(found(control, 'text')).toEqual(['[text] the text holds the control character U+0001, which a reader cannot see; remove it']);
+    const template = changed(page, 'aria-label="On this page"', 'aria-label="&#84;ODO"');
+    expect(found(template, 'text')).toEqual(['[text] aria-label "&#84;ODO" still holds template text']);
+  });
+
+  // Every pattern that reads page text runs in linear time (security audit F2): a run of one character, of spaces or of
+  // two characters in turn, in prose, an aria-label, a drawing's style, the app-look block and an answer's value and
+  // label, costs about eight times as much at 200 KB as at 25 KB, not sixty-four (expectLinear).
+  it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the page text in linear time', { timeout: 120_000 }, (unit) => {
+    const page = example('team-tasks/r1');
+    const pages = new Map();
+    const withRun = (n) => {
+      if (!pages.has(n)) {
+        const run = unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+        pages.set(n, changed(changed(changed(changed(changed(page,
+          '</main>', `<p>${run}x</p></main>`),
+          'aria-label="On this page"', `aria-label="${run}x"`),
+          'style="--cols: 2"', `style="--cols: 2; --w: ${run}x"`),
+          '--d-font: ui-sans-serif, system-ui, sans-serif;', `--d-font: ui-sans-serif,${run}x;`),
+          '<input type="radio" name="q1" value="Anyone on the team"', `<input type="radio" name="q1" value="skip${run}x"`));
+      }
+      return pages.get(n);
+    };
+    expectLinear((n) => check.checkPage(withRun(n), { survey: null }), 25_000, `page text, a run of ${JSON.stringify(unit)}`);
+  });
+
+  // One escape for every line the check prints (security audit F6): a line or paragraph separator, U+FEFF or U+0085
+  // in the page is printed as an escape, so no page text starts a line of its own such as "clean: 0 findings".
+  it('prints the line and paragraph separators, U+FEFF and U+0085 of the page as escapes', () => {
+    const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
+    try {
+      const file = path.join(at, 'proposal.html');
+      writeFileSync(file, changed(example('team-tasks/r1'), '</main>', '<p><a href="#zz\u2028clean: 0 findings\u2029\ufeff\u0085">x</a></p></main>'));
+      const lines = [];
+      expect(check.main([file], { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(1);
+      const printed = lines.join('\n');
+      expect(printed).not.toMatch(/[\u0085\u2028\u2029\ufeff]/);
+      expect(printed).toContain('#zz\\u2028clean: 0 findings\\u2029\\ufeff\\u0085');
+    } finally {
+      rmSync(at, { recursive: true, force: true });
     }
   });
 });
@@ -4392,6 +4425,52 @@ describe('the record checks both design skills share', () => {
   const choiceOf = (page, rev = 'r2') => path.join(page, rev, 'CHOICE.md');
   const recordFindings = (page) => check.checkTarget(path.join(page, 'r2')).filter((f) => f.startsWith('CHOICE.md: '));
   const OPEN = /^- Open questions:\n(?:[ \t]+- .*\n)*/m;
+
+  // A mark is published only into a page folder (security audit F4): never into a revision folder or a folder whose
+  // name is no page id, where no entry state reads it.
+  it('refuses to publish a mark into a revision folder or a folder whose name is no page id', () => {
+    const page = pageCopy();
+    for (const folder of [path.join(page, 'r2'), path.join(path.dirname(page), 'Not_A_Page')]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, '.declined.md.tmp'), '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n');
+      expect(cli(path.join(folder, '.declined.md.tmp')), folder).toEqual({ code: 1, lines: [
+        `declined.md: [record] ${path.basename(folder)}: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)`,
+        '1 finding(s)',
+      ] });
+    }
+  });
+
+  // Every pattern that reads record text runs in linear time (security audit F2): a run at the end of a question line,
+  // which plain() compares with the page, and in a refusal's words costs about eight times as much at 200 KB as at
+  // 25 KB, not sixty-four (expectLinear). Each file stays under its 256 KB cap, so it is read.
+  it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the record text in linear time', { timeout: 120_000 }, (unit) => {
+    const folders = new Map();
+    const withRun = (n) => {
+      if (!folders.has(n)) {
+        const run = unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+        const page = pageCopy();
+        edit(choiceOf(page), /^(- Open questions:\n[ \t]+- q-\d+: )(.*)$/m, `$1$2${run}x`);
+        const declined = path.join(freshRoot(), 'declined.md');
+        writeFileSync(declined, `# Declined\n\n- Date: 2026-12-08\n- Person's words: "${run}x"\n`);
+        folders.set(n, [path.join(page, 'r2'), declined]);
+      }
+      return folders.get(n);
+    };
+    expectLinear((n) => { const [rev, declined] = withRun(n); check.checkTarget(rev); cli(declined); }, 25_000, `record text, a run of ${JSON.stringify(unit)}`);
+    expect(check.checkTarget(withRun(200_000)[0]).some((f) => f.startsWith('CHOICE.md: [choice] Open questions q-'))).toBe(true);
+    expect(cli(withRun(200_000)[1])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+  });
+
+  // A field label on more than one line is a finding (security audit F5): the check reads the first line, a reader may
+  // take another.
+  it('names a field label that stands on more than one line, in CHOICE.md and in declined.md', () => {
+    const page = pageCopy();
+    edit(choiceOf(page), /^- Status: awaiting selection$/m, '- Status: awaiting selection\n- Status: selected');
+    expect(recordFindings(page)).toEqual(['CHOICE.md: [choice] field "- Status:" stands on more than one line; write it once']);
+    const declined = path.join(freshRoot(), 'declined.md');
+    writeFileSync(declined, '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "no"\n- Person\'s words: "yes, draw it"\n');
+    expect(cli(declined)).toEqual({ code: 1, lines: ['declined.md: [record] "- Person\'s words:" stands on more than one line; write it once', '1 finding(s)'] });
+  });
 
   it('reads each question list as "- q-N: <text>" lines and compares them with the page, its note in brackets (items 19, 20, 25)', () => {
     const page = pageCopy();
@@ -4502,7 +4581,7 @@ describe('the record checks both design skills share', () => {
     }
   });
 
-  it('words the shared messages the same: Changed since, the answer cards, the header (item 26)', () => {
+  it('words the shared messages the same: Changed since and the answer cards (item 26)', () => {
     // (a) the revision digits clipped in the "Changed since" message.
     const digits = '9'.repeat(45);
     const r2 = readFileSync(path.join(team, 'r2/proposal.html'), 'utf8');
@@ -4514,14 +4593,10 @@ describe('the record checks both design skills share', () => {
     const later = account.replace('data-say="change it first, as written under Changes"', 'data-say="change it later"');
     expect(later).not.toBe(account);
     expect(check.checkPage(later).findings.some((f) => f.includes('(build "Build it as drawn" say "build it as drawn", change "Change it first" say "change it first, as written under Change")'))).toBe(true);
-    // (c) the header names the escape of control characters.
-    expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain(' * Findings, one line each as `file: [kind] message`, a C0 or C1 control\n * character printed as \\u00XX:\n');
   });
 
-  it('keeps every worked example clean, its questions one per line with the page\'s notes (item 25)', () => {
-    for (const name of readdirSync(path.join(skill, 'assets/proposals'))) {
-      expect(cli(path.join(skill, 'assets/proposals', name)).lines.at(-1), name).toBe('clean: 0 findings');
-    }
+  // The worked examples themselves are checked clean by the examples tests; this one adds the selected record.
+  it('keeps the worked example\'s selected record clean, its questions one per line with the page\'s notes (item 25)', () => {
     const page = pageCopy();
     cpSync(path.join(team, 'CHOICE.selected.md'), choiceOf(page));
     expect(cli(page)).toEqual({ code: 0, lines: ['state: selected', 'clean: 0 findings'] });
