@@ -89,8 +89,9 @@ export const TABLE = {
 
 /**
  * The cases beside the table: the replace-pending Status-only replacement, and the repair rule in record-findings (an
- * empty decision field filled, a filled one changed, a Status unknown, missing or mixed). Each: a layout (a name above,
- * or its own steps with the state they make), the file published and the want, with `says` a part of the refusal.
+ * empty decision field filled, a filled one changed, Recommended repaired as a field copied from the page, a Status
+ * unknown, missing or mixed). Each: a layout (a name above, or its own steps with the state they make), the file
+ * published and the want, with `says` a part of the refusal.
  */
 export const CASES = [
   { name: 'replace-pending: the Status and one more byte', layout: 'replace-pending', file: 'CHOICE.md', into: 'L', record: { from: 'selected', set: { Status: 'replaced', 'Requested changes': 'nonE' } }, want: 'refused', says: 'becomes replaced by its Status alone' },
@@ -98,6 +99,8 @@ export const CASES = [
   { name: 'record-findings: an empty decision field filled (asked again)', steps: [['write', 'r2/CHOICE.md', { from: 'selected', set: { 'Requested changes': '' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
   { name: 'record-findings: a filled decision field changed', steps: [['write', 'r2/CHOICE.md', { from: 'selected', drop: ['Purpose'] }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected', set: { 'Requested changes': 'the due date first' } }, want: 'refused', says: 'Requested changes is "none" there and would change: a filled decision field never changes' },
   { name: 'record-findings: a filled decision field kept, a finding of another field repaired', steps: [['write', 'r2/CHOICE.md', { from: 'selected', drop: ['Purpose'] }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
+  { name: 'record-findings: a wrong Recommended repaired, no decision field changed', steps: [['write', 'r2/CHOICE.md', { from: 'selected', set: { Recommended: 'a, the table' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected' }, want: 'allowed:selected' },
+  { name: 'record-findings: a wrong Recommended repaired, Chosen changed with it', steps: [['write', 'r2/CHOICE.md', { from: 'selected', set: { Recommended: 'a, the table' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'selected', set: { Chosen: 'a' } }, want: 'refused', says: 'Chosen is "design" there and would change: a filled decision field never changes' },
   { name: 'record-findings: a Status that is unknown', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Status: 'pending' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is unknown; nothing is published over it: ask the person" },
   { name: 'record-findings: a Status that is missing', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', drop: ['Status'] }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is missing; nothing is published over it: ask the person" },
   { name: 'record-findings: awaiting selection with Chosen filled (mixed)', steps: [['write', 'r2/CHOICE.md', { from: 'awaiting', set: { Chosen: 'design' } }]], state: 'record-findings', H: 'r2', file: 'CHOICE.md', into: 'H', record: { from: 'awaiting' }, want: 'refused-status', says: "its record's Status is mixed with its decision fields; nothing is published over it: ask the person" },

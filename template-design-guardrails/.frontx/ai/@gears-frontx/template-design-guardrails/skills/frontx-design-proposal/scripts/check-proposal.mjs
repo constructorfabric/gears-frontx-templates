@@ -2724,6 +2724,15 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   if (options?.length && listed.join() !== options.join()) add(`options ${clip(listed.join(', ') || 'none')} differ from the page's ${clip(options.join(', '))}`);
   if (options && !options.length && design === 'options') add('the page shows one design but CHOICE.md lists options');
   if (record) {
+    // Each option line starts with the option's name as the page's h3 gives it ("- Option a: Table. Best for: ...").
+    for (const [, letter, rest] of text.matchAll(/^- Option ([a-z]): (.*)$/gm)) {
+      const name = record.names.get(letter);
+      const after = rest.slice(name?.length ?? 0, (name?.length ?? 0) + 1);
+      if (name && (rest.slice(0, name.length).toLowerCase() !== name.toLowerCase() || /[\p{L}\p{N}]/u.test(after))) add(`Option ${letter} does not start with the page's name for it, ${snippet(name)}`);
+    }
+    const rec = fields.get('Recommended');
+    if (rec !== undefined && options.length && record.recommended && /^([a-z])\b/i.exec(rec)?.[1].toLowerCase() !== record.recommended) add(`Recommended ${snippet(rec.slice(0, 40))} does not start with the page's recommended option, ${clip(record.recommended)}`);
+    if (rec !== undefined && !options.length && !/^none\b/.test(rec)) add('Recommended is "none" with one design: the page recommends no option');
     // Open questions: a line per question of the page, in its order, the page's question with the part it touches in brackets
     // after it; Ready answers: a line per question of the answer block, its suggested answer marked "(suggested)".
     const ids = (xs) => clip(xs.map((q) => `q-${q}`).join(', ') || 'none');

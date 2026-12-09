@@ -1589,6 +1589,29 @@ describe('the record checks both design skills share', () => {
     expect(recordFindings(page)).toContain('CHOICE.md: [choice] Decisions cite q-3, which is no open question of this page');
   });
 
+  it('compares each option line with the page\'s option name and Recommended with its recommended letter', () => {
+    const page = pageCopy();
+    const findingsOf = (rev) => check.checkTarget(path.join(page, rev)).filter((f) => f.startsWith('CHOICE.md: '));
+    const original = readFileSync(choiceOf(page, 'r1'), 'utf8');
+    // The right ones: r1 names each option as its heading does and recommends the page's recommended option.
+    expect(findingsOf('r1')).toEqual([]);
+    const cases = [
+      ['- Option b: Cards.', '- Option b: Tiles.', ['CHOICE.md: [choice] Option b does not start with the page\'s name for it, "Cards"']],
+      ['- Option b: Cards.', '- Option b: Cardstock.', ['CHOICE.md: [choice] Option b does not start with the page\'s name for it, "Cards"']],
+      ['- Option c: Board by status.', '- Option c: board by status.', []],
+      ['- Recommended: a,', '- Recommended: b,', ['CHOICE.md: [choice] Recommended "b, for the task list, because the reques" does not start with the page\'s recommended option, a']],
+    ];
+    for (const [from, to, want] of cases) {
+      writeFileSync(choiceOf(page, 'r1'), original);
+      edit(choiceOf(page, 'r1'), from, to);
+      expect(findingsOf('r1'), to).toEqual(want);
+    }
+    // One design: Recommended is "none", the page recommending no option.
+    expect(findingsOf('r2')).toEqual([]);
+    edit(choiceOf(page), /^- Recommended: .*$/m, '- Recommended: a, the table');
+    expect(findingsOf('r2')).toEqual(['CHOICE.md: [choice] Recommended is "none" with one design: the page recommends no option']);
+  });
+
   it('names a page lying in the page folder itself and still prints the row of the folder (item 21)', () => {
     const page = pageCopy();
     cpSync(path.join(page, 'r2/proposal.html'), path.join(page, 'proposal.html'));
