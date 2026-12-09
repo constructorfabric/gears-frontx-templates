@@ -416,20 +416,20 @@ describe('check-proposal.mjs reads the app-look block wherever a declaration sta
     ['one declaration per line', '.d-app {\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
     ['the whole rule on one line', '.d-app { --d-bg: #fff; --d-text: #111; }', []],
     ['the whole rule on one line with no spaces', '.d-app{--d-bg:#fff;--d-text:#111}', []],
-    ['a value the survey does not list on the selector line', '.d-app { --d-x: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', [`[app-look] --d-x is not in survey.json; ${why}`]],
+    ['a value the survey does not list on the selector line', '.d-app { --d-line: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', [`[app-look] --d-line is not in survey.json; ${why}`]],
     ['a different value on the selector line', '.d-app { --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
     // A reason comment covers the declaration it follows on its line, or the one declaration of its line.
-    ['two declarations and one reason after both', '.d-app {\n  --d-bg: #000; --d-x: red; /* why: the brand colours of the shell */\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
-    ['two declarations and one reason between them', '.d-app {\n  --d-bg: #000; /* why: the brand colours of the shell */ --d-x: red;\n  --d-text: #111;\n}', [`[app-look] --d-x is not in survey.json; ${why}`]],
-    ['one declaration after its reason', '.d-app {\n  /* why: the brand colours of the shell */ --d-x: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
+    ['two declarations and one reason after both', '.d-app {\n  --d-bg: #000; --d-line: red; /* why: the brand colours of the shell */\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
+    ['two declarations and one reason between them', '.d-app {\n  --d-bg: #000; /* why: the brand colours of the shell */ --d-line: red;\n  --d-text: #111;\n}', [`[app-look] --d-line is not in survey.json; ${why}`]],
+    ['one declaration after its reason', '.d-app {\n  /* why: the brand colours of the shell */ --d-line: red;\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
     // A comment that spans lines hides nothing after its end; a reason comment counts on the line where it starts.
     ['a declaration after a comment that spans two lines', '.d-app {\n  /* a note\n  */ --d-bg: #000;\n  --d-text: #111;\n}', [`[app-look] --d-bg is #000 but survey.json gives #fff; use the survey value or ${why}`]],
-    ['a reason comment that spans two lines', '.d-app {\n  --d-x: red; /* why: the brand colours\n  of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
+    ['a reason comment that spans two lines', '.d-app {\n  --d-line: red; /* why: the brand colours\n  of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
     // The last declaration before "}" needs no ";" in CSS, so it is compared like any other.
     ['the last declaration with no ";"', '.d-app {\n  --d-bg: #fff;\n  --d-text: #111\n}', []],
     ['the last declaration with no ";" and another value', '.d-app {\n  --d-bg: #fff;\n  --d-text: #000\n}', [`[app-look] --d-text is #000 but survey.json gives #111; use the survey value or ${why}`]],
     ['the last declaration with no ";" and a reason after it', '.d-app {\n  --d-bg: #fff;\n  --d-text: #000 /* why: the shell sets its own text colour */\n}', []],
-    ['a value with a function, closed within its declaration', '.d-app {\n  --d-x: rgb(1, 2, 3); /* why: the brand colours of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
+    ['a value with a function, closed within its declaration', '.d-app {\n  --d-line: rgb(1, 2, 3); /* why: the brand colours of the shell */\n  --d-bg: #fff;\n  --d-text: #111;\n}', []],
   ])('%s', (_, css, expected) => {
     expect(lookFindings(css)).toEqual(expected);
   });
