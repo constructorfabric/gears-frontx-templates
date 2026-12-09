@@ -207,7 +207,8 @@
  *   the script fills ({subject}, {letter}, {name}, {answer}, {changes});
  * - revision: in a folder check, page facts that do not name the folder's
  *   page id and revision exactly (the data-subject then names the folder's); from r2 on, no "Changed since r<n-1>:" line in the head, or
- *   one without links or with a link to nothing; in r1, such a line.
+ *   one without links or with a link to nothing; in r1, such a line; a
+ *   revision named r0 or with a leading zero (r007).
  * Optional parts (references/page-parts.md, "Optional parts"):
  * - flow: a flow outside #flow or more than one; a box off the grid
  *   (data-row, data-col, each a plain positive integer) or two on one cell; a step that neither links a
@@ -244,8 +245,8 @@
  * outside the person's quoted words, Proposal naming proposal.html,
  * the optional parts each said added or not added with a reason, and each
  * matching the page (guarantees: added when a promising sentence links a pin),
- * a known Status, Replaces naming the previous revision, the options
- * matching the page, Chosen one of them whenever it is given, and the selection and hand-off fields "none yet" while
+ * a known Status, a Revision with no leading zero, Replaces naming the
+ * previous revision, the options matching the page, Chosen one of them whenever it is given, and the selection and hand-off fields "none yet" while
  * awaiting selection, filled when selected, and the person's words quoted
  * when replaced; a replaced revision that had been selected keeps its hand-off
  * (references/record.md, references/revise.md).
@@ -2626,7 +2627,10 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
     const changed = find(head, (n) => hasClass(n, 'changed'))[0];
     // The digits stay text and the predecessor is computed on them: no Number round-off at any length.
     const digits = revisionOf(meta);
-    const before = digits === null ? null : revisionBefore(`r${digits}`);
+    // A revision is named as its folder is (r1, r2, ...): r0 or a leading zero (r007) names no revision.
+    const named = digits === null || REVISION.test(`r${digits}`);
+    if (!named) add('revision', `the page facts name revision r${clip(digits)}; a revision is r1, r2, and so on, with no leading zero`);
+    const before = named && digits !== null ? revisionBefore(`r${digits}`) : null;
     const since = (text) => (english ? text.startsWith(`Changed since ${before}:`) : new RegExp(`(^|[^\\w])${before}\\s*:`).test(text));
     if (before !== null) {
       if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${clip(digits)} needs the line "Changed since ${clip(before)}: ..." (.changed) in the head`);
@@ -2635,7 +2639,7 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
         for (const a of links) if (!byId.has(fragment(a))) add('revision', `the "Changed since" line links to ${clip(a.attrs.href)}, which does not exist`);
       }
-    } else if (changed) add('revision', 'r1 has no "Changed since" line');
+    } else if (changed && named) add('revision', 'r1 has no "Changed since" line');
   }
   return { guarantees };
 }
@@ -3291,7 +3295,9 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`);
   // The revision number stays text: the predecessor is computed on the digits, never through Number.
   const revDigits = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
-  if (revDigits && /^[1-9]/.test(revDigits) && fields.has('Replaces')) {
+  // A revision is named as its folder is (r1, r2, ...): r0 or a leading zero (r007) names no revision.
+  if (revDigits && !REVISION.test(`r${revDigits}`)) add(`Revision ${snippet(fields.get('Revision'))} names no revision: a revision is r1, r2, and so on, with no leading zero`);
+  else if (revDigits && fields.has('Replaces')) {
     const want = revisionBefore(`r${revDigits}`) ?? 'none';
     if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${clip(revDigits)} replaces ${clip(want)}`);
   }
