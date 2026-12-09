@@ -389,12 +389,14 @@ const headsEveryColumn = (table) => {
     .map((tr) => tr.children.filter((c) => typeof c !== 'string' && (c.tag === 'th' || c.tag === 'td')).reduce((sum, c) => sum + span(c), 0)));
   return heads.every((n) => norm(textOf(n))) && heads.reduce((sum, n) => sum + span(n), 0) >= columns;
 };
-/** The revision the top bar's page facts give: the second code (r<n>), else the words "revision r<n>". */
+/** The revision the top bar's page facts give: the second code (r<n>), else the words "revision r<n>". The
+ * digits come back as text, never a Number: two suffixes of different lengths can round to the same double,
+ * and the predecessor arithmetic on them must stay exact at any length. */
 const revisionOf = (meta) => {
   if (!meta) return null;
   const code = find(meta, (n) => n.tag === 'code').map((n) => norm(textOf(n)))[1];
   const m = /^r(\d+)$/.exec(code ?? '') ?? /revision\s+r(\d+)/i.exec(textOf(meta));
-  return m ? Number(m[1]) : null;
+  return m ? m[1] : null;
 };
 
 // The tokenizer below follows the HTML standard's tokenizer, and the parts of its tree builder that
@@ -435,9 +437,9 @@ const DOCTYPE = /<!doctype[\t\n\f\r ]+html[\t\n\f\r ]*>/iy;
 const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40));
 // A page or record value a finding echoes unquoted (an element id after "#", a tag or attribute name, a question
 // number, a folder name): 40 characters at most, then "...", so `#id` stays readable and a line stays short.
-const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
+const clip = (value) => { const s = oneLine(String(value)); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
 /** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
-const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
+const clipEnds = (value) => { const s = oneLine(String(value)); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
 const LISTED = 10;
 // A list of page values a finding echoes, joined by ", ": its first LISTED entries, then how many more there are.
@@ -881,8 +883,11 @@ const countBy = (nodes, key) => {
   return map;
 };
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
-/** White space as a browser reads it in CSS, folded the way norm folds: for comparisons with CSS the page carries. */
-const asciiFold = (s) => s.replace(/[ \t\n\f\r]+/g, ' ').trim();
+/** White space as a browser reads it in CSS, folded the way norm folds: for comparisons with CSS the page carries.
+ * Only ASCII white space is white space here, at the ends too: trim() would also take a no-break space off, and a
+ * block that opens with one (U+00A0 after the opening tag) drops the rule in a browser while a trimmed comparison
+ * would read it as the block. */
+const asciiFold = (s) => asciiTrim(s.replace(/[ \t\n\f\r]+/g, ' '));
 /** The text with its ASCII white space ends taken off: the only ends a browser drops when it reads a value.
  * trim() would also take a no-break space, U+2028 or U+FEFF off, and a value with one of those inside ends is
  * invalid CSS the browser refuses, so a check must not trim it away. */
@@ -1008,7 +1013,9 @@ function appLookDeclarations(look) {
   return out;
 }
 
-const sameValue = (a, b) => norm(String(a)).toLowerCase().replace(/\s*,\s*/g, ', ') === norm(String(b)).toLowerCase().replace(/\s*,\s*/g, ', ');
+// A look value is compared with ASCII white space folded only, at the ends too: a value a browser reads with a
+// no-break space inside is invalid CSS, and folding it away would read the value as the look file's.
+const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/[ \t]*,[ \t]*/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/[ \t]*,[ \t]*/g, ', ');
 const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >= 3;
 
 // The drawing kit's properties and the values each kind takes. The kit defines one list of --d-*
@@ -1210,8 +1217,21 @@ const lookValueFits = (key, value) => {
 
 // ---- The frame-look block: the frame variables the app's look fills ----
 
-/** The frame colour custom properties the frame-look block may set, and the scheme line beside them. */
-const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent'];
+/** The frame colour custom properties the frame-look block may set, and the scheme line beside them.
+ * --surface-edge is the one the block writes only in the secondary-surfaces contrast fallback (the edge
+ * the frame separates the painted surfaces from the page with); everywhere else it stays unset and every
+ * rule that draws with it falls back to transparent. */
+const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent', '--surface-edge'];
+/**
+ * Every colour-bearing frame variable, the block's own and the derived aliases the frame block defines from
+ * them (--line-strong, --link, --note, --note-text, --backdrop, --window-shadow): a style attribute may set
+ * none of them, since each paints a colour the frame-look block owns. The numbered pins read --note and
+ * --note-text directly, so an override there is white on white while the block still reads as the inverse
+ * base pair. The generated-block list alone is no override-denial list: it names the groups the record fills,
+ * not the colours the frame uses.
+ */
+const FRAME_COLOUR_VARS = [...FRAME_LOOK_VARS, '--line-strong', '--link', '--note', '--note-text', '--backdrop', '--window-shadow']
+  .sort((a, b) => (a.length !== b.length ? b.length - a.length : a < b ? -1 : 1));
 /**
  * The frame-look groups (palette design, section 2): each takes its look keys whole, fills the frame variables
  * beside them, and is taken whole or left whole. `pairs` are the look key combinations the frame really paints
@@ -1219,9 +1239,13 @@ const FRAME_LOOK_VARS = ['--bg', '--raise', '--raise-2', '--text', '--muted', '-
  * marker is the base pair itself (--note is --text on --bg). Every group is read against the base pair, so all
  * of them carry needs: ['base']: a group the base is left out or falling back with is left out with it. A group
  * the look fills only partly is left out whole without a record; a group whose contrast falls under 4.5:1, or
- * that is left out with a group it is read against, is recorded in the look file's frameFallback. A surface or
- * a subtle whose computed colour equals the background's is written as the frame's derived step itself: a step
- * of --text mixed into --bg, so what the block carries is what the pair is scored on.
+ * that is left out with a group it is read against, is recorded in the look file's frameFallback. The surfaces
+ * are the one fallen-back group the block still writes: the base pair passed, so the block paints --raise and
+ * --raise-2 with the background it computed to, and the record still names the group in frameFallback. The same
+ * fallback writes --surface-edge, the colour the frame draws the surfaces' 1px separating edge with, so the
+ * painted surfaces never merge with the page. A
+ * surface or a subtle whose computed colour equals the background's is written as the frame's derived step
+ * itself: a step of --text mixed into --bg, so what the block carries is what the pair is scored on.
  */
 const FRAME_LOOK_GROUPS = [
   { name: 'base', keys: ['bg', 'text'], vars: ['--bg', '--text'], pairs: [['text', 'bg']] },
@@ -1320,10 +1344,16 @@ const FRAME_D50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585];
 // Oklab to XYZ (D65) (section 19: OKLab_to_XYZ).
 const FRAME_OKLAB_TO_LMS = [[1, 0.3963377773761749, 0.2158037573099136], [1, -0.1055613458156586, -0.0638541728258133], [1, -0.0894841775298119, -1.2914855480194092]];
 const FRAME_LMS_TO_XYZ = [[1.2268798758459243, -0.5578149944602171, 0.2813910456659647], [-0.0405757452148008, 1.1122868032803170, -0.0717110580655164], [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816]];
+/** Whether a computed triple is three finite numbers: a conversion that overflows or divides by zero (oklab of
+ * 1e200, a channel of 1e999) comes out NaN or Infinity, and a triple like that is no colour the frame paints -
+ * it would serialise as #NaNNaNNaN and its contrast would read NaN, which no "< 4.5" rejects. */
+const finiteTriple = (t) => (Array.isArray(t) && t.length === 3 && t.every((c) => Number.isFinite(c)) ? t : null);
 /** Linear-light sRGB to the frame's own 8-bit sRGB triple: each channel clipped to 0..1, then
- * gamma-encoded, then scaled to a byte. */
-const frameSrgbFromLinear = (lin) => lin
-  .map((c) => Math.round(255 * frameGam(Math.max(0, Math.min(1, c)))));
+ * gamma-encoded, then scaled to a byte. A channel that is not a finite number (an overflow upstream) is no
+ * colour: null, so the group the value stands in is left to the system colours. */
+const frameSrgbFromLinear = (lin) => lin.every(Number.isFinite)
+  ? lin.map((c) => Math.round(255 * frameGam(Math.max(0, Math.min(1, c)))))
+  : null;
 /** XYZ (D65) to 8-bit sRGB: to linear sRGB, then the clip and encode of frameSrgbFromLinear. */
 const frameSrgbFromXyz = (xyz) => frameSrgbFromLinear(frameByMatrix(FRAME_XYZ_TO_SRGB, xyz));
 /** Gamma-encoded display-p3 to sRGB: decode with sRGB's curve (section 10.4: the same transfer
@@ -1483,9 +1513,14 @@ const sameTriple = (a, b) => a !== null && b !== undefined && b !== null && a.le
  */
 export function frameLookPlan(survey) {
   const look = survey !== null && typeof survey === 'object' && survey.look !== null && typeof survey.look === 'object' && !Array.isArray(survey.look) ? survey.look : {};
-  const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : frameOpaqueColour(value)]));
+  // Every triple is checked finite before it is compared or serialised: a conversion that overflows gives NaN
+  // or Infinity, and that is no colour - the group the value stands in is left out whole (the system colours).
+  const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : finiteTriple(frameOpaqueColour(value))]));
   // var name -> the 8-bit triple the block writes for it, for every group included so far.
   const written = new Map();
+  // The surfaces-fallback edge colour, set only where that fallback runs (the surfaces painted with the
+  // background); null everywhere else, so the block carries no --surface-edge.
+  let edge = null;
   const hex = (triple) => `#${triple.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
   // The frame's own derived surface: a step of the text mixed into the background, in sRGB (4% of the
   // text for --raise, 8% for --raise-2), written as the #rrggbb it computes to.
@@ -1512,12 +1547,27 @@ export function frameLookPlan(survey) {
       ]
       : group.keys.map((key, i) => [group.vars[i], colourOf.get(key)]));
     const pairs = group.name === 'secondary-text' && included.has('secondary-surfaces') ? [...group.pairs, ['muted', 'surface'], ['muted', 'subtle']] : group.pairs;
+    // A ratio is read as under the minimum unless it is a finite number at or over it: a NaN ratio (a triple
+    // that should have been refused) must fail the pair, never pass it by failing the comparison.
     const failing = pairs
       .map(([fg, bg]) => ({ fg, bg, ratio: frameContrast(pairColour(fg, wrote), pairColour(bg, wrote)) }))
-      .filter((p) => p.ratio < 4.5);
+      .filter((p) => !(p.ratio >= 4.5));
     if (failing.length) {
-      // The whole group falls back to the system colours, and the record says so: the lowest ratio of the
-      // failing pairs, each pair named with its own. The group's colours are never written.
+      // The whole group falls back, and the record says so: the lowest ratio of the failing pairs, each
+      // pair named with its own. The surfaces are the one group the block still writes here: the base
+      // pair passed, so the text reads on the background, and the block paints both surfaces with the
+      // background it computed to instead of leaving them to a default that could re-derive the failing
+      // mix. The muted pairs read the painted surfaces, so the background is what they are scored on.
+      // Painting them with the background merges them with the page, so the same fallback also writes
+      // --surface-edge, the colour the frame draws their 1px separating edge with: the computed line
+      // colour the look gives, or the text colour the frame's own line defaults to when the record gives
+      // no line that resolves to a colour. No other path writes it.
+      if (group.name === 'secondary-surfaces') {
+        written.set('--raise', colourOf.get('bg'));
+        written.set('--raise-2', colourOf.get('bg'));
+        edge = colourOf.get('line') ?? written.get('--text');
+        included.add(group.name);
+      }
       const worst = failing.reduce((a, b) => (b.ratio < a.ratio ? b : a));
       fallback.push({
         group: group.name,
@@ -1534,7 +1584,10 @@ export function frameLookPlan(survey) {
   if (scheme !== null) lines.push(`  color-scheme: ${scheme};`);
   for (const group of FRAME_LOOK_GROUPS) {
     if (!included.has(group.name)) continue;
-    lines.push(`  ${group.vars.map((v) => `${v}: ${hex(written.get(v))};`).join(' ')}`);
+    // The edge colour rides the surfaces group's line: it is written because that group fell back, and no
+    // other group or path writes it.
+    const edgeText = group.name === 'secondary-surfaces' && edge !== null ? ` --surface-edge: ${hex(edge)};` : '';
+    lines.push(`  ${group.vars.map((v) => `${v}: ${hex(written.get(v))};`).join(' ')}${edgeText}`);
   }
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme };
 }
@@ -1605,7 +1658,7 @@ function checkFrameLook({ root, html, survey, add }) {
   // style="--b&#103;: red" and style="--b\67: blue" set --bg as surely as --bg: red does. All three are resolved
   // here before the names are matched; the comments are stripped first, or `/**/--bg: red` would hide the
   // declaration from the guard.
-  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${[...FRAME_LOOK_VARS].join('|')})\\s*:`);
+  const frameVarRe = new RegExp(`(?:^|[;{\\s])(${FRAME_COLOUR_VARS.join('|')})\\s*:`);
   const frameSchemeRe = /(?:^|[;{\s])color-scheme\s*:/i;
   for (const n of find(root, (x) => x.attrs.style !== undefined)) {
     const style = decodeCss(decodeHtml(n.attrs.style).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' '));
@@ -2494,10 +2547,12 @@ function checkParts({ root, main, sectionById, drawings, screens, how, add }) {
   if (head) {
     const meta = topMeta;
     const changed = find(head, (n) => hasClass(n, 'changed'))[0];
-    const n = revisionOf(meta) ?? 1;
-    const since = (text) => (english ? text.startsWith(`Changed since r${n - 1}:`) : new RegExp(`(^|[^\\w])r${n - 1}\\s*:`).test(text));
-    if (n > 1) {
-      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${clip(n)} needs the line "Changed since r${clip(n - 1)}: ..." (.changed) in the head`);
+    // The digits stay text and the predecessor is computed on them: no Number round-off at any length.
+    const digits = revisionOf(meta);
+    const before = digits === null ? null : revisionBefore(`r${digits}`);
+    const since = (text) => (english ? text.startsWith(`Changed since ${before}:`) : new RegExp(`(^|[^\\w])${before}\\s*:`).test(text));
+    if (before !== null) {
+      if (!changed || !since(norm(textOf(changed)))) add('revision', `revision r${clip(digits)} needs the line "Changed since ${clip(before)}: ..." (.changed) in the head`);
       else {
         const links = find(changed, (x) => x.tag === 'a');
         if (!links.length) add('revision', 'the "Changed since" line links to the changed sections');
@@ -3157,10 +3212,11 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`);
   // In a revision folder the record names the page beside it, which is always proposal.html.
   if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`);
-  const revNo = Number(/^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1] ?? 0);
-  if (revNo && fields.has('Replaces')) {
-    const want = revNo > 1 ? `r${revNo - 1}` : 'none';
-    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${revNo} replaces ${want}`);
+  // The revision number stays text: the predecessor is computed on the digits, never through Number.
+  const revDigits = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
+  if (revDigits && /^[1-9]/.test(revDigits) && fields.has('Replaces')) {
+    const want = revisionBefore(`r${revDigits}`) ?? 'none';
+    if (fields.get('Replaces') !== want) add(`Replaces is ${snippet(fields.get('Replaces'))}; revision r${clip(revDigits)} replaces ${clip(want)}`);
   }
   // Optional parts: each one considered, "added" or "not added" with its reason, and what the page has
   if (fields.has('Optional parts') && fields.get('Optional parts') !== '') {
@@ -3298,10 +3354,11 @@ function surveyShape(survey) {
   if (['light', 'dark'].includes(scheme) && !FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => survey.look?.[k] !== undefined))) {
     wrong.push('colorScheme stands without a look value the frame reads; record it with the app\'s captured look values, or leave it out');
   }
-  // The groups the look's contrast leaves to the system colours, as the frame-look check reconstructs them:
+  // The groups the look's contrast leaves out, as the frame-look check reconstructs them (the surfaces
+  // among them: the block paints them with the background, the record still names the group):
   // group, the lowest failing ratio (null when the group falls back with another), and the reason.
   if (survey.frameFallback !== undefined && survey.frameFallback !== null) {
-    if (!Array.isArray(survey.frameFallback)) wrong.push('frameFallback is not a list of the groups the look\'s contrast leaves to the system colours');
+    if (!Array.isArray(survey.frameFallback)) wrong.push('frameFallback is not a list of the groups the look\'s contrast leaves out');
     else for (const entry of survey.frameFallback) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) wrong.push('frameFallback holds an entry that is not an object');
       else if (typeof entry.group !== 'string' || !FRAME_LOOK_GROUPS.some((g) => g.name === entry.group)) wrong.push(`frameFallback group ${clip(entry.group)} is not a frame-look group`);
@@ -3334,7 +3391,33 @@ const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if
 const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
 // Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
 const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
-const revisionNumber = (name) => Number(name.slice(1));
+// A revision number is compared by its digits, never through Number: past 2**53 two suffixes round to the
+// same double (r9999999999999999 and r10000000000000000 both read 10000000000000000), and a sort or a
+// predecessor built on that would read a lower folder as the highest and direct its removal. More digits
+// make the larger number; equal lengths compare as text.
+const revisionLower = (a, b) => {
+  const x = a.slice(1);
+  const y = b.slice(1);
+  return x.length < y.length || (x.length === y.length && x < y);
+};
+const revisionCompare = (a, b) => (revisionLower(a, b) ? -1 : revisionLower(b, a) ? 1 : 0);
+/** The revision one below a revision name, or null for r1, which has none: digit arithmetic on the text,
+ * exact at any length (Number(r10000000000000000) - 1 would lose the digits). */
+const revisionBefore = (name) => {
+  const d = name.slice(1);
+  let i = d.length - 1;
+  while (i >= 0 && d[i] === '0') i -= 1;
+  if (i < 0) return null; // all zeros: r0 and its shapes have no revision before them
+  const digits = i === 0 && d[0] === '1' ? '9'.repeat(d.length - 1) : `${d.slice(0, i)}${d[i] - 1}${'9'.repeat(d.length - 1 - i)}`;
+  return digits ? `r${digits}` : null;
+};
+/** The revision one above a revision name: digit arithmetic on the text, exact at any length. */
+const revisionAfter = (name) => {
+  const d = name.slice(1);
+  let i = d.length - 1;
+  while (i >= 0 && d[i] === '9') i -= 1;
+  return i < 0 ? `r1${'0'.repeat(d.length)}` : `r${d.slice(0, i)}${Number(d[i]) + 1}${'0'.repeat(d.length - 1 - i)}`;
+};
 
 // Opened read-only, never through a symbolic link (O_NOFOLLOW, where the system has it), and never left waiting on a
 // FIFO (O_NONBLOCK).
@@ -3373,8 +3456,11 @@ function readCapped(file, cap) {
  * Revision names the folder, with its fields), `uncommitted` (a real folder with no CHOICE.md, or with one that is
  * templates/CHOICE.md unchanged, byte for byte: unfinished, with `what` naming which), `damaged` (a CHOICE.md that is
  * not a regular file, is over the cap or cannot be read or looked up, one whose Revision is missing, empty, names
- * another revision or no revision name, one that keeps the template's placeholder Revision but differs from the
- * template, or a revision entry that is no real folder: kept and reported, never removed), or `missing`.
+ * another revision or no revision name, or one that keeps the template's placeholder Revision but differs from the
+ * template: kept and reported, never removed), or `missing`. A readable record that is not the template byte for
+ * byte keeps its normal state: only a wrong or placeholder Revision makes it damaged, and every other error of a
+ * readable record is a finding of CHOICE.md (record-findings), never damage. "Lower" in the entry rules always
+ * means the next revision folder below that exists, whatever its number.
  */
 function recordAt(pageFolder, revision) {
   const dir = path.join(pageFolder, revision);
@@ -3400,8 +3486,10 @@ function recordAt(pageFolder, revision) {
   const fields = readFields(read.text);
   const named = fields.get('Revision');
   if (named === revision) return { kind: 'written', fields };
-  // Only the template itself, byte for byte, is an unfinished record. Any other readable CHOICE.md was written by
-  // someone, whatever its Revision says, and removing it could destroy a record: it is kept and reported.
+  // Only the template itself, byte for byte, is an unfinished record. A readable record that is not the template
+  // keeps its normal state, whatever its Revision says: only a wrong or placeholder Revision makes it damaged,
+  // and every other error of it is a finding of CHOICE.md, never damage. Removing it could destroy a record, so
+  // it is kept and reported.
   if (named === TEMPLATE_REVISION) {
     if (read.bytes.equals(choiceTemplate())) return { kind: 'uncommitted', what: 'a CHOICE.md that is templates/CHOICE.md unchanged' };
     return { kind: 'damaged', why: `${clip(revision)}/CHOICE.md: [record] keeps the template's placeholder Revision but differs from templates/CHOICE.md; the record is kept and reported, never removed` };
@@ -3429,9 +3517,8 @@ const REPLACED_ANSWER = { 'replaced-from-selected': 'a selected revision', 'repl
  */
 function lineageFindings(pageFolder, revision, fields) {
   const out = [];
-  const n = revisionNumber(revision);
-  const before = `r${n - 1}`;
-  if (n > 1 && lstatOrNull(path.join(pageFolder, before))) {
+  const before = revisionBefore(revision);
+  if (before && lstatOrNull(path.join(pageFolder, before))) {
     const prev = recordAt(pageFolder, before);
     const status = prev.fields?.get('Status');
     const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
@@ -3440,7 +3527,7 @@ function lineageFindings(pageFolder, revision, fields) {
   }
   const answer = REPLACED_ANSWER[recordState(fields)];
   if (answer) {
-    const after = `r${n + 1}`;
+    const after = revisionAfter(revision);
     if (writtenRecord(pageFolder, after)?.get('Replaces') !== revision) out.push(`[record] ${answer} becomes replaced only after the revision that replaces it is written; no written ${clip(after)} beside it replaces ${clip(revision)}`);
   }
   return out;
@@ -3494,7 +3581,7 @@ function entryOf(at) {
   if (!folder) return { state: 'no-record', findings: [] };
   if (!folder.isDirectory()) return damaged([`${clip(path.basename(at))}: [record] not a page folder`]);
   // Only rN entries are revisions: a temporary file (.CHOICE.md.tmp, .declined.md.tmp) is never one.
-  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort((a, b) => revisionNumber(a) - revisionNumber(b));
+  const revisions = readdirSync(at).filter((name) => REVISION.test(name)).sort(revisionCompare);
   if (!revisions.length) {
     if (!lstatOrNull(path.join(at, 'declined.md'))) return { state: 'no-record', findings: [] };
     // A refusal counts only when it is whole; anything else is a mark the person may have meant, kept and reported.
@@ -3520,12 +3607,12 @@ function entryOf(at) {
   if (mark && !mark.isFile()) return damaged([`declined.md: ${mark.isSymbolicLink() ? LINK_REFUSAL : '[record] not a regular file'}`]);
   const { fields } = rec;
   const state = recordState(fields);
-  const n = revisionNumber(top);
-  const before = `r${n - 1}`;
-  const prev = n > 1 ? recordAt(at, before) : null;
+  // The revision before is the one one number below, exact at any length; r1 has none.
+  const before = revisionBefore(top);
+  const prev = before ? recordAt(at, before) : null;
   // The pair a stopped revise leaves: this revision written and awaiting selection, naming the one before it, which is
   // still selected or declined. Only a pair whose two records check clean is finished automatically.
-  const pair = n > 1 && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
+  const pair = before !== null && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
     const old = checkTarget(path.join(at, before));
     // A missing page of the revision before is lost history, as row 5 is for the highest one: the pair is damaged, with
@@ -3552,7 +3639,7 @@ function entryOf(at) {
   // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
   // of CHOICE.md itself (row 8), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
-  if (n > 1 && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+  if (before !== null && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
     const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
@@ -3749,13 +3836,19 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
 }
 
 // A finding quotes the page and the record, and an error quotes an argument, so a C0 or C1 control character (ESC, BEL) and
-// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal.
+// a bidi control (which reorders what the terminal shows) are escaped before they reach the terminal. U+000A stays: the
+// finding that prints the generated frame-look block is copied from the terminal into the page as CSS (references/propose.md,
+// step 6), so the block's newlines print as they are - the check's own output, never a quote of the page. Every newline
+// the page carries is escaped where the page is quoted (snippet, clip below).
 /** The most findings the command prints one by one, and the most bytes they take together. */
 const FINDINGS_SHOWN = 200;
 const BYTES_SHOWN = 16 * 1024;
 // The svg rule is long and the same in every finding that breaks it: printed in full once, then named.
 const SVG_ONLY_AGAIN = 'an svg on a proposal page holds only drawing elements (the full rule is in the first svg finding above)';
-const forTerminal = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const forTerminal = (s) => s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/** A page value quoted inside one finding line: a newline, a carriage return or a tab of the page is printed
+ * escaped, so a quote of the page never breaks the finding into lines of its own. */
+const oneLine = (s) => s.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
 
 /**
  * What a folder target is: `page` (a page folder, read for its entry state), `other` (a folder that is neither a page

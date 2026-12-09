@@ -375,7 +375,9 @@ describe('the restored page styles', () => {
   // outline ring, the pin and the leader line keep their --bg box-shadows), and
   // --d-nav-active and --d-nav-active-text began to derive from the accent pair, and
   // --raise and --raise-2 took their derived color-mix defaults and the picked card its
-  // 2px inset accent ring.
+  // 2px inset accent ring. The surfaces keep those derived defaults: the block paints a
+  // contrast-fallen-back surfaces group with the background, so no default re-derives the
+  // failing mix and the derived defaults never have to repaint it.
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const styleBlocks = (pageText) => [...pageText.matchAll(/<style id="([\w-]+)">\n([\s\S]*?)\n<\/style>/g)]
@@ -387,7 +389,10 @@ describe('the restored page styles', () => {
     expect(css, `${label}: no <style id="${id}"> block found`).toBeTruthy();
     return css;
   };
-  const FRAME_PIN = '14e1964afed2b850c9417ac048bfb717284f77225ff5ed91bd5277149eeebccb';
+  // The pin moved when the surfaces fallback gained its separating edge: the frame block draws a 1px edge
+  // in var(--surface-edge, transparent) on the step cells, the change marks, the thumbnails and the strip
+  // cells and outlines the picked card with it (b09052ee..., from 481ee883...).
+  const FRAME_PIN = 'b09052eee7e6cb8d4c6609ce270f5dfa081c767190de18b6c5f4c1749af0a1ee';
   const DRAW_CSS_PIN = '67ff31bb2921a3195a0c5af24bc8f621508e641bdebd1730e6c27da5884f4926';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
@@ -509,11 +514,14 @@ describe('the restored page styles', () => {
     expect(frame).toMatch(/\.flow-decision::after \{ inset: 1px; background: var\(--raise-2\); \}/);
   });
 
-  it('derives the surfaces from the base pair and cues the picked card beyond its fill, in the frame block', () => {
-    // A surface equal to the background writes nothing (the frame-look block leaves the variable out), so
-    // the frame's own defaults must set a surface off on their own: steps of --text mixed into --bg, never
-    // the background itself. The picked card keeps a cue that does not lean on its fill, which vanishes
-    // where --raise-2 equals --bg: its accent border and a 2px inset accent ring.
+  it('defaults the surfaces to the derived base step and cues the picked card beyond its fill, in the frame block', () => {
+    // The surfaces derive from the base pair (4% and 8% of the text mixed into the background), so they
+    // stay distinct from the background on a page with no look or a complete look and the path steps,
+    // changed marks and thumbnails painted on them stay visible. A group the look record's contrast
+    // leaves out is painted by the frame-look block itself, with the background the passed base pair
+    // wrote, so no default ever re-derives the failing mix either.
+    // The picked card keeps a cue that does not lean on its fill, which vanishes where --raise-2 equals
+    // --bg: its accent border and a 2px inset accent ring.
     const frame = blockCss(page, 'frame', 'the skeleton frame block');
     const root = frame.match(/:root \{([\s\S]*?)\n\}/)?.[1] ?? '';
     const variable = (name) => {
@@ -526,6 +534,15 @@ describe('the restored page styles', () => {
     const picked = /\.pick:has\(input:checked\) \{([^}]*)\}/.exec(frame)?.[1] ?? '';
     expect(picked, 'the picked card').toContain('border-color: var(--accent)');
     expect(picked, 'the picked card').toContain('box-shadow: inset 0 0 0 2px var(--accent)');
+  });
+
+  it('paints every status foreground its text carries on the soft fill its pair is scored on', () => {
+    // The mark for a new data request and the removed-row heading read their status colour with no soft fill
+    // behind them, on whatever background the parent paints - a background no pair of the group table scores.
+    // Each carries the scored soft fill, so what the page paints is what the look's contrast checked.
+    const frame = blockCss(page, 'frame', 'the skeleton frame block');
+    expect(frame).toMatch(/\.mark--new \{ background: var\(--warn-soft\); box-shadow: inset 0 0 0 1px var\(--warn\); color: var\(--warn\); \}/);
+    expect(frame).toMatch(/\.mapping tr\[data-change="removed"\] > th \{ background: var\(--danger-soft\); color: var\(--danger\);/);
   });
 
   it('scans a var() fallback and the filter, column-rule and mask values for colour literals', () => {
@@ -1002,6 +1019,11 @@ describe('the generated frame-look block', () => {
     }
     // ASCII white space still folds: the same block with a line joined onto the one above it is the block.
     expect(blockFindings(withBlock(FULL_CSS.replace('\n  --ok', ' --ok')), { look: FULL })).toEqual([]);
+    // The ends are trimmed as ASCII white space only, never with trim(): a no-break space right after the
+    // opening tag or right before the closing tag joins the rule and drops it in a browser, so the block
+    // differs; a trim() would fold it away and read the page as clean.
+    expect(blockFindings(withBlock(`\u00a0${FULL_CSS}`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
+    expect(blockFindings(withBlock(`${FULL_CSS}\u00a0`), { look: FULL })).toEqual([DIFFERS(FULL_CSS)]);
   });
 
   it('leaves a group whose contrast fails out, and the record names it in frameFallback', () => {
@@ -1097,8 +1119,16 @@ describe('the generated frame-look block', () => {
       '[frame-look] /**/--bg: red sets --bg in a style attribute; the frame-look block is the only place the frame\'s colours are set',
     ]);
     const other = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--Bg: red; --LINE: red">');
-    expect(blockFindings(other, { look: FULL })).toEqual([]);    // A browser reads the attribute with the character references decoded and the CSS escapes resolved, so
-    // each of these sets --bg (or color-scheme) as surely as its plain form does.
+    expect(blockFindings(other, { look: FULL })).toEqual([]);
+    // A browser reads the attribute with the character references decoded and the CSS escapes resolved, so
+    // every derived alias of the frame block is protected too: the numbered pins read --note and --note-text
+    // directly, so an override there paints white on white while the block still reads as the inverse base pair.
+    for (const name of ['--note', '--note-text', '--line-strong', '--link', '--backdrop', '--window-shadow', '--surface-edge']) {
+      const page = withBlock(FULL_CSS).replace('<div class="topbar">', `<div class="topbar" style="${name}: #ffffff">`);
+      expect(blockFindings(page, { look: FULL }), name).toEqual([
+        `[frame-look] ${name}: #ffffff sets ${name} in a style attribute; the frame-look block is the only place the frame's colours are set`,
+      ]);
+    }
     for (const [style, name] of [
       ['--b&#103;: red', '--bg'],
       ['--bg&#58; red', '--bg'],
@@ -1171,13 +1201,105 @@ describe('the generated frame-look block', () => {
     const look = { ...FULL, text: '#727272', surface: '#ffffff', subtle: '#ffffff' };
     const plan = check.frameLookPlan({ look });
     expect(plan.included).toContain('base');
-    expect(plan.included).not.toContain('secondary-surfaces');
+    expect(plan.included).toContain('secondary-surfaces');
+    expect(plan.css).toContain('--raise: #ffffff; --raise-2: #ffffff;');
     expect(plan.fallback).toEqual([
       { group: 'secondary-surfaces', ratio: 4.3, why: 'text on subtle is 4.3:1; the 4.5:1 minimum is not met' },
       { group: 'status-info', ratio: 4.4, why: 'text on info-soft is 4.4:1; the 4.5:1 minimum is not met' },
     ]);
     const record = { look, frameFallback: plan.fallback };
     expect(blockFindings(withBlock(plan.css), record)).toEqual([]);
+  });
+
+  it('paints a fallen-back surface group with the background the passed base pair wrote, and sets the edge', () => {
+    // bg white, text #767676: the base pair passes, and a surface equal to the background is written as the
+    // derived step, which fails. The group falls back and the record says so, but the block still paints the
+    // two surfaces: the base pair passed, so the text reads on the background, and the background is what
+    // the block writes for --raise and --raise-2. The frame's derived defaults stay what a page with no look
+    // or a complete look paints, so its path steps, changed marks and thumbnails stay visible. Painting the
+    // surfaces with the background merges them with the page, so the same fallback writes --surface-edge:
+    // the look's line when the record gives one that resolves to a colour, the text colour otherwise (the
+    // frame's own line defaults to the text). No other look writes it.
+    const look = { bg: '#ffffff', text: '#767676', surface: '#ffffff', subtle: '#ffffff' };
+    const plan = check.frameLookPlan({ look });
+    expect(plan.included).toEqual(['base', 'secondary-surfaces']);
+    expect(plan.fallback).toEqual([
+      { group: 'secondary-surfaces', ratio: 4.1, why: 'text on surface is 4.3:1, text on subtle is 4.1:1; the 4.5:1 minimum is not met' },
+    ]);
+    expect(plan.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff; --surface-edge: #767676;\n}');
+    expect(blockFindings(withBlock(plan.css), { look, frameFallback: plan.fallback })).toEqual([]);
+    // The line the record gives is the edge, even where the secondary-text group it stands in is left out
+    // (muted is missing here): the edge is the app's line colour, not the frame's default for it.
+    const lined = check.frameLookPlan({ look: { ...look, line: '#8c8c8c' } });
+    expect(lined.fallback).toEqual(plan.fallback);
+    expect(lined.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff; --surface-edge: #8c8c8c;\n}');
+    expect(blockFindings(withBlock(lined.css), { look: { ...look, line: '#8c8c8c' }, frameFallback: lined.fallback })).toEqual([]);
+    // A line the record leaves unresolved is no colour: the text colour stands in.
+    expect(check.frameLookPlan({ look: { ...look, line: 'unresolved' } }).css).toContain('--surface-edge: #767676;');
+    const frame = skeleton.match(/<style id="frame">\n([\s\S]*?)\n<\/style>/)?.[1] ?? '';
+    const root = frame.match(/:root \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(root, 'the frame block defaults for the surfaces').toContain('--raise: color-mix(in srgb, var(--text) 4%, var(--bg)); --raise-2: color-mix(in srgb, var(--text) 8%, var(--bg));');
+  });
+
+  it('separates the fallen-back surfaces from the page with a 1px edge, in the frame block', () => {
+    // The edge rides the surfaces fallback alone: the block of a complete look sets no --surface-edge, and
+    // every rule that draws with it falls back to transparent, so nothing changes off the fallback. Each
+    // element keeps the outline and box-shadow it already carried, and none of the four rules changes the
+    // layout: an inset shadow on the element's own fill (the step cells, the change marks), an outline
+    // where a scaled drawing copy or the accent ring covers the element's inside (the thumbnails, the
+    // strip cells, the picked card).
+    const frame = skeleton.match(/<style id="frame">\n([\s\S]*?)\n<\/style>/)?.[1] ?? '';
+    expect(frame).toContain('.changed { background: var(--raise); box-shadow: inset 0 0 0 1px var(--surface-edge, transparent);');
+    expect(frame).toMatch(/\.paths-tbl td\.step \{[^}]*box-shadow: inset 0 0 0 1px var\(--surface-edge, transparent\);/);
+    expect(frame).toMatch(/\.mini \{[^}]*outline: 1px solid var\(--surface-edge, transparent\); \}/);
+    expect(frame).toMatch(/\.strip-clip \{[^}]*outline: 1px solid var\(--surface-edge, transparent\);[^}]*box-shadow: 0 0 0 12px var\(--raise\), 0 0 0 13px var\(--line\);/);
+    expect(frame).toMatch(/\.pick:has\(input:checked\) \{[^}]*box-shadow: inset 0 0 0 2px var\(--accent\);[^}]*outline: 1px solid var\(--surface-edge, transparent\); \}/);
+    // The block of a complete look carries no --surface-edge: the fallback is the only writer.
+    expect(FULL_CSS).not.toContain('--surface-edge');
+    expect(check.frameLookPlan({ look: FULL }).css).not.toContain('--surface-edge');
+    // And the style-attribute guard reads the edge as the frame colour it is.
+    const guarded = withBlock(FULL_CSS).replace('<div class="topbar">', '<div class="topbar" style="--surface-edge: #8c8c8c">');
+    expect(blockFindings(guarded, { look: FULL })).toEqual([
+      '[frame-look] --surface-edge: #8c8c8c sets --surface-edge in a style attribute; the frame-look block is the only place the frame\'s colours are set',
+    ]);
+  });
+
+  it('sends a value whose conversion overflows to no colour, never to a NaN triple', () => {
+    // oklab of 1e200, and a channel of 1e999, overflow the conversion: the triple would serialise as
+    // #NaNNaNNaN and its contrast would read NaN, which no "ratio < 4.5" rejects - the group would stay
+    // included with an invalid colour. Every computed number is checked finite before it is compared or
+    // written, so the group goes to the system colours instead.
+    for (const value of ['oklab(0.5 1e200 0)', 'oklab(0.5 1e999 0)']) {
+      const plan = check.frameLookPlan({ look: { bg: '#ffffff', text: value } });
+      expect(plan.included, value).toEqual([]);
+      expect(plan.fallback, value).toEqual([]);
+      expect(plan.css, value).not.toContain('NaN');
+    }
+  });
+
+  it('prints the expected block with real newlines, so copying it out of the main output passes the recheck', () => {
+    // references/propose.md, step 6: the block is copied from the finding. The generated CSS is the check's
+    // own output and prints as it is; only the page's own control characters are escaped.
+    const dir = path.join(tmp, `dcp-framelook-copy-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    const rev = path.join(dir, 'account-settings/r1');
+    mkdirSync(rev, { recursive: true });
+    const source = path.join(skill, 'assets/proposals/account-settings/r1');
+    for (const name of ['proposal.html', 'look.json', 'CHOICE.md']) writeFileSync(path.join(rev, name), readText(path.join(source, name)));
+    const page = path.join(rev, 'proposal.html');
+    const without = readText(page).replace(/<style id="frame-look">[\s\S]*?<\/style>/, '');
+    writeFileSync(page, without);
+    const lines = [];
+    check.main([rev], { log: (l) => lines.push(l), error: (l) => lines.push(l) });
+    const printed = lines.find((l) => l.includes('The one the record generates:'));
+    expect(printed, 'the finding prints the block').toBeTruthy();
+    const block = printed.slice(printed.indexOf('The one the record generates:\n') + 'The one the record generates:\n'.length);
+    expect(block.startsWith(':root {')).toBe(true);
+    expect(block, 'the generated CSS is the check\'s own output: real newlines').not.toContain('\\u000a');
+    writeFileSync(page, without.replace(/(<style id="frame">[\s\S]*?<\/style>)/, `$1\n<style id="frame-look">\n${block}\n</style>`));
+    const again = [];
+    expect(check.main([rev], { log: (l) => again.push(l), error: (l) => again.push(l) })).toBe(0);
+    expect(again.at(-1)).toBe('clean: 0 findings');
   });
 
   it('falls back with the base group, and the record names every group it takes with it', () => {
@@ -2391,6 +2513,25 @@ describe('the entry state of a page folder, over every state of the record folde
     });
     expect(wrong.slice(0, 10)).toEqual([]);
     expect(wrong.length).toBe(0);
+  });
+
+  it('compares revision numbers exactly: the folder with the more digits is the highest, and no lower folder is named for removal', () => {
+    // Past 2**53 two suffixes round to the same Number (r9999999999999999 and r10000000000000000 both read
+    // 10000000000000000), so a Number sort read the lower, unwritten folder as the highest unfinished one
+    // and directed its removal. The comparison and the predecessor arithmetic run on the digits.
+    const at = path.join(root, 'big-revision');
+    const hi = path.join(at, 'r10000000000000000');
+    mkdirSync(path.join(at, 'r9999999999999999'), { recursive: true });
+    mkdirSync(hi, { recursive: true });
+    const source = path.join(skill, 'assets/proposals/account-settings/r1');
+    for (const name of ['proposal.html', 'look.json']) writeFileSync(path.join(hi, name), readText(path.join(source, name)));
+    const choice = readText(path.join(source, 'CHOICE.md')).replace(/^- Revision: .*$/m, '- Revision: r10000000000000000');
+    writeFileSync(path.join(hi, 'CHOICE.md'), choice);
+    const { state, lines } = printed(at);
+    expect(state, lines.join(' | ')).not.toBe('uncommitted');
+    expect(lines.some((l) => l.includes('removed before the record is read again')), lines.join(' | ')).toBe(false);
+    expect(lines.some((l) => l.startsWith('r9999999999999999:')), lines.join(' | ')).toBe(false);
+    expect(lines.join('\n'), 'the check reads the highest one, the folder with the more digits').toContain('r10000000000000000');
   });
 });
 

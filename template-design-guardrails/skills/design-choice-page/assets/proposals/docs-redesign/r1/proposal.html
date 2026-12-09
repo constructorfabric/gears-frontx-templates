@@ -13,7 +13,19 @@
   to another frame variable, currentColor, transparent, or a fixed
   color-mix of --text with --bg or transparent (the window shadow, the
   dialog backdrop, the line the kept rows carry and the derived surfaces).
-  The page's frame-look
+  The surfaces derive from the base pair too (4% and 8% of the text mixed
+  into the background), so on a page with no look or a complete look they
+  stay distinct from the background and the path steps, changed marks and
+  thumbnails painted on them stay visible: a group the look record's
+  contrast leaves out is painted by the frame-look block itself, with the
+  background the passed base pair wrote, so no default ever re-derives the
+  failing mix. Painting the surfaces with the background merges them with
+  the page, so the same fallback also writes --surface-edge, the colour the
+  block draws their 1px separating edge with (the look's line, or the text
+  colour when the record gives no line): the path steps, change marks,
+  thumbnails, strip cells and the picked card carry an inset shadow or an
+  outline in var(--surface-edge, transparent), which paints nothing on a
+  page whose surfaces keep their own colours. The page's frame-look
   style fills these variables from the app's look when it has one; on the
   defaults the frame renders in the system scheme set by color-scheme: light
   dark, deliberately plainer. The status colours and the surfaces derive
@@ -63,7 +75,13 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .sec > h2 + .takeaway { font-size: 0.9375rem; line-height: 1.375rem; color: var(--muted); margin: -6px 0 16px; }
 .ask strong { color: var(--link); }
 .disclaimer, .request { margin: 12px 0 14px; padding: 8px 12px; border-left: 3px solid var(--info); background: var(--info-soft); border-radius: 0 6px 6px 0; color: var(--text); }
-.changed { background: var(--raise); border-radius: var(--radius); padding: 10px 14px; max-width: none; }
+/* The 1px edge the surfaces fallback separates its fill with: --surface-edge is written by the frame-look
+   block only there, so the fallback to transparent paints nothing on a page whose surfaces keep colours of
+   their own. Drawn as an inset shadow where the fill is the element's own background (the step cells and the
+   change marks), as an outline where a scaled copy of a drawing or the accent ring covers the element's
+   inside (the thumbnails, the strip cells, the picked card); neither changes the layout, and neither
+   collides with an outline or shadow the element already carries. */
+.changed { background: var(--raise); box-shadow: inset 0 0 0 1px var(--surface-edge, transparent); border-radius: var(--radius); padding: 10px 14px; max-width: none; }
 .request { font-size: 1rem; line-height: 1.5rem; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 32px; }
 .fields, .compare, .glossary { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 16px; max-width: 100ch; }
@@ -78,7 +96,7 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .chip[data-state="open"] { background: var(--warn-soft); color: var(--warn); }
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
 .mark { box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
-.mark--new { box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); }
+.mark--new { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); }
 .tag { box-shadow: inset 0 0 0 1px var(--text); color: var(--text); margin-left: 6px; }
 .reads { color: var(--muted); margin: -4px 0 20px; max-width: none; }
 
@@ -103,7 +121,7 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .opt-link:hover, .map-node:hover, .opt-link.recommended:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .opt-link.recommended { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 .opt-name, .map-name { font-weight: 600; color: var(--text); }
-.mini { display: block; position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--raise); }
+.mini { display: block; position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--raise); outline: 1px solid var(--surface-edge, transparent); }
 .mini > .d-app { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .canvas > .d-app { box-shadow: var(--window-shadow); }
 
@@ -132,7 +150,7 @@ code { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 
 .strip.strip--stacked { grid-template-columns: minmax(0, 1fr); }
 .strip-cell { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .strip-name { font-weight: 600; color: var(--text); }
-.strip-clip { display: block; position: relative; overflow: hidden; margin: 13px; border-radius: 2px; background: var(--bg); box-shadow: 0 0 0 12px var(--raise), 0 0 0 13px var(--line); }
+.strip-clip { display: block; position: relative; overflow: hidden; margin: 13px; border-radius: 2px; background: var(--bg); outline: 1px solid var(--surface-edge, transparent); box-shadow: 0 0 0 12px var(--raise), 0 0 0 13px var(--line); }
 .strip-clip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 28px; background: linear-gradient(to bottom, transparent, var(--raise)); pointer-events: none; }
 .strip-clip > .d-app { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .strip-clip [data-note] { outline: none; }
@@ -161,7 +179,7 @@ details.more[open] { padding-bottom: 4px; }
 /* Paths: a row per task, numbered step cells, today's way in the last column */
 .paths-tbl { border-collapse: separate; border-spacing: 0 6px; }
 .paths-tbl thead th, .paths-tbl tbody th, .paths-tbl td { border-bottom: 0; }
-.paths-tbl td.step { min-width: 150px; background: var(--raise); border-left: 6px solid var(--bg); border-radius: 8px; }
+.paths-tbl td.step { min-width: 150px; background: var(--raise); border-left: 6px solid var(--bg); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--surface-edge, transparent); }
 .step-no { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 0.6875rem; font-weight: 600; vertical-align: 1px; }
 .step-screen { display: inline; font-weight: 600; }
 .step-what { display: block; color: var(--muted); margin-top: 2px; }
@@ -175,7 +193,7 @@ details.more[open] { padding-bottom: 4px; }
 .tbl td.today-opens { color: var(--muted); }
 .note { color: var(--muted); }
 /* Mapping: a change mark per row, the same words in the legend */
-.mapping tr[data-change="removed"] > th { color: var(--danger); text-decoration: line-through; text-decoration-color: var(--danger); }
+.mapping tr[data-change="removed"] > th { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; text-decoration-color: var(--danger); }
 .mapping tr[data-change="removed"] > td:last-child { color: var(--danger); background: var(--danger-soft); }
 .mapping tr[data-change="moved"] > td:last-child { color: var(--info); background: var(--info-soft); font-weight: 500; }
 .mapping tr[data-change="added"] > td:last-child { color: var(--ok); background: var(--ok-soft); font-weight: 500; }
@@ -267,7 +285,7 @@ main { padding-top: 28px; }
 .picks--cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .pick { display: inline-flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; background: var(--bg); }
 .pick:hover { border-color: var(--accent); }
-.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); background: var(--raise-2); }
+.pick:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); background: var(--raise-2); outline: 1px solid var(--surface-edge, transparent); }
 .pick input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .pick--card .small { display: block; margin-top: 4px; }
 .ans-note textarea { display: block; width: 100%; font: inherit; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); resize: vertical; }
