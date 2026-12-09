@@ -258,7 +258,10 @@
  * stands until the page fills it), is a record finding and is not used; the rest of the page and
  * CHOICE.md are still checked. A look file, CHOICE.md or, in a revision folder, the page itself
  * that is a symbolic link is a record finding and is not read: the record is the files in the
- * revision folder itself.
+ * revision folder itself. A symbolic link at any level of the target's path (the target, a temporary file to
+ * publish, every folder above them) is refused, never read, except the working folder and its parents
+ * (link-guard.mjs; the path is walked as given, ".." included). The check and the mv -f after it are not
+ * atomic: a link swapped in between is not caught.
  * Every pattern applied to the whole page or a whole record runs in time
  * linear in its length (comments are read by scanning, not by a pattern).
  *
@@ -268,6 +271,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardPath } from './link-guard.mjs';
 import { BRAND_USE, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, safeSvgValue, svgName, withoutBlocks } from './svg-safe.mjs';
 
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
@@ -284,6 +288,9 @@ const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | pa
                     generates, with its real newlines, to copy into the page as it stands; exit 2 when the look
                     record is missing or invalid
   --help            Print this message
+
+A symbolic link at any level of the path given is refused, except the working folder and its parents: give the real
+path of a page outside the working folder reached through a system link (macOS /tmp, /var).
 
 Exit 0 clean, 1 findings, 2 input error.`;
 
@@ -3421,8 +3428,6 @@ function surveyShape(survey) {
 const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
 const lstatOrNull = (file) => { try { return lstatSync(file); } catch (err) { if (ABSENT.has(err.code)) return null; throw err; } };
 const isMissing = (file) => { try { lstatSync(file); return false; } catch (err) { return ABSENT.has(err.code); } };
-// Whether a path can be looked at; one that cannot (missing, or behind a denied folder) is reached through its parent.
-const canLook = (file) => { try { lstatSync(file); return true; } catch { return false; } };
 // A revision number is compared by its digits, never through Number: past 2**53 two suffixes round to the
 // same double (r9999999999999999 and r10000000000000000 both read 10000000000000000), and a sort or a
 // predecessor built on that would read a lower folder as the highest and direct its removal. More digits
@@ -3701,53 +3706,16 @@ function entry(pageFolder) {
 export const entryState = (pageFolder) => entry(pageFolder).state;
 
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
-// The refusal mark and its temporary file: each lies in a page folder.
-const MARK_FILES = new Set(['declined.md', TEMP_OF['declined.md']]);
 /**
- * The page folder a target lies in, read from the shape of its path: the target itself for a page folder check; the
- * parent of a revision folder (an rN entry), whatever its name; for a record file, whatever the names of its folders,
- * the folder that holds a refusal mark (or its temporary file), and the folder above the one that holds CHOICE.md (or
- * .CHOICE.md.tmp), which is checked as a revision folder. null for any other target (a page given on its own, outside a
- * revision folder).
+ * The text of a refusal by guardPath (link-guard.mjs), named for `name`, the file or folder the check was given: the
+ * link found, as the argument spells it (a ".." by the folder it leaves), and a request for the real path.
  */
-function pageFolderOf(abs, pageFolder) {
-  if (pageFolder) return abs;
-  for (const rev of [abs, path.dirname(abs)]) if (REVISION.test(path.basename(rev))) return path.dirname(rev);
-  const name = path.basename(abs);
-  if (MARK_FILES.has(name)) return path.dirname(abs);
-  if (name === 'CHOICE.md' || name === TEMP_OF['CHOICE.md']) return path.dirname(path.dirname(abs));
-  return null;
-}
-/**
- * The refusal of a target that is, or is reached through, a symbolic link; null when it is read as it lies. The target
- * is resolved and its part that exists is looked at, with one rule for how far up the walk goes:
- * - the target and its parents up to the page folder, included, whatever its name (for a record file, so always the
- *   folder that holds it, and for one in a revision folder that folder and the page folder above it);
- * - on to the record folder ($R, the parent of the page folder), included, only when the page folder is named as a page
- *   id: then the path reads as a record, and a link at $R leads the record, and a publication onto it, out of the project;
- * - with no page folder in the path, the parents up to the working folder when the target lies under it, else the
- *   target alone;
- * - never anything above the working folder. The working folder is a real path, so its parents hold no link, and a
- *   link above a page folder named as no page id or above the working folder (/tmp to /private/tmp on macOS) is never
- *   refused.
- */
-function linkRefusal(target, { pageFolder = false } = {}) {
-  const abs = path.resolve(target);
-  const name = path.basename(abs);
-  const folder = pageFolderOf(abs, pageFolder);
-  let at = abs;
-  while (!canLook(at) && path.dirname(at) !== at) at = path.dirname(at);
-  const within = (top) => at === top || at.startsWith(`${top}${path.sep}`);
-  const top = folder
-    ? (PAGE_ID.test(path.basename(folder)) ? path.dirname(folder) : folder)
-    : (within(process.cwd()) ? process.cwd() : null);
-  const parts = [];
-  if (!top) parts.push(at);
-  else if (within(top)) for (let p = at; ; p = path.dirname(p)) { parts.push(p); if (p === top) break; }
-  for (const p of parts) {
-    if (lstatSync(p).isSymbolicLink()) return p === abs ? `${name}: ${LINK_REFUSAL}` : `${name}: [record] the path to it passes through a symbolic link (${clip(path.basename(p))}), which the check does not follow; give its real path`;
-  }
-  return null;
+function linkRefusalText(name, { why, at, spelled }, target) {
+  const where = clipEnds(forTerminal(spelled));
+  if (why === 'link' && at === target) return `${clip(name)}: ${LINK_REFUSAL}`;
+  if (why === 'link') return `${clip(name)}: [record] the path to it passes through a symbolic link (${where}), which the check does not follow; give its real path`;
+  if (why === 'up') return `${clip(name)}: [record] the path to it goes up (..) out of ${clipEnds(forTerminal(at))}, a symbolic link or no folder, which the check does not follow; give its real path`;
+  return `${clip(name)}: [record] not a regular file, so it is not published`;
 }
 
 /**
@@ -3762,7 +3730,8 @@ function linkRefusal(target, { pageFolder = false } = {}) {
  * page or the look file cannot be read.
  */
 export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
-  // What is read is what linkRefusal walks: the resolved path, never a ".." the system would take through a link.
+  // The path given is walked as given (guardPath, ".." included); once it passes, its resolved path names the same place
+  // for the kernel, so the check reads that path.
   const target = path.resolve(given);
   const out = [];
   const fileStatus = {};
@@ -3770,9 +3739,10 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   const unreadable = (name, why) => { out.push(`${clip(name)}: ${why}`); fileStatus[name] = 'unreadable'; return null; };
   // The record files are read as they lie in the folder: a symbolic link is named, never followed.
   const LINK = LINK_REFUSAL;
-  // The target itself, a revision folder or a page given directly, is read as it lies too: a link to a folder or a page
-  // elsewhere would have the check read files outside the project. path.resolve drops a trailing slash, which lstat follows.
-  const refused = linkRefusal(target);
+  // The target itself, a revision folder or a page given directly, and every folder above it, is read as it lies too:
+  // a link there would have the check read files elsewhere (the link rule, guardPath).
+  const walked = guardPath(given).refusal;
+  const refused = walked ? linkRefusalText(path.basename(target), walked, target) : null;
   if (refused) { out.push(refused); fileStatus[fileOf(refused)] = 'unreadable'; return done(); }
   const isDir = statSync(target).isDirectory();
   const page = isDir ? path.join(target, 'proposal.html') : target;
@@ -3895,7 +3865,7 @@ function folderKind(target) {
   const name = path.basename(target);
   let stat = null;
   try { stat = lstatOrNull(target); } catch { /* not missing: read below as a page folder entry() names damaged */ }
-  // A link on the way to the parent is refused before the entry state is read (main, linkRefusal).
+  // A link on the way to the target is refused before the entry state is read (main, guardPath).
   if (!stat) return PAGE_ID.test(name) && (!isMissing(target) || isRecordFolder(path.dirname(target))) ? 'page' : null;
   // A link named as a page id that leads to a folder is a page folder the check refuses, without reading through it.
   if (stat.isSymbolicLink()) { let to = null; try { to = statSync(target); } catch { /* a broken link */ } return PAGE_ID.test(name) && to?.isDirectory() ? 'page' : null; }
@@ -3919,27 +3889,6 @@ function isRecordFolder(dir) {
   try { return !readdirSync(dir).some((n) => REVISION.test(n) || n === 'declined.md' || n === 'proposal.html'); } catch { return false; }
 }
 
-/** Where a path leads as the system takes it: the real path of its longest part that exists, then the rest of it. */
-function realOf(file) {
-  const rest = [];
-  for (let head = file; ; head = path.dirname(head)) {
-    // realpathSync.native asks the system, which takes ".." after a link; realpathSync drops ".." first, as path.resolve does.
-    try { return path.resolve(realpathSync.native(head), ...rest); } catch { /* not there: one segment up */ }
-    if (path.dirname(head) === head) return path.resolve(head, ...rest);
-    rest.unshift(path.basename(head));
-  }
-}
-/**
- * Whether a path with a ".." segment leads, as the system takes it, elsewhere than its resolved form: a ".." after a
- * symbolic link goes up from where the link leads. A plain "..", and a link above the working folder (/tmp on macOS),
- * lead to the same place both ways.
- */
-function upThroughLink(given) {
-  if (!given.split(/[\\/]/).includes('..')) return false;
-  const raw = path.isAbsolute(given) ? given : `${process.cwd()}${path.sep}${given}`;
-  return realOf(raw) !== realOf(path.resolve(given));
-}
-
 /**
  * The --frame-look mode: the frame-look block the revision folder's look record generates (look.json, or survey.json
  * when the folder holds no look.json, as the check reads it), built by frameLookPlan only after the check's own shape
@@ -3950,7 +3899,8 @@ function upThroughLink(given) {
 function frameLookOutput(raw) {
   const dir = path.resolve(raw);
   const fail = (why) => ({ code: 2, text: `--frame-look: ${why}` });
-  if (upThroughLink(raw) || linkRefusal(dir)) return fail('the revision folder is reached through a symbolic link');
+  const { refusal } = guardPath(raw);
+  if (refusal) return fail(linkRefusalText(path.basename(dir), refusal, dir));
   const dirStat = lstatOrNull(dir);
   if (!dirStat?.isDirectory()) return fail('a revision folder holding look.json expected');
   const name = lstatOrNull(path.join(dir, 'look.json')) || !lstatOrNull(path.join(dir, 'survey.json')) ? 'look.json' : 'survey.json';
@@ -3977,38 +3927,34 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   }
   const unknown = argv.filter((a) => a.startsWith('--'));
   if (unknown.length || argv.length !== 1) { error(`${unknown.length ? `unknown argument: ${clipEnds(forTerminal(unknown[0]))}` : 'one file or folder expected'}\n\n${USAGE}`); return 2; }
+  // The argument is walked as given, ".." included (guardPath): once it passes, its resolved path names the same place
+  // for the kernel, so the check reads that path.
   const target = path.resolve(argv[0]);
+  const name = path.basename(target);
+  // A record file names its folder: a record not yet published is checked in its revision folder as CHOICE.md, and a
+  // refusal before any revision on its own.
+  const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
+  const pending = name === TEMP_OF['CHOICE.md'];
+  // A record file not yet published (.<name>.tmp) is renamed over its name with mv -f, which writes through a link
+  // there: the file itself must be a regular file (mv -f of a folder would put it in the record's place), and the
+  // name beside it missing or a regular file.
+  const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
   const kind = folderKind(target);
-  // The target is looked up, walked and read as resolved: a ".." is dropped before the system could follow a link
-  // under it (upThroughLink refuses that case).
-  if (kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
   const pageFolder = kind === 'page';
+  let refused = null;
+  let failed = null;
+  try {
+    const walked = guardPath(argv[0], { file: published !== null });
+    if (walked.refusal) refused = linkRefusalText(name, walked.refusal, target);
+    const over = published && !refused ? guardPath(published, { file: true }).refusal : null;
+    if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
+  } catch (err) { failed = err; }
+  if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(forTerminal(argv[0]))}`); return 2; }
   let findings;
   let state = null;
   try {
-    const name = path.basename(target);
-    // A record file names its folder: a record not yet published is checked in its revision folder as CHOICE.md, and a
-    // refusal before any revision on its own.
-    const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
-    const pending = name === TEMP_OF['CHOICE.md'];
-    // Every target is read as it lies: a link on its way (up to the record folder) refuses it before a read, and a page
-    // folder that does not exist yet is reached through the part of its path that does.
-    // The check reads the resolved path, but the system takes a ".." in the argument after the link before it: a page or
-    // folder reached that way names another place than the one checked, and a temporary file would be checked in one
-    // folder and published by mv -f in another.
-    let refused = upThroughLink(argv[0])
-      ? `${clip(name)}: [record] the path to it goes up ("..") from a symbolic link, so ${pending || name === TEMP_OF['declined.md'] ? 'mv -f would publish another file than the one checked' : 'it names another place than the one the check would read'}; give its real path`
-      : linkRefusal(target, { pageFolder });
-    // A record file not yet published is renamed over its name with mv -f, which writes through a link there: the
-    // name beside it must be missing or a regular file.
-    const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
-    // The file to publish is itself a regular file: mv -f of a folder or another kind of entry would put that entry in the
-    // record's place.
-    const self = published && !refused ? lstatOrNull(target) : null;
-    if (self && !self.isFile()) refused = `${clip(name)}: [record] not a regular file, so it is not published`;
-    const over = published && !refused ? lstatOrNull(published) : null;
-    if (over && !over.isFile()) refused = `${path.basename(published)}: ${over.isSymbolicLink() ? '[record] a symbolic link' : '[record] not a regular file'}; renaming ${clip(name)} over it would write through it, so the file is not published`;
+    if (failed) throw failed;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no declined.md, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder ($R/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings } = entry(target));

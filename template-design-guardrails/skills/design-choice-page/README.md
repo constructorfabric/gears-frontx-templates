@@ -36,5 +36,5 @@ Exit 0 clean, 1 findings, 2 input error. The last line of a clean check reads `c
 
 - `references/` - the procedures: deciding on entry from the record, the look file, proposing the page, its parts, the drawing kit, recording the answer, revising.
 - `templates/` - the page skeleton with its drawing kit, and the CHOICE.md record to copy.
-- `scripts/` - `check-proposal.mjs`, the check, and `svg-safe.mjs`, what an inlined logo mark may carry.
+- `scripts/` - `check-proposal.mjs`, the check, `link-guard.mjs`, its symbolic link rule, and `svg-safe.mjs`, what an inlined logo mark may carry.
 - `assets/` - four worked example revisions showing the markup of every step.
