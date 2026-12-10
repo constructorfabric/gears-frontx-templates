@@ -313,10 +313,12 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: awaiting', 'clean: 0 findings', '']);
   });
 
-  it('templates/CHOICE.md: the checks of the record before and after the rename', () => {
+  it('templates/CHOICE.md and every worked record: the checks of the record before and after the rename', () => {
     const root = project();
     const doc = 'templates/CHOICE.md';
     const sentence = documented(doc, 'Check it with `node "$S/scripts/check-proposal.mjs"').match(/Check it with .*? its `S=` line\./)[0];
+    const records = ['team-tasks/CHOICE.selected.md', ...readdirSync(path.join(skill, 'assets/proposals')).flatMap((p) => readdirSync(path.join(skill, 'assets/proposals', p)).filter((n) => /^r\d+$/.test(n)).map((n) => `${p}/${n}/CHOICE.md`))];
+    for (const rec of records) expect(readFileSync(path.join(skill, 'assets/proposals', rec), 'utf8'), rec).toContain(sentence);
     const [before, after] = [...sentence.matchAll(/`(node "\$S\/scripts\/check-proposal\.mjs" [^`]+)`/g)].map((m) => m[1]);
     expect([before, after]).toEqual(['node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp', 'node "$S/scripts/check-proposal.mjs" <revision-dir>']);
     const page = copyExample(root, 'invite-teammate');
