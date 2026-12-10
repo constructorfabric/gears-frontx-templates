@@ -343,18 +343,20 @@ describe.skipIf(!foldsCase || process.platform === 'win32')('the check takes eve
 });
 
 // The skill's scripts import one another only without a cycle: a cycle can leave a binding uninitialised while the
-// entry point is still being evaluated, which no in-process test sees. Every form that loads a module is an edge: a
-// static import, a re-export (export ... from), a bare import, an indented one, a dynamic import( and require(.
-const EDGE = /(?:^[ \t]*(?:import|export)\b[^;'"`]*?\bfrom\s*|^[ \t]*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/gm;
+// entry point is still being evaluated, which no in-process test sees. Every form that loads a module by a written
+// specifier is an edge: a static import, a re-export (export ... from), a bare import, an indented one, a dynamic
+// import(, require( and createRequire(...)(, the specifier quoted or a template literal. A specifier computed at run
+// time is not read.
+const EDGE = /(?:^[ \t]*(?:import|export)\b[^;'"`]*?\bfrom\s*|^[ \t]*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bcreateRequire\s*\([^)]*\)\s*\(\s*)['"`](\.{1,2}\/[^'"`]+)['"`]/gm;
 describe('the import graph of the skill\'s scripts', () => {
-  it('holds every edge, static, re-export, bare and dynamic, as the stated layout of the scripts, and has no cycle', () => {
+  it('holds every edge, static, re-export, bare, dynamic and through createRequire, as the stated layout of the scripts, and has no cycle', () => {
     const dir = path.join(skill, 'scripts');
     const graph = Object.fromEntries(readdirSync(dir).filter((n) => n.endsWith('.mjs')).map((n) => {
       const text = readFileSync(path.join(dir, n), 'utf8');
-      const to = [...text.matchAll(EDGE)].map((m) => path.basename(m[1]));
+      const to = [...new Set([...text.matchAll(EDGE)].map((m) => path.basename(m[1])))].sort();
       return [n, to];
     }));
-    // The layout as an inventory, edges in the order each file writes them: a new script or import is added here.
+    // The layout as an inventory, each file's edges sorted and once each: a new script or import is added here.
     expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'page-values.mjs'], 'link-guard.mjs': [], 'page-values.mjs': [] });
     const seen = new Set();
     const visit = (n, stack) => {
