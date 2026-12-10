@@ -501,7 +501,7 @@ describe('the page checks both design skills share', () => {
     const record = recordOf('docs-redesign/r1');
     expect(all(page, record)).toEqual([]);
     const fill = '<svg aria-hidden="true"><rect width="5" height="5" fill="url(#g)"/></svg>';
-    // The reviewer's page: a red gradient beside the symbol in the definition, painted from main.
+    // A page with a red gradient beside the symbol in the definition, painted from main.
     const beside = inMain(changed(page, '</symbol></svg>', `</symbol>${RED}</svg>`), fill);
     expect(found(beside, 'colour')).toEqual([PAINT('rect', 'fill', 'url(#g)')]);
     expect(all(beside, record).filter((f) => f.startsWith('[colour]'))).toEqual([PAINT('rect', 'fill', 'url(#g)')]);
