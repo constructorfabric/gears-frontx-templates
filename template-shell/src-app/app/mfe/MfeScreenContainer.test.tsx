@@ -328,7 +328,7 @@ describe('MfeScreenContainer', () => {
       expect(screen.queryByRole('status')).toBeNull();
     });
 
-    it('shows the error card in place of a screen whose stylesheet fails, and its Retry reloads the page', async () => {
+    it('marks the frame failed and renders the error card in place of a screen whose stylesheet fails, and its Retry reloads the page', async () => {
       const { MfeScreenContainer } = await import('./MfeScreenContainer');
       render(<MfeScreenContainer />);
       await settleBootstrap();
@@ -343,8 +343,8 @@ describe('MfeScreenContainer', () => {
       });
 
       expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
-      // The failed class on the frame hides the slot under the card, so the
-      // hidden fragment keeps no room.
+      // The frame carries the failed class, the class whose rule takes the
+      // gate out of layout; that layout is measured in the browser e2e case.
       expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);
       const alert = screen.getByRole('alert');
       // The card says what is known, that the styles did not load, and

@@ -29,6 +29,9 @@ import { SHELL_PORT } from './ports.mjs';
  *      and a preserved hidden focus never land on hidden controls;
  *  (e) a dialog, a popover and their backdrop opened while the gate is closed
  *      paint nothing over the page behind until the reveal (pixel check).
+ *  (i) under the error card a stylesheet held past the bound brings, Tab and
+ *      Shift+Tab from Retry never reach the gate or the fragment, the gate
+ *      takes no room, and the late load opens the gate and the card goes.
  */
 
 const SHELL = `http://localhost:${SHELL_PORT}`;
@@ -146,19 +149,26 @@ let server: Server;
 
 test.beforeAll(async () => {
   server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url ?? '/', FIXTURE_ORIGIN).pathname)).replace(
-      /^([/\\])+/,
-      '',
-    );
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(new URL(req.url ?? '/', FIXTURE_ORIGIN).pathname);
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('bad request');
+      return;
+    }
+    const path = normalize(pathname).replace(/^([/\\])+/, '');
     const file = join(FIXTURE, 'emitted', path);
     res.writeHead(existsSync(file) && statSync(file).isFile() ? 200 : 404, {
       'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-      'access-control-allow-origin': '*',
+      // The shell imports the fixture's modules from this origin, and a
+      // cross-origin module script needs CORS: only the shell's own origin.
+      'access-control-allow-origin': SHELL,
       'cache-control': 'no-cache',
     });
     res.end(existsSync(file) && statSync(file).isFile() ? readFileSync(file) : 'not found');
   });
-  await new Promise<void>((done) => server.listen(FIXTURE_PORT, done));
+  await new Promise<void>((done) => server.listen(FIXTURE_PORT, '127.0.0.1', done));
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
 });
 
@@ -881,4 +891,71 @@ test('(h) a stylesheet from another origin without CORS reveals on its load, wit
   const reveal = record.transitions.find((transition) => transition.screen && transition.to === 'applied');
   expect(reveal).toBeDefined();
   expect(link?.loadAt as number).toBeLessThanOrEqual((reveal as { at: number }).at);
+});
+
+/**
+ * Where the deep active element sits: inside the screen's gate (the fragment
+ * included, through its shadow host), or outside it, named by its tag.
+ */
+async function activeOutsideGate(page: Page): Promise<{ inGate: boolean; name: string }> {
+  return page.evaluate(() => {
+    let active = document.activeElement;
+    while (active instanceof Element && active.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    if (!(active instanceof Element)) return { inGate: false, name: 'none' };
+    const gate = document.querySelector('[data-mfe-screen-container] [data-mfe-style-gate]');
+    let node: Node | null = active;
+    while (node !== null) {
+      if (node === gate) break;
+      const root = node.getRootNode();
+      node = node.parentNode ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    const label = active.getAttribute('aria-label') ?? active.textContent?.trim().slice(0, 40) ?? '';
+    return { inGate: node !== null, name: `${active.tagName.toLowerCase()} ${label}`.trim() };
+  });
+}
+
+test('(i) error card: nothing of the fragment is reachable or laid out, and a late load opens the gate', async ({ page }) => {
+  const css = new CssGate();
+  await css.arm(page);
+  css.hold(PROBE_CSS_PATH);
+  await serveProbePackage(page);
+  await page.goto(`${SHELL}/?screen=${screenTokenOf('./focus-effect')}`);
+  await waitGate(page, 'screen', false);
+
+  // The stylesheet is still held after the bound: the error card shows.
+  const container = page.locator('[data-mfe-screen-container]');
+  const card = container.getByRole('alert');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await twoFrames(page);
+  const gate = container.locator('[data-mfe-style-gate]');
+  expect(await gate.getAttribute('data-mfe-styles')).toBeNull();
+
+  // The gate under the card takes no room.
+  const box = await gate.evaluate((element) => ({
+    display: getComputedStyle(element).display,
+    height: element.getBoundingClientRect().height,
+  }));
+  expect.soft(box.display === 'none' || box.height === 0, JSON.stringify(box)).toBe(true);
+  await saveShot(page, 'i-card.png');
+
+  // Tab and Shift+Tab from Retry never reach the gate or the fragment in it.
+  const retry = container.getByRole('button', { name: 'Retry' });
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await retry.focus();
+    expect((await activeOutsideGate(page)).inGate).toBe(false);
+    for (let step = 1; step <= 6; step += 1) {
+      await page.keyboard.press(key);
+      const active = await activeOutsideGate(page);
+      expect.soft(active.inGate, `${key} x${step} reached ${active.name}`).toBe(false);
+    }
+  }
+
+  // A late load opens the gate and the card goes. Where focus lands is not
+  // asserted: it was given up with the room.
+  css.release(PROBE_CSS_PATH);
+  await waitGate(page, 'screen', true);
+  await expect(card).toHaveCount(0);
+  await saveShot(page, 'i-late-open.png');
 });
