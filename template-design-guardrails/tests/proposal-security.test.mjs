@@ -452,10 +452,8 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     ['a family that takes every renamed name', '<i id="logo-a"></i>', { error: 'an id of the SVG cannot be renamed apart from the ids of the page' }],
   ])('ends the rename on a skeleton with %s', async (_, extra, expected) => {
     const copy = tempDir();
-    mkdirSync(path.join(copy, 'scripts'));
     mkdirSync(path.join(copy, 'templates'));
-    cpSync(path.join(skill, 'scripts/survey-app.mjs'), path.join(copy, 'scripts/survey-app.mjs'));
-    cpSync(path.join(skill, 'scripts/link-guard.mjs'), path.join(copy, 'scripts/link-guard.mjs'));
+    cpSync(path.join(skill, 'scripts'), path.join(copy, 'scripts'), { recursive: true });
     writeFileSync(path.join(copy, 'templates/proposal.html'), `${readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8')}\n${extra}\n`);
     const id = expected.error ? 'zoom' : 'mine';
     const svg = `<svg viewBox="0 0 1 1"><clipPath id="${id}"><rect width="1" height="1"/></clipPath><path d="M0 0" clip-path="url(#${id})"/></svg>`;

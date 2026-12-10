@@ -54,6 +54,7 @@ Explain a new page or feature before anything is built: one self-contained HTML 
 - `templates/CHOICE.md` - the record.
 - `scripts/survey-app.mjs` - screens, kit use, services, design files and the app's look; `--help` prints the flags.
 - `scripts/check-proposal.mjs` - checks a page, a revision folder, a record file before it is published, or a page folder (then it prints `state: <name>`, the row of the entry table); exit 0 clean, 1 findings, 2 input error.
+- `scripts/page-values.mjs` - the value rules both scripts share (the look grammar, the frame-look plan, the SVG allow-lists); it imports neither script, so the two never load each other in a cycle.
 - `scripts/link-guard.mjs` - the symbolic link rule the check applies to every path it is given: a link at any level of the path is refused, except the working folder and its parent folders.
 - `assets/proposals/team-tasks/` - worked example 1, a side menu app: a Tasks feature of two screens, the list in three options and the task details; `r1/` (replaced after feedback), `r2/` (the table chosen, due date first, awaiting selection) and `CHOICE.selected.md`, the r2 record once selected.
 - `assets/proposals/account-settings/` - worked example 2, a top header app: one page in one design, the short page.
