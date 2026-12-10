@@ -311,6 +311,14 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
   // comments took 6.7 s). The scan that replaced it accepts and refuses the same normal files; it differs only where
   // the pattern let a comment run on past its first --> to hide text between two comments, which the scan refuses.
   const OLD_SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<svg\b/i;
+  /** A project whose header logo is ./logo.svg holding `text`. */
+  const svgLogo = (text) => {
+    const root = withLogo(writeTopApp(tempDir()), './logo.svg');
+    writeFileSync(path.join(root, 'src-app/app/layout/logo.svg'), text);
+    return root;
+  };
+  /** Whether the survey of `root` reads its .svg logo as starting with an <svg> element. */
+  const svgRoot = (root) => !/is named \.svg but does not start with an <svg> element/.test(survey.survey(root).brandMark.why);
   it.each([
     '<svg viewBox="0 0 1 1"/>', '  \n<svg>', '<SVG>', '<svg\n>', '<svg/>', '<?xml version="1.0"?><svg>', '<?XML version="1.0" encoding="UTF-8"?>\n<svg>',
     '<!-- made by hand --><svg>', '<!----><svg>', '<!-- a -->\n<!-- b -->\n<svg>', '<?xml version="1.0"?>\n<!-- c -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg>',
@@ -318,23 +326,19 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     '', 'svg', '<svgx>', '<svg-icon>', '<html><svg>', '<!-- open <svg>', '<!doctype svg <svg>', '<?xml <svg>', '<svg', 'x<svg>',
     '<!doctype svg><!-- late --><svg>', '<!doctype svg><?xml?><svg>', '<!-- a --><?xml?><svg>', '<? xml?><svg>', '<!- - x --><svg>',
   ])('accepts or refuses %j as an <svg> root as the old pattern did', (text) => {
-    expect(survey.startsWithSvg(text)).toBe(OLD_SVG_ROOT.test(text));
+    expect(svgRoot(svgLogo(text))).toBe(OLD_SVG_ROOT.test(text));
   });
 
   it('checks the root of an .svg logo with many leading comments in time', () => {
     const comments = (n) => `${'<!---->'.repeat(n)}x`;
     expect(OLD_SVG_ROOT.test('<!-- a --> text <!-- b --><svg>')).toBe(true);
-    expect(survey.startsWithSvg('<!-- a --> text <!-- b --><svg>')).toBe(false);
-    let start = performance.now();
-    expect(survey.startsWithSvg(comments(28))).toBe(false);
-    expect(survey.startsWithSvg(comments(30_000))).toBe(false);
-    expect(survey.startsWithSvg(`${comments(30_000).slice(0, -1)}<svg>`)).toBe(true);
-    expect(performance.now() - start).toBeLessThan(500);
-    const root = withLogo(writeTopApp(tempDir()), './logo.svg');
-    writeFileSync(path.join(root, 'src-app/app/layout/logo.svg'), comments(28));
-    start = performance.now();
-    expect(survey.survey(root).brandMark.why).toMatch(/is named \.svg but does not start with an <svg> element/);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(svgRoot(svgLogo('<!-- a --> text <!-- b --><svg>'))).toBe(false);
+    for (const [text, starts] of [[comments(28), false], [comments(30_000), false], [`${comments(30_000).slice(0, -1)}<svg>`, true]]) {
+      const root = svgLogo(text);
+      const start = performance.now();
+      expect(svgRoot(root), text.slice(-12)).toBe(starts);
+      expect(performance.now() - start, text.slice(-12)).toBeLessThan(500);
+    }
   });
 
   it('reads an image src of many BASE_URL words with no closing brace in time', () => {

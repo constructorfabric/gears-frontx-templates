@@ -134,8 +134,7 @@ import { guardPath } from './link-guard.mjs';
 import { entry, isProposalsPath, PAGE_ID, REVISION } from './check-proposal.mjs';
 import { LOOK_KINDS, isWs, LOOK_VALUE_CAPS, SHAPES, lookValueFits, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
   SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
-export { LOOK_KINDS, NAMED_COLOURS, COLOUR_HEX_ONLY, asciiTrim, readColourCall, isColourNumber, colourMixPart,
-  fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
+export { LOOK_KINDS, asciiTrim, readColourCall, fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
   FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP, SVG_ELEMENTS, svgName, SVG_ATTRIBUTES,
   safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 
@@ -1743,7 +1742,7 @@ const SVG_OPEN = /<svg\b/iy;
  * the time is linear in the text whatever it holds (a pattern with a repeated lazy comment was exponential in the
  * number of comments). A comment ends at its first -->.
  */
-export function startsWithSvg(text) {
+function startsWithSvg(text) {
   const skip = (i) => { SPACE_RUN.lastIndex = i; SPACE_RUN.exec(text); return SPACE_RUN.lastIndex; };
   const at = (rx, i) => { rx.lastIndex = i; return rx.test(text); };
   let i = skip(0);
