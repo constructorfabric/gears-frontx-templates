@@ -501,9 +501,9 @@ describe('the publication of a record and a mark, and a record folder the check 
     return page;
   };
 
-  // In this skill a page folder lies in .frontx/proposals (security audit F4): a mark in a page folder named by a page
+  // In this skill a page folder lies in .frontx/proposals: a mark in a page folder named by a page
   // id elsewhere is refused, and every mark name is.
-  // Each mark of this skill names a label on more than one line (security audit F5).
+  // Each mark of this skill names a label on more than one line.
   it('names a label that stands on more than one line in offered.md and skipped.md', () => {
     const dir = fresh('twice');
     const cases = [
@@ -1562,7 +1562,7 @@ describe('the record checks both design skills share', () => {
   const recordFindings = (page) => check.checkTarget(path.join(page, 'r2')).filter((f) => f.startsWith('CHOICE.md: '));
   const OPEN = /^- Open questions:\n(?:[ \t]+- .*\n)*/m;
 
-  // A mark is published only into a page folder (security audit F4): never into a revision folder or a folder whose
+  // A mark is published only into a page folder: never into a revision folder or a folder whose
   // name is no page id, where no entry state reads it.
   it('refuses to publish a mark into a revision folder or a folder whose name is no page id', () => {
     const page = pageCopy();
@@ -1576,7 +1576,7 @@ describe('the record checks both design skills share', () => {
     }
   });
 
-  // Every pattern that reads record text runs in linear time (security audit F2): a run at the end of a question line,
+  // Every pattern that reads record text runs in linear time: a run at the end of a question line,
   // which plain() compares with the page, and in a refusal's words costs about eight times as much at 200 KB as at
   // 25 KB, not sixty-four (expectLinear). Each file stays under its 256 KB cap, so it is read.
   it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the record text in linear time', { timeout: 120_000 }, (unit) => {
@@ -1597,7 +1597,7 @@ describe('the record checks both design skills share', () => {
     expect(cli(withRun(200_000)[1])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
   });
 
-  // A field label on more than one line is a finding (security audit F5): the check reads the first line, a reader may
+  // A field label on more than one line is a finding: the check reads the first line, a reader may
   // take another.
   it('names a field label that stands on more than one line, in CHOICE.md and in declined.md', () => {
     const page = pageCopy();

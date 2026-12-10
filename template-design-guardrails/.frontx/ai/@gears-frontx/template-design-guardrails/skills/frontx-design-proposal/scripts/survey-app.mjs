@@ -2421,7 +2421,7 @@ export function survey(root) {
     dropped,
     // The theme mode the captured look was read in, one value, and the groups the look's contrast leaves
     // to the frame's system defaults (frameLookPlan, the list the check reconstructs and holds the record to).
-    // The mode is written only when the look holds a value the frame reads (O2): a colorScheme beside no
+    // The mode is written only when the look holds a value the frame reads: a colorScheme beside no
     // frame key is a record the checker's own shape check refuses, so the survey never writes one.
     ...(FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => look[k] !== undefined)) ? { colorScheme: lookSources.appearance } : {}),
     frameFallback: plan.fallback.length ? plan.fallback : null,

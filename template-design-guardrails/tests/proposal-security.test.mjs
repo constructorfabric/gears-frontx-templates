@@ -126,7 +126,7 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it('reads constructor and __proto__ as plain names, never as inherited properties', () => {
-    // LOOK_KINDS is read by Object.hasOwn (O3): a key named constructor or toString must fit no kind and
+    // LOOK_KINDS is read by Object.hasOwn: a key named constructor or toString must fit no kind and
     // must not reach the kind table Object.prototype carries, which threw before the fix.
     for (const key of ['constructor', 'toString', '__proto__']) {
       expect(survey.lookValueFits(key, '#123456'), key).toBe(false);
@@ -136,14 +136,14 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it('takes an angle unit in the hue alone, and the legacy comma form only as Chrome paints it', () => {
-    // One colour grammar for the bundle (O1): the survey holds readColourCall and fitsColourCall and the
+    // One colour grammar for the bundle: the survey holds readColourCall and fitsColourCall and the
     // checker imports them. An angle is a hue, and a hue stands only where its function keeps one: first
     // in hsl/hsla, third in oklch and lch, as CSS Color 4 (9.4) writes oklch: "The third argument is the
     // hue angle H", with the spec's own example oklch(0.65125 0.13138 104.097) reading L, C and H in that
     // order. A hue is never a percentage (7: a hue is a number or an angle), the legacy comma form of
     // hsl/hsla takes percentages for saturation and lightness (7), and color-mix takes a hue method only
     // after one of the four polar spaces (13.1). The legacy comma form takes all channels as percentages
-    // or all as numbers, and no none (F3): the mixed forms Chrome refuses must not reach the page or the
+    // or all as numbers, and no none: the mixed forms Chrome refuses must not reach the page or the
     // contrast reading.
     const good = ['rgb(240 245 249)', 'rgb(240, 245, 249)', 'rgb(100% 0% 0%)', 'rgb(100%, 0%, 0%)', 'hsl(10 50% 50%)', 'hsl(10deg 50% 50%)', 'hsl(10deg, 50%, 50%)', 'hsl(210, 50%, 50%)', 'hsla(10, 50%, 50%, 0.5)', 'oklch(0.7 0.1 200)', 'oklch(0.7 0.1 200deg)', 'oklch(0.65125 0.13138 104.097)', 'lch(52.2345% 72.2 56.2deg)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'];
     const bad = ['rgb(10deg 0 0)', 'rgb(0 20deg 0)', 'hsl(10 20deg 30%)', 'hsl(10 50% 50deg)', 'oklch(10deg 0.1 200)', 'oklch(0.7 200deg 0.1)', 'oklch(0.7 0.1 200deg 0.5)', 'hsl(50%, 50%, 50%)', 'hsl(120, 50, 50)', 'oklch(0.7, 0.1, 200)', 'rgb(0, 0, 0 / 1)', 'color-mix(red in srgb, blue)', 'color-mix(in srgb, red, blue, green)', 'color-mix(in hue, red, blue)', 'color-mix(in srgb longer hue, red, blue)', 'rgb(100%, 100%, 0)', 'rgb(10, 0, 50%)', 'hsl(none, 0%, 50%)', 'rgb(none, 0, 0)'];
@@ -152,7 +152,7 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it('trims ASCII white space only, so a value with a no-break space at its end fits no kind', () => {
-    // String.prototype.trim would also strip U+00A0, U+2028 and U+FEFF (F4), and a colour with one of
+    // String.prototype.trim would also strip U+00A0, U+2028 and U+FEFF, and a colour with one of
     // those at its end is invalid to a browser. ASCII white space still folds away: CSS reads none of it.
     expect(survey.lookValueFits('bg', '#ffffff ')).toBe(true);
     expect(survey.lookValueFits('bg', ' #ffffff')).toBe(true);
@@ -163,7 +163,7 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it('writes colorScheme only when the look holds a value the frame reads', () => {
-    // A colorScheme beside no frame key is a record the checker's own shape check refuses (O2), so the
+    // A colorScheme beside no frame key is a record the checker's own shape check refuses, so the
     // survey leaves the key out: a project whose every colour value fits no kind writes a look without
     // one frame key, and its record carries no colorScheme. The checker refuses the shape the old survey
     // wrote. With the frame keys present (every fixture app carries them) the mode is written.
@@ -1250,7 +1250,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(out.out).toEqual([`cannot write ${file}: it is not a regular file`]);
   });
 
-  // --out writes by the entry state of the page folder (security audit F3): a written revision's survey.json is part
+  // --out writes by the entry state of the page folder: a written revision's survey.json is part
   // of its record, and only a page folder with no revision or its unfinished highest revision takes one.
   it('refuses --out into a written revision, naming the state, and leaves the record clean and its survey.json as it was', () => {
     const root = writeTopApp(tempDir());
@@ -1301,7 +1301,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     if (existing) expect(readFileSync(file, 'utf8')).toBe(existing);
   });
 
-  // Every echo of the --out argument goes through the one output escape (security audit F7): a line feed or an ESC in
+  // Every echo of the --out argument goes through the one output escape: a line feed or an ESC in
   // the path forges no line and reaches the terminal as an escape.
   it.skipIf(process.platform === 'win32')('prints the --out path and the link it passes through with their control characters escaped', () => {
     // The project itself lies in the odd folder: --out writes only into the project it surveys.
@@ -1355,7 +1355,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['@media nests at the depth cap side by side', 100, HOME_CSS, (t, n) => `${t}${`${'@media (min-width: 600px) {'.repeat(survey.MEDIA_DEPTH_CAP)} .x { color: red; }${'}'.repeat(survey.MEDIA_DEPTH_CAP)}\n`.repeat(n)}`],
     ['@media rules nested side by side in one', 2000, HOME_CSS, (t, n) => `${t}@media (min-width: 600px) {${' @media (min-width: 700px) { .x { color: red; } }'.repeat(n)} }\n`],
     ['at-statements whose url() holds a semicolon', 2000, HOME_CSS, (t, n) => `${t}${'@import url("a;b.css");'.repeat(n)}.x { color: red; }\n`],
-    // A white-space run read by a split or a replace (post-audit section 7, item 1): an imported kit name, a band
+    // A white-space run read by a split or a replace: an imported kit name, a band
     // selector and the selector of a measured rule, each with no "as" or comma right after the run.
     ['white space after an imported kit name', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${'import { Button'}${' '.repeat(n)}x } from '@gears-frontx/ui-kit';\n${t}`],
     ['white space inside a band selector', 5000, HOME_CSS, (t, n) => `${t}.hero${' '.repeat(n)}x { background: #102030; color: #ffffff; }\n`],
@@ -1450,7 +1450,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
       ['comment openers', (n) => `${'<!-- '.repeat(n)}${svg}`],
       ['code comment openers', (n) => `${'{/* '.repeat(n)}${svg}`],
     ]) expectLinear((n) => survey.sanitizeSvg(build(n)), 10000, what);
-    // The logo's own attributes, a white-space run before a name brandDefs does not drop (post-audit section 7, item 1).
+    // The logo's own attributes, a white-space run before a name brandDefs does not drop.
     expectLinear((n) => survey.brandDefs({ kind: 'svg', svg: `<svg${' '.repeat(n)}x="1"><path d="M0 0"/></svg>` }), 10000, 'white space in the logo svg tag');
   });
 
@@ -1752,7 +1752,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['a data image in url()', '<span style="background:url(&quot;data:image/png;base64,AA&quot;)"></span>'],
     ['a tab and a space around a fragment', '<span style="background:url(&quot;&#9; #g &quot;)"></span>'],
   ])('keeps clean a url() that points into the page: %s', (_, html) => {
-    // The colour rule names a style outside a drawing and a paint of no page id on its own (F1); the address scan
+    // The colour rule names a style outside a drawing and a paint of no page id on its own; the address scan
     // finds nothing here.
     expect(findings(atEnd(html)).filter((f) => !f.startsWith('[colour]'))).toEqual([]);
   });

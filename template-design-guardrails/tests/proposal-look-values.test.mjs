@@ -153,7 +153,7 @@ describe('the look values the survey really writes pass the kinds', { timeout: 6
   });
 
   it('takes every look value the worked examples record, and refuses a wrong one beside them', () => {
-    // Every revision folder of every example (O10): team-tasks carries r2 beside r1, and its record is
+    // Every revision folder of every example: team-tasks carries r2 beside r1, and its record is
     // read by this check like the others, never only r1 of each example.
     const examples = readdirSync(path.join(skill, 'assets/proposals'), { withFileTypes: true })
       .filter((e) => e.isDirectory())

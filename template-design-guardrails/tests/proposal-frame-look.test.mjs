@@ -208,7 +208,7 @@ describe('the restored page styles', () => {
   const NAMED_COLOURS = ['aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black', 'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse', 'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue', 'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki', 'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon', 'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise', 'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick', 'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod', 'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo', 'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue', 'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey', 'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray', 'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen', 'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple', 'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise', 'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite', 'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod', 'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink', 'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue', 'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver', 'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue', 'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke', 'yellow', 'yellowgreen'];
   const stripAllowed = (value) => value
     .replace(/color-mix\(\s*in\s+srgb\s*,\s*var\(--[\w-]+\)\s+[\d.]+%\s*,\s*(?:transparent|var\(--[\w-]+\))\s*\)/gi, ' ')
-    // The name of a variable is stripped, its fallback text is kept (O13): var(--bg, #ffffff) must be
+    // The name of a variable is stripped, its fallback text is kept: var(--bg, #ffffff) must be
     // scanned as "#ffffff", or a literal colour inside a fallback would pass the scan unseen.
     .replace(/var\(--[\w-]+(?:\s*,\s*)?/g, ' ')
     .replace(new RegExp(`\\b(?:${SYSTEM_COLOURS.join('|')})\\b`, 'gi'), ' ')
@@ -253,7 +253,7 @@ describe('the restored page styles', () => {
   });
 
   it('scans the fallback text of a var() and the properties a colour can hide in', () => {
-    // A literal colour inside a var() fallback is one the browser paints (O13): the scan keeps the
+    // A literal colour inside a var() fallback is one the browser paints: the scan keeps the
     // fallback text, so `border: 1px solid var(--line, #ffffff)` is read as a colour literal. The
     // properties the old bearer list skipped (filter, column-rule, mask) are scanned too.
     const frame = blockCss(page, 'frame', 'the skeleton frame block');
@@ -433,7 +433,7 @@ describe('the generated frame-look block', () => {
   });
 
   it('reads a hex colour with alpha as no opaque colour, short form and long form alike', () => {
-    // #04785780 holds alpha 0x80 and #0788 expands to one (O12): neither is a colour the frame paints
+    // #04785780 holds alpha 0x80 and #0788 expands to one: neither is a colour the frame paints
     // with, so status-ok is left out whole; #047857ff is fully opaque and stays in, written as the
     // computed colour the record's value names (A): #047857, never the record's own text.
     const plan = (ok) => check.frameLookPlan({ look: { ...FULL, ok } });
@@ -601,7 +601,7 @@ describe('the generated frame-look block', () => {
   });
 
   it('takes the status and action groups down with a failing base, and records them with a null ratio', () => {
-    // The template derives the status and action fallbacks from the base pair (O9), so a base that fails
+    // The template derives the status and action fallbacks from the base pair, so a base that fails
     // the 4.5:1 minimum leaves every dependent group out whole: the page must not mix the app's status or
     // accent colours with the system colours the missing base leaves behind.
     const look = { ...FULL, bg: '#ffffff', text: '#ffffff' };
@@ -610,7 +610,7 @@ describe('the generated frame-look block', () => {
     const leftOut = ['base', 'secondary-surfaces', 'secondary-text', 'status-ok', 'status-warn', 'status-info', 'status-danger', 'action'];
     expect(plan.fallback.map((f) => f.group)).toEqual(leftOut);
     expect(plan.fallback.slice(1).every((f) => f.ratio === null && f.why === 'left out with the base group, whose colour it is read against')).toBe(true);
-    // The record carries the full list (O11): with it the revision checks clean of frameFallback
+    // The record carries the full list: with it the revision checks clean of frameFallback
     // findings, without it the block check names the list it expects. The plan's css is empty (no group
     // is included and none may be written), so the page carries no frame-look block; a record is still
     // checked without its CHOICE.md, whose absence this test leaves out of the assertions.
@@ -633,7 +633,7 @@ describe('the generated frame-look block', () => {
   });
 
   it('writes a surface or a subtle that names the bg colour as the derived mix, decided on the triples', () => {
-    // The equality is read on the computed triples (O8-r2, C), so #FFFFFF, #ffffff, white and
+    // The equality is read on the computed triples, so #FFFFFF, #ffffff, white and
     // rgb(255, 255, 255) are one colour; the block writes the derived mix in their place, the text 4%
     // into the bg for --raise and 8% for --raise-2, as #rrggbb, so the quiet surfaces stay distinct from
     // the background and td.step, .changed, .mini, the picked card and the base tag stay visible.
@@ -1018,7 +1018,7 @@ describe('the generated frame-look block', () => {
   });
 
   it('reads a style attribute with its character references decoded, as a browser does', () => {
-    // The guard read the raw attribute (F1): a browser applies style="--b&#103;: red" as --bg: red, so the
+    // The guard read the raw attribute: a browser applies style="--b&#103;: red" as --bg: red, so the
     // inputs below were applied with no finding. The character references are decoded before the names are
     // matched; a CSS escape is refused outright (the colour block's escape test).
     const cases = [
@@ -1417,7 +1417,7 @@ describe('the generated frame-look block', () => {
 });
 
 describe('the placement check on a hostile page', () => {
-  // The placement check reads the parsed nodes (F2): the frame-look block's own opening tag must start where the
+  // The placement check reads the parsed nodes: the frame-look block's own opening tag must start where the
   // frame block's closing tag ends, with only white space between, so neither a decoy tag in an attribute value or
   // a comment nor the spelling of the real opening tag changes the answer. A page that repeats the frame block's
   // opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the first reading

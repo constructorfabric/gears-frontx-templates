@@ -145,7 +145,7 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
   it('publishes a mark by its real path, and refuses it through the linked folder that leads to the same file', () => {
     const T = lay({ links: [['work/Linked', 'work/real']] });
     const work = path.join(T, 'work');
-    // A mark is published only into a page folder, named by a page id in .frontx/proposals (security audit F4).
+    // A mark is published only into a page folder, named by a page id in .frontx/proposals.
     const page = 'real/.frontx/proposals/notes';
     mkdirSync(path.join(work, page), { recursive: true });
     writeFileSync(path.join(work, page, '.declined.md.tmp'), DECLINED);
