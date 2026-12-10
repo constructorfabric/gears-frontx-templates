@@ -8,7 +8,7 @@
  * import cycle while the module is still being evaluated, the entry guard) fails here.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -221,6 +221,40 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     const r = sh(root, 'references/record.md', fill(documented('references/record.md', '/.declined.md.tmp"'), { page: 'upper' }));
     expect([r.status, r.stdout, r.stderr]).toEqual([1, 'declined.md: [record] Upper: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)\n1 finding(s)\n', '']);
     expect(readdirSync(page)).toEqual(['.declined.md.tmp']);
+  });
+
+  // As above, each existing folder on the way is read by its name on disk, so the check gives the answer the folder's
+  // own name gives.
+  it.skipIf(!foldsCase)('references/record.md: the page folder check of Upper reached as upper names no page folder', () => {
+    const root = project();
+    mkdirSync(path.join(root, RECORD, 'Upper'), { recursive: true });
+    const r = sh(root, 'references/record.md', fill(documented('references/record.md', 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>"'), { page: 'upper' }));
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'Upper: [record] not a page folder: its name is no page id (lower-case letters, digits and single hyphens); give the check a page folder ($R/<page-id>), a revision folder or a page\n1 finding(s)\n', '']);
+  });
+
+  it.skipIf(!foldsCase)('references/record.md: the revision check in Team-Tasks reached as team-tasks names the page id Team-Tasks', () => {
+    const root = project();
+    copyExample(root, 'team-tasks');
+    renameSync(path.join(root, RECORD, 'team-tasks'), path.join(root, RECORD, 'Team-Tasks'));
+    const r = sh(root, 'references/record.md', fill(documented('references/record.md', 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>"'), { page: 'team-tasks', revision: 'r2' }));
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'Team-Tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)\nCHOICE.md: [choice] Page id "team-tasks" is not the folder\'s "Team-Tasks"\n2 finding(s)\n', '']);
+  });
+
+  it.skipIf(!foldsCase)('references/record.md: the revision check of R2 reached as r2 names no revision folder', () => {
+    const root = project();
+    const page = copyExample(root, 'team-tasks');
+    renameSync(path.join(page, 'r2'), path.join(page, 'R2'));
+    const r = sh(root, 'references/record.md', fill(documented('references/record.md', 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>"'), { page: 'team-tasks', revision: 'r2' }));
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'R2: [record] a revision folder is r1, r2, and so on\nCHOICE.md: [choice] Revision "r2" is not the folder\'s "R2"\n2 finding(s)\n', '']);
+  });
+
+  // A page id not made yet is a page folder with no record only in a folder not named as a revision: R1 reached as r1
+  // is such a folder by its name on disk.
+  it.skipIf(!foldsCase)('a page id not made yet in a folder R1 reached as r1 is a page folder with no record', () => {
+    const root = project();
+    mkdirSync(path.join(root, 'R1'));
+    const r = sh(root, 'SKILL.md', 'node "$S/scripts/check-proposal.mjs" r1/notes');
+    expect([r.status, r.stdout, r.stderr]).toEqual([0, 'state: no-record\nclean: 0 findings\n', '']);
   });
 });
 
