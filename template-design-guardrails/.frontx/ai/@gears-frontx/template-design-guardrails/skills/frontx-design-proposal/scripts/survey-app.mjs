@@ -134,7 +134,7 @@ import { guardPath } from './link-guard.mjs';
 import { entry, isProposalsPath, onDisk, PAGE_ID, REVISION } from './check-proposal.mjs';
 import { LOOK_KINDS, isWs, LOOK_VALUE_CAPS, SHAPES, lookValueFits, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
   SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
-export { LOOK_KINDS, asciiTrim, readColourCall, fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
+export { LOOK_KINDS, asciiTrim, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
   FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP, SVG_ELEMENTS, svgName, SVG_ATTRIBUTES,
   safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 

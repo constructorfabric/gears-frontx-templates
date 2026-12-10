@@ -1087,31 +1087,25 @@ describe('the generated frame-look block', () => {
       }
     });
 
-    it('reads a colour number with its unit beside it, and the color() space word first alone (COLOUR_NUMBER, readColourCall)', async () => {
-      const { readColourCall } = await shared();
+    it('refuses a colour number split from its unit, and a color() space word anywhere but first and alone', () => {
       for (const value of ['rgb(1 50 % 3)', 'hsl(30 deg 50% 50%)']) expect(notAColour('bg', value), value).toBe(true);
       expect(notAColour('bg', 'color(srgb 0.5 0 1e2)')).toBe(false);
       for (const value of ['color(0.5 srgb 0 0)', 'color(0.5 0 0 srgb)', 'color(srgb srgb 0 0 0)', 'color(srgb 0.5 srgb 0)']) {
-        expect(readColourCall(value, 'color', 6, 0), value).toBeNull();
         expect(notAColour('bg', value), value).toBe(true);
       }
       expect(notAColour('bg', 'color(srgb 0.5 0 0)')).toBe(false);
     });
 
-    it('holds an angle to the place of the hue, and a percentage out of the hue (colourSpaceForm)', async () => {
-      const { fitsColourCall, readColourCall } = await shared();
-      const fits = (value) => { const fn = value.slice(0, value.indexOf('(')); const call = readColourCall(value, fn, fn.length + 1, 0); return call !== null && fitsColourCall(fn, call.args); };
+    it('holds an angle to the place of the hue, and a percentage out of the hue', () => {
       for (const value of ['oklch(50deg 0.1 30)', 'oklch(50% 10deg 30)', 'lch(50 20deg 30)', 'lab(50 20deg 30)', 'oklab(0.5deg 0.1 0)', 'rgb(10deg 0 0)', 'hsl(30 50deg 50%)', 'hsl(30 50% 50% / 10deg)', 'hsl(30% 50% 50%)', 'oklch(50% 0.1 30%)', 'lch(50% 20 30%)']) {
-        expect(fits(value), value).toBe(false);
         expect(notAColour('bg', value), value).toBe(true);
       }
       for (const value of ['hsl(30deg 50% 50%)', 'hsl(0.5turn 50% 50%)', 'oklch(50% 0.1 30rad)', 'lch(50% 20 30deg)', 'oklch(50% 0.1 30)', 'rgb(1 2 3 / 50%)']) {
-        expect(fits(value), value).toBe(true);
         expect(notAColour('bg', value), value).toBe(false);
       }
     });
 
-    it('takes a percentage alone beside a color-mix() colour (colourMixPart)', () => {
+    it('takes a percentage alone beside a color-mix() colour', () => {
       for (const value of ['color-mix(in srgb, red 40, blue)', 'color-mix(in srgb, red none, blue)', 'color-mix(in srgb, red 40deg, blue)', 'color-mix(in srgb, 40% red, blue)']) {
         expect(notAColour('bg', value), value).toBe(true);
       }
@@ -1120,8 +1114,7 @@ describe('the generated frame-look block', () => {
       }
     });
 
-    it('reads the legacy comma form and the color() form by their own rules (fitsColourCall)', async () => {
-      const { colourFunction } = await shared();
+    it('reads the legacy comma form and the color() form by their own rules', () => {
       const refused = [
         'rgb(10%, 20, 30)', 'rgb(10deg, 0, 0)', 'rgba(1, 2, 3, 10deg)', 'rgba(1, 2, 3, none)', 'hsl(30, 50, 50)', 'hsl(30, 50%, 50)', 'hsl(30%, 50%, 50%)',
         'hsl(none, 50%, 50%)', 'rgb(none, 0, 0)', 'lab(50, 20, 30)', 'oklch(0.5, 0.1, 30)', 'hsl(30, 50%, 50%, 1, 1)', 'hsl(30, 50% 50%)',
@@ -1129,11 +1122,9 @@ describe('the generated frame-look block', () => {
       ];
       const taken = ['rgb(10, 20, 30)', 'rgb(10%, 20%, 30%)', 'rgba(1, 2, 3, 0.5)', 'rgba(1, 2, 3, 100%)', 'hsl(30, 50%, 50%)', 'hsl(30deg, 50%, 50%)', 'hsla(30, 50%, 50%, 1)', 'color(srgb 50% none 0)', 'color(srgb-linear 0.5 0 0 / 50%)', 'color(display-p3 0.5 0 0)'];
       for (const value of refused) {
-        expect(colourFunction(value), value).toBe(false);
         expect(notAColour('bg', value), value).toBe(true);
       }
       for (const value of taken) {
-        expect(colourFunction(value), value).toBe(true);
         expect(notAColour('bg', value), value).toBe(false);
       }
     });
@@ -1151,7 +1142,7 @@ describe('the generated frame-look block', () => {
       expect(lookValueFits('th-case', 'lowercase')).toBe(false);
     });
 
-    it('refuses a number past the range that is parsed in the look record, on the page and in the frame plan alike (unreadNumber)', async () => {
+    it('refuses a number past the range that is parsed in the look record, on the page and in the frame plan alike', async () => {
       // The resolver reads an alpha, a hue, or an hsl() saturation or lightness past the largest number that is
       // parsed as no number at all, so the value is no colour in the record, on the page and in the frame plan,
       // each finding naming the place. A finite alpha over 1 and an infinite channel the resolver clamps or
