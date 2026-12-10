@@ -1741,18 +1741,31 @@ const XML_DECLARATION = /<\?xml/iy;
 const DOCTYPE = /<!doctype/iy;
 const SVG_OPEN = /<svg\b/iy;
 /**
- * Whether the text of an .svg file starts with an <svg> element: white space, an optional XML declaration, any number
- * of comments, an optional doctype, in that order, each followed by white space, then <svg. One scan with indexOf, so
- * the time is linear in the text whatever it holds (a pattern with a repeated lazy comment was exponential in the
- * number of comments). A comment ends at its first -->.
+ * Whether the text of an .svg file starts with an <svg> element, its prolog read as XML writes one: white space, an
+ * optional XML declaration, any number of comments, an optional doctype, any number of comments again, in that order,
+ * each followed by white space, then <svg. Text between them is no prolog (character data before the root is not XML),
+ * so it is refused. One forward scan with indexOf, so the time is linear in the text whatever it holds (a pattern with
+ * a repeated lazy comment was exponential in the number of comments). A comment ends at its first -->.
  */
 function startsWithSvg(text) {
   const skip = (i) => { SPACE_RUN.lastIndex = i; SPACE_RUN.exec(text); return SPACE_RUN.lastIndex; };
   const at = (rx, i) => { rx.lastIndex = i; return rx.test(text); };
+  // The comments and the white space from i on: the place after them, or -1 when a comment is never closed.
+  const comments = (from) => {
+    let i = from;
+    while (text.startsWith('<!--', i)) { const end = text.indexOf('-->', i + 4); if (end === -1) return -1; i = skip(end + 3); }
+    return i;
+  };
   let i = skip(0);
   if (at(XML_DECLARATION, i)) { const end = text.indexOf('>', i); if (end === -1) return false; i = skip(end + 1); }
-  while (text.startsWith('<!--', i)) { const end = text.indexOf('-->', i + 4); if (end === -1) return false; i = skip(end + 3); }
-  if (at(DOCTYPE, i)) { const end = text.indexOf('>', i); if (end === -1) return false; i = skip(end + 1); }
+  i = comments(i);
+  if (i === -1) return false;
+  if (at(DOCTYPE, i)) {
+    const end = text.indexOf('>', i);
+    if (end === -1) return false;
+    i = comments(skip(end + 1));
+    if (i === -1) return false;
+  }
   return at(SVG_OPEN, i);
 }
 
