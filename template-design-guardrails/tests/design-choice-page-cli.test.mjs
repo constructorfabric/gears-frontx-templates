@@ -214,7 +214,7 @@ describe('the import graph of the skill\'s scripts', () => {
       const to = [...text.matchAll(/(?:^import [^;]*? from |\bimport\(\s*|\brequire\(\s*)'(\.{1,2}\/[^']+)'/gm)].map((m) => path.basename(m[1]));
       return [n, to];
     }));
-    expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'svg-safe.mjs'], 'link-guard.mjs': [], 'svg-safe.mjs': [] });
+    expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'page-values.mjs'], 'link-guard.mjs': [], 'page-values.mjs': [] });
     const seen = new Set();
     const visit = (n, stack) => {
       expect(stack, `cycle through ${n}`).not.toContain(n);

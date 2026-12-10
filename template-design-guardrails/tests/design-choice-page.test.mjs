@@ -55,7 +55,7 @@ function expectLinear(run, n, what = '') {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
-const svgSafe = await import(pathToFileURL(path.join(skill, 'scripts/svg-safe.mjs')).href);
+const pageValues = await import(pathToFileURL(path.join(skill, 'scripts/page-values.mjs')).href);
 
 const readText = (p) => readFileSync(p, 'utf8');
 // The check refuses a path through a symbolic link, and the system temp folder may be reached through one (/var on macOS).
@@ -1578,6 +1578,126 @@ describe('the generated frame-look block', () => {
     }
   });
 
+  // The look values of the two design skills live in one file, scripts/page-values.mjs, the same byte for byte in
+  // both: the same tests stand in both test sets and hold each declaration whose two copies used to differ.
+  describe('the look values both design skills share', () => {
+    const findings = (page, survey = null) => check.checkPage(page, { survey }).findings;
+    const appLook = (key, value) => findings(fillSkeleton(`.d-app { --d-${key}: ${value}; }`)).filter((f) => f.startsWith(`[app-look] --d-${key} `));
+    const notAColour = (key, value) => appLook(key, value).some((f) => f.startsWith(`[app-look] --d-${key} is not a colour`));
+    const shared = () => import(pathToFileURL(path.join(skill, 'scripts/page-values.mjs')).href);
+
+    it('holds the look kinds in a plain object read by its own keys alone (LOOK_KINDS)', async () => {
+      const { LOOK_KINDS, lookValueFits } = await shared();
+      expect(Object.getPrototypeOf(LOOK_KINDS)).toBe(Object.prototype);
+      expect(Object.keys(LOOK_KINDS)).toHaveLength(60);
+      expect([LOOK_KINDS.bg, LOOK_KINDS['mark-color'], LOOK_KINDS['h1-track'], LOOK_KINDS.font, LOOK_KINDS['h1-weight'], LOOK_KINDS['th-case']]).toEqual(['colour', 'colour', 'length', 'font family list', 'weight', 'text case']);
+      // An inherited name names no kind, in the table and on the page.
+      for (const key of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+        expect(lookValueFits(key, '#000000'), key).toBe(false);
+        expect(appLook(key, '#000000'), key).toEqual([`[app-look] --d-${key} is not a property the drawing kit defines`]);
+      }
+    });
+
+    it('reads a colour number with its unit beside it, and the color() space word first alone (COLOUR_NUMBER, readColourCall)', async () => {
+      const { readColourCall } = await shared();
+      expect(readColourCall('rgb(1 50% 30deg)', 'rgb', 4, 0)).toEqual({ end: 16, args: [[{ kind: 'num', unit: '', text: '1' }, { kind: 'num', unit: '%', text: '50%' }, { kind: 'num', unit: 'deg', text: '30deg' }]] });
+      expect(readColourCall('color(srgb 0.5 0 1e2)', 'color', 6, 0)).toEqual({ end: 21, args: [[{ kind: 'word', value: 'srgb' }, { kind: 'num', unit: '', text: '0.5' }, { kind: 'num', unit: '', text: '0' }, { kind: 'num', unit: '', text: '1e2' }]] });
+      for (const value of ['color(0.5 srgb 0 0)', 'color(0.5 0 0 srgb)', 'color(srgb srgb 0 0 0)', 'color(srgb 0.5 srgb 0)']) {
+        expect(readColourCall(value, 'color', 6, 0), value).toBeNull();
+        expect(notAColour('bg', value), value).toBe(true);
+      }
+      expect(notAColour('bg', 'color(srgb 0.5 0 0)')).toBe(false);
+    });
+
+    it('holds an angle to the place of the hue, and a percentage out of the hue (colourSpaceForm)', async () => {
+      const { fitsColourCall, readColourCall } = await shared();
+      const fits = (value) => { const fn = value.slice(0, value.indexOf('(')); const call = readColourCall(value, fn, fn.length + 1, 0); return call !== null && fitsColourCall(fn, call.args); };
+      for (const value of ['oklch(50deg 0.1 30)', 'oklch(50% 10deg 30)', 'lch(50 20deg 30)', 'lab(50 20deg 30)', 'oklab(0.5deg 0.1 0)', 'rgb(10deg 0 0)', 'hsl(30 50deg 50%)', 'hsl(30 50% 50% / 10deg)', 'hsl(30% 50% 50%)', 'oklch(50% 0.1 30%)', 'lch(50% 20 30%)']) {
+        expect(fits(value), value).toBe(false);
+        expect(notAColour('bg', value), value).toBe(true);
+      }
+      for (const value of ['hsl(30deg 50% 50%)', 'hsl(0.5turn 50% 50%)', 'oklch(50% 0.1 30rad)', 'lch(50% 20 30deg)', 'oklch(50% 0.1 30)', 'rgb(1 2 3 / 50%)']) {
+        expect(fits(value), value).toBe(true);
+        expect(notAColour('bg', value), value).toBe(false);
+      }
+    });
+
+    it('takes a percentage alone beside a color-mix() colour (colourMixPart)', async () => {
+      const { colourMixPart } = await shared();
+      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: '%', text: '40%' }])).toBe(true);
+      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: '', text: '40' }])).toBe(false);
+      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'word', value: 'none' }])).toBe(false);
+      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: 'deg', text: '40deg' }])).toBe(false);
+      for (const value of ['color-mix(in srgb, red 40, blue)', 'color-mix(in srgb, red none, blue)', 'color-mix(in srgb, red 40deg, blue)', 'color-mix(in srgb, 40% red, blue)']) {
+        expect(notAColour('bg', value), value).toBe(true);
+      }
+      for (const value of ['color-mix(in srgb, red 40%, blue)', 'color-mix(in srgb, #f00 40%, blue 60%)', 'color-mix(in srgb, rgb(1 2 3) 10%, blue)']) {
+        expect(notAColour('bg', value), value).toBe(false);
+      }
+    });
+
+    it('reads the legacy comma form and the color() form by their own rules (fitsColourCall)', async () => {
+      const { colourFunction } = await shared();
+      const refused = [
+        'rgb(10%, 20, 30)', 'rgb(10deg, 0, 0)', 'rgba(1, 2, 3, 10deg)', 'rgba(1, 2, 3, none)', 'hsl(30, 50, 50)', 'hsl(30, 50%, 50)', 'hsl(30%, 50%, 50%)',
+        'hsl(none, 50%, 50%)', 'rgb(none, 0, 0)', 'lab(50, 20, 30)', 'oklch(0.5, 0.1, 30)', 'hsl(30, 50%, 50%, 1, 1)', 'hsl(30, 50% 50%)',
+        'color(srgb, 0.5, 0, 0)', 'color(display-p3 0.5 0)', 'color(srgb 0.5 0 0 0)', 'color(srgb 0.5deg 0 0)', 'color(xyz 0.5 0 0)', 'color(srgb 0.5 0 0 / srgb)',
+      ];
+      const taken = ['rgb(10, 20, 30)', 'rgb(10%, 20%, 30%)', 'rgba(1, 2, 3, 0.5)', 'rgba(1, 2, 3, 100%)', 'hsl(30, 50%, 50%)', 'hsl(30deg, 50%, 50%)', 'hsla(30, 50%, 50%, 1)', 'color(srgb 50% none 0)', 'color(srgb-linear 0.5 0 0 / 50%)', 'color(display-p3 0.5 0 0)'];
+      for (const value of refused) {
+        expect(colourFunction(value), value).toBe(false);
+        expect(notAColour('bg', value), value).toBe(true);
+      }
+      for (const value of taken) {
+        expect(colourFunction(value), value).toBe(true);
+        expect(notAColour('bg', value), value).toBe(false);
+      }
+    });
+
+    it('reads every look kind through one table of shapes (lookValueFits)', async () => {
+      const { SHAPES, lookValueFits } = await shared();
+      expect(Object.keys(SHAPES)).toEqual(['colour', 'length', 'font family list', 'weight', 'text case']);
+      expect(lookValueFits('bg', 'RGB(1 2 3)')).toBe(true);
+      expect(lookValueFits('bg', 'CurrentColor')).toBe(true);
+      expect(lookValueFits('bg', '#fff ')).toBe(false);
+      expect(lookValueFits('bg', ' \t#fff\n')).toBe(true);
+      expect(lookValueFits('h1-track', 'normal')).toBe(true);
+      expect(lookValueFits('h1', 'normal')).toBe(false);
+      expect(lookValueFits('font', "Inter, 'Segoe UI', sans-serif")).toBe(true);
+      expect(lookValueFits('h1-weight', '700')).toBe(true);
+      expect(lookValueFits('th-case', 'lowercase')).toBe(false);
+    });
+
+    it('lists the frame colour variables with --surface-edge last (FRAME_LOOK_VARS)', async () => {
+      const { FRAME_LOOK_VARS, FRAME_DERIVED_VARS } = await shared();
+      expect(FRAME_LOOK_VARS).toEqual(['--bg', '--raise', '--raise-2', '--surface-edge', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent']);
+      expect(FRAME_DERIVED_VARS).toEqual(['--line-strong', '--link', '--note', '--note-text', '--window-shadow', '--backdrop']);
+    });
+
+    it('resolves a colour whose alpha is no finite number to no colour (frameOpaqueColour)', () => {
+      // An alpha of 1e999 is an Infinity: no alpha of 1, so the value names no opaque colour and its group is
+      // left out whole, the way any other alpha below 1 leaves it.
+      for (const value of ['rgb(0 0 0 / 1e999)', 'rgb(0 0 0 / 1e999%)', 'rgba(30, 0, 0, 1e999)', 'hsl(0 30 0.5 / 1e999)', 'hsl(0, 30%, 10%, 1e999)', 'oklch(0.2 0.1 30 / 1e999)', 'lab(10 0 0 / 1e999)', 'color(srgb 0 0 0 / 1e999)']) {
+        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+      }
+      // A finite alpha over 1 is clamped to 1, an opaque colour.
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(0 0 0 / 1e200)' } }).css).toBe(':root {\n  --bg: #ffffff; --text: #000000;\n}');
+      // A surface that resolves to no colour leaves the surfaces to the frame's default mixes, which pass here.
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: 'rgb(255 255 255 / 1e999)', subtle: '#eeeeee' } })).toMatchObject({ css: ':root {\n  --bg: #ffffff; --text: #111111;\n}', included: ['base'], fallback: [] });
+    });
+
+    it('returns the surface edge it writes beside the block (frameLookPlan)', () => {
+      const faint = check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: '#fefefe', subtle: '#000000', muted: '#595959', line: '#eeeeee' } });
+      expect(faint.surfaceEdge).toBe('#111111');
+      expect(faint.css).toBe(':root {\n  --bg: #ffffff; --text: #111111;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #595959; --line: #eeeeee;\n  --surface-edge: #111111;\n}');
+      const shown = check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: '#111111', subtle: '#111111', muted: '#595959', line: '#333333' } });
+      expect(shown.surfaceEdge).toBe('#333333');
+      expect(shown.css.endsWith('\n  --surface-edge: #333333;\n}')).toBe(true);
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: '#f5f5f5', subtle: '#ececec' } }).surfaceEdge).toBeNull();
+      expect(check.frameLookPlan({ look: {} }).surfaceEdge).toBeNull();
+    });
+  });
+
   // The colour alignment of the two design skills (frontx-design-proposal and design-choice-page): the same
   // tests stand in both test sets, so the two checkers read every input below the same way.
   describe('the colour reading both design skills share', () => {
@@ -1815,7 +1935,7 @@ describe('the shape of the skill folder', () => {
     expect(readdirSync(skill).sort()).toEqual(['README.md', 'SKILL.md', 'assets', 'references', 'scripts', 'templates']);
     expect(readdirSync(path.join(skill, 'templates')).sort()).toEqual(['CHOICE.md', 'draw', 'proposal.html']);
     expect(readdirSync(path.join(skill, 'templates/draw')).sort()).toEqual(['blocks.html', 'draw.css']);
-    expect(readdirSync(path.join(skill, 'scripts')).sort()).toEqual(['check-proposal.mjs', 'link-guard.mjs', 'svg-safe.mjs']);
+    expect(readdirSync(path.join(skill, 'scripts')).sort()).toEqual(['check-proposal.mjs', 'link-guard.mjs', 'page-values.mjs']);
     expect(readdirSync(path.join(skill, 'references')).sort()).toEqual(['drawing-kit.md', 'look.md', 'page-parts.md', 'propose.md', 'record.md', 'revise.md']);
   });
 
@@ -2209,22 +2329,22 @@ describe('the checks of the target, the record against its page, and the transfo
 
   it('refuses a transform whose arguments are not its count of numbers, and takes valid ones', () => {
     for (const bad of ['translate(garbage)', 'translate(1 2 3)', 'matrix(1,0,0,1,0)', 'rotate(1 2)', 'scale()', 'skewX(1px)', 'rotate(90']) {
-      expect(svgSafe.safeSvgValue('transform', bad), bad).toBe(false);
+      expect(pageValues.safeSvgValue('transform', bad), bad).toBe(false);
     }
     for (const good of ['rotate(90)', 'rotate(45 5 5)', 'translate(1 2) scale(0.5) skewX(3)', 'matrix(1,0,0,1,-2.5,1e1)', 'translate(-.5,.5)']) {
-      expect(svgSafe.safeSvgValue('transform', good), good).toBe(true);
+      expect(pageValues.safeSvgValue('transform', good), good).toBe(true);
     }
-    expect(svgSafe.safeSvgValue('gradienttransform', 'rotate(evil)')).toBe(false);
+    expect(pageValues.safeSvgValue('gradienttransform', 'rotate(evil)')).toBe(false);
   });
 
   it('reads a transform as a whole list of calls, refusing a stray separator or text around them', () => {
     for (const bad of ['translate(1,,2)', 'translate(1) junk', 'junk translate(1)', 'translate(1,)', 'translate(1),,scale(2)']) {
-      expect(svgSafe.safeSvgValue('transform', bad), bad).toBe(false);
+      expect(pageValues.safeSvgValue('transform', bad), bad).toBe(false);
     }
     for (const good of ['translate(1, 2),scale(2)', 'translate(1 , 2)  rotate(3)', 'translate(1)scale(2)', ' rotate(1) ']) {
-      expect(svgSafe.safeSvgValue('transform', good), good).toBe(true);
+      expect(pageValues.safeSvgValue('transform', good), good).toBe(true);
     }
-    expect(svgSafe.safeSvgValue('gradienttransform', 'rotate(1) junk')).toBe(false);
+    expect(pageValues.safeSvgValue('gradienttransform', 'rotate(1) junk')).toBe(false);
   });
 
   it('names a note number listed twice in one drawing\'s notes list', () => {
