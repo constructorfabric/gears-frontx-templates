@@ -1333,9 +1333,10 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     try { expect(survey.survey(at(8 * size)).skipped.filter((s) => s.why.includes('byte cap') || s.why.includes('nested more than'))).toEqual([]); expectLinear((n) => survey.survey(at(n)), size, what); } finally { for (const root of roots.values()) rmSync(root, { recursive: true, force: true }); }
   }, SCALE_TIMEOUT);
 
-  // Three patterns rewritten to read a run once (a lookahead and a backreference take it whole) match the same as the
+  // Five patterns rewritten to read a run once (a lookahead and a backreference take it whole) match the same as the
   // patterns they replaced on normal input: the old ones are written here, the new ones read from the script's source.
-  // TYPE_DECL gives the same matches at the same places (typeSpans reads them); a role pattern is only tested (pickRule).
+  // TYPE_DECL gives the same matches at the same places (typeSpans reads them); a role pattern and a file pattern are
+  // only tested (pickRule, walk()).
   const source = readFileSync(path.join(skill, 'scripts/survey-app.mjs'), 'utf8');
   const literal = (rx) => { const m = source.match(rx); if (!m) throw new Error(`survey-app.mjs: ${rx} not found`); return new Function(`return ${m[1]};`)(); };
   const all = (rx, text) => [...text.matchAll(new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : `${rx.flags}g`))].map((m) => [m.index, m[0]]);
@@ -1346,6 +1347,10 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
       ['.tab[data-active]', '.tabItem[data-state="active"]', ".tab[data-state='active']", '.tab[data-state=active]', '.tab[aria-selected="true"]', '.tab--active', '.tabActive', '.tab.active', '.navTab.active', '.myTabs.isActive', '.tabActive2', '.tab', '.tab-active', '.tabs .active', '.TAB--ACTIVE', '.stable.active', '.tabletActive', '.tablet[data-active]', '.tabactive', '.tab_active', '.xtab_x.active', '.tabtabActive', '.atabctive', '.Tabs__item--active', '.active.tab', '.tab[data-activex]', '.tab--activex', '.tabActivex', '.ta.bActive', '.tabtive', '.tab\\:active']],
     ['the stat role', (rx, text) => rx.test(text), /stat: \{ sel: \[(\/.+?\/i),/, /(kpi|stat|metric|count)\w*(value|number|figure)/i,
       ['.kpiValue', '.statNumber', '.metric_figure', '.countValue', '.statsValue', '.myStatValue', '.statvalue2', '.stat-value', '.stat .value', '.value', '.kpi', '.metricount', '.metricountValue', '.KPIVALUE', '.kpiNumberx', '.stat', '.statistic', '.statisticNumber', '.countryNumber', '.estate_figure', '.valuekpi', '.kp_iValue']],
+    ['DESIGN_CONTRACT_FILE', (rx, text) => rx.test(text), /^const DESIGN_CONTRACT_FILE = (\/.+\/[a-z]*);$/m, /design-contract[\w.-]*\.(json|md)$/i,
+      ['/p/.frontx/design-contract.json', '/p/.frontx/design-contract.md', '/p/.frontx/DESIGN-CONTRACT.JSON', '/p/.frontx/my-design-contract.v2.json', '/p/.frontx/design-contract-x.md', '/p/.frontx/design-contract_draft.Md', '/p/.frontx/x.design-contract.md', '/p/.frontx/@x design-contract-1.json', '/p/.frontx/a+design-contract.md', '/p/.frontx/design-contract..md', '/p/.frontx/design-contract.json.bak', '/p/.frontx/design-contract.txt', '/p/.frontx/design contract.json', '/p/.frontx/design-contract/x.json', '/p/.frontx/design-contractjson', '/p/.frontx/design-contract.mdx', '/p/.frontx/design-contracts.json', '/p/.frontx/design-contrac.json', '/p/.frontx/designcontract.json', '/p/.frontx/design-contract', '/p/.frontx/design-contractK.json', '/p/.frontx/design-contract.json/']],
+    ['SHELL_CSS_FILE', (rx, text) => rx.test(text), /^const SHELL_CSS_FILE = (\/.+\/[a-z]*);$/m, /(Header|Menu|Sidebar|Nav\w*)\.module\.css$/,
+      ['/a/layout/Header.module.css', '/a/layout/Menu.module.css', '/a/layout/Sidebar.module.css', '/a/layout/Nav.module.css', '/a/layout/NavBar.module.css', '/a/layout/TopNav.module.css', '/a/layout/TopNavItem.module.css', '/a/layout/MyHeader.module.css', '/a/layout/SideNav_2.module.css', '/a/layout/Menu-Header.module.css', '/a/layout/x-Nav.module.css', '/a/layout/NNav.module.css', '/a/layout/Header Menu.module.css', '/a/layout/HeaderX.module.css', '/a/layout/Footer.module.css', '/a/layout/nav.module.css', '/a/layout/Nav-x.module.css', '/a/layout/Nav.x.module.css', '/a/layout/Header.css', '/a/layout/Header.module.scss', '/a/layout/Nav/Item.module.css', '/a/layout/Menu.module.css.bak', '/a/Nav/layout/Foo.module.css', '/a/layout/N-av.module.css', '/a/layout/.module.css']],
   ])('%s matches what the pattern it replaced matched', (_, read, find, old, table) => {
     const now = literal(find);
     for (const text of table) expect(read(now, text), JSON.stringify(text)).toEqual(read(old, text));
@@ -1358,6 +1363,18 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     if (!literal) throw new Error(`survey-app.mjs: ${name} not found`);
     const rx = new Function(`return ${literal};`)();
     for (const lead of ['to:', 'href =']) expectLinear((n) => [...`${lead}${' '.repeat(n)}x`.matchAll(new RegExp(rx.source, 'g'))], 4000, `${name} after ${lead}`);
+  }, SCALE_TIMEOUT);
+
+  // No code caps a path before the file patterns test it, and no project can hold a path this long, so they are timed
+  // on their own, up to 200 KB: the patterns they replaced read a run again from every keyword in it.
+  it.each([
+    ['DESIGN_CONTRACT_FILE', 'design-contract words', (n) => `/p/.frontx/${'design-contract'.repeat(Math.ceil(n / 15))}!`],
+    ['DESIGN_CONTRACT_FILE', 'dots after design-contract', (n) => `/p/.frontx/design-contract${'.'.repeat(n)}x`],
+    ['SHELL_CSS_FILE', 'Nav words', (n) => `/a/layout/${'Nav'.repeat(Math.ceil(n / 3))}-x.module.css`],
+    ['SHELL_CSS_FILE', 'a word run after Nav', (n) => `/a/layout/Nav${'a'.repeat(n)}.module.cs`],
+  ])('tests %s in time linear in a path of %s', (name, what, grow) => {
+    const rx = literal(new RegExp(`^const ${name} = (/.+/[a-z]*);$`, 'm'));
+    expectLinear((n) => rx.test(grow(n)), 25600, `${name}, ${what}`);
   }, SCALE_TIMEOUT);
 
   // Not a scaling row: past the cap the parser stops at the first @media too deep, so the work is the same at any depth.

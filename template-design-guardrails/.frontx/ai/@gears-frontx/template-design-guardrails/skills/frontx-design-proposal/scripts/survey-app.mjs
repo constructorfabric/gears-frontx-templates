@@ -1547,6 +1547,21 @@ function readServices(root, shown) {
   return { services, mocks };
 }
 
+/**
+ * A design contract file: a run of [\w.-] that holds design-contract and ends in .json or .md at the end of the path.
+ * The run is read only from its start (the lookbehind) and taken whole (a lookahead and a backreference), so the
+ * test is linear in the path's length; design-contract[\w.-]*\.(json|md)$ read the run again from every
+ * design-contract in it. Same result as that pattern on any text.
+ */
+const DESIGN_CONTRACT_FILE = /(?<![\w.-])(?=[\w.-]*?design-contract)(?=([\w.-]*))\1(?<=\.(?:json|md))$/i;
+
+/**
+ * A shell style file: Header, Menu or Sidebar, or a word run that holds Nav, right before .module.css at the end of
+ * the path. The run is read only from its start and taken whole, so the test is linear in the path's length;
+ * (Header|Menu|Sidebar|Nav\w*)\.module\.css$ read the run again from every Nav in it. Same result on any text.
+ */
+const SHELL_CSS_FILE = /(?:Header|Menu|Sidebar|(?<!\w)(?=\w*?Nav)(?=(\w*))\1)\.module\.css$/;
+
 function readDesignFiles(root) {
   // The project root itself is listed with readdirSync: a root the survey cannot list is an input error (exit 2).
   const found = readdirSync(root).filter((n) => {
@@ -1559,7 +1574,7 @@ function readDesignFiles(root) {
     skip(path.join(root, n), 'not a regular file');
     return false;
   }).sort();
-  for (const f of walk(path.join(root, '.frontx'), (file) => /design-contract[\w.-]*\.(json|md)$/i.test(file))) {
+  for (const f of walk(path.join(root, '.frontx'), (file) => DESIGN_CONTRACT_FILE.test(file))) {
     // walk() lists only regular files, follows no link and opens only folders list() checked, so this cannot skip anything today;
     // it stays so a later change to walk() cannot let a file out of the project through.
     const real = contained(f);
@@ -1605,7 +1620,7 @@ function readChrome(root, lookup) {
     else if (/<Header\b/.test(text)) chrome.nav = 'top';
     chrome.sources.nav = rel(root, layout);
   }
-  const shellCss = walk(layoutDir, (f) => /(Header|Menu|Sidebar|Nav\w*)\.module\.css$/.test(f));
+  const shellCss = walk(layoutDir, (f) => SHELL_CSS_FILE.test(f));
   const rules = shellCss.flatMap((f) => cssRules(f, rel(root, f)));
   // How the active link is marked.
   const activeRules = rules.filter((r) => /active|aria-current|selected/i.test(r.selector) && !/:hover|:focus/.test(r.selector));
