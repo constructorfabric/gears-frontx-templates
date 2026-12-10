@@ -225,15 +225,18 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
 });
 
 // The skill's scripts import one another only without a cycle: a cycle can leave a binding uninitialised while the
-// entry point is still being evaluated, which no in-process test sees.
+// entry point is still being evaluated, which no in-process test sees. Every form that loads a module is an edge: a
+// static import, a re-export (export ... from), a bare import, an indented one, a dynamic import( and require(.
+const EDGE = /(?:^[ \t]*(?:import|export)\b[^;'"`]*?\bfrom\s*|^[ \t]*import\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/gm;
 describe('the import graph of the skill\'s scripts', () => {
-  it('has no cycle, static or dynamic', () => {
+  it('holds every edge, static, re-export, bare and dynamic, as the stated layout of the scripts, and has no cycle', () => {
     const dir = path.join(skill, 'scripts');
     const graph = Object.fromEntries(readdirSync(dir).filter((n) => n.endsWith('.mjs')).map((n) => {
       const text = readFileSync(path.join(dir, n), 'utf8');
-      const to = [...text.matchAll(/(?:^import [^;]*? from |\bimport\(\s*|\brequire\(\s*)'(\.{1,2}\/[^']+)'/gm)].map((m) => path.basename(m[1]));
+      const to = [...text.matchAll(EDGE)].map((m) => path.basename(m[1]));
       return [n, to];
     }));
+    // The layout as an inventory, edges in the order each file writes them: a new script or import is added here.
     expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'page-values.mjs'], 'link-guard.mjs': [], 'page-values.mjs': [] });
     const seen = new Set();
     const visit = (n, stack) => {
