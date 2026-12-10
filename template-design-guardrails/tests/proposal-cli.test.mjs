@@ -148,6 +148,23 @@ describe('survey-app.mjs --out from the command line', () => {
     expect([r.status, r.err]).toEqual([2, elsewhere(path.join(other, OUT_FILE), path.join(other, '.frontx/proposals'), path.join(root, '.frontx/proposals'))]);
     expect(existsSync(path.join(other, '.frontx'))).toBe(false);
   });
+
+  // A symbolic link in the project at .frontx or .frontx/proposals would lead the project's own proposals folder into
+  // another project: --out refuses it, also when typed with that project's real path.
+  it.skipIf(process.platform === 'win32')('refuses a project whose .frontx or .frontx/proposals is a symbolic link, exits 2 and leaves the other project as it was', () => {
+    for (const [level, to] of [['.frontx', '../B/.frontx'], ['.frontx/proposals', '../../B/.frontx/proposals']]) {
+      const dir = tempDir();
+      const [mine, other] = [writeTopApp(path.join(dir, 'A')), writeTopApp(path.join(dir, 'B'))];
+      mkdirSync(path.join(other, '.frontx/proposals/p/r1'), { recursive: true });
+      mkdirSync(path.dirname(path.join(mine, level)), { recursive: true });
+      symlinkSync(to, path.join(mine, level));
+      const before = tree(other);
+      const file = path.join(other, OUT_FILE);
+      const r = run('survey-app.mjs', ['--project', '.', '--out', file], mine);
+      expect([r.status, r.out, r.err], level).toEqual([2, '', `cannot write ${file}: the project's ${level} is a symbolic link, which --out does not follow; --out writes only into the project it surveys`]);
+      expect(tree(other), level).toEqual(before);
+    }
+  });
 });
 
 describe('check-proposal.mjs publish check from the command line', () => {

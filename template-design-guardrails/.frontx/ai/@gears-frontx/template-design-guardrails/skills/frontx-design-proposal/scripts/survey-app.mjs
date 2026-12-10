@@ -2530,9 +2530,17 @@ function writeOut(given, text, root) {
     if (!REVISION.test(path.basename(rev))) return `its folder ${path.basename(rev)} is no revision folder (r1, r2, ...); ${OUT_TARGET}`;
     if (!PAGE_ID.test(path.basename(page))) return `its page folder ${path.basename(page)} is no page id (lower-case letters, digits and single hyphens, never a revision name); ${OUT_TARGET}`;
     if (!isProposalsPath(path.dirname(page))) return `its page folder ${path.basename(page)} is not in .frontx/proposals; ${OUT_TARGET}`;
-    // Only the project surveyed takes its survey: the two proposals folders are compared on their real paths, so a
-    // link or another spelling of the same folder passes and another project's folder never does.
-    const own = onDisk(path.join(root, '.frontx', 'proposals'));
+    // Only the project surveyed takes its survey: the two proposals folders are compared on their real paths, so
+    // another spelling of the same folder passes and another project's folder never does. The project's own .frontx and
+    // .frontx/proposals are held to the link rule (a link there would lead --out into another project), and the
+    // project folder itself counts by where it leads, since the survey reads that folder.
+    const base = onDisk(root);
+    for (const level of [path.join(base, '.frontx'), path.join(base, '.frontx', 'proposals')]) {
+      let stat = null;
+      try { stat = lstatSync(level); } catch { /* a level not made yet, or no folder: the comparison below decides */ }
+      if (stat?.isSymbolicLink()) return `the project's ${path.relative(base, level)} is a symbolic link, which --out does not follow; --out writes only into the project it surveys`;
+    }
+    const own = path.join(base, '.frontx', 'proposals');
     if (path.dirname(page) !== own) return `its page folder lies in ${path.dirname(page)}, not in ${own}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`;
     // The record state decides before anything is written, so --out never replaces a written revision's survey.json:
     // by entry() of check-proposal.mjs, the function its publish check uses.
