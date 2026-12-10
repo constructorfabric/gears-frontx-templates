@@ -831,6 +831,6 @@ const BRAND_USE = '<svg aria-hidden="true"><use href="#brand-mark"/></svg>';
 const HIDDEN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/gu;
 const visible = (s) => s.replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-export { LOOK_KINDS, asciiTrim, isWs, readColourCall, fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList,
+export { LOOK_KINDS, asciiTrim, isWs, LOOK_VALUE_CAPS, fontFamilyList,
   SHAPES, lookValueFits, lookValueWhy, FRAME_LOOK_VARS, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
   SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible };
