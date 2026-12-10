@@ -2519,7 +2519,7 @@ const realOf = (file) => {
   }
 };
 /**
- * Writes the JSON for --out; returns null, or why it could not. The path is checked by the link rule of every record
+ * Writes the JSON for --out into the project surveyed (`root`); returns null, or why it could not. The path is checked by the link rule of every record
  * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
  * named, so the person gives the real path; the only exception is the working folder and its parents (macOS /tmp and
  * /var). A target that exists and is no regular file (a folder, a FIFO, a socket, a device) is refused too. Missing
@@ -2528,7 +2528,7 @@ const realOf = (file) => {
  * setgid or sticky) of an existing target file, so a private survey.json stays private; a new target gets the default
  * mode, like any file the person makes. Limit: the check and the write are not atomic, as in guardPath.
  */
-function writeOut(given, text) {
+function writeOut(given, text, root) {
   try {
     const { refusal, path: file, stat: target } = guardPath(given, { file: true });
     if (refusal?.why === 'link') return `${refusal.at === file ? 'it is' : 'its path passes through'} a symbolic link (${refusal.spelled}), which --out does not follow; give its real path`;
@@ -2542,6 +2542,10 @@ function writeOut(given, text) {
     if (!REVISION.test(path.basename(rev))) return `its folder ${path.basename(rev)} is no revision folder (r1, r2, ...); ${OUT_TARGET}`;
     if (!PAGE_ID.test(path.basename(page))) return `its page folder ${path.basename(page)} is no page id (lower-case letters, digits and single hyphens, never a revision name); ${OUT_TARGET}`;
     if (!isProposalsPath(path.dirname(page))) return `its page folder ${path.basename(page)} is not in .frontx/proposals; ${OUT_TARGET}`;
+    // Only the project surveyed takes its survey: the two proposals folders are compared on their real paths, so a
+    // link or another spelling of the same folder passes and another project's folder never does.
+    const own = realOf(path.join(root, '.frontx', 'proposals'));
+    if (path.dirname(page) !== own) return `its page folder lies in ${path.dirname(page)}, not in ${own}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`;
     // The record state decides before anything is written, so --out never replaces a written revision's survey.json:
     // by entry() of check-proposal.mjs, the function its publish check uses.
     const now = entry(page);
@@ -2581,7 +2585,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // rest of its list line by line, as a JSON escape, so the printed and the saved JSON carry none raw.
   const json = JSON.stringify({ ...result, project: '.' }, null, 2).split('\n').map(visible).join('\n');
   if (opts.out) {
-    const problem = writeOut(opts.out, `${json}\n`);
+    const problem = writeOut(opts.out, `${json}\n`, root);
     if (problem) { error(`cannot write ${visible(opts.out)}: ${visible(problem)}`); return 2; }
   }
   if (opts.json) log(json);

@@ -103,6 +103,51 @@ describe('survey-app.mjs --out from the command line', () => {
     expect(readdirSync(path.join(root, '.frontx/proposals'))).toEqual(['Upper']);
     expect(readdirSync(page)).toEqual([]);
   });
+
+  // --out writes only into the .frontx/proposals folder of the project it surveys (--project), compared on real paths.
+  const OUT_FILE = '.frontx/proposals/p/r1/survey.json';
+  const tree = (dir) => readdirSync(dir, { recursive: true }).sort();
+  const elsewhere = (file, at, own) => `cannot write ${file}: its page folder lies in ${at}, not in ${own}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`;
+
+  it('refuses another project\'s proposals folder, exits 2 and writes nothing there', () => {
+    const [mine, other] = [writeTopApp(tempDir()), writeTopApp(tempDir())];
+    mkdirSync(path.join(other, '.frontx/proposals/p/r1'), { recursive: true });
+    const before = tree(other);
+    const file = path.join(other, OUT_FILE);
+    const r = run('survey-app.mjs', ['--project', '.', '--out', file], mine);
+    expect([r.status, r.out]).toEqual([2, '']);
+    expect(r.err).toBe(elsewhere(file, path.join(other, '.frontx/proposals'), path.join(mine, '.frontx/proposals')));
+    expect(tree(other)).toEqual(before);
+    expect(existsSync(path.join(mine, '.frontx'))).toBe(false);
+  });
+
+  it('writes into the project named by --project, not the working folder\'s, and refuses the working folder\'s', () => {
+    const [named, cwd] = [writeTopApp(tempDir()), writeTopApp(tempDir())];
+    const file = path.join(named, OUT_FILE);
+    let r = run('survey-app.mjs', ['--project', named, '--out', file], cwd);
+    expect([0, 1]).toContain(r.status);
+    expect(r.stderr).toBe('');
+    expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
+    r = run('survey-app.mjs', ['--project', named, '--out', OUT_FILE], cwd);
+    expect([r.status, r.out]).toEqual([2, '']);
+    expect(r.err).toBe(elsewhere(OUT_FILE, path.join(cwd, '.frontx/proposals'), path.join(named, '.frontx/proposals')));
+    expect(existsSync(path.join(cwd, '.frontx'))).toBe(false);
+  });
+
+  // The link rule exempts only the working folder and its parents: a shell working in the link's folder reaches the
+  // project through it, and the real paths decide that it is the project surveyed.
+  it.skipIf(process.platform === 'win32')('takes the project reached through a symbolic link under another name as the same project', () => {
+    const [root, other] = [writeTopApp(tempDir()), writeTopApp(tempDir())];
+    const alias = path.join(tempDir(), 'alias');
+    symlinkSync(root, alias);
+    let r = run('survey-app.mjs', ['--project', alias, '--out', path.join(alias, OUT_FILE)], alias);
+    expect([0, 1]).toContain(r.status);
+    expect(r.stderr).toBe('');
+    expect(JSON.parse(readFileSync(path.join(root, OUT_FILE), 'utf8')).project).toBe('.');
+    r = run('survey-app.mjs', ['--project', alias, '--out', path.join(other, OUT_FILE)], alias);
+    expect([r.status, r.err]).toEqual([2, elsewhere(path.join(other, OUT_FILE), path.join(other, '.frontx/proposals'), path.join(root, '.frontx/proposals'))]);
+    expect(existsSync(path.join(other, '.frontx'))).toBe(false);
+  });
 });
 
 describe('check-proposal.mjs publish check from the command line', () => {

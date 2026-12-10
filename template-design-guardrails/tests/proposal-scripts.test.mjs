@@ -322,8 +322,8 @@ describe('survey-app.mjs on a top header app that styles itself', () => {
     const json = silent();
     expect(survey.main(['--project', app, '--json'], json.io)).toBe(0);
     expect(JSON.parse(json.out.join('\n')).screens).toHaveLength(2);
-    // The real path: the temp folder lies under a system link on macOS (/var), which --out refuses outside the working folder.
-    const file = path.join(realpathSync(tempDir()), '.frontx/proposals/p/r1/survey.json');
+    // Into the project surveyed, the only place --out writes.
+    const file = path.join(app, '.frontx/proposals/p/r1/survey.json');
     const saved = silent();
     expect(survey.main(['--project', app, '--out', file], saved.io)).toBe(0);
     expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');

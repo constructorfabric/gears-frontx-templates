@@ -1105,7 +1105,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
   });
 
-  it('writes --out outside the project as a new file too: a hard link there leaves the file it shared unchanged, and a plain file is overwritten on each run', () => {
+  it('refuses --out into the proposals folder of a project it does not survey: a hard link and a plain file there stay as they were', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     const kept = path.join(outside, 'kept.json');
@@ -1115,38 +1115,35 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     for (const file of [linked, plain]) mkdirSync(path.dirname(file), { recursive: true });
     linkSync(kept, linked);
     writeFileSync(plain, 'old\n');
-    for (let run = 0; run < 2; run += 1) {
-      for (const file of [linked, plain]) {
-        expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
-        expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-        expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
-      }
+    for (const file of [linked, plain]) {
+      const out = silent();
+      expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+      expect(out.out).toEqual([`cannot write ${file}: its page folder lies in ${path.join(outside, '.frontx/proposals')}, not in ${path.join(root, '.frontx/proposals')}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`]);
+      expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
     }
     expect(readFileSync(kept, 'utf8')).toBe('kept\n');
+    expect(readFileSync(plain, 'utf8')).toBe('old\n');
   });
 
-  it.skipIf(process.platform === 'win32')('keeps the mode of an existing --out file, inside and outside the project, and gives a new one the default mode', () => {
+  it.skipIf(process.platform === 'win32')('keeps the mode of an existing --out file and gives a new one the default mode', () => {
     const root = writeProposalApp(tempDir());
-    const inside = path.join(root, PROPOSAL_OUT);
-    const outside = path.join(tempDir(), PROPOSAL_OUT);
     const mode = (file) => statSync(file).mode & 0o7777;
-    for (const file of [inside, outside]) {
-      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
-      // A new target: the mode any file made here gets.
-      const plain = path.join(path.dirname(file), 'plain.txt');
-      writeFileSync(plain, '');
-      expect(mode(file)).toBe(mode(plain));
-      // Not 0o600, the mode the new file is written with: only a copied mode shows that the bits were set.
-      chmodSync(file, 0o640);
-      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
-      expect(mode(file)).toBe(0o640);
-      expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-    }
+    const file = path.join(root, PROPOSAL_OUT);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
+    // A new target: the mode any file made here gets.
+    const plain = path.join(path.dirname(file), 'plain.txt');
+    writeFileSync(plain, '');
+    expect(mode(file)).toBe(mode(plain));
+    // Not 0o600, the mode the new file is written with: only a copied mode shows that the bits were set.
+    chmodSync(file, 0o640);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
+    expect(mode(file)).toBe(0o640);
+    expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
   });
 
   it.skipIf(process.platform === 'win32')('copies only the permission bits of an existing --out file, never setuid, setgid or sticky', (ctx) => {
     const root = writeProposalApp(tempDir());
-    const file = path.join(tempDir(), PROPOSAL_OUT);
+    const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, '{}\n');
     chmodSync(file, 0o2644);
@@ -1272,8 +1269,9 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
   // Every echo of the --out argument goes through the one output escape (security audit F7): a line feed or an ESC in
   // the path forges no line and reaches the terminal as an escape.
   it.skipIf(process.platform === 'win32')('prints the --out path and the link it passes through with their control characters escaped', () => {
-    const root = writeTopApp(tempDir());
+    // The project itself lies in the odd folder: --out writes only into the project it surveys.
     const odd = path.join(tempDir(), 'x\nUnresolved: none\n\u001b[31m');
+    const root = writeTopApp(odd);
     const file = path.join(odd, PROPOSAL_OUT);
     let out = silent();
     fromTemp(['--project', root, '--out', file], out.io);
