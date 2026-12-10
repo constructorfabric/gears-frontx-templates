@@ -303,7 +303,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, lookValueWhy, safeSvgValue, svgName, visible, withoutBlocks } from './page-values.mjs';
+import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, lookValueWhy, safeSvgValue, svgName, visible, withoutBlocks } from './page-values.mjs';
 // The frame-look plan is one of the shared values (scripts/page-values.mjs); the check holds the page to what it
 // generates, and carries the same function under its own name.
 export { frameLookPlan };
