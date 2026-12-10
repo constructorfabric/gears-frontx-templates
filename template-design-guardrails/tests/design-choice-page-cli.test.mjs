@@ -291,7 +291,7 @@ const NAME_CASE_ROWS = [
   { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.CHOICE.md.tmp', typed: 'invite-teammate/r1/.choice.md.tmp' },
   { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.choice.md.tmp', typed: 'invite-teammate/r1/.CHOICE.md.tmp', clean: false },
   { lay: 'missing', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.Choice.md.tmp', typed: 'invite-teammate/r1/.Choice.md.tmp' },
-  // Any other file given is read as a page, whatever its spelling.
+  // Any other file given is named in the findings by its name on disk, whatever its spelling.
   { lay: 'record', right: 'invite-teammate/r1/CHOICE.md', disk: 'invite-teammate/r1/CHOICE.md', typed: 'invite-teammate/r1/choice.md' },
   { lay: 'missing', right: 'notes', disk: 'Notes', typed: 'Notes' },
 ];
@@ -300,7 +300,7 @@ const MARK_TEXT = {
   'offered.md': '# Offered\n\n- Date: 2026-12-10\n- Offer: "Want to see the Notes page drawn before it is built?"\n- Request: "Add a Notes page."\n',
   'skipped.md': '# Skipped\n\n- Date: 2026-12-10\n- Request: "Rename the Docs button."\n- Reason: "the change is small"\n',
 };
-describe.skipIf(!foldsCase || process.platform === 'win32')('the check takes every name on the path by its name on disk, in any case', () => {
+describe.skipIf(!foldsCase || process.platform === 'win32')('the check takes a mark or temporary file name by its name on disk, in any case', () => {
   const lay = (root, row) => {
     const at = (rel) => path.join(root, REC, rel);
     mkdirSync(path.dirname(at(row.disk)), { recursive: true });
