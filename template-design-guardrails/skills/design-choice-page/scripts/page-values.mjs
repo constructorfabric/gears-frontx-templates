@@ -467,7 +467,11 @@ function frameOpaqueColour(value) {
   if (call === null || call.end !== v.length || !fitsColourCall(m[1], call.args)) return null;
   return frameCallColour(m[1], call.args);
 }
-/** A token of the alpha position as a proportion, clamped the way CSS clamps alpha; NaN when it is no number. */
+/**
+ * A token of the alpha position as a proportion. An ordinary alpha outside 0..1 is clamped as CSS clamps it (1.5 reads
+ * as 1, -2 as 0). A number that does not read as a finite number (1e999, past the range of numbers that is parsed) is
+ * refused: NaN, so unreadNumber refuses the whole value, and no clamp is promised for it.
+ */
 const frameAlphaOf = (t) => {
   if (t.kind !== 'num') return 0;
   const a = t.unit === '%' ? parseFloat(t.text) / 100 : parseFloat(t.text);
