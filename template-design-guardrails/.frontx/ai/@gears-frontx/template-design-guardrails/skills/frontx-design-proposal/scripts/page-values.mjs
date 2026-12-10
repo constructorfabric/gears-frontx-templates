@@ -6,14 +6,14 @@
  */
 
 
-/** The kind of every --d-* value; a value the survey copies must fit its kind, else it is dropped. */
+/** The kind of every --d-* value; a value the writer of the look record copies must fit its kind, else it is dropped. */
 const COLOUR_KEYS = ['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'];
 const LENGTH_KEYS = ['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'];
 /**
  * The kind of every --d-* value, read by Object.hasOwn so no inherited property names a kind (O3):
  * lookValueFits('constructor', x) reads 'constructor' as a plain name the kit does not define, as the
  * checker's Map held it, never as Object.prototype.constructor. Exported for the checker, which reads
- * the same table instead of keeping one of its own (the one grammar of the bundle).
+ * the same table instead of keeping one of its own (the one grammar of this file).
  */
 const LOOK_KINDS = {};
 for (const k of COLOUR_KEYS) LOOK_KINDS[k] = 'colour';
@@ -25,8 +25,8 @@ LOOK_KINDS['th-case'] = 'text case';
 const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'lab', 'lch', 'color', 'color-mix']);
 /**
  * The CSS named colours, with transparent and currentcolor: the only single words a colour may be.
- * The one list of the bundle: the survey's colour shape, the frame's contrast reading and the checker
- * (which imports the grammar from here, O1) read their names from it.
+ * The one list of this file: the colour shape a look record is written to, the frame's contrast reading
+ * and the checker (which imports the grammar from here, O1) read their names from it.
  */
 const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
 cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
@@ -205,10 +205,11 @@ const colourMixPart = (t) => {
 };
 /**
  * The argument shapes each colour function takes; anything else is no value the drawing can use. The one
- * grammar of the bundle: this module holds it and both scripts import it, so the survey never
- * writes a colour the checker refuses, and the two never drift again.
+ * grammar of this file: whatever writes the look record and the checker both read it from here, so no look
+ * record carries a colour the checker refuses, and the two never drift again.
  */
-const fitsColourCall = (fn, args) => {
+const fitsColourCall = (fn, args) => fitsColourShape(fn, args) && (fn === 'color-mix' || unreadNumber(fn, args) === null);
+const fitsColourShape = (fn, args) => {
   if (fn === 'color-mix') {
     // The first argument: "in", a colour space, then nothing, or the hue interpolation words after one of
     // the four polar spaces (CSS Color 4, 13.1: a rectangular space takes no hue method, and "in" and
@@ -225,7 +226,29 @@ const fitsColourCall = (fn, args) => {
   if (fn === 'color') return args.length === 1 && colourColorForm(args[0]);
   return args.length === 1 && colourSpaceForm(fn, args[0]) || colourCommaForm(fn, args);
 };
-/** A colour function call of the shapes above, read to its end: the one colour grammar of the bundle. */
+/**
+ * The place of a number the resolver reads and finds no number in: an alpha, a hue, or a saturation or
+ * lightness of hsl()/hsla() past the largest number that is parsed (1e999, 1e309, or an angle such as
+ * 1e308turn whose degrees overflow). frameCallColour reads each of these as no number and the value as no
+ * colour, so the grammar refuses it too, and the record, the page and the frame plan give one answer. The
+ * other channels stay in: the resolver clamps an infinite rgb() or color(srgb) channel (rgb(1e999 0 0) is
+ * red), and an infinite lab or oklab channel reaches the plan's finite check, which records its group in
+ * frameFallback. Returns 'alpha', 'hue', 'saturation' or 'lightness', or null when every number is read.
+ */
+const unreadNumber = (fn, args) => {
+  const comma = args.length !== 1;
+  const at = fn === 'color' ? 1 : 0;
+  const chans = comma ? args.slice(0, 3).map((a) => a[0]) : args[0].slice(at, at + 3);
+  const alpha = comma ? args[3]?.[0] : args[0][at + 4];
+  if (alpha !== undefined && alpha.kind === 'num' && Number.isNaN(frameAlphaOf(alpha))) return 'alpha';
+  const hue = chans[HUE_INDEX[fn]];
+  if (hue !== undefined && hue.kind === 'num' && frameHueOf(hue) === null) return 'hue';
+  if (fn !== 'hsl' && fn !== 'hsla') return null;
+  if (chans[1].kind === 'num' && !Number.isFinite(frameChannel(chans[1], 100))) return 'saturation';
+  if (chans[2].kind === 'num' && !Number.isFinite(frameChannel(chans[2], 100))) return 'lightness';
+  return null;
+};
+/** A colour function call of the shapes above, read to its end: the one colour grammar of this file. */
 const colourFunction = (v) => {
   const m = /^([a-z-]+)\(/.exec(v);
   if (m === null || !COLOUR_FUNCTIONS.has(m[1])) return false;
@@ -265,6 +288,21 @@ const fitsLength = (key, v) => {
   if (key === 'h1-track') return v === 'normal' || LOOK_SIGNED_LENGTH.test(v);
   return LOOK_LENGTH.test(v);
 };
+/**
+ * Why a value of a colour key fits no colour, when the reason is a number past the range that is parsed
+ * (unreadNumber): the words a finding adds after "is not a colour", or null for every other value. Exported
+ * for the checker, so the record and the page name the same reason.
+ */
+const lookValueWhy = (key, value) => {
+  if (!Object.hasOwn(LOOK_KINDS, key) || LOOK_KINDS[key] !== 'colour') return null;
+  const v = asciiLower(asciiTrim(String(value)));
+  if (v.length > LOOK_VALUE_CAPS.colour) return null;
+  const m = /^([a-z-]+)\(/.exec(v);
+  if (m === null || m[1] === 'color-mix' || !COLOUR_FUNCTIONS.has(m[1])) return null;
+  const call = readColourCall(v, m[1], m[0].length, 0);
+  const place = call !== null && call.end === v.length && fitsColourShape(m[1], call.args) ? unreadNumber(m[1], call.args) : null;
+  return place === null ? null : `its ${place} number is outside the range of numbers that is parsed`;
+};
 /** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
 const lookValueFits = (key, value) => {
   const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
@@ -298,7 +336,7 @@ const FRAME_DERIVED_VARS = ['--line-strong', '--link', '--note', '--note-text', 
  * itself (--note is --text on --bg). A group the look fills only partly is left out whole without a
  * record, except the secondary surfaces beside an included base: the template's default mixes of the
  * base pair are scored in their place. A group whose contrast falls under 4.5:1, or that is left out
- * with a group it is read against, is recorded in the survey record's frameFallback.
+ * with a group it is read against, is recorded in the look record's frameFallback.
  */
 const FRAME_LOOK_GROUPS = [
   { name: 'base', keys: ['bg', 'text'], vars: ['--bg', '--text'], pairs: [['text', 'bg']] },
@@ -403,7 +441,7 @@ const FRAME_TO_SRGB = (lin) => lin.map((c) => Math.round(Math.max(0, Math.min(1,
 const FRAME_CLIP8 = (rgb) => rgb.map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255));
 /**
  * One look value as an opaque [r, g, b] sRGB triple (0..255), or null when it names no colour: the one
- * resolver of the bundle. It reads the value with the one grammar (readColourCall and fitsColourCall), so
+ * resolver of this file. It reads the value with the one grammar (readColourCall and fitsColourCall), so
  * what the kind check accepts is what this reads. Supported, per CSS Color 4: the hex notations of 3, 4,
  * 6 and 8 digits, the 4 and 8 digit ones only when the alpha is full (5.2); the named colours (6.1);
  * rgb()/rgba() and hsl()/hsla() in the modern and the legacy forms (5.1, 7); oklch(), oklab(), lab(),
@@ -655,7 +693,7 @@ function frameLookPlan(survey) {
   return { css: lines.length ? `:root {\n${lines.join('\n')}\n}` : '', included: [...included], fallback, colorScheme: scheme, surfaceEdge };
 }
 
-/** The largest raster logo, in bytes, that the survey embeds as a data URI. */
+/** The largest raster logo, in bytes, that a look record embeds as a data URI. */
 const RASTER_CAP = 16 * 1024;
 const SVG_ELEMENTS = new Set(['svg', 'symbol', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use']);
 /** An svg element name as an author writes it (svg names are lowercased when read). */
@@ -749,7 +787,7 @@ function callsAllowed(name, value) {
  * An attribute value an inlined mark may carry, judged by what it is allowed
  * to hold, not by a list of what is bad. The value is read as a browser
  * reads it, character references decoded once; one that still holds a
- * reference after that (a name the survey does not know, or a reference
+ * reference after that (a name this file does not know, or a reference
  * written twice) is refused. A backslash is refused anywhere (a CSS escape
  * could spell any function name), and so is "<", ">", "{" or "}". A "(" may
  * only open a function the attribute takes (SVG_FUNCTIONS): url(#fragment),
@@ -794,6 +832,6 @@ const HIDDEN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\
 const visible = (s) => s.replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 export { LOOK_KINDS, NAMED_COLOURS, COLOUR_HEX_ONLY, asciiTrim, isWs, readColourCall, isColourNumber, colourMixPart,
-  fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, SHAPES, lookValueFits, FRAME_LOOK_VARS,
+  fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, SHAPES, lookValueFits, lookValueWhy, FRAME_LOOK_VARS,
   FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP, SVG_ELEMENTS, svgName, SVG_ATTRIBUTES,
   decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible };

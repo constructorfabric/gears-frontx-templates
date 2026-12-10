@@ -1166,8 +1166,8 @@ describe('the generated frame-look block', () => {
     });
 
     it('resolves a colour whose alpha is no finite number to no colour (frameOpaqueColour)', () => {
-      // An alpha of 1e999 is an Infinity: no alpha of 1, so the value names no opaque colour and its group is
-      // left out whole, the way any other alpha below 1 leaves it.
+      // An alpha of 1e999 is an Infinity, past the range that is parsed: the grammar refuses it (unreadNumber),
+      // so the value names no colour and its group is left out whole, the way any other alpha below 1 leaves it.
       for (const value of ['rgb(0 0 0 / 1e999)', 'rgb(0 0 0 / 1e999%)', 'rgba(30, 0, 0, 1e999)', 'hsl(0 30 0.5 / 1e999)', 'hsl(0, 30%, 10%, 1e999)', 'oklch(0.2 0.1 30 / 1e999)', 'lab(10 0 0 / 1e999)', 'color(srgb 0 0 0 / 1e999)']) {
         expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
       }
@@ -1175,6 +1175,48 @@ describe('the generated frame-look block', () => {
       expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(0 0 0 / 1e200)' } }).css).toBe(':root {\n  --bg: #ffffff; --text: #000000;\n}');
       // A surface that resolves to no colour leaves the surfaces to the frame's default mixes, which pass here.
       expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: 'rgb(255 255 255 / 1e999)', subtle: '#eeeeee' } })).toMatchObject({ css: ':root {\n  --bg: #ffffff; --text: #111111;\n}', included: ['base'], fallback: [] });
+    });
+    it('refuses a number past the range that is parsed in the look record, on the page and in the frame plan alike (unreadNumber)', async () => {
+      // The resolver reads an alpha, a hue, or an hsl() saturation or lightness past the largest number that is
+      // parsed as no number at all, so the value is no colour in the record, on the page and in the frame plan,
+      // each finding naming the place. A finite alpha over 1 and an infinite channel the resolver clamps or
+      // records stay colours.
+      const { lookValueFits, lookValueWhy } = await shared();
+      const { tmpdir } = await import('node:os');
+      const { realpathSync } = await import('node:fs');
+      const cases = [
+        ['rgb(0 0 0 / 1e999)', 'alpha'], ['rgb(0 0 0 / 1e999%)', 'alpha'], ['rgb(0 0 0 / -1e999)', 'alpha'], ['rgba(30, 0, 0, 1e999)', 'alpha'],
+        ['hsl(0, 30%, 10%, 1e999)', 'alpha'], ['oklch(0.2 0.1 30 / 1e999)', 'alpha'], ['lab(10 0 0 / 1E999)', 'alpha'], ['color(srgb 0 0 0 / 1e309)', 'alpha'],
+        ['hsl(1e999 50% 50%)', 'hue'], ['hsl(1e308turn 50% 50%)', 'hue'], ['oklch(0.5 0.1 1e309)', 'hue'], ['lch(50 20 1e999deg)', 'hue'],
+        ['hsl(0 1e999 50)', 'saturation'], ['hsl(0 50% 1e999%)', 'lightness'],
+      ];
+      const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'unread-number-'));
+      try {
+        for (const [value, place] of cases) {
+          const why = `its ${place} number is outside the range of numbers that is parsed`;
+          expect(appLook('bg', value), value).toEqual([`[app-look] --d-bg is not a colour: ${why}`]);
+          const dir = path.join(root, String(cases.findIndex((c) => c[0] === value)), 'notes', 'r1');
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(path.join(dir, 'survey.json'), JSON.stringify({ look: { bg: '#ffffff', text: value } }));
+          const lines = [];
+          check.main([dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
+          expect(lines.join('\n'), value).toContain(`survey.json: [record] look.text is not a colour: ${why};`);
+          const frame = [];
+          expect(check.main(['--frame-look', dir], { log: (s) => frame.push(s), error: (s) => frame.push(s) }), value).toBe(2);
+          expect(frame, value).toEqual(['--frame-look: survey.json is not a valid look record; check the revision folder for its findings']);
+          expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
+          expect([lookValueFits('text', value), lookValueWhy('text', value)], value).toEqual([false, why]);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+      for (const value of ['rgb(0 0 0 / 1e200)', 'rgb(0 0 0 / 1e308)', 'hsl(1e300 50% 50%)', 'rgb(1e999 0 0)', 'color(srgb 1e999 0 0)', 'oklab(0.5 1e999 0)', 'color-mix(in srgb, red, blue)']) {
+        expect([lookValueFits('text', value), lookValueWhy('text', value)], value).toEqual([true, null]);
+        expect(appLook('bg', value), value).toEqual([]);
+      }
+      // A value refused for another reason names none.
+      expect(lookValueWhy('text', 'hsl(30% 50% 50%)')).toBeNull();
+      expect(lookValueWhy('h1', 'rgb(0 0 0 / 1e999)')).toBeNull();
     });
 
     it('returns the surface edge it writes beside the block (frameLookPlan)', () => {
