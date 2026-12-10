@@ -304,8 +304,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
 import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, safeSvgValue, svgName, visible, withoutBlocks } from './page-values.mjs';
-// The frame-look plan is the survey's own (it writes the record the plan reads); the check holds the page
-// to what it generates, so the checker carries the same function under its own name.
+// The frame-look plan is one of the shared values (scripts/page-values.mjs); the check holds the page to what it
+// generates, and carries the same function under its own name.
 export { frameLookPlan };
 
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
@@ -1083,16 +1083,16 @@ function appLookDeclarations(look) {
 const sameValue = (a, b) => asciiFold(String(a)).toLowerCase().replace(/ ?, ?/g, ', ') === asciiFold(String(b)).toLowerCase().replace(/ ?, ?/g, ', ');
 const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >= 3;
 
-// The kinds, the caps and the per-kind value check are the survey's own: the table, the caps and
-// lookValueFits are held by scripts/page-values.mjs, which scripts/survey-app.mjs writes the records the
-// kinds are read from by, and imported here unchanged, so the survey never writes a value the checker refuses, and
-// the two can never drift apart again. The table is read by Object.hasOwn, so names such as
+// The kinds, the caps and the per-kind value check are the shared values: the table, the caps and
+// lookValueFits are held by scripts/page-values.mjs, the one grammar the look record is written and read by,
+// and imported here unchanged, so the checker never refuses a value that grammar takes, and the two can never
+// drift apart again. The table is read by Object.hasOwn, so names such as
 // "constructor" or "__proto__" are plain names no kind belongs to (O3).
 
 // ---- The frame-look block: the frame variables the app's look fills ----
-// FRAME_LOOK_VARS, FRAME_LOOK_GROUPS and frameLookPlan are the survey's own (scripts/page-values.mjs):
-// the survey writes the record the plan reads, so the check reconstructs the block from exactly the
-// code the record was written by. The page rules below are the checker's own.
+// FRAME_LOOK_VARS, FRAME_LOOK_GROUPS and frameLookPlan are shared values too (scripts/page-values.mjs):
+// the record carries what the plan computes, so the check reconstructs the block from exactly the
+// code the record was planned by. The page rules below are the checker's own.
 
 /**
  * The generated frame-look block: at most one, right after the frame block, with the id alone, equal to the one

@@ -1,7 +1,8 @@
 /**
- * The value rules survey-app.mjs and check-proposal.mjs share: the --d-* look grammar (colours, lengths, font family
- * lists), the frame-look plan, the SVG allow-lists of a brand mark, BRAND_USE and visible(). Both scripts import it and
- * it imports neither, so the two scripts never load each other in a cycle.
+ * The value rules the design skills share: the --d-* look grammar (colours, lengths, font family lists), the
+ * frame-look plan, the SVG allow-lists of a brand mark, BRAND_USE and visible(). The file is the same, byte for
+ * byte, in every design skill that carries it, and the scripts of the skill import it. It imports nothing, so no
+ * script loads another through it in a cycle.
  */
 
 
@@ -275,9 +276,9 @@ const lookValueFits = (key, value) => {
 };
 
 // ---- The frame-look block: the frame variables the app's look fills ----
-// The plan lives here, beside the look keys and the colour grammar it reads, because the survey
-// writes the record it plans: colorScheme and frameFallback come out of survey-app.mjs, and the
-// checker imports the same code, so what the record carries is what the check reconstructs.
+// The plan lives here, beside the look keys and the colour grammar it reads, because the record
+// carries what it plans: colorScheme and frameFallback come out of this plan, and the checker
+// imports the same code, so what the record carries is what the check reconstructs.
 
 /** The frame colour custom properties the frame-look block may set, and the scheme line beside them.
  * --surface-edge stands with the group variables only while the surfaces fallback stands (frameLookPlan). */

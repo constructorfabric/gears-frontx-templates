@@ -216,3 +216,25 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
   });
 });
+
+// The skill's scripts import one another only without a cycle: a cycle can leave a binding uninitialised while the
+// entry point is still being evaluated, which no in-process test sees.
+describe('the import graph of the skill\'s scripts', () => {
+  it('has no cycle, static or dynamic', () => {
+    const dir = path.join(skill, 'scripts');
+    const graph = Object.fromEntries(readdirSync(dir).filter((n) => n.endsWith('.mjs')).map((n) => {
+      const text = readFileSync(path.join(dir, n), 'utf8');
+      const to = [...text.matchAll(/(?:^import [^;]*? from |\bimport\(\s*|\brequire\(\s*)'(\.{1,2}\/[^']+)'/gm)].map((m) => path.basename(m[1]));
+      return [n, to];
+    }));
+    expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'page-values.mjs'], 'link-guard.mjs': [], 'page-values.mjs': [], 'survey-app.mjs': ['link-guard.mjs', 'check-proposal.mjs', 'page-values.mjs'] });
+    const seen = new Set();
+    const visit = (n, stack) => {
+      expect(stack, `cycle through ${n}`).not.toContain(n);
+      if (seen.has(n)) return;
+      for (const m of graph[n]) visit(m, [...stack, n]);
+      seen.add(n);
+    };
+    for (const n of Object.keys(graph)) visit(n, []);
+  });
+});
