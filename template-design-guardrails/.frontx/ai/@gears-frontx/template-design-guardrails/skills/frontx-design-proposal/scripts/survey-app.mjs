@@ -112,6 +112,8 @@
  *
  * Output: a short readable list, then the JSON; with --json only the JSON;
  * with --out <file> the JSON is written to that file and the list is printed.
+ * The --out file is only survey.json in a revision folder (r1, r2, ...) of a page
+ * folder that sits directly in .frontx/proposals; any other target is refused.
  * The --out path follows the link rule of every record script (link-guard.mjs):
  * a symbolic link at any level of it, the file included, is refused and named,
  * so the real path is given instead; the only exception is the working folder
@@ -129,7 +131,7 @@ import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, read
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { entry } from './check-proposal.mjs';
+import { entry, isProposalsPath, PAGE_ID, REVISION } from './check-proposal.mjs';
 import { LOOK_KINDS, isWs, LOOK_VALUE_CAPS, SHAPES, lookValueFits, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
   SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 export { LOOK_KINDS, NAMED_COLOURS, COLOUR_HEX_ONLY, asciiTrim, readColourCall, isColourNumber, colourMixPart,
@@ -2460,6 +2462,17 @@ function parseArgs(argv) {
 // or only a mark (the rows of references/record.md, "Entering again", that start r1). Beside them only the unfinished
 // highest revision (uncommitted) takes a survey.json; a written revision's survey.json is part of its record.
 const OUT_STATES = new Set(['no-record', 'offered', 'declined', 'skipped']);
+const OUT_TARGET = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
+/** The real path of `file`: that of its deepest folder that exists, with the missing levels below it as given. */
+const realOf = (file) => {
+  const missing = [];
+  for (let at = file; ; at = path.dirname(at)) {
+    try { return path.join(realpathSync(at), ...missing); } catch (err) {
+      if ((err.code !== 'ENOENT' && err.code !== 'ENOTDIR') || path.dirname(at) === at) throw err;
+      missing.unshift(path.basename(at));
+    }
+  }
+};
 /**
  * Writes the JSON for --out; returns null, or why it could not. The path is checked by the link rule of every record
  * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
@@ -2476,12 +2489,19 @@ function writeOut(given, text) {
     if (refusal?.why === 'link') return `${refusal.at === file ? 'it is' : 'its path passes through'} a symbolic link (${refusal.spelled}), which --out does not follow; give its real path`;
     if (refusal?.why === 'up') return `its path goes up (..) out of ${refusal.at}, a symbolic link or no folder, which --out does not follow; give its real path`;
     if (refusal) return 'it is not a regular file';
+    // The target rule, on the real path (a folder the working folder's exemption let through counts by where it
+    // leads), before anything is written: survey.json in a revision folder of a page folder in .frontx/proposals.
+    const real = realOf(file);
+    const [rev, page] = [path.dirname(real), path.dirname(path.dirname(real))];
+    if (path.basename(real) !== 'survey.json') return `its file name is ${path.basename(real)}, not survey.json; ${OUT_TARGET}`;
+    if (!REVISION.test(path.basename(rev))) return `its folder ${path.basename(rev)} is no revision folder (r1, r2, ...); ${OUT_TARGET}`;
+    if (!PAGE_ID.test(path.basename(page))) return `its page folder ${path.basename(page)} is no page id (lower-case letters, digits and single hyphens, never a revision name); ${OUT_TARGET}`;
+    if (!isProposalsPath(path.dirname(page))) return `its page folder ${path.basename(page)} is not in .frontx/proposals; ${OUT_TARGET}`;
     // The record state decides before anything is written, so --out never replaces a written revision's survey.json:
     // by entry() of check-proposal.mjs, the function its publish check uses.
-    const revision = path.dirname(file);
-    const now = entry(path.dirname(revision));
-    if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(revision))) {
-      return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(revision)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
+    const now = entry(page);
+    if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(rev))) {
+      return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(rev)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
     }
     mkdirSync(path.dirname(file), { recursive: true });
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}-${Date.now()}.tmp`);

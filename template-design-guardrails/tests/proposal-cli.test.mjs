@@ -5,7 +5,7 @@
  * the module is still being evaluated, a CLI guard) fails here.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,8 @@ import { writeTopApp } from './proposal-fixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
+
+const TARGET_ONLY = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
 
 const temps = [];
 const tempDir = () => {
@@ -54,5 +56,30 @@ describe('survey-app.mjs --out from the command line', () => {
     expect(r.err).toBe('cannot write .frontx/proposals/team-tasks/r2/survey.json: the page folder\'s entry state is awaiting; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision');
     expect(readFileSync(path.join(page, 'r2/survey.json')).equals(kept)).toBe(true);
     expect(existsSync(path.join(page, 'r3'))).toBe(false);
+  });
+
+  it('refuses a mark as the target, exits 2 and leaves the mark as it was', () => {
+    const root = writeTopApp(tempDir());
+    const mark = path.join(root, '.frontx/proposals/p/declined.md');
+    mkdirSync(path.dirname(mark), { recursive: true });
+    writeFileSync(mark, 'kept\n');
+    const r = run('survey-app.mjs', ['--out', '.frontx/proposals/p/declined.md'], root);
+    expect([r.status, r.out]).toEqual([2, '']);
+    expect(r.err).toBe(`cannot write .frontx/proposals/p/declined.md: its file name is declined.md, not survey.json; ${TARGET_ONLY}`);
+    expect(readFileSync(mark, 'utf8')).toBe('kept\n');
+  });
+
+  // The working folder may lie under a link (its parents are exempt from the link rule), so the target rule reads the
+  // real path: a link spelled .frontx/proposals that leads to another folder is no proposals folder.
+  it.skipIf(process.platform === 'win32')('reads the target rule on the real path when the working folder lies under a link', () => {
+    const root = writeTopApp(tempDir());
+    mkdirSync(path.join(root, 'other/p/r1'), { recursive: true });
+    mkdirSync(path.join(root, 'fake/.frontx'), { recursive: true });
+    symlinkSync(path.join(root, 'other'), path.join(root, 'fake/.frontx/proposals'));
+    const spelled = path.join(root, 'fake/.frontx/proposals/p/r1');
+    const r = run('survey-app.mjs', ['--project', root, '--out', path.join(spelled, 'survey.json')], spelled);
+    expect([r.status, r.out]).toEqual([2, '']);
+    expect(r.err).toBe(`cannot write ${path.join(spelled, 'survey.json')}: its page folder p is not in .frontx/proposals; ${TARGET_ONLY}`);
+    expect(readdirSync(path.join(root, 'other/p/r1'))).toEqual([]);
   });
 });

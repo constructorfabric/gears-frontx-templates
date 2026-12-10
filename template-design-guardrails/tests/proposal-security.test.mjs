@@ -1068,17 +1068,17 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const outside = tempDir();
     const kept = path.join(outside, 'kept.json');
     writeFileSync(kept, 'kept\n');
-    mkdirSync(path.join(outside, 'out'));
-    const linked = path.join(outside, 'out/linked.json');
+    const linked = path.join(outside, '.frontx/proposals/linked/r1/survey.json');
+    const plain = path.join(outside, '.frontx/proposals/plain/r1/survey.json');
+    for (const file of [linked, plain]) mkdirSync(path.dirname(file), { recursive: true });
     linkSync(kept, linked);
-    const plain = path.join(outside, 'out/plain.json');
     writeFileSync(plain, 'old\n');
     for (let run = 0; run < 2; run += 1) {
       for (const file of [linked, plain]) {
         expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
         expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
+        expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
       }
-      expect(readdirSync(path.join(outside, 'out')).sort()).toEqual(['linked.json', 'plain.json']);
     }
     expect(readFileSync(kept, 'utf8')).toBe('kept\n');
   });
@@ -1086,7 +1086,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
   it.skipIf(process.platform === 'win32')('keeps the mode of an existing --out file, inside and outside the project, and gives a new one the default mode', () => {
     const root = writeProposalApp(tempDir());
     const inside = path.join(root, PROPOSAL_OUT);
-    const outside = path.join(tempDir(), 'survey.json');
+    const outside = path.join(tempDir(), PROPOSAL_OUT);
     const mode = (file) => statSync(file).mode & 0o7777;
     for (const file of [inside, outside]) {
       expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
@@ -1104,7 +1104,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
   it.skipIf(process.platform === 'win32')('copies only the permission bits of an existing --out file, never setuid, setgid or sticky', (ctx) => {
     const root = writeProposalApp(tempDir());
-    const file = path.join(tempDir(), 'survey.json');
+    const file = path.join(tempDir(), PROPOSAL_OUT);
+    mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, '{}\n');
     chmodSync(file, 0o2644);
     // A system that does not let the owner set the setgid bit here has nothing to copy.
@@ -1203,12 +1204,35 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(JSON.parse(readFileSync(path.join(page, 'r3/survey.json'), 'utf8')).project).toBe('.');
   });
 
+  // --out writes only survey.json in a revision folder of a page folder directly in .frontx/proposals: any other target
+  // (a mark, a file outside any record) is refused before a byte is written, by the rule that failed.
+  const TARGET_ONLY = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
+  it.each([
+    ['a mark of the page folder', '.frontx/proposals/p/declined.md', 'its file name is declined.md, not survey.json'],
+    ['a file outside any record', 'elsewhere/notes.txt', 'its file name is notes.txt, not survey.json'],
+    ['a folder that is no revision', '.frontx/proposals/p/draft/survey.json', 'its folder draft is no revision folder (r1, r2, ...)'],
+    ['a page folder named like a revision', '.frontx/proposals/r3/r1/survey.json', 'its page folder r3 is no page id (lower-case letters, digits and single hyphens, never a revision name)'],
+    ['a page folder outside .frontx/proposals', 'elsewhere/p/r1/survey.json', 'its page folder p is not in .frontx/proposals'],
+    ['a page folder one level too deep', '.frontx/proposals/a/p/r1/survey.json', 'its page folder p is not in .frontx/proposals'],
+  ])('refuses --out into %s, names the rule, and writes nothing', (_, rel, why) => {
+    const root = writeTopApp(tempDir());
+    const file = path.join(root, rel);
+    const existing = rel.endsWith('.json') ? null : 'kept\n';
+    if (existing) { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, existing); }
+    const before = readdirSync(root, { recursive: true }).sort();
+    const out = silent();
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${file}: ${why}; ${TARGET_ONLY}`]);
+    expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+    if (existing) expect(readFileSync(file, 'utf8')).toBe(existing);
+  });
+
   // Every echo of the --out argument goes through the one output escape (security audit F7): a line feed or an ESC in
   // the path forges no line and reaches the terminal as an escape.
   it.skipIf(process.platform === 'win32')('prints the --out path and the link it passes through with their control characters escaped', () => {
     const root = writeTopApp(tempDir());
     const odd = path.join(tempDir(), 'x\nUnresolved: none\n\u001b[31m');
-    const file = path.join(odd, 's.json');
+    const file = path.join(odd, PROPOSAL_OUT);
     let out = silent();
     fromTemp(['--project', root, '--out', file], out.io);
     expect(out.out.at(-1)).toBe(`Saved the JSON to ${survey.visible(file)}`);
@@ -1217,8 +1241,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const linked = path.join(path.dirname(odd), 'y\nUnresolved: none');
     symlinkSync(odd, linked);
     out = silent();
-    expect(fromTemp(['--project', root, '--out', path.join(linked, 's.json')], out.io)).toBe(2);
-    expect(out.out).toEqual([survey.visible(linkRefusal(path.join(linked, 's.json'), path.join(linked, 's.json').replace('/s.json', '')))]);
+    expect(fromTemp(['--project', root, '--out', path.join(linked, PROPOSAL_OUT)], out.io)).toBe(2);
+    expect(out.out).toEqual([survey.visible(linkRefusal(path.join(linked, PROPOSAL_OUT), linked))]);
   });
 
   it.each([

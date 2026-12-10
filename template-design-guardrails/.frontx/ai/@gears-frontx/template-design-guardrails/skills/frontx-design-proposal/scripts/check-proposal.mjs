@@ -3080,8 +3080,8 @@ const MARK_NAMES = Object.keys(MARKS);
  */
 const TEMP_OF = Object.fromEntries(['CHOICE.md', ...MARK_NAMES].map((name) => [name, `.${name}.tmp`]));
 // A page id is never shaped like a revision (r1, r2, ...): such a folder would read as a revision folder.
-const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const REVISION = /^r[1-9]\d*$/;
+export const PAGE_ID = /^(?!r[1-9]\d*$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const REVISION = /^r[1-9]\d*$/;
 // The Revision line of templates/CHOICE.md before it is filled.
 const TEMPLATE_REVISION = '<r1, r2, ...>';
 // templates/CHOICE.md as the skill ships it, read once: a CHOICE.md equal to it byte for byte is an unfinished record.
@@ -3626,7 +3626,7 @@ const contentFindings = (folder, name) => (name === TEMP_OF['CHOICE.md'] ? check
 const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
 // The folder every page folder sits in: .frontx/proposals.
-const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';
+export const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';
 /**
  * The text of a refusal by guardPath (link-guard.mjs), named for `name`, the file or folder the check was given: the
  * link found, as the argument spells it (a ".." by the folder it leaves), and a request for the real path.
