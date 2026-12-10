@@ -2521,7 +2521,9 @@ function writeOut(given, text, root) {
     if (refusal?.why === 'up') return `its path goes up (..) out of ${refusal.at}, a symbolic link or no folder, which --out does not follow; give its real path`;
     if (refusal) return 'it is not a regular file';
     // The target rule, on the real path (a folder the working folder's exemption let through counts by where it
-    // leads), before anything is written: survey.json in a revision folder of a page folder in .frontx/proposals.
+    // leads), before anything is written: survey.json in a revision folder of a page folder in .frontx/proposals. The
+    // path is taken by its names on disk (onDisk) once, here, and only that form is judged and written from here on;
+    // the levels not made yet keep the names as typed, held to the same exact names (survey.json, rN, a page id).
     const real = onDisk(file);
     const [rev, page] = [path.dirname(real), path.dirname(path.dirname(real))];
     if (path.basename(real) !== 'survey.json') return `its file name is ${path.basename(real)}, not survey.json; ${OUT_TARGET}`;
@@ -2538,8 +2540,8 @@ function writeOut(given, text, root) {
     if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(rev))) {
       return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(rev)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
     }
-    mkdirSync(path.dirname(file), { recursive: true });
-    const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}-${Date.now()}.tmp`);
+    mkdirSync(path.dirname(real), { recursive: true });
+    const temp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}-${Date.now()}.tmp`);
     // Only the permission bits: no setuid, setgid or sticky bit is ever copied.
     const mode = target ? target.mode & 0o777 : null;
     let made = false;
@@ -2549,7 +2551,7 @@ function writeOut(given, text, root) {
       const fd = mode === null ? openSync(temp, 'wx') : openSync(temp, 'wx', 0o600);
       made = true;
       try { writeFileSync(fd, text); if (mode !== null) fchmodSync(fd, mode); } finally { closeSync(fd); }
-      renameSync(temp, file);
+      renameSync(temp, real);
     } catch (err) {
       // Only a file this call made is removed (not one already at the name); the first error is the one reported.
       if (made) try { unlinkSync(temp); } catch { /* keep the first error */ }
