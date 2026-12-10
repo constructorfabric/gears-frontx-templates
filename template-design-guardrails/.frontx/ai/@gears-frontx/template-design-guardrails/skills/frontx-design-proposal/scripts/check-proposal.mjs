@@ -3884,7 +3884,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     else if (published) {
       // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
       // every message come from the real folder, whatever spelling reached it; the state rule first, then the content.
-      const folder = realpathSync(path.dirname(target));
+      const folder = realpathSync.native(path.dirname(target));
       const refusals = publishFindings(folder, name);
       findings = refusals.length ? refusals : contentFindings(folder, name);
     } else if (mark) findings = markFindings(target);

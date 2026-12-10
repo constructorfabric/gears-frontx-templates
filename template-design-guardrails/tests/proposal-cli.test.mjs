@@ -25,6 +25,13 @@ const tempDir = () => {
   return dir;
 };
 afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+/** Whether the temp folder's volume folds case: a folder made as Case is then also reached as case. */
+const foldsCase = (() => {
+  const dir = tempDir();
+  mkdirSync(path.join(dir, 'Case'));
+  return existsSync(path.join(dir, 'case'));
+})();
+const OFFERED = '# Offered\n\n- Date: 2026-12-08\n- Offer: "Want to see the Notes page drawn before it is built?"\n- Request: "Add a Notes page."\n';
 
 /** Runs `node <script> ...args` in `cwd`, as the shell would: the status, the first line of stdout and of stderr. */
 const run = (script, args, cwd) => {
@@ -81,6 +88,33 @@ describe('survey-app.mjs --out from the command line', () => {
     expect([r.status, r.out]).toEqual([2, '']);
     expect(r.err).toBe(`cannot write ${path.join(spelled, 'survey.json')}: its page folder p is not in .frontx/proposals; ${TARGET_ONLY}`);
     expect(readdirSync(path.join(root, 'other/p/r1'))).toEqual([]);
+  });
+
+  // A volume that folds case (the default on macOS and Windows) lets another spelling reach an existing folder: the
+  // target rule reads the folder's name as it is on disk. On a case-sensitive volume the other spelling is another
+  // folder, so the case does not arise there and the test is skipped.
+  it.skipIf(!foldsCase)('reads an existing folder by its name on disk: Upper reached as upper is no page id, and nothing is written', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/Upper');
+    mkdirSync(page, { recursive: true });
+    const r = run('survey-app.mjs', ['--out', '.frontx/proposals/upper/r1/survey.json'], root);
+    expect([r.status, r.out]).toEqual([2, '']);
+    expect(r.err).toBe(`cannot write .frontx/proposals/upper/r1/survey.json: its page folder Upper is no page id (lower-case letters, digits and single hyphens, never a revision name); ${TARGET_ONLY}`);
+    expect(readdirSync(path.join(root, '.frontx/proposals'))).toEqual(['Upper']);
+    expect(readdirSync(page)).toEqual([]);
+  });
+});
+
+describe('check-proposal.mjs publish check from the command line', () => {
+  // As above: the case arises only on a volume that folds case.
+  it.skipIf(!foldsCase)('reads the destination by its name on disk: a mark checked in Upper as upper is refused, no page folder', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/Upper');
+    mkdirSync(page, { recursive: true });
+    writeFileSync(path.join(page, '.offered.md.tmp'), OFFERED);
+    const r = run('check-proposal.mjs', ['.frontx/proposals/upper/.offered.md.tmp'], root);
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'offered.md: [record] Upper: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)\n1 finding(s)\n', '']);
+    expect(readdirSync(page)).toEqual(['.offered.md.tmp']);
   });
 });
 

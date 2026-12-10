@@ -2505,11 +2505,15 @@ function parseArgs(argv) {
 // highest revision (uncommitted) takes a survey.json; a written revision's survey.json is part of its record.
 const OUT_STATES = new Set(['no-record', 'offered', 'declined', 'skipped']);
 const OUT_TARGET = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
-/** The real path of `file`: that of its deepest folder that exists, with the missing levels below it as given. */
+/**
+ * The real path of `file`: that of its deepest folder that exists, with the missing levels below it as given. The
+ * native realpath gives each existing level its name on disk, so on a volume that folds case a folder reached by
+ * another spelling is judged by its own name.
+ */
 const realOf = (file) => {
   const missing = [];
   for (let at = file; ; at = path.dirname(at)) {
-    try { return path.join(realpathSync(at), ...missing); } catch (err) {
+    try { return path.join(realpathSync.native(at), ...missing); } catch (err) {
       if ((err.code !== 'ENOENT' && err.code !== 'ENOTDIR') || path.dirname(at) === at) throw err;
       missing.unshift(path.basename(at));
     }
