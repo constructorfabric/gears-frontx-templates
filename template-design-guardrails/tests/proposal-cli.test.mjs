@@ -229,6 +229,26 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: awaiting', 'clean: 0 findings', '']);
   });
 
+  it('templates/CHOICE.md: the checks of the record before and after the rename', () => {
+    const root = project();
+    const doc = 'templates/CHOICE.md';
+    const sentence = documented(doc, 'Check it with `node "$S/scripts/check-proposal.mjs"').match(/Check it with .*? its `S=` line\./)[0];
+    const [before, after] = [...sentence.matchAll(/`(node "\$S\/scripts\/check-proposal\.mjs" [^`]+)`/g)].map((m) => m[1]);
+    expect([before, after]).toEqual(['node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp', 'node "$S/scripts/check-proposal.mjs" <revision-dir>']);
+    const page = copyExample(root, 'invite-teammate');
+    const record = readFileSync(path.join(page, 'r1/CHOICE.md'));
+    rmSync(path.join(page, 'r1/CHOICE.md'));
+    writeFileSync(path.join(page, 'r1/.CHOICE.md.tmp'), record);
+    const dir = '".frontx/proposals/invite-teammate/r1"';
+    let r = sh(root, doc, before.replace('<revision-dir>', dir));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    expect(existsSync(path.join(page, 'r1/CHOICE.md'))).toBe(false);
+    writeFileSync(path.join(page, 'r1/CHOICE.md'), record);
+    rmSync(path.join(page, 'r1/.CHOICE.md.tmp'));
+    r = sh(root, doc, after.replace('<revision-dir>', dir));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
   it('SKILL.md: --help of both scripts prints the usage', () => {
     const root = project();
     expect(documented('SKILL.md', '`scripts/survey-app.mjs` -')).toContain('`--help` prints the flags');
