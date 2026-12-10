@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { SHELL_PORT } from './ports.mjs';
 
@@ -158,15 +158,21 @@ test.beforeAll(async () => {
       return;
     }
     const path = normalize(pathname).replace(/^([/\\])+/, '');
-    const file = join(FIXTURE, 'emitted', path);
-    res.writeHead(existsSync(file) && statSync(file).isFile() ? 200 : 404, {
+    const emittedDir = join(FIXTURE, 'emitted');
+    const file = join(emittedDir, path);
+    // On Windows `/\..` normalizes to a UNC root, so the join alone does not
+    // keep the path inside the build: answer 404 for anything outside it.
+    const rel = relative(emittedDir, file);
+    const inside = !rel.startsWith('..') && !isAbsolute(rel);
+    const found = inside && existsSync(file) && statSync(file).isFile();
+    res.writeHead(found ? 200 : 404, {
       'content-type': MIME[extname(file)] ?? 'application/octet-stream',
       // The shell imports the fixture's modules from this origin, and a
       // cross-origin module script needs CORS: only the shell's own origin.
       'access-control-allow-origin': SHELL,
       'cache-control': 'no-cache',
     });
-    res.end(existsSync(file) && statSync(file).isFile() ? readFileSync(file) : 'not found');
+    res.end(found ? readFileSync(file) : 'not found');
   });
   await new Promise<void>((done) => server.listen(FIXTURE_PORT, '127.0.0.1', done));
   mkdirSync(SCREENSHOT_DIR, { recursive: true });

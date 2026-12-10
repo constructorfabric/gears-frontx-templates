@@ -308,8 +308,8 @@ stylesheets are still travelling:
   effect) survives the reveal, and focus survives a gate that closes again
   when a late stylesheet arrives. Focus does not survive a style failure (the
   failed slot gives up its room, `display: none`) or an unmount. A late load
-  after the bound opens the gate and the card goes, but focus stays on the
-  body.
+  after the bound opens the gate and the card goes; focus is not given back
+  (focus that was in the slot or on the card is on the body).
 - A native modal the fragment opens while the gate is closed (`showModal()`,
   a popover) is painted out by the gate's own sheet, but its modality is not
   cancelled: the rest of the page, the shell's own controls included, stays
