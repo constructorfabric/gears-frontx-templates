@@ -216,7 +216,9 @@ const PAGE_ROLES = {
   lead: { sel: [/pageLead/i, /\.lead\b/i, /\.description(?![\w-])/], prop: ['font-size'], at: 'desktop', kit: '--text-body-size' },
   body: { sel: [/\.body\b/], prop: ['font-size'], at: 'desktop', kit: '--text-body-size' },
   small: { sel: [/\.(label|meta|small|note)\b/], prop: ['font-size'], at: 'desktop', kit: '--text-meta-size' },
-  stat: { sel: [/(kpi|stat|metric|count)\w*(value|number|figure)/i, /\.(kpi|stat|metric)\b/i], prop: ['font-size'], at: 'desktop', kit: '--text-kpi-size' },
+  // A role pattern that reads a word run reads it once from the run's start (\b, then the first keyword taken whole by a
+  // lookahead and a backreference), so a long selector of repeated keywords costs linear time, not one rescan per keyword.
+  stat: { sel: [/\b(?=(\w*?(?:kpi|stat|metric|count)))\1\w*?(?:value|number|figure)/i, /\.(kpi|stat|metric)\b/i], prop: ['font-size'], at: 'desktop', kit: '--text-kpi-size' },
   radius: { sel: [/card/i], prop: ['border-radius'], at: 'desktop', kit: '--radius', raw: true },
   gutter: { sel: COLUMN, prop: ['padding-inline', 'padding'], side: 'x', at: 'desktop' },
   'gutter-phone': { sel: COLUMN, prop: ['padding-inline', 'padding'], side: 'x', at: 'phone' },
@@ -227,7 +229,7 @@ const PAGE_ROLES = {
   'btn-radius': { sel: BUTTON, prop: ['--radius-lg', 'border-radius'], at: 'desktop', raw: true },
   'th-case': { sel: [/tableHead|columnHead|(^|[\s,])th\b/i], prop: ['text-transform'], at: 'desktop', raw: true },
   // The active tab's text: the kit's line tabs keep --secondary-foreground; an app may colour it.
-  'tab-active': { sel: [/tab\w*(\[data-(active|state=["']?active)|\[aria-selected|--active\b|Active\b|\.active\b)/i], prop: ['color'], at: 'desktop', kit: '--secondary-foreground', raw: true },
+  'tab-active': { sel: [/\b(?=(\w*?tab))\1(?=(\w*))\2(?:\[data-(?:active|state=["']?active)|\[aria-selected|--active\b|\.active\b|(?<=active))/i], prop: ['color'], at: 'desktop', kit: '--secondary-foreground', raw: true },
 };
 const FITS = Object.fromEntries(Object.entries(SHAPES).map(([kind, shape]) => [kind, (v) => v.length <= LOOK_VALUE_CAPS[kind] && shape(v)]));
 
@@ -1716,7 +1718,28 @@ const MAGIC = {
   webp: (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
 };
 MAGIC.jpeg = MAGIC.jpg;
-const SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<svg\b/i;
+const SPACE_RUN = /\s*/y;
+const XML_DECLARATION = /<\?xml/iy;
+const DOCTYPE = /<!doctype/iy;
+const SVG_OPEN = /<svg\b/iy;
+/**
+ * Whether the text of an .svg file starts with an <svg> element: white space, an optional XML declaration, any number
+ * of comments, an optional doctype, in that order, each followed by white space, then <svg. One scan with indexOf, so
+ * the time is linear in the text whatever it holds (a pattern with a repeated lazy comment was exponential in the
+ * number of comments). A comment ends at its first -->.
+ */
+export function startsWithSvg(text) {
+  const skip = (i) => { SPACE_RUN.lastIndex = i; SPACE_RUN.exec(text); return SPACE_RUN.lastIndex; };
+  const at = (rx, i) => { rx.lastIndex = i; return rx.test(text); };
+  let i = skip(0);
+  if (at(XML_DECLARATION, i)) { const end = text.indexOf('>', i); if (end === -1) return false; i = skip(end + 1); }
+  while (text.startsWith('<!--', i)) { const end = text.indexOf('-->', i + 4); if (end === -1) return false; i = skip(end + 3); }
+  if (at(DOCTYPE, i)) { const end = text.indexOf('>', i); if (end === -1) return false; i = skip(end + 1); }
+  return at(SVG_OPEN, i);
+}
+
+/** An <img> src the brand mark reads: {name}, "file", {`template`}, or {...} holding the word BASE_URL. */
+const IMG_SRC = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{(?=[^{}]*\})([^{}]*\bBASE_URL\b[^{}]*)\})/;
 
 /** The most files one logo is followed through: the first file and the imports after it. */
 const LOGO_HOPS = 8;
@@ -1751,7 +1774,7 @@ function markFromFile(root, file, via, seen = new Set()) {
   if (stat.size > TEXT_CAP) return square(`is ${stat.size} bytes, over the ${TEXT_CAP} byte cap`);
   const text = load('utf8');
   if (text.failed) return square(`cannot be read (${text.failed})`);
-  if (ext === 'svg' && !SVG_ROOT.test(text)) return square('is named .svg but does not start with an <svg> element');
+  if (ext === 'svg' && !startsWithSvg(text)) return square('is named .svg but does not start with an <svg> element');
   if (!/<svg\b/i.test(text)) {
     // A component that renders an imported image or SVG file.
     const img = /<img\b[^<>]*\bsrc=\{(\w+)\}/.exec(text);
@@ -1775,7 +1798,9 @@ function readBrandMark(root, files) {
       if (!target.file) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from ${target.spec}, outside the app: drawn as the accent square` };
       return markFromFile(root, target.file, `${name}, imported by ${rel(root, file)}`);
     }
-    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{([^{}]*\bBASE_URL\b[^{}]*)\})/.exec(code);
+    // The BASE_URL form is read only up to its closing brace, found first by the lookahead: the word is then looked
+    // for in that bounded run alone, so a src={ with many BASE_URL words and no closing brace costs linear time.
+    const img = IMG_SRC.exec(code);
     if (img) {
       // The base URL followed by a quoted file name with + (import.meta.env.BASE_URL + 'frontx-mark.svg'):
       // read as the template form below. The reverse order does not load at runtime: it cannot be read.
@@ -2141,8 +2166,10 @@ const LINK_EXPR = /\b(?:href|to)\s*=\s*\{(?!\s*['"])\s*|\b(?:href|to)\s*:\s*(?=[
 // A type annotation (href: string) in the key form is not a link.
 const TYPE_WORD = /^(?:string|number|boolean|any|unknown|undefined|null|void|never|object)\b/;
 // Nor is a member of a type declaration (type Name = { href: Address }, interface Name { to: To }). A declaration starts
-// a line, so the words in JSX text, a // comment or a string do not open one.
-const TYPE_DECL = /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+[A-Za-z_$][\w$]*[^{};=]{0,400}\{)/gm;
+// a line, so the words in JSX text, a // comment or a string do not open one. An interface's name and the run before its
+// brace are each taken whole (a lookahead and a backreference), so a line that has no brace is given up at once instead
+// of being tried at every split of the name and the run.
+const TYPE_DECL = /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+(?=([A-Za-z_$][\w$]*))\1(?=([^{};=]{0,400}))\2\{)/gm;
 
 /**
  * The spans of a file's type declarations, in order: an interface up to its closing brace, a type alias up to a ; or a

@@ -307,6 +307,44 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect(result.brandMark.why).toMatch(why);
   });
 
+  // The root check of an .svg logo once was the pattern below, exponential in the number of leading comments (28
+  // comments took 6.7 s). The scan that replaced it accepts and refuses the same normal files; it differs only where
+  // the pattern let a comment run on past its first --> to hide text between two comments, which the scan refuses.
+  const OLD_SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<svg\b/i;
+  it.each([
+    '<svg viewBox="0 0 1 1"/>', '  \n<svg>', '<SVG>', '<svg\n>', '<svg/>', '<?xml version="1.0"?><svg>', '<?XML version="1.0" encoding="UTF-8"?>\n<svg>',
+    '<!-- made by hand --><svg>', '<!----><svg>', '<!-- a -->\n<!-- b -->\n<svg>', '<?xml version="1.0"?>\n<!-- c -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg>',
+    '<!doctype svg><svg>', '﻿<svg>', ' <svg>',
+    '', 'svg', '<svgx>', '<svg-icon>', '<html><svg>', '<!-- open <svg>', '<!doctype svg <svg>', '<?xml <svg>', '<svg', 'x<svg>',
+    '<!doctype svg><!-- late --><svg>', '<!doctype svg><?xml?><svg>', '<!-- a --><?xml?><svg>', '<? xml?><svg>', '<!- - x --><svg>',
+  ])('accepts or refuses %j as an <svg> root as the old pattern did', (text) => {
+    expect(survey.startsWithSvg(text)).toBe(OLD_SVG_ROOT.test(text));
+  });
+
+  it('checks the root of an .svg logo with many leading comments in time', () => {
+    const comments = (n) => `${'<!---->'.repeat(n)}x`;
+    expect(OLD_SVG_ROOT.test('<!-- a --> text <!-- b --><svg>')).toBe(true);
+    expect(survey.startsWithSvg('<!-- a --> text <!-- b --><svg>')).toBe(false);
+    let start = performance.now();
+    expect(survey.startsWithSvg(comments(28))).toBe(false);
+    expect(survey.startsWithSvg(comments(30_000))).toBe(false);
+    expect(survey.startsWithSvg(`${comments(30_000).slice(0, -1)}<svg>`)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(500);
+    const root = withLogo(writeTopApp(tempDir()), './logo.svg');
+    writeFileSync(path.join(root, 'src-app/app/layout/logo.svg'), comments(28));
+    start = performance.now();
+    expect(survey.survey(root).brandMark.why).toMatch(/is named \.svg but does not start with an <svg> element/);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('reads an image src of many BASE_URL words with no closing brace in time', () => {
+    const root = edit(writeTopApp(tempDir()), HEADER, (t) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<img src={${'BASE_URL '.repeat(20_000)}`));
+    const start = performance.now();
+    const result = survey.survey(root);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(result.brandMark.kind).not.toBe('svg');
+  });
+
   it('embeds an image of exactly the cap and refuses one byte more, before reading it', () => {
     const at = (bytes) => {
       const root = withLogo(writeTopApp(tempDir()), './logo.png');
@@ -1248,6 +1286,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
   it.each([
     ['a logo name', 5000, HEADER, (t, n) => `const x = <A${'Brand'.repeat(n)};\n${t}`],
     ['image tags', 5000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `${'<img '.repeat(n)}`)],
+    ['BASE_URL words in an image src with no closing brace', 5000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<img src={${'BASE_URL '.repeat(n)}`)],
     ['svg openers', 10000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<svg className="logo" ${'<svg '.repeat(n)}`)],
     ['an import list with no from', 5000, HEADER, (t, n) => `import {${' AppLogoIcon'.repeat(n)} } x;\n${t}`],
     ['link constants', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${t}const ${'HREF'.repeat(n)} = 1;\n`],
@@ -1260,6 +1299,10 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['interface openers with no end', 3000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I { '.repeat(n)}\n`],
     ['white space after a type name', 15000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}type Item${' '.repeat(n)}x\n`],
     ['interface lines with no brace', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface a\n'.repeat(n)}`],
+    ['interface lines with no name after the word', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface\n'.repeat(n)}`],
+    // A selector of one repeated keyword: a role pattern read the run again from every keyword in it.
+    ['a selector of repeated tab words', 5000, HOME_CSS, (t, n) => `${t}.${'tab'.repeat(n)} { color: red; }\n`],
+    ['a selector of repeated kpi words', 5000, HOME_CSS, (t, n) => `${t}.${'kpi'.repeat(n)} { font-size: 12px; }\n`],
     ['interface openers dropped at a bare =', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I {\n'.repeat(n)}x = 1;\n`],
     ['interface openers dropped at a long open quote', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I {\n'.repeat(n)}'${'x'.repeat(n)}\n`],
     ['type declarations each before a link key', 5000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'type A={};\n({href:y});\n'.repeat(n)}`],
@@ -1289,6 +1332,24 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     // The larger input must be read whole, not skipped over TEXT_CAP or cut at the @media depth cap, or the row would time nothing.
     try { expect(survey.survey(at(8 * size)).skipped.filter((s) => s.why.includes('byte cap') || s.why.includes('nested more than'))).toEqual([]); expectLinear((n) => survey.survey(at(n)), size, what); } finally { for (const root of roots.values()) rmSync(root, { recursive: true, force: true }); }
   }, SCALE_TIMEOUT);
+
+  // Three patterns rewritten to read a run once (a lookahead and a backreference take it whole) match the same as the
+  // patterns they replaced on normal input: the old ones are written here, the new ones read from the script's source.
+  // TYPE_DECL gives the same matches at the same places (typeSpans reads them); a role pattern is only tested (pickRule).
+  const source = readFileSync(path.join(skill, 'scripts/survey-app.mjs'), 'utf8');
+  const literal = (rx) => { const m = source.match(rx); if (!m) throw new Error(`survey-app.mjs: ${rx} not found`); return new Function(`return ${m[1]};`)(); };
+  const all = (rx, text) => [...text.matchAll(new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : `${rx.flags}g`))].map((m) => [m.index, m[0]]);
+  it.each([
+    ['TYPE_DECL', all, /^const TYPE_DECL = (\/.+\/[a-z]*);$/m, /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+[A-Za-z_$][\w$]*[^{};=]{0,400}\{)/gm,
+      ['interface A {', 'export interface A<T> extends B<T> {', 'declare interface X\n{', 'interface A extends B, C {', 'interface A = {', 'interface A; {', '  interface Very_long$Name {', `interface A ${'x'.repeat(398)}{`, `interface A ${'x'.repeat(399)}{`, `interface Ab${'x'.repeat(400)}{`, `interface A${' '.repeat(401)}{`, 'type A = {', 'type A<T> = T', 'type A => x', 'export type A=1', 'interfaceA {', 'interface 1A {', 'x interface A {', 'interface\nA\n{', 'interface A }{', 'interface A {}\ninterface B {}']],
+    ['the tab-active role', (rx, text) => rx.test(text), /'tab-active': \{ sel: \[(\/.+?\/i)\]/, /tab\w*(\[data-(active|state=["']?active)|\[aria-selected|--active\b|Active\b|\.active\b)/i,
+      ['.tab[data-active]', '.tabItem[data-state="active"]', ".tab[data-state='active']", '.tab[data-state=active]', '.tab[aria-selected="true"]', '.tab--active', '.tabActive', '.tab.active', '.navTab.active', '.myTabs.isActive', '.tabActive2', '.tab', '.tab-active', '.tabs .active', '.TAB--ACTIVE', '.stable.active', '.tabletActive', '.tablet[data-active]', '.tabactive', '.tab_active', '.xtab_x.active', '.tabtabActive', '.atabctive', '.Tabs__item--active', '.active.tab', '.tab[data-activex]', '.tab--activex', '.tabActivex', '.ta.bActive', '.tabtive', '.tab\\:active']],
+    ['the stat role', (rx, text) => rx.test(text), /stat: \{ sel: \[(\/.+?\/i),/, /(kpi|stat|metric|count)\w*(value|number|figure)/i,
+      ['.kpiValue', '.statNumber', '.metric_figure', '.countValue', '.statsValue', '.myStatValue', '.statvalue2', '.stat-value', '.stat .value', '.value', '.kpi', '.metricount', '.metricountValue', '.KPIVALUE', '.kpiNumberx', '.stat', '.statistic', '.statisticNumber', '.countryNumber', '.estate_figure', '.valuekpi', '.kp_iValue']],
+  ])('%s matches what the pattern it replaced matched', (_, read, find, old, table) => {
+    const now = literal(find);
+    for (const text of table) expect(read(now, text), JSON.stringify(text)).toEqual(read(old, text));
+  });
 
   // The survey tests LINK_BUILT only on a short window before a template, so the regexes are timed on their own too,
   // read from the script's source: one that backtracks over a white space run is quadratic in it on any input.
