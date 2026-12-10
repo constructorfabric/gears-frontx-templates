@@ -1,0 +1,227 @@
+/**
+ * Every documented command line of the design-choice-page skill, run as a shell runs it: the line is read from the
+ * document that gives it at run time (exactly one line holds the needle, or the test fails), and /bin/sh runs it in a
+ * project made for the test, after the document's own S= and R= lines with only their placeholders filled in: S is a
+ * copy of the skill at a path with a space in it, R the record folder's default (proposals). A document that sets no
+ * S or R uses references/propose.md's lines, as record.md and README.md say. `node` is the node running the tests.
+ * The script is the entry point here, never called in-process, so a fault that only shows from the command line (an
+ * import cycle while the module is still being evaluated, the entry guard) fails here.
+ */
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const skill = path.join(here, '../skills/design-choice-page');
+const SKILL_IN_PROJECT = 'my skills/design-choice-page';
+const RECORD = 'proposals';
+const S_PLACEHOLDER = "<path to this skill's folder>";
+const R_PLACEHOLDER = "<the project's record folder for proposals; its default is stated in references/record.md>";
+
+const temps = [];
+afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+/** A project that holds the skill at SKILL_IN_PROJECT; its real path, since the check refuses a path through a link. */
+const project = () => {
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'design-choice-page-cli-'));
+  temps.push(root);
+  cpSync(skill, path.join(root, SKILL_IN_PROJECT), { recursive: true });
+  return root;
+};
+
+const docText = (doc) => readFileSync(path.join(skill, doc), 'utf8').split('\n');
+/** The one line of `doc` that holds `needle`, as written. */
+const documented = (doc, needle) => {
+  const hits = docText(doc).filter((l) => l.includes(needle));
+  expect(hits, `${doc}: one line holds ${needle}`).toHaveLength(1);
+  return hits[0];
+};
+/** The command written in backticks inside a prose line of `doc` that holds `needle`. */
+const inline = (doc, needle) => documented(doc, needle).match(/`(node "\$S\/scripts\/[^`]+)`/)[1];
+/** The document's own S= and R= lines (propose.md's where it sets none), the placeholders filled in. */
+const setSR = (doc) => {
+  const own = docText(doc).filter((l) => l.startsWith('S=') || l.startsWith('R='));
+  const lines = own.length ? own : [documented('references/propose.md', `S=${S_PLACEHOLDER}`), documented('references/propose.md', `R=${R_PLACEHOLDER}`)];
+  for (const l of lines) expect(l.includes(S_PLACEHOLDER) || l.includes(R_PLACEHOLDER), `${doc}: ${l}`).toBe(true);
+  return lines.map((l) => l.replaceAll(S_PLACEHOLDER, `'${SKILL_IN_PROJECT}'`).replaceAll(R_PLACEHOLDER, RECORD)).join('\n');
+};
+const fill = (command, { page = 'tasks', revision = 'r1', next = 'r2' } = {}) => command.replaceAll('<page-id>', page).replaceAll('<revision>', revision).replaceAll('r<n+1>', next);
+/** Runs the document's S and R lines, then `command`, with /bin/sh in `root`. */
+const sh = (root, doc, command) => {
+  const r = spawnSync('/bin/sh', ['-c', `${setSR(doc)}\n${command}`], { cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PWD: root, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` } });
+  expect(r.signal, command).toBe(null);
+  return { status: r.status, first: r.stdout.split('\n')[0], last: r.stdout.trimEnd().split('\n').at(-1), stdout: r.stdout, stderr: r.stderr };
+};
+/** A worked example copied into the record folder, without the selected record kept beside it. */
+const copyExample = (root, name) => {
+  const page = path.join(root, RECORD, name);
+  cpSync(path.join(skill, 'assets/proposals', name), page, { recursive: true });
+  rmSync(path.join(page, 'CHOICE.selected.md'), { force: true });
+  return page;
+};
+const DECLINED = '# Declined\n\n- Date: 2026-12-10\n- Person\'s words: "Forget it."\n';
+
+describe.skipIf(process.platform === 'win32')('the documented command lines, run as the documents write them', () => {
+  it('references/propose.md: the record folder listing, the revision folder and the skeleton copy, the page and revision checks', () => {
+    const root = project();
+    const doc = 'references/propose.md';
+    let r = sh(root, doc, documented(doc, 'ls "$R" 2>/dev/null'));
+    // No record folder yet: ls fails (1 on macOS, 2 on Linux) and prints nothing.
+    expect([r.status === 0, r.stdout, r.stderr]).toEqual([false, '', '']);
+    expect(docText(doc).filter((l) => l === 'mkdir -p "$R/<page-id>/r1"')).toHaveLength(2);
+    r = sh(root, doc, fill('mkdir -p "$R/<page-id>/r1"'));
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    r = sh(root, doc, fill(documented(doc, 'cp "$S/templates/proposal.html"')));
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    expect(readFileSync(path.join(root, RECORD, 'tasks/r1/proposal.html')).equals(readFileSync(path.join(skill, 'templates/proposal.html')))).toBe(true);
+    copyExample(root, 'team-tasks');
+    r = sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/r1/proposal.html"'), { page: 'team-tasks' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    r = sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/r1"'), { page: 'team-tasks' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
+  it('--frame-look, as references/propose.md, references/look.md and the check\'s own finding write it, and its exit 2 without a look file', () => {
+    const root = project();
+    copyExample(root, 'team-tasks');
+    const commands = [
+      ['references/propose.md', fill(inline('references/propose.md', 'node "$S/scripts/check-proposal.mjs" --frame-look'), { page: 'team-tasks' })],
+      ['references/look.md', fill(inline('references/look.md', 'node "$S/scripts/check-proposal.mjs" --frame-look'), { page: 'team-tasks', revision: 'r2' })],
+      ['references/propose.md', fill(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8').match(/with (node "\$S\/scripts\/check-proposal\.mjs" --frame-look "[^"]+")/)[1], { page: 'team-tasks', revision: 'r2' })],
+    ];
+    for (const [doc, command] of commands) {
+      const r = sh(root, doc, command);
+      expect([r.status, r.first, r.last, r.stderr], command).toEqual([0, ':root {', '}', '']);
+    }
+    mkdirSync(path.join(root, RECORD, 'tasks/r1'), { recursive: true });
+    const r = sh(root, 'references/propose.md', fill(inline('references/propose.md', 'node "$S/scripts/check-proposal.mjs" --frame-look')));
+    expect([r.status, r.stdout, r.stderr]).toEqual([2, '', '--frame-look: look.json is missing\n']);
+  });
+
+  it('references/record.md: the page folder check, with no record, before any revision and with one', () => {
+    const root = project();
+    const doc = 'references/record.md';
+    const line = documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>"');
+    mkdirSync(path.join(root, RECORD));
+    let r = sh(root, doc, fill(line));
+    expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: no-record', 'clean: 0 findings', '']);
+    mkdirSync(path.join(root, RECORD, 'tasks/r1'), { recursive: true });
+    r = sh(root, doc, fill(line));
+    expect([r.status, r.first, r.last, r.stderr]).toEqual([1, 'r1: [record] no CHOICE.md: an unfinished revision, removed before the record is read again', '1 finding(s)', '']);
+    copyExample(root, 'team-tasks');
+    r = sh(root, doc, fill(line, { page: 'team-tasks' }));
+    expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: awaiting', 'clean: 0 findings', '']);
+  });
+
+  it('references/record.md: the check of CHOICE.md before it is renamed, the rename, and the revision check', () => {
+    const root = project();
+    const doc = 'references/record.md';
+    const page = copyExample(root, 'account-settings');
+    const record = readFileSync(path.join(page, 'r1/CHOICE.md'));
+    rmSync(path.join(page, 'r1/CHOICE.md'));
+    writeFileSync(path.join(page, 'r1/.CHOICE.md.tmp'), record);
+    let r = sh(root, doc, fill(documented(doc, '/.CHOICE.md.tmp"'), { page: 'account-settings' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    // Invariant 1: a clean record file is renamed over its name with mv -f.
+    expect(documented(doc, '1. Every change to a record file')).toContain('renamed over the file (`mv -f`)');
+    r = sh(root, doc, fill('mv -f "$R/<page-id>/<revision>/.CHOICE.md.tmp" "$R/<page-id>/<revision>/CHOICE.md"', { page: 'account-settings' }));
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    expect(readFileSync(path.join(page, 'r1/CHOICE.md')).equals(record)).toBe(true);
+    r = sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>"'), { page: 'account-settings' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
+  it('references/record.md: a refusal before any revision, made, checked, renamed and checked as published', () => {
+    const root = project();
+    const doc = 'references/record.md';
+    const mkdir = documented(doc, '(`mkdir -p "$R/<page-id>"`)').match(/`(mkdir -p "\$R\/<page-id>")`/)[1];
+    let r = sh(root, doc, fill(mkdir, { page: 'notes' }));
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    writeFileSync(path.join(root, RECORD, 'notes/.declined.md.tmp'), DECLINED);
+    r = sh(root, doc, fill(documented(doc, '/.declined.md.tmp"'), { page: 'notes' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    r = sh(root, doc, fill('mv -f "$R/<page-id>/.declined.md.tmp" "$R/<page-id>/declined.md"', { page: 'notes' }));
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    expect(readdirSync(path.join(root, RECORD, 'notes'))).toEqual(['declined.md']);
+    // The usage's record file mode: a published declined.md, checked on its own.
+    expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain('<page-dir>/declined.md or <page-dir>/.declined.md.tmp: checks the refusal before any revision');
+    r = sh(root, doc, fill('node "$S/scripts/check-proposal.mjs" "$R/<page-id>/declined.md"', { page: 'notes' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    r = sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>"'), { page: 'notes' }));
+    expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: declined', 'clean: 0 findings', '']);
+  });
+
+  it('references/revise.md: the check of the next revision folder', () => {
+    const root = project();
+    const doc = 'references/revise.md';
+    expect(setSR(doc)).toBe(`S='${SKILL_IN_PROJECT}'; R=${RECORD}`);
+    copyExample(root, 'team-tasks');
+    const r = sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/r<n+1>"'), { page: 'team-tasks', next: 'r2' }));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
+  it('README.md: the check of a revision folder', () => {
+    const root = project();
+    const doc = 'README.md';
+    expect(documented(doc, '`S` is the skill\'s folder, set by the `S=` line in `references/propose.md`')).toBeTruthy();
+    copyExample(root, 'team-tasks');
+    const r = sh(root, doc, documented(doc, 'node "$S/scripts/check-proposal.mjs" <revision folder>').replace('<revision folder>', `"${RECORD}/team-tasks/r2"`));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
+  it('templates/CHOICE.md and every worked record: the checks of the record before and after the rename', () => {
+    const root = project();
+    const doc = 'templates/CHOICE.md';
+    const sentence = documented(doc, 'Check it with `node "$S/scripts/check-proposal.mjs"').match(/Check it with .*? set by the `S=` line in references\/propose\.md\./)[0];
+    const records = ['team-tasks/CHOICE.selected.md', ...readdirSync(path.join(skill, 'assets/proposals')).flatMap((p) => readdirSync(path.join(skill, 'assets/proposals', p)).filter((n) => /^r\d+$/.test(n)).map((n) => `${p}/${n}/CHOICE.md`))];
+    for (const rec of records) expect(readFileSync(path.join(skill, 'assets/proposals', rec), 'utf8'), rec).toContain(sentence);
+    const [before, after] = [...sentence.matchAll(/`(node "\$S\/scripts\/check-proposal\.mjs" [^`]+)`/g)].map((m) => m[1]);
+    expect([before, after]).toEqual(['node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp', 'node "$S/scripts/check-proposal.mjs" <revision-dir>']);
+    const page = copyExample(root, 'invite-teammate');
+    const record = readFileSync(path.join(page, 'r1/CHOICE.md'));
+    rmSync(path.join(page, 'r1/CHOICE.md'));
+    writeFileSync(path.join(page, 'r1/.CHOICE.md.tmp'), record);
+    const dir = `"${RECORD}/invite-teammate/r1"`;
+    let r = sh(root, doc, before.replace('<revision-dir>', dir));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+    expect(existsSync(path.join(page, 'r1/CHOICE.md'))).toBe(false);
+    writeFileSync(path.join(page, 'r1/CHOICE.md'), record);
+    rmSync(path.join(page, 'r1/.CHOICE.md.tmp'));
+    r = sh(root, doc, after.replace('<revision-dir>', dir));
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
+  });
+
+  it('SKILL.md and the usage: --help prints the usage, and a wrong argument exits 2', () => {
+    const root = project();
+    expect(documented('SKILL.md', '- `scripts/check-proposal.mjs` -')).toContain('exit 0 clean, 1 findings, 2 input error');
+    expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain('  --help            Print this message');
+    let r = sh(root, 'SKILL.md', 'node "$S/scripts/check-proposal.mjs" --help');
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>', '']);
+    r = sh(root, 'SKILL.md', 'node "$S/scripts/check-proposal.mjs" --nothing');
+    expect([r.status, r.stdout, r.stderr.split('\n')[0]]).toEqual([2, '', 'unknown argument: --nothing']);
+  });
+});
+
+// The skill's scripts import one another only without a cycle: a cycle can leave a binding uninitialised while the
+// entry point is still being evaluated, which no in-process test sees.
+describe('the import graph of the skill\'s scripts', () => {
+  it('has no cycle, static or dynamic', () => {
+    const dir = path.join(skill, 'scripts');
+    const graph = Object.fromEntries(readdirSync(dir).filter((n) => n.endsWith('.mjs')).map((n) => {
+      const text = readFileSync(path.join(dir, n), 'utf8');
+      const to = [...text.matchAll(/(?:^import [^;]*? from |\bimport\(\s*|\brequire\(\s*)'(\.{1,2}\/[^']+)'/gm)].map((m) => path.basename(m[1]));
+      return [n, to];
+    }));
+    expect(graph).toEqual({ 'check-proposal.mjs': ['link-guard.mjs', 'svg-safe.mjs'], 'link-guard.mjs': [], 'svg-safe.mjs': [] });
+    const seen = new Set();
+    const visit = (n, stack) => {
+      expect(stack, `cycle through ${n}`).not.toContain(n);
+      if (seen.has(n)) return;
+      for (const m of graph[n]) visit(m, [...stack, n]);
+      seen.add(n);
+    };
+    for (const n of Object.keys(graph)) visit(n, []);
+  });
+});
