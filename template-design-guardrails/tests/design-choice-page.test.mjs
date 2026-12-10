@@ -1946,7 +1946,7 @@ describe('the generated frame-look block', () => {
 });
 
 describe('the placement check on a hostile page', () => {
-  // The placement check reads the parsed nodes (F2): the frame-look block's own opening tag must start where the
+  // The placement check reads the parsed nodes: the frame-look block's own opening tag must start where the
   // frame block's closing tag ends, with only white space between, so neither a decoy tag in an attribute value or
   // a comment nor the spelling of the real opening tag changes the answer. A page that repeats the frame block's
   // opening tag with no closing tag in reach (in a comment, say) made the unanchored regex of the first reading
@@ -4593,8 +4593,8 @@ describe('the page checks both design skills share', () => {
     }
   });
 
-  // Every check reads an attribute value with its character references decoded, as a browser does (security audit
-  // F8): a reference hides no declaration, control character or template text from the check.
+  // Every check reads an attribute value with its character references decoded, as a browser does:
+  // a reference hides no declaration, control character or template text from the check.
   it('reads every attribute value it checks with its character references decoded', () => {
     const page = example('team-tasks/r1');
     for (const semi of ['&#59', '&#x3b', '&semi;']) {
@@ -4607,7 +4607,7 @@ describe('the page checks both design skills share', () => {
     expect(found(template, 'text')).toEqual(['[text] aria-label "&#84;ODO" still holds template text']);
   });
 
-  // Every pattern that reads page text runs in linear time (security audit F2): a run of one character, of spaces or of
+  // Every pattern that reads page text runs in linear time: a run of one character, of spaces or of
   // two characters in turn, in prose, an aria-label, a drawing's style, the app-look block and an answer's value and
   // label, costs about eight times as much at 200 KB as at 25 KB, not sixty-four (expectLinear).
   it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the page text in linear time', { timeout: 120_000 }, (unit) => {
@@ -4628,7 +4628,7 @@ describe('the page checks both design skills share', () => {
     expectLinear((n) => check.checkPage(withRun(n), { survey: null }), 25_000, `page text, a run of ${JSON.stringify(unit)}`);
   });
 
-  // One escape for every line the check prints (security audit F6): a line or paragraph separator, U+FEFF or U+0085
+  // One escape for every line the check prints: a line or paragraph separator, U+FEFF or U+0085
   // in the page is printed as an escape, so no page text starts a line of its own such as "clean: 0 findings".
   it('prints the line and paragraph separators, U+FEFF and U+0085 of the page as escapes', () => {
     const at = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'page-shared-'));
@@ -4645,7 +4645,7 @@ describe('the page checks both design skills share', () => {
     }
   });
 
-  // The colour rule outside drawings (security audit F1): the frame and the drawing kit give every colour on the page.
+  // The colour rule outside drawings: the frame and the drawing kit give every colour on the page.
   // <font> and the old HTML colour attributes are findings anywhere, inside a drawing too.
   it.each(['color', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'bordercolor', 'background'])('names the HTML colour attribute %s on any element, outside a drawing and inside one', (k) => {
     const page = example('team-tasks/r1');
@@ -4880,7 +4880,7 @@ describe('the page checks both design skills share', () => {
       .toEqual(['[colour] <path> paints fill="red"; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))']);
   });
 
-  // Text is scanned for control characters decoded too, as a browser shows it (post-audit section 7, item 3): a control
+  // Text is scanned for control characters decoded too, as a browser shows it: a control
   // character or a line separator written as a character reference is the character itself.
   it('names a control character or a line separator written in the text as a character reference', () => {
     const page = example('team-tasks/r1');
@@ -4927,7 +4927,7 @@ describe('the record checks both design skills share', () => {
   const recordFindings = (page) => check.checkTarget(path.join(page, 'r2')).filter((f) => f.startsWith('CHOICE.md: '));
   const OPEN = /^- Open questions:\n(?:[ \t]+- .*\n)*/m;
 
-  // A mark is published only into a page folder (security audit F4): never into a revision folder or a folder whose
+  // A mark is published only into a page folder: never into a revision folder or a folder whose
   // name is no page id, where no entry state reads it.
   it('refuses to publish a mark into a revision folder or a folder whose name is no page id', () => {
     const page = pageCopy();
@@ -4941,7 +4941,7 @@ describe('the record checks both design skills share', () => {
     }
   });
 
-  // Every pattern that reads record text runs in linear time (security audit F2): a run at the end of a question line,
+  // Every pattern that reads record text runs in linear time: a run at the end of a question line,
   // which plain() compares with the page, and in a refusal's words costs about eight times as much at 200 KB as at
   // 25 KB, not sixty-four (expectLinear). Each file stays under its 256 KB cap, so it is read.
   it.each([[' '], ['.'], ['ab'], [' .']])('reads a run of %j in the record text in linear time', { timeout: 120_000 }, (unit) => {
@@ -4962,7 +4962,7 @@ describe('the record checks both design skills share', () => {
     expect(cli(withRun(200_000)[1])).toEqual({ code: 0, lines: ['clean: 0 findings'] });
   });
 
-  // A field label on more than one line is a finding (security audit F5): the check reads the first line, a reader may
+  // A field label on more than one line is a finding: the check reads the first line, a reader may
   // take another.
   it('names a field label that stands on more than one line, in CHOICE.md and in declined.md', () => {
     const page = pageCopy();

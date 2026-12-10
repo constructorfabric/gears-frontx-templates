@@ -697,7 +697,7 @@ function parseHtml(html) {
       child.children.push(body);
       child.raw = true;
       // Where the element starts (the "<" of its opening tag) and where it ends (the ">" of its closing tag,
-      // or the page's end when the block never closes): the placement check reads these (F2), never an indexOf
+      // or the page's end when the block never closes): the placement check reads these, never an indexOf
       // hit of the opening tag, which an attribute value can fake.
       child.rawStart = lt;
       child.rawEnd = end >= n ? n : (() => { const gt = html.indexOf('>', end); return gt === -1 ? n : gt + 1; })();
@@ -1093,7 +1093,7 @@ const enoughWhy = (why, spaceless) => why !== null && wordsFor(why, spaceless) >
 // lookValueFits are held by scripts/page-values.mjs, the one grammar the look record is written and read by,
 // and imported here unchanged, so the checker never refuses a value that grammar takes, and the two can never
 // drift apart again. The table is read by Object.hasOwn, so names such as
-// "constructor" or "__proto__" are plain names no kind belongs to (O3).
+// "constructor" or "__proto__" are plain names no kind belongs to.
 
 // ---- The frame-look block: the frame variables the app's look fills ----
 // FRAME_LOOK_VARS, FRAME_LOOK_GROUPS and frameLookPlan are shared values too (scripts/page-values.mjs):
@@ -1119,7 +1119,7 @@ function checkFrameLook({ root, html, survey, add }) {
   } else {
     const attrs = (blocks[0].list ?? []).map(([k, v]) => `${k}="${decodeHtml(v)}"`).sort().join(' ');
     if (attrs !== 'id="frame-look"') add('frame-look', `the frame-look block has the attributes ${clip(attrs)}; the id alone, as an attribute changes how a browser reads the block`);
-    // Read on the parsed nodes (F2): the frame-look block's own opening tag, however it is spelled (<STYLE
+    // Read on the parsed nodes: the frame-look block's own opening tag, however it is spelled (<STYLE
     // id='frame-look'>, id=frame-look), starts where the frame block's closing tag ends, with only white space
     // between. parseHtml records where each raw-text element starts and ends, so a decoy opening tag inside an
     // attribute value or a comment never stands in for the block, and the read is one slice, linear in the page.
@@ -1315,7 +1315,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   const declared = look === null ? new Map() : appLookDeclarations(look);
   for (const [name, mine] of declared) {
     const key = name.slice(4);
-    // Read by Object.hasOwn (O3): names such as "constructor" are plain names no kind belongs to, never
+    // Read by Object.hasOwn: names such as "constructor" are plain names no kind belongs to, never
     // the inherited properties the plain object carries.
     const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
@@ -1680,7 +1680,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
 
 // A ready answer that defers the decision instead of making it.
 // "Skip" alone defers; "Skip the confirmation step" is a real answer. The skip form is read on the trimmed text with
-// an anchored pattern, linear on a long run of spaces (security audit F2).
+// an anchored pattern, linear on a long run of spaces.
 const DEFERS = /\b(?:not (?:yet )?decided|undecided|decide later|no answer|not sure|don'?t know|no preference|tbd|to be decided)\b/i;
 const notDecided = (text) => DEFERS.test(text) || /^skip(?:ped)?\s*[.!]?$/i.test(asciiTrim(text));
 /** The words the page's scripts write, from the answer form's data-phrase-*, and the places each must keep for the script to fill. */
@@ -2816,7 +2816,7 @@ const FIELD_RULES = [
 
 /**
  * How many "- <label>:" lines a record or a mark holds. The check reads the first; a label on more than one line is a
- * finding (security audit F5), as a reader may take another of its values.
+ * finding, as a reader may take another of its values.
  */
 const labelLines = (text, label) => text.split('\n').filter((l) => l.startsWith(`- ${label}:`)).length;
 const TWICE = (label) => `"- ${label}:" stands on more than one line; write it once`;
@@ -2902,7 +2902,7 @@ function fieldsOfLines(text) {
 }
 
 // A question or an answer as compared: case, runs of spaces and the punctuation it ends with do not count. The tail
-// is trimmed by a backward loop, linear on a long run (security audit F2).
+// is trimmed by a backward loop, linear on a long run.
 const PLAIN_TAIL = /[\s?.!:;,]/;
 const plain = (s) => {
   const t = norm(s).toLowerCase();
@@ -3508,7 +3508,7 @@ function publishFindings(folder, name) {
   const dest = isChoice ? `${clip(path.basename(pageFolder))}/${clip(rev)}` : clip(path.basename(pageFolder));
   const refuse = (text) => [`${label}: [record] ${dest}: ${text}`];
   if (isChoice && !REVISION.test(rev)) return refuse('no revision folder; a record is published only into its revision folder (r1, r2, ...)');
-  // A mark is published only into a page folder (security audit F4): one named by a page id, never a revision folder or
+  // A mark is published only into a page folder: one named by a page id, never a revision folder or
   // another folder, where no entry state reads it.
   if (!isChoice && !PAGE_ID.test(path.basename(pageFolder))) return refuse('no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)');
   const now = entry(pageFolder);

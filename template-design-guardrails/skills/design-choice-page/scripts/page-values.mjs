@@ -10,7 +10,7 @@
 const COLOUR_KEYS = ['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'];
 const LENGTH_KEYS = ['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'];
 /**
- * The kind of every --d-* value, read by Object.hasOwn so no inherited property names a kind (O3):
+ * The kind of every --d-* value, read by Object.hasOwn so no inherited property names a kind:
  * lookValueFits('constructor', x) reads 'constructor' as a plain name the kit does not define, as the
  * checker's Map held it, never as Object.prototype.constructor. Exported for the checker, which reads
  * the same table instead of keeping one of its own (the one grammar of this file).
@@ -26,7 +26,7 @@ const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab'
 /**
  * The CSS named colours, with transparent and currentcolor: the only single words a colour may be.
  * The one list of this file: the colour shape a look record is written to, the frame's contrast reading
- * and the checker (which imports the grammar from here, O1) read their names from it.
+ * and the checker (which imports the grammar from here) read their names from it.
  */
 const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
 cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
@@ -58,7 +58,7 @@ const COLOUR_WORD = /[a-z][a-z0-9-]*/y;
 const COLOUR_HEX_ONLY = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const asciiLower = (v) => v.replace(/[A-Z]/g, (c) => c.toLowerCase());
 /**
- * The ASCII white space off both ends, nothing more (F4): JavaScript's trim() would also strip a
+ * The ASCII white space off both ends, nothing more: JavaScript's trim() would also strip a
  * no-break space, a line or paragraph separator or U+FEFF, and a value with one of those at its end is
  * no colour to a browser, so it must not pass the kind check because trim made it look like one.
  * Trimmed by one pass over a character class, never by an anchored pattern over a long run.
@@ -76,7 +76,7 @@ const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c ===
  * A number as a colour channel may carry it, its unit read beside it, never stripped: a bare number, a
  * percentage, or an angle (deg, grad, rad, turn). The unit decides where the token may stand, so
  * fitsColourCall and frameChannel hold each channel to the units its function takes (an angle only in the
- * hue of hsl/hsla and the h of oklch, O4; a percentage only where one means something).
+ * hue of hsl/hsla and the h of oklch; a percentage only where one means something).
  */
 const readColourNumber = (v, i) => {
   COLOUR_NUMBER.lastIndex = i;
@@ -147,12 +147,12 @@ function readColourCall(v, fn, at, depth) {
 }
 /** Where a number is expected, the word "none" stands for one (a missing component): the space form only. */
 const isColourNumber = (t) => t.kind === 'num' || (t.kind === 'word' && t.value === 'none');
-/** A number token whose unit is an angle: an angle is a hue, nothing else (O4). */
+/** A number token whose unit is an angle: an angle is a hue, nothing else. */
 const isAngleToken = (t) => t.kind === 'num' && t.unit !== '' && t.unit !== '%';
 /** Where each hue-bearing function keeps its hue: hsl and hsla first, oklch and lch third (CSS Color 4, 7, 9.3, 9.4). */
 const HUE_INDEX = { hsl: 0, hsla: 0, oklch: 2, lch: 2 };
 /**
- * The modern space form of one argument: three channels, or those with an alpha after a "/" (F3: the
+ * The modern space form of one argument: three channels, or those with an alpha after a "/" (the
  * alpha may be a number or a percentage whatever the channels are). An angle stands only where the
  * function keeps its hue, and a percentage stands in no hue: a hue is a number or an angle (CSS Color 4,
  * 7, 9.3, 9.4), never a percentage.
@@ -165,7 +165,7 @@ const colourSpaceForm = (fn, t) => (t.length === 3 || t.length === 5)
     return HUE_INDEX[fn] === i ? x.unit !== '%' : true;
   });
 /**
- * The legacy comma form: three or four arguments of one number each (F3: all channels percentages or all
+ * The legacy comma form: three or four arguments of one number each (all channels percentages or all
  * numbers, mixed the way Chrome refuses; the word none is refused, the comma form of CSS Color 4 takes
  * none nowhere). The hue of hsl/hsla stands first, an angle or a bare number, never a percentage, and its
  * saturation and lightness are percentages, as the legacy syntax of CSS Color 4 (7) writes them. Only
@@ -344,7 +344,7 @@ const FRAME_LOOK_GROUPS = [
   // muted is read on every panel: beside the base background, on the supplied surfaces when they are included.
   { name: 'secondary-text', keys: ['muted', 'line'], vars: ['--muted', '--line'], pairs: [['muted', 'bg']], needs: ['base'] },
   // The status pairs and the action pair are read against the base too: the template derives their soft
-  // fills and their fallbacks from the base pair, so a base left out takes them with it (O9), and a page
+  // fills and their fallbacks from the base pair, so a base left out takes them with it, and a page
   // never mixes the app's status or accent colours with the system colours the missing base leaves.
   // The template paints every status foreground on the soft fill its pair is scored on (.mark--new on
   // --warn-soft, the removed row's heading on --danger-soft), so the scored pair is the painted pair.
@@ -566,7 +566,7 @@ const frameRatio = (ratio) => Math.floor(ratio * 10) / 10;
 
 /** The opaque #rrggbb of a triple, lower case: the only colour form the frame-look block writes. */
 const frameHex = ([r, g, b]) => `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
-/** Whether two triples are one colour: the equality the surface and the subtle are read on (O8-r2, C). */
+/** Whether two triples are one colour: the equality the surface and the subtle are read on. */
 const frameSameTriple = (a, b) => a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 /** The srgb mix of fg into bg at the part given (color-mix(in srgb, fg part, bg)), as a triple. */
 const frameMix = (fg, bg, part) => [0, 1, 2].map((i) => Math.round(fg[i] * part + bg[i] * (1 - part)));
@@ -601,7 +601,7 @@ function frameLookPlan(survey) {
   const colourOf = new Map(Object.entries(look).map(([key, value]) => [key, value === 'unresolved' ? null : frameOpaqueColour(value)]));
   // The triple each included key writes: its own resolved colour, and for the secondary surfaces a value
   // that names the bg's colour (read on the computed triples, so #fff, #ffffff and white are one colour)
-  // the derived mix in its place: the text 4% into the bg for --raise, 8% for --raise-2 (O8-r2, C).
+  // the derived mix in its place: the text 4% into the bg for --raise, 8% for --raise-2.
   const writtenBy = new Map();
   const included = new Set();
   const fallback = [];
