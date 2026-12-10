@@ -1415,24 +1415,23 @@ describe('the generated frame-look block', () => {
 
   it('refuses an alpha past the range that is parsed in look.json, on the page beside it and for --frame-look', () => {
     // This skill's own record name: the record finding, the page finding and the --frame-look refusal of one revision
-    // folder that holds look.json.
-    for (const value of ['rgb(0 0 0 / 1e999)', 'rgb(0 0 0 / 1e999%)', 'rgb(0 0 0 / -1e999)', 'rgba(30, 0, 0, 1e999)', 'hsl(0, 30%, 10%, 1e999)', 'oklch(0.2 0.1 30 / 1e999)', 'lab(10 0 0 / 1E999)', 'color(srgb 0 0 0 / 1e309)']) {
-      const why = 'its alpha number is outside the range of numbers that is parsed';
-      const dir = path.join(tmp, `dcp-unread-alpha-${Math.random().toString(36).slice(2)}`);
-      made.push(dir);
-      const rev = path.join(dir, 'notes/r1');
-      mkdirSync(rev, { recursive: true });
-      writeFileSync(path.join(rev, 'look.json'), JSON.stringify({ look: { bg: '#ffffff', text: value } }));
-      writeFileSync(path.join(rev, 'proposal.html'), fillSkeleton(`.d-app { --d-bg: ${value}; }`));
-      const lines = [];
-      const code = check.main([rev], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
-      expect(lines, value).toContain(`proposal.html: [app-look] --d-bg is not a colour: ${why}`);
-      expect(lines.join('\n'), value).toContain(`look.json: [record] look.text is not a colour: ${why};`);
-      expect(code, value).toBe(1);
-      const frame = [];
-      expect(check.main(['--frame-look', rev], { log: (s) => frame.push(s), error: (s) => frame.push(s) }), value).toBe(2);
-      expect(frame, value).toEqual(['--frame-look: look.json is not a valid look record; check the revision folder for its findings']);
-    }
+    // folder that holds look.json. The other values past the range are the shared test's, read through survey.json.
+    const value = 'rgb(0 0 0 / 1e999)';
+    const why = 'its alpha number is outside the range of numbers that is parsed';
+    const dir = path.join(tmp, `dcp-unread-alpha-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    const rev = path.join(dir, 'notes/r1');
+    mkdirSync(rev, { recursive: true });
+    writeFileSync(path.join(rev, 'look.json'), JSON.stringify({ look: { bg: '#ffffff', text: value } }));
+    writeFileSync(path.join(rev, 'proposal.html'), fillSkeleton(`.d-app { --d-bg: ${value}; }`));
+    const lines = [];
+    const code = check.main([rev], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
+    expect(lines, value).toContain(`proposal.html: [app-look] --d-bg is not a colour: ${why}`);
+    expect(lines.join('\n'), value).toContain(`look.json: [record] look.text is not a colour: ${why};`);
+    expect(code, value).toBe(1);
+    const frame = [];
+    expect(check.main(['--frame-look', rev], { log: (s) => frame.push(s), error: (s) => frame.push(s) }), value).toBe(2);
+    expect(frame, value).toEqual(['--frame-look: look.json is not a valid look record; check the revision folder for its findings']);
   });
 
   it('never lets page text print a line that reads as the state or the summary', () => {
