@@ -258,6 +258,90 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
   });
 });
 
+// For the name-case block below: the record folder, a project, and the check run as a child process.
+const REC = RECORD;
+const caseProject = project;
+const check = (root, arg) => {
+  const r = spawnSync(process.execPath, [path.join(skill, 'scripts/check-proposal.mjs'), arg], { cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PWD: root } });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+};
+
+// Every name on the checked path in the wrong case (this block is the same text in both skills' command-line tests). On
+// a volume that folds case another spelling reaches the same file or folder, and the check takes every name on the path
+// by its name on disk: the answer for any spelling is the answer for the name on disk, so a record file is read as one
+// whatever its spelling, and a file whose name on disk is no record name is never read as that record (`clean: false`:
+// never clean). A name not made yet has no name on disk: it keeps the spelling typed and is held to the exact names, so
+// a temporary file or a page id not made yet, typed in another case, is no such file. `only` names the one skill a row
+// holds for. Each row lays out `disk` under the record folder: a mark (`mark`, the text of its record name), a record of
+// a worked example's r1 moved to that name (`record`), a worked example with that name renamed from `right`
+// (`example`), or only the folder above it (`missing`, where `disk` is the name typed).
+const NAME_CASE_ROWS = [
+  { lay: 'mark', right: 'p/declined.md', disk: 'p/declined.md', typed: 'p/DECLINED.md' },
+  { lay: 'mark', right: 'p/declined.md', disk: 'p/Declined.md', typed: 'p/declined.md', clean: false },
+  { lay: 'mark', right: 'p/.declined.md.tmp', disk: 'p/.declined.md.tmp', typed: 'p/.Declined.md.tmp' },
+  { lay: 'mark', right: 'p/.declined.md.tmp', disk: 'p/.DECLINED.md.tmp', typed: 'p/.declined.md.tmp', clean: false },
+  { lay: 'missing', right: 'p/.declined.md.tmp', disk: 'p/.Declined.md.tmp', typed: 'p/.Declined.md.tmp' },
+  { lay: 'mark', right: 'p/offered.md', disk: 'p/offered.md', typed: 'p/Offered.md', only: 'frontx-design-proposal' },
+  { lay: 'mark', right: 'p/offered.md', disk: 'p/OFFERED.md', typed: 'p/offered.md', clean: false, only: 'frontx-design-proposal' },
+  { lay: 'mark', right: 'p/.offered.md.tmp', disk: 'p/.offered.md.tmp', typed: 'p/.OFFERED.md.tmp', only: 'frontx-design-proposal' },
+  { lay: 'mark', right: 'p/skipped.md', disk: 'p/skipped.md', typed: 'p/SKIPPED.md', only: 'frontx-design-proposal' },
+  { lay: 'mark', right: 'p/skipped.md', disk: 'p/Skipped.md', typed: 'p/skipped.md', clean: false, only: 'frontx-design-proposal' },
+  { lay: 'mark', right: 'p/.skipped.md.tmp', disk: 'p/.Skipped.md.tmp', typed: 'p/.skipped.md.tmp', clean: false, only: 'frontx-design-proposal' },
+  { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.CHOICE.md.tmp', typed: 'invite-teammate/r1/.choice.md.tmp' },
+  { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.choice.md.tmp', typed: 'invite-teammate/r1/.CHOICE.md.tmp', clean: false },
+  { lay: 'missing', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.Choice.md.tmp', typed: 'invite-teammate/r1/.Choice.md.tmp' },
+  { lay: 'record', right: 'invite-teammate/r1/CHOICE.md', disk: 'invite-teammate/r1/CHOICE.md', typed: 'invite-teammate/r1/choice.md' },
+  { lay: 'record', right: 'invite-teammate/r1/CHOICE.md', disk: 'invite-teammate/r1/Choice.md', typed: 'invite-teammate/r1/CHOICE.md' },
+  { lay: 'example', right: 'team-tasks/r2/proposal.html', disk: 'team-tasks/r2/proposal.html', typed: 'team-tasks/r2/PROPOSAL.html' },
+  { lay: 'example', right: 'team-tasks/r2/proposal.html', disk: 'team-tasks/r2/Proposal.html', typed: 'team-tasks/r2/proposal.html' },
+  { lay: 'example', right: 'team-tasks/r2/look.json', disk: 'team-tasks/r2/look.json', typed: 'team-tasks/r2/Look.json', only: 'design-choice-page' },
+  { lay: 'example', right: 'team-tasks/r2/look.json', disk: 'team-tasks/r2/LOOK.json', typed: 'team-tasks/r2/look.json', only: 'design-choice-page' },
+  { lay: 'example', right: 'team-tasks/r2/survey.json', disk: 'team-tasks/r2/survey.json', typed: 'team-tasks/r2/Survey.json', only: 'frontx-design-proposal' },
+  { lay: 'example', right: 'team-tasks/r2/survey.json', disk: 'team-tasks/r2/SURVEY.json', typed: 'team-tasks/r2/survey.json', only: 'frontx-design-proposal' },
+  { lay: 'example', right: 'team-tasks/r2', disk: 'team-tasks/r2', typed: 'team-tasks/R2' },
+  { lay: 'example', right: 'team-tasks/r2', disk: 'team-tasks/R2', typed: 'team-tasks/r2', clean: false },
+  { lay: 'example', right: 'team-tasks', disk: 'team-tasks', typed: 'Team-Tasks' },
+  { lay: 'example', right: 'team-tasks', disk: 'Team-Tasks', typed: 'team-tasks', clean: false },
+  { lay: 'missing', right: 'notes', disk: 'Notes', typed: 'Notes' },
+];
+const MARK_TEXT = {
+  'declined.md': '# Declined\n\n- Date: 2026-12-10\n- Person\'s words: "Forget it."\n',
+  'offered.md': '# Offered\n\n- Date: 2026-12-10\n- Offer: "Want to see the Notes page drawn before it is built?"\n- Request: "Add a Notes page."\n',
+  'skipped.md': '# Skipped\n\n- Date: 2026-12-10\n- Request: "Rename the Docs button."\n- Reason: "the change is small"\n',
+};
+describe.skipIf(!foldsCase || process.platform === 'win32')('the check takes every name on the path by its name on disk, in any case', () => {
+  const lay = (root, row) => {
+    const at = (rel) => path.join(root, REC, rel);
+    mkdirSync(path.dirname(at(row.disk)), { recursive: true });
+    if (row.lay === 'mark') writeFileSync(at(row.disk), MARK_TEXT[path.basename(row.right).replace(/^\.(.*)\.tmp$/, '$1')]);
+    if (row.lay === 'record' || row.lay === 'example') {
+      const name = row.right.split('/')[0];
+      cpSync(path.join(skill, 'assets/proposals', name), at(name), { recursive: true });
+      rmSync(at(`${name}/CHOICE.selected.md`), { force: true });
+    }
+    if (row.lay === 'record') {
+      const text = readFileSync(at('invite-teammate/r1/CHOICE.md'));
+      rmSync(at('invite-teammate/r1/CHOICE.md'));
+      writeFileSync(at(row.disk), text);
+    }
+    if (row.lay === 'example' && row.disk !== row.right) renameSync(at(row.right), at(row.disk));
+  };
+  const answer = (r) => [r.status, r.stdout, r.stderr];
+
+  it.each(NAME_CASE_ROWS.filter((row) => !row.only || row.only === path.basename(skill)))('$typed, with $disk on disk', (row) => {
+    const root = caseProject();
+    lay(root, row);
+    const typed = check(root, `${REC}/${row.typed}`);
+    if (row.lay === 'missing') {
+      // The message quotes the argument, shortened in the middle when long.
+      expect([typed.status, typed.stdout, typed.stderr.split('\n').length, typed.stderr.startsWith('no such file or folder: ')]).toEqual([2, '', 2, true]);
+      return;
+    }
+    expect(answer(typed)).toEqual(answer(check(root, `${REC}/${row.disk}`)));
+    if (row.clean === false) expect(typed.stdout).not.toContain('clean: 0 findings');
+  });
+});
+
 // The skill's scripts import one another only without a cycle: a cycle can leave a binding uninitialised while the
 // entry point is still being evaluated, which no in-process test sees. Every form that loads a module is an edge: a
 // static import, a re-export (export ... from), a bare import, an indented one, a dynamic import( and require(.

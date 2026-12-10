@@ -3627,8 +3627,11 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   const walked = guardPath(given).refusal;
   const refused = walked ? linkRefusalText(path.basename(target), walked, target) : null;
   if (refused) { out.push(refused); fileStatus[fileOf(refused)] = 'unreadable'; return done(); }
-  const isDir = statSync(target).isDirectory();
-  const page = isDir ? path.join(target, 'proposal.html') : target;
+  // Once the walk passes, the path is taken once by its names on disk (onDisk) and only in that form from here on: the
+  // page's name, the page id and the revision are those of the folders and the file on disk, whatever spelling reached them.
+  const real = onDisk(target);
+  const isDir = statSync(real).isDirectory();
+  const page = isDir ? path.join(real, 'proposal.html') : real;
   const pageName = path.basename(page);
   // A record file, read only when it is a regular file under its cap, through one descriptor that never follows a link:
   // the file read is the file whose kind and size are checked.
@@ -3646,8 +3649,7 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   const pageMissing = !existsSync(page) && !lstatOrNull(page);
   if (pageMissing) { out.push(`${clip(pageName)}: [record] missing`); fileStatus[pageName] = 'missing'; }
   if (pageMissing && !isDir) return done();
-  // The page id and the revision come from the folders' names on disk (onDisk), whatever spelling reached them.
-  const abs = onDisk(path.dirname(page));
+  const abs = path.dirname(page);
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
     const revision = path.basename(abs);
@@ -3700,7 +3702,7 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
     out.push(...findings.map((f) => `${clip(pageName)}: ${f}`));
   }
   if (isDir) {
-    const choice = path.join(target, choiceName);
+    const choice = path.join(real, choiceName);
     const choiceStat = lstatOrNull(choice);
     if (!choiceStat) { out.push('CHOICE.md: [record] missing'); fileStatus['CHOICE.md'] = 'missing'; }
     else if (choiceStat.isSymbolicLink()) unreadable('CHOICE.md', LINK_REFUSAL);
@@ -3822,7 +3824,19 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // The argument is walked as given, ".." included (guardPath): once it passes, its resolved path names the same place
   // for the kernel, so the check reads that path.
   const target = path.resolve(argv[0]);
-  const name = path.basename(target);
+  let walked = null;
+  let failed = null;
+  try { walked = guardPath(argv[0]); } catch (err) { failed = err; }
+  // Once the walk passes, the path is taken by its names on disk (onDisk), once, here, and nothing below compares a name
+  // as typed: every level that exists is read by its own name, so a folder or a file another spelling reaches is judged
+  // by that name (a page folder, a revision folder, the folder above one, a record file, a temporary file). A level
+  // not made yet (a temporary file before it is made, a page id not made yet) has no name on disk: it keeps the name
+  // as typed, held to the same exact names, so a temporary file not made yet is one only when typed as its name. A
+  // path the walk refuses is never read further and keeps its spelling; a level that cannot be looked at leaves the
+  // path as spelled, where the check below fails closed.
+  let real = target;
+  if (walked && !walked.refusal) try { real = onDisk(target); } catch { /* read as spelled */ }
+  const name = path.basename(real);
   // A record file names its folder: a record not yet published is checked in its revision folder as CHOICE.md, and a
   // refusal before any revision on its own.
   const mark = name === 'declined.md' || name === TEMP_OF['declined.md'];
@@ -3830,18 +3844,10 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   // A record file not yet published (.<name>.tmp) is renamed over its name with mv -f: the file itself must be a regular
   // file (mv -f of a folder would put it in the record's place), and the name beside it missing or a regular file, since
   // the rename would replace a link there and put the file inside a folder there.
-  const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(target), name.slice(1, -'.tmp'.length)) : null;
+  const published = pending || name === TEMP_OF['declined.md'] ? path.join(path.dirname(real), name.slice(1, -'.tmp'.length)) : null;
   let refused = null;
-  let failed = null;
-  try {
-    const walked = guardPath(argv[0], { file: published !== null });
-    if (walked.refusal) refused = linkRefusalText(name, walked.refusal, target);
-  } catch (err) { failed = err; }
-  // Once the walk passes, every level that exists is read by its name on disk (onDisk), so a folder another spelling
-  // reaches is judged as a page folder, a revision folder or the folder above one by its own name. A level that cannot
-  // be looked at leaves the path as spelled, where the check below fails closed.
-  let real = target;
-  if (!refused && !failed) try { real = onDisk(target); } catch { /* read as spelled */ }
+  if (walked?.refusal) refused = linkRefusalText(name, walked.refusal, target);
+  else if (published && walked?.stat && !walked.stat.isFile()) refused = linkRefusalText(name, { why: 'not-a-file', at: target, spelled: argv[0] }, target);
   // A refused path is never read: whether it is a page folder comes from its name alone, so the output is the same
   // whatever lies behind the link.
   const kind = refused ? (PAGE_ID.test(name) ? 'page' : null) : folderKind(real);
@@ -3853,7 +3859,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     // it on mv -f, and so would a folder there (references/record.md, "Why links are refused").
     if (over) refused = `${path.basename(published)}: ${over.why === 'link' ? '[record] a symbolic link' : '[record] not a regular file'}; ${over.why === 'link' ? `renaming ${clip(name)} over a link to a file would replace the link itself, and mv -f onto a link to a folder would move the file into that folder, so it is refused and the file is not published` : `renaming ${clip(name)} over it would not put the file in its place, so the file is not published`}`;
   } catch (err) { failed = err; }
-  if (!refused && !failed && kind === null && !existsSync(target)) { error(`no such file or folder: ${clipEnds(visible(argv[0]))}`); return 2; }
+  if (!refused && !failed && kind === null && !existsSync(real)) { error(`no such file or folder: ${clipEnds(visible(argv[0]))}`); return 2; }
   let findings;
   let state = null;
   try {
@@ -3864,14 +3870,14 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     else if (published) {
       // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
       // every message come from the real folder, whatever spelling reached it; the state rule first, then the content.
-      const folder = realpathSync.native(path.dirname(target));
+      const folder = path.dirname(real);
       const refusals = publishFindings(folder, name);
       findings = refusals.length ? refusals : contentFindings(folder, name);
-    } else if (mark) findings = markFindings(target);
+    } else if (mark) findings = markFindings(real);
     else findings = checkTarget(real);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
-    findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
+    findings = [`${clip(name)}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];
     state = pageFolder ? 'damaged' : null;
   }
   // A page can hold any number of faults: the output stops after the first FINDINGS_SHOWN, or before the line that
