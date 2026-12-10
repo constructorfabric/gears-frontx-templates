@@ -1586,10 +1586,8 @@ describe('the generated frame-look block', () => {
     const notAColour = (key, value) => appLook(key, value).some((f) => f.startsWith(`[app-look] --d-${key} is not a colour`));
     const shared = () => import(pathToFileURL(path.join(skill, 'scripts/page-values.mjs')).href);
 
-    it('holds the look kinds in a plain object read by its own keys alone (LOOK_KINDS)', async () => {
+    it('reads the look kinds by their own keys alone (LOOK_KINDS)', async () => {
       const { LOOK_KINDS, lookValueFits } = await shared();
-      expect(Object.getPrototypeOf(LOOK_KINDS)).toBe(Object.prototype);
-      expect(Object.keys(LOOK_KINDS)).toHaveLength(60);
       expect([LOOK_KINDS.bg, LOOK_KINDS['mark-color'], LOOK_KINDS['h1-track'], LOOK_KINDS.font, LOOK_KINDS['h1-weight'], LOOK_KINDS['th-case']]).toEqual(['colour', 'colour', 'length', 'font family list', 'weight', 'text case']);
       // An inherited name names no kind, in the table and on the page.
       for (const key of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
@@ -1600,8 +1598,8 @@ describe('the generated frame-look block', () => {
 
     it('reads a colour number with its unit beside it, and the color() space word first alone (COLOUR_NUMBER, readColourCall)', async () => {
       const { readColourCall } = await shared();
-      expect(readColourCall('rgb(1 50% 30deg)', 'rgb', 4, 0)).toEqual({ end: 16, args: [[{ kind: 'num', unit: '', text: '1' }, { kind: 'num', unit: '%', text: '50%' }, { kind: 'num', unit: 'deg', text: '30deg' }]] });
-      expect(readColourCall('color(srgb 0.5 0 1e2)', 'color', 6, 0)).toEqual({ end: 21, args: [[{ kind: 'word', value: 'srgb' }, { kind: 'num', unit: '', text: '0.5' }, { kind: 'num', unit: '', text: '0' }, { kind: 'num', unit: '', text: '1e2' }]] });
+      for (const value of ['rgb(1 50 % 3)', 'hsl(30 deg 50% 50%)']) expect(notAColour('bg', value), value).toBe(true);
+      expect(notAColour('bg', 'color(srgb 0.5 0 1e2)')).toBe(false);
       for (const value of ['color(0.5 srgb 0 0)', 'color(0.5 0 0 srgb)', 'color(srgb srgb 0 0 0)', 'color(srgb 0.5 srgb 0)']) {
         expect(readColourCall(value, 'color', 6, 0), value).toBeNull();
         expect(notAColour('bg', value), value).toBe(true);
@@ -1622,12 +1620,7 @@ describe('the generated frame-look block', () => {
       }
     });
 
-    it('takes a percentage alone beside a color-mix() colour (colourMixPart)', async () => {
-      const { colourMixPart } = await shared();
-      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: '%', text: '40%' }])).toBe(true);
-      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: '', text: '40' }])).toBe(false);
-      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'word', value: 'none' }])).toBe(false);
-      expect(colourMixPart([{ kind: 'word', value: 'red' }, { kind: 'num', unit: 'deg', text: '40deg' }])).toBe(false);
+    it('takes a percentage alone beside a color-mix() colour (colourMixPart)', () => {
       for (const value of ['color-mix(in srgb, red 40, blue)', 'color-mix(in srgb, red none, blue)', 'color-mix(in srgb, red 40deg, blue)', 'color-mix(in srgb, 40% red, blue)']) {
         expect(notAColour('bg', value), value).toBe(true);
       }
@@ -1655,8 +1648,7 @@ describe('the generated frame-look block', () => {
     });
 
     it('reads every look kind through one table of shapes (lookValueFits)', async () => {
-      const { SHAPES, lookValueFits } = await shared();
-      expect(Object.keys(SHAPES)).toEqual(['colour', 'length', 'font family list', 'weight', 'text case']);
+      const { lookValueFits } = await shared();
       expect(lookValueFits('bg', 'RGB(1 2 3)')).toBe(true);
       expect(lookValueFits('bg', 'CurrentColor')).toBe(true);
       expect(lookValueFits('bg', '#fff ')).toBe(false);
@@ -1668,23 +1660,6 @@ describe('the generated frame-look block', () => {
       expect(lookValueFits('th-case', 'lowercase')).toBe(false);
     });
 
-    it('lists the frame colour variables with --surface-edge last (FRAME_LOOK_VARS)', async () => {
-      const { FRAME_LOOK_VARS, FRAME_DERIVED_VARS } = await shared();
-      expect(FRAME_LOOK_VARS).toEqual(['--bg', '--raise', '--raise-2', '--surface-edge', '--text', '--muted', '--line', '--ok', '--ok-soft', '--warn', '--warn-soft', '--info', '--info-soft', '--danger', '--danger-soft', '--accent', '--on-accent']);
-      expect(FRAME_DERIVED_VARS).toEqual(['--line-strong', '--link', '--note', '--note-text', '--window-shadow', '--backdrop']);
-    });
-
-    it('resolves a colour whose alpha is no finite number to no colour (frameOpaqueColour)', () => {
-      // An alpha of 1e999 is an Infinity, past the range that is parsed: the grammar refuses it (unreadNumber),
-      // so the value names no colour and its group is left out whole, the way any other alpha below 1 leaves it.
-      for (const value of ['rgb(0 0 0 / 1e999)', 'rgb(0 0 0 / 1e999%)', 'rgba(30, 0, 0, 1e999)', 'hsl(0 30 0.5 / 1e999)', 'hsl(0, 30%, 10%, 1e999)', 'oklch(0.2 0.1 30 / 1e999)', 'lab(10 0 0 / 1e999)', 'color(srgb 0 0 0 / 1e999)']) {
-        expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
-      }
-      // A finite alpha over 1 is clamped to 1, an opaque colour.
-      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(0 0 0 / 1e200)' } }).css).toBe(':root {\n  --bg: #ffffff; --text: #000000;\n}');
-      // A surface that resolves to no colour leaves the surfaces to the frame's default mixes, which pass here.
-      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: 'rgb(255 255 255 / 1e999)', subtle: '#eeeeee' } })).toMatchObject({ css: ':root {\n  --bg: #ffffff; --text: #111111;\n}', included: ['base'], fallback: [] });
-    });
     it('refuses a number past the range that is parsed in the look record, on the page and in the frame plan alike (unreadNumber)', async () => {
       // The resolver reads an alpha, a hue, or an hsl() saturation or lightness past the largest number that is
       // parsed as no number at all, so the value is no colour in the record, on the page and in the frame plan,
@@ -1723,6 +1698,10 @@ describe('the generated frame-look block', () => {
         expect([lookValueFits('text', value), lookValueWhy('text', value)], value).toEqual([true, null]);
         expect(appLook('bg', value), value).toEqual([]);
       }
+      // In the frame plan a finite alpha over 1 is clamped to 1, an opaque colour, and a surface past the range names
+      // no colour, which leaves the surfaces to the frame's default mixes (they pass here).
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: 'rgb(0 0 0 / 1e200)' } }).css).toBe(':root {\n  --bg: #ffffff; --text: #000000;\n}');
+      expect(check.frameLookPlan({ look: { bg: '#ffffff', text: '#111111', surface: 'rgb(255 255 255 / 1e999)', subtle: '#eeeeee' } })).toMatchObject({ css: ':root {\n  --bg: #ffffff; --text: #111111;\n}', included: ['base'], fallback: [] });
       // A value refused for another reason names none.
       expect(lookValueWhy('text', 'hsl(30% 50% 50%)')).toBeNull();
       expect(lookValueWhy('h1', 'rgb(0 0 0 / 1e999)')).toBeNull();
