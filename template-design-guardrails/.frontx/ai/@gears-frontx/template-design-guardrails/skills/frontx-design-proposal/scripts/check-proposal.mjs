@@ -3625,6 +3625,21 @@ function publishFindings(folder, name) {
 /** The content check of a temporary file in its physical folder: a mark on its own, a record as its folder's CHOICE.md. */
 const contentFindings = (folder, name) => (name === TEMP_OF['CHOICE.md'] ? checkTarget(folder, { choice: name }) : markFindings(path.join(folder, name)));
 
+/**
+ * The real path of `file`, each level that exists by its name on disk: that of its deepest folder that exists
+ * (realpathSync.native), with the missing levels below it as given. On a volume that folds case, a folder reached by
+ * another spelling is then judged by its own name.
+ */
+export const onDisk = (file) => {
+  const missing = [];
+  for (let at = file; ; at = path.dirname(at)) {
+    try { return path.join(realpathSync.native(at), ...missing); } catch (err) {
+      if ((err.code !== 'ENOENT' && err.code !== 'ENOTDIR') || path.dirname(at) === at) throw err;
+      missing.unshift(path.basename(at));
+    }
+  }
+};
+
 const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
 // The folder every page folder sits in: .frontx/proposals.
@@ -3687,7 +3702,8 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   const pageMissing = !existsSync(page) && !lstatOrNull(page);
   if (pageMissing) { out.push(`${clip(pageName)}: [record] missing`); fileStatus[pageName] = 'missing'; }
   if (pageMissing && !isDir) return done();
-  const abs = path.resolve(path.dirname(page));
+  // The page id and the revision come from the folders' names on disk (onDisk), whatever spelling reached them.
+  const abs = onDisk(path.dirname(page));
   if (isDir) {
     const pageId = path.basename(path.dirname(abs));
     const revision = path.basename(abs);
@@ -3862,9 +3878,14 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     const walked = guardPath(argv[0], { file: published !== null });
     if (walked.refusal) refused = linkRefusalText(name, walked.refusal, target);
   } catch (err) { failed = err; }
+  // Once the walk passes, every level that exists is read by its name on disk (onDisk), so a folder another spelling
+  // reaches is judged as a page folder, a revision folder or the folder above one by its own name. A level that cannot
+  // be looked at leaves the path as spelled, where the check below fails closed.
+  let real = target;
+  if (!refused && !failed) try { real = onDisk(target); } catch { /* read as spelled */ }
   // A refused path is never read: whether it is a page folder comes from its name alone, so the output is the same
   // whatever lies behind the link.
-  const kind = refused ? (PAGE_ID.test(name) ? 'page' : null) : folderKind(target);
+  const kind = refused ? (PAGE_ID.test(name) ? 'page' : null) : folderKind(real);
   // A page folder ends with its entry state, damaged too when the check is refused or cannot finish.
   const pageFolder = kind === 'page';
   try {
@@ -3879,8 +3900,8 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   try {
     if (failed) throw failed;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
-    else if (kind === 'other') findings = [`${clip(name)}: [record] not a page folder: ${PAGE_ID.test(name) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
-    else if (pageFolder) ({ state, findings } = entry(target));
+    else if (kind === 'other') findings = [`${clip(path.basename(real))}: [record] not a page folder: ${PAGE_ID.test(path.basename(real)) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
+    else if (pageFolder) ({ state, findings } = entry(real));
     else if (published) {
       // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
       // every message come from the real folder, whatever spelling reached it; the state rule first, then the content.
@@ -3888,7 +3909,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
       const refusals = publishFindings(folder, name);
       findings = refusals.length ? refusals : contentFindings(folder, name);
     } else if (mark) findings = markFindings(target);
-    else findings = checkTarget(target);
+    else findings = checkTarget(real);
   } catch (err) {
     // Fail closed: a page the check cannot finish is never called clean.
     findings = [`${clip(path.basename(target))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the ${pageFolder ? 'folder' : 'page'} is not clean`];

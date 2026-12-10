@@ -5,7 +5,7 @@
  * the module is still being evaluated, a CLI guard) fails here.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,6 +160,45 @@ describe('check-proposal.mjs publish check from the command line', () => {
     const r = run('check-proposal.mjs', ['.frontx/proposals/upper/.offered.md.tmp'], root);
     expect([r.status, r.stdout, r.stderr]).toEqual([1, 'offered.md: [record] Upper: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)\n1 finding(s)\n', '']);
     expect(readdirSync(page)).toEqual(['.offered.md.tmp']);
+  });
+});
+
+// As above, each existing folder on the way is read by its name on disk, whatever spelling reached it, so the check
+// gives the answer the folder's own name gives; the cases arise only on a volume that folds case.
+describe.skipIf(!foldsCase)('check-proposal.mjs reads the folders on the path by their names on disk', () => {
+  const example = (root, as) => {
+    const page = path.join(root, '.frontx/proposals', as);
+    cpSync(path.join(skill, 'assets/proposals/team-tasks'), page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return page;
+  };
+
+  it('a page folder Upper reached as upper is no page folder', () => {
+    const root = writeTopApp(tempDir());
+    mkdirSync(path.join(root, '.frontx/proposals/Upper'), { recursive: true });
+    const r = run('check-proposal.mjs', ['.frontx/proposals/upper'], root);
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'Upper: [record] not a page folder: its name is no page id (lower-case letters, digits and single hyphens); give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page\n1 finding(s)\n', '']);
+  });
+
+  it('a revision folder in Team-Tasks reached as team-tasks/r2 names the page id Team-Tasks', () => {
+    const root = writeTopApp(tempDir());
+    example(root, 'Team-Tasks');
+    const r = run('check-proposal.mjs', ['.frontx/proposals/team-tasks/r2'], root);
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'Team-Tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)\nCHOICE.md: [choice] Page id "team-tasks" is not the folder\'s "Team-Tasks"\n2 finding(s)\n', '']);
+  });
+
+  it('a revision folder R2 reached as r2 is no revision folder', () => {
+    const root = writeTopApp(tempDir());
+    renameSync(path.join(example(root, 'team-tasks'), 'r2'), path.join(root, '.frontx/proposals/team-tasks/R2'));
+    const r = run('check-proposal.mjs', ['.frontx/proposals/team-tasks/r2'], root);
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'R2: [record] a revision folder is r1, r2, and so on\nCHOICE.md: [choice] Revision "r2" is not the folder\'s "R2"\n2 finding(s)\n', '']);
+  });
+
+  it('a page id not made yet under .Frontx/proposals, reached as .frontx/proposals, is no page folder there', () => {
+    const root = writeTopApp(tempDir());
+    mkdirSync(path.join(root, '.Frontx/proposals'), { recursive: true });
+    const r = run('check-proposal.mjs', ['.frontx/proposals/notes'], root);
+    expect([r.status, r.stdout, r.err]).toEqual([2, '', 'no such file or folder: .frontx/proposals/notes']);
   });
 });
 

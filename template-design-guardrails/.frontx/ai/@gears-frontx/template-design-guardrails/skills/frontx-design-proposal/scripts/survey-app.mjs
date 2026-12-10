@@ -131,7 +131,7 @@ import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, read
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { entry, isProposalsPath, PAGE_ID, REVISION } from './check-proposal.mjs';
+import { entry, isProposalsPath, onDisk, PAGE_ID, REVISION } from './check-proposal.mjs';
 import { LOOK_KINDS, isWs, LOOK_VALUE_CAPS, SHAPES, lookValueFits, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
   SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 export { LOOK_KINDS, asciiTrim, readColourCall, fitsColourCall, colourFunction, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
@@ -2505,20 +2505,6 @@ function parseArgs(argv) {
 const OUT_STATES = new Set(['no-record', 'offered', 'declined', 'skipped']);
 const OUT_TARGET = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
 /**
- * The real path of `file`: that of its deepest folder that exists, with the missing levels below it as given. The
- * native realpath gives each existing level its name on disk, so on a volume that folds case a folder reached by
- * another spelling is judged by its own name.
- */
-const realOf = (file) => {
-  const missing = [];
-  for (let at = file; ; at = path.dirname(at)) {
-    try { return path.join(realpathSync.native(at), ...missing); } catch (err) {
-      if ((err.code !== 'ENOENT' && err.code !== 'ENOTDIR') || path.dirname(at) === at) throw err;
-      missing.unshift(path.basename(at));
-    }
-  }
-};
-/**
  * Writes the JSON for --out into the project surveyed (`root`); returns null, or why it could not. The path is checked by the link rule of every record
  * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
  * named, so the person gives the real path; the only exception is the working folder and its parents (macOS /tmp and
@@ -2536,7 +2522,7 @@ function writeOut(given, text, root) {
     if (refusal) return 'it is not a regular file';
     // The target rule, on the real path (a folder the working folder's exemption let through counts by where it
     // leads), before anything is written: survey.json in a revision folder of a page folder in .frontx/proposals.
-    const real = realOf(file);
+    const real = onDisk(file);
     const [rev, page] = [path.dirname(real), path.dirname(path.dirname(real))];
     if (path.basename(real) !== 'survey.json') return `its file name is ${path.basename(real)}, not survey.json; ${OUT_TARGET}`;
     if (!REVISION.test(path.basename(rev))) return `its folder ${path.basename(rev)} is no revision folder (r1, r2, ...); ${OUT_TARGET}`;
@@ -2544,7 +2530,7 @@ function writeOut(given, text, root) {
     if (!isProposalsPath(path.dirname(page))) return `its page folder ${path.basename(page)} is not in .frontx/proposals; ${OUT_TARGET}`;
     // Only the project surveyed takes its survey: the two proposals folders are compared on their real paths, so a
     // link or another spelling of the same folder passes and another project's folder never does.
-    const own = realOf(path.join(root, '.frontx', 'proposals'));
+    const own = onDisk(path.join(root, '.frontx', 'proposals'));
     if (path.dirname(page) !== own) return `its page folder lies in ${path.dirname(page)}, not in ${own}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`;
     // The record state decides before anything is written, so --out never replaces a written revision's survey.json:
     // by entry() of check-proposal.mjs, the function its publish check uses.
