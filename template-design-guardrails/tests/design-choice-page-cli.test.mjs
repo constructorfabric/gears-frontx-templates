@@ -62,6 +62,13 @@ const copyExample = (root, name) => {
   return page;
 };
 const DECLINED = '# Declined\n\n- Date: 2026-12-10\n- Person\'s words: "Forget it."\n';
+/** Whether the temp folder's volume folds case: a folder made as Case is then also reached as case. */
+const foldsCase = (() => {
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'design-choice-page-case-'));
+  temps.push(dir);
+  mkdirSync(path.join(dir, 'Case'));
+  return existsSync(path.join(dir, 'case'));
+})();
 
 describe.skipIf(process.platform === 'win32')('the documented command lines, run as the documents write them', () => {
   it('references/propose.md: the record folder listing, the revision folder and the skeleton copy, the page and revision checks', () => {
@@ -201,6 +208,19 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     expect([r.status, r.first, r.stderr]).toEqual([0, 'usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>', '']);
     r = sh(root, 'SKILL.md', 'node "$S/scripts/check-proposal.mjs" --nothing');
     expect([r.status, r.stdout, r.stderr.split('\n')[0]]).toEqual([2, '', 'unknown argument: --nothing']);
+  });
+
+  // A volume that folds case (the default on macOS and Windows) lets another spelling reach an existing folder: the
+  // publish check reads the destination by its name on disk. On a case-sensitive volume the other spelling is another
+  // folder, so the case does not arise there and the test is skipped.
+  it.skipIf(!foldsCase)('references/record.md: a refusal checked in Upper as upper is refused, no page folder', () => {
+    const root = project();
+    const page = path.join(root, RECORD, 'Upper');
+    mkdirSync(page, { recursive: true });
+    writeFileSync(path.join(page, '.declined.md.tmp'), DECLINED);
+    const r = sh(root, 'references/record.md', fill(documented('references/record.md', '/.declined.md.tmp"'), { page: 'upper' }));
+    expect([r.status, r.stdout, r.stderr]).toEqual([1, 'declined.md: [record] Upper: no page folder; a mark is published only into its page folder, whose name is a page id (lower-case letters, digits and single hyphens)\n1 finding(s)\n', '']);
+    expect(readdirSync(page)).toEqual(['.declined.md.tmp']);
   });
 });
 
