@@ -675,7 +675,8 @@ function parseHtml(html) {
       if (seen.has(t.tag)) unread.push(`markup the check cannot read: a second <${t.tag}> start tag, which a browser does not open again (it adds the attributes of a second <html> or <body> to the first): ${snippet(html, lt)}`);
       seen.add(t.tag);
     }
-    const attrs = {};
+    // No prototype: an attribute named constructor or __proto__ is held and checked like any other name.
+    const attrs = Object.create(null);
     // A browser keeps the first of two equal names. Every check reads a value as the browser and the page script read
     // it, with its character references decoded: id="answer&#45;form" is the id answer-form, and style="--w: 1&#59
     // background: red" sets background. attrs holds the decoded values; list stays raw, for the address scan and the
@@ -1188,7 +1189,7 @@ function checkAgainstSurvey({ look, declared, drawings, survey, spaceless, add }
       else if (!sameValue(mine.value, value) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is ${snippet(mine.value)} but the look file gives ${clip(value)}; use the look file's value or give the reason in a comment beside it (/* why: ... */)`);
     }
     for (const [name, mine] of declared) {
-      if (!(name.slice(4) in survey.look) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is not in the look file; give the reason in a comment beside it (/* why: ... */)`);
+      if (!Object.hasOwn(survey.look, name.slice(4)) && !enoughWhy(mine.why, spaceless)) add('app-look', `${clip(name)} is not in the look file; give the reason in a comment beside it (/* why: ... */)`);
     }
   }
   const variants = survey.variants;
@@ -3525,7 +3526,7 @@ function publishFindings(folder, name) {
   const highest = rev === top;
   const fields = isChoice ? readFields(fresh.text) : null;
   const status = fields?.get('Status');
-  const column = !isChoice ? MARK_COLUMN[label] : { 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
+  const column = !isChoice ? MARK_COLUMN[label] : { __proto__: null, 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
   if (!column) return refuse(`its Status ${snippet(status ?? '')} names no publication (awaiting selection, selected, declined or replaced)`);
   const said = `the record is ${now.state}`;
   const row = now.state === 'page-findings' ? ROW_OF_STATUS[recordAt(pageFolder, top).fields?.get('Status')] ?? now.state : now.state;

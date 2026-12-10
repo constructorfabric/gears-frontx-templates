@@ -696,8 +696,12 @@ function frameLookPlan(survey) {
 /** The largest raster logo, in bytes, that a look record embeds as a data URI. */
 const RASTER_CAP = 16 * 1024;
 const SVG_ELEMENTS = new Set(['svg', 'symbol', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use']);
-/** An svg element name as an author writes it (svg names are lowercased when read). */
-const svgName = (name) => ({ lineargradient: 'linearGradient', radialgradient: 'radialGradient', clippath: 'clipPath', foreignobject: 'foreignObject' })[name] ?? name;
+/**
+ * An svg element name as an author writes it (svg names are lowercased when read). The table has no prototype, so a
+ * name such as constructor is a name it does not hold and comes back as written.
+ */
+const SVG_NAMES = { __proto__: null, lineargradient: 'linearGradient', radialgradient: 'radialGradient', clippath: 'clipPath', foreignobject: 'foreignObject' };
+const svgName = (name) => SVG_NAMES[name] ?? name;
 const SVG_ATTRIBUTES = new Set([
   'viewbox', 'xmlns', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'clip-path', 'mask', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'transform', 'd', 'cx', 'cy', 'r',
@@ -715,9 +719,11 @@ const COLOR_FUNCTIONS = ['rgb', 'rgba', 'hsl', 'hsla'];
 const TRANSFORM_FUNCTIONS = ['matrix', 'translate', 'scale', 'rotate', 'skewx', 'skewy'];
 /**
  * The functions an svg attribute may call, by attribute; url( only with a fragment of the page (url(#id)), var( only
- * with the name of a custom property and nothing else (var(--brand)), which can load nothing.
+ * with the name of a custom property and nothing else (var(--brand)), which can load nothing. The table has no
+ * prototype: an attribute it does not list, constructor included, may call no function.
  */
 const SVG_FUNCTIONS = {
+  __proto__: null,
   fill: [...COLOR_FUNCTIONS, 'url', 'var'],
   stroke: [...COLOR_FUNCTIONS, 'url', 'var'],
   'stop-color': [...COLOR_FUNCTIONS, 'var'],
