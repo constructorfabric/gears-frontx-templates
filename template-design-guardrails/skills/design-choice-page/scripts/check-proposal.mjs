@@ -305,7 +305,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guardPath } from './link-guard.mjs';
-import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, safeSvgValue, svgName, visible, withoutBlocks } from './page-values.mjs';
+import { asciiTrim, BRAND_USE, FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, FRAME_LOOK_VARS, LOOK_KINDS, LOOK_VALUE_CAPS, RASTER_CAP, SVG_ATTRIBUTES, SVG_ELEMENTS, fontFamilyList, frameLookPlan, lookValueFits, lookValueWhy, safeSvgValue, svgName, visible, withoutBlocks } from './page-values.mjs';
 // The frame-look plan is one of the shared values (scripts/page-values.mjs); the check holds the page to what it
 // generates, and carries the same function under its own name.
 export { frameLookPlan };
@@ -503,6 +503,8 @@ const snippet = (html, at = 0) => JSON.stringify(String(html).slice(at, at + 40)
 const clip = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 40)}...` : s; };
 /** A look kind as a finding names it; a font family list carries the quote advice (a browser drops an invalid list). */
 const kindText = (kind) => (kind === 'font family list' ? `${kind} (a name that starts with a digit or a hyphen goes in single quotes: '2Font')` : kind);
+/** The reason a value of a look key fits no colour, when the shared rules name one (lookValueWhy), after a colon; else nothing. */
+const whyNot = (key, value) => { const why = lookValueWhy(key, value); return why === null ? '' : `: ${why}`; };
 /** An argument echoed in an input error: its first and last 20 characters, so a long path still shows its page id. */
 const clipEnds = (value) => { const s = String(value); return s.length > 40 ? `${s.slice(0, 20)}...${s.slice(-20)}` : s; };
 /** The most entries a finding lists from a page: each entry is cut already, and the list is cut too. */
@@ -1316,7 +1318,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
     // the inherited properties the plain object carries.
     const kind = Object.hasOwn(LOOK_KINDS, key) ? LOOK_KINDS[key] : undefined;
     if (kind === undefined) add('app-look', `${clip(name)} is not a property the drawing kit defines`);
-    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kindText(kind)}`);
+    else if (!lookValueFits(key, mine.value)) add('app-look', `${clip(name)} is not a ${kindText(kind)}${whyNot(key, mine.value)}`);
   }
   // The generated frame-look block, reconstructed from the look record beside the page (or from nothing when
   // there is none): at most one, right after the frame block, equal to what the record generates. Placement is
@@ -3080,7 +3082,7 @@ function surveyShape(survey) {
       // A legacy "unresolved" stands until the page fills it with a reason (checkAgainstSurvey);
       // every other value must fit the kind of the property the drawing kit defines.
       if (!Object.hasOwn(LOOK_KINDS, key)) wrong.push(`look.${clip(key)} is not a property the drawing kit defines`);
-      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${kindText(LOOK_KINDS[key])}`);
+      else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${kindText(LOOK_KINDS[key])}${whyNot(key, value)}`);
     }
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
