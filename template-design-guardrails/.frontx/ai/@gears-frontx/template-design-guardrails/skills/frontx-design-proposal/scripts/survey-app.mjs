@@ -246,7 +246,9 @@ const NOT_BAND = /btn|button|cta|link|badge|chip|tag|card|title|lead|grid|inner|
  */
 export const SVG_CAP = 64 * 1024;
 const SVG_SHAPES = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use']);
-const JSX_NAMES = { classname: 'class', strokewidth: 'stroke-width', strokelinecap: 'stroke-linecap', strokelinejoin: 'stroke-linejoin', strokemiterlimit: 'stroke-miterlimit', strokeopacity: 'stroke-opacity', strokedasharray: 'stroke-dasharray', strokedashoffset: 'stroke-dashoffset', fillrule: 'fill-rule', fillopacity: 'fill-opacity', cliprule: 'clip-rule', clippath: 'clip-path', stopcolor: 'stop-color', stopopacity: 'stop-opacity', xlinkhref: 'href', 'xlink:href': 'href' };
+// The JSX spelling of an attribute name, by its name in lower case. No prototype: an attribute named constructor or
+// __proto__ is a name the table does not hold, kept as written and refused by the allow-list like any other.
+const JSX_NAMES = { __proto__: null, classname: 'class', strokewidth: 'stroke-width', strokelinecap: 'stroke-linecap', strokelinejoin: 'stroke-linejoin', strokemiterlimit: 'stroke-miterlimit', strokeopacity: 'stroke-opacity', strokedasharray: 'stroke-dasharray', strokedashoffset: 'stroke-dashoffset', fillrule: 'fill-rule', fillopacity: 'fill-opacity', cliprule: 'clip-rule', clippath: 'clip-path', stopcolor: 'stop-color', stopopacity: 'stop-opacity', xlinkhref: 'href', 'xlink:href': 'href' };
 const DROPPED = /^(class|style|on\w+|aria-(?!hidden$)[\w-]+|role|focusable|tabindex|data-[\w-]+|xmlns:\w+|xml:\w+|version|key|ref)$/;
 /** The dropped attributes that would have styled or run something: the survey names them under removed. */
 const NAMED_DROP = /^(class|style|on\w+)$/;
@@ -1679,7 +1681,8 @@ function menuOwnRules(root, layoutDir, shellCss) {
   return [...css].sort().flatMap((f) => cssRules(f, rel(root, f)));
 }
 
-const RASTER = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+// The raster types by file extension. No prototype (and MAGIC below): a logo named logo.constructor is no image type.
+const RASTER = { __proto__: null, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const CODE_EXT = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
 
 /** A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package. */
@@ -1726,6 +1729,7 @@ const IMPORT_SPAN = 2000;
 
 /** The first bytes each raster type starts with. */
 const MAGIC = {
+  __proto__: null,
   png: (b) => b.length > 8 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG',
   jpg: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   gif: (b) => b.toString('latin1', 0, 4) === 'GIF8',

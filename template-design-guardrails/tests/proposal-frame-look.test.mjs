@@ -21,9 +21,10 @@
  *   color(srgb|srgb-linear|display-p3) to sRGB by the CSS Color 4 formulas,
  *   channels clipped, alpha below 1 to nothing.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -1358,6 +1359,59 @@ describe('the generated frame-look block', () => {
       expect(blockFindings(withBlock(plan.css), { look, colorScheme: 'light', frameFallback: plan.fallback })).toEqual([]);
       const lined = check.frameLookPlan({ look: { ...look, muted: '#595959', line: '#8c8c8c' } });
       expect(lined.css).toBe(':root {\n  --bg: #ffffff; --text: #767676;\n  --raise: #ffffff; --raise-2: #ffffff;\n  --muted: #595959; --line: #8c8c8c;\n  --surface-edge: #8c8c8c;\n}');
+    });
+  });
+
+  // A name read from a page, a record or a logo is looked up in a table with no prototype, or by its own keys alone:
+  // the inherited names constructor, toString, __proto__ and hasOwnProperty answer as a name the table does not hold,
+  // never as a value of Object.prototype and never with a throw. The same tests stand in both test sets.
+  describe('the names both design skills look up by their own keys', () => {
+    const INHERITED = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+    const values = () => import(pathToFileURL(path.join(skill, 'scripts/page-values.mjs')).href);
+    const findings = (page, survey = null) => check.checkPage(page, { survey }).findings;
+    const dirs = [];
+    afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+
+    it('gives an svg element name and an svg attribute name the answer of a name the tables do not hold', async () => {
+      const { svgName, safeSvgValue } = await values();
+      expect(svgName('lineargradient')).toBe('linearGradient');
+      for (const name of INHERITED) {
+        expect(svgName(name), name).toBe(name);
+        for (const value of ['x(1)', 'url(#a)', 'rgb(0 0 0)', '#000']) {
+          expect(safeSvgValue(name, value), `${name}=${value}`).toBe(safeSvgValue('no-such-attribute', value));
+        }
+      }
+    });
+
+    it('names an svg element called constructor in the finding of an end tag that does not close it, run as a command', () => {
+      // Its real path: the check does not follow a link on the way, and the system's temporary folder may be one.
+      const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'fx-names-')));
+      dirs.push(dir);
+      const page = path.join(dir, 'page.html');
+      writeFileSync(page, '<svg><constructor></b></svg>');
+      const run = spawnSync(process.execPath, [path.join(skill, 'scripts/check-proposal.mjs'), page], { encoding: 'utf8' });
+      const out = `${run.stdout}${run.stderr}`;
+      expect(out).toContain('the end tag </b> inside <constructor> does not close it; close <constructor> with /> or </constructor> before </b>');
+      expect(out).not.toContain('native code');
+    });
+
+    it('checks an attribute of an inlined logo named by an inherited name like any other name', () => {
+      const page = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
+      const marks = (attr) => {
+        const after = page.replace('<path d="M10 10h12v12H10z"/></symbol>', `<path d="M10 10h12v12H10z" ${attr}="x"/></symbol>`);
+        expect(after, attr).not.toBe(page);
+        return findings(after).filter((f) => f.startsWith('[mark]'));
+      };
+      const unknown = (name) => [`[mark] the logo definition (svg.brand-defs) carries the attribute ${name}, which an inlined mark may not`];
+      expect(marks('nosuchname')).toEqual(unknown('nosuchname'));
+      // Attribute names are read in lower case, as a browser reads them.
+      for (const name of INHERITED) expect(marks(name), name).toEqual(unknown(name.toLowerCase()));
+    });
+
+    it('reads a --d- name of the page against the look record by the record\'s own keys alone', () => {
+      const own = (key) => findings(fillSkeleton(`.d-app { --d-${key}: #000000; }`), { look: { bg: '#ffffff' } }).filter((f) => f.includes(`--d-${key} `));
+      expect(own('nosuchname').some((f) => /^\[app-look\] --d-nosuchname is not in /.test(f))).toBe(true);
+      for (const name of INHERITED) expect(own(name), name).toEqual(own('nosuchname').map((f) => f.replaceAll('nosuchname', name)));
     });
   });
 });

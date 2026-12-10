@@ -329,6 +329,29 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect(svgRoot(svgLogo(text))).toBe(OLD_SVG_ROOT.test(text));
   });
 
+  // A logo's attribute names and its file's extension are looked up in tables with no prototype: an inherited name is a
+  // name they do not hold, and the logo is read as with any other unknown name.
+  const INHERITED = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+  it('drops an attribute of an .svg logo named by an inherited name as it drops any unknown name', () => {
+    const mark = (attr) => survey.survey(svgLogo(`<svg viewBox="0 0 32 32"><path d="M0 0h32v32H0z" ${attr}="x"/></svg>`)).brandMark;
+    const unknown = mark('nosuchname');
+    expect(unknown.kind).toBe('svg');
+    expect(unknown.why).toMatch(/, its SVG inlined without nosuchname$/);
+    // Attribute names are read in lower case.
+    for (const name of INHERITED) expect(mark(name), name).toEqual(JSON.parse(JSON.stringify(unknown).replaceAll('nosuchname', name.toLowerCase())));
+  });
+
+  it('reads a logo file whose extension is an inherited name as a file of any other unknown extension', () => {
+    const mark = (ext) => {
+      const root = withLogo(writeTopApp(tempDir()), `./logo.${ext}`);
+      writeFileSync(path.join(root, 'src-app/app/layout', `logo.${ext}`), PNG);
+      return survey.survey(root).brandMark;
+    };
+    const unknown = mark('nosuchext');
+    expect(unknown.kind).toBe('logo');
+    for (const ext of INHERITED) expect(mark(ext), ext).toEqual(JSON.parse(JSON.stringify(unknown).replaceAll('nosuchext', ext)));
+  });
+
   it('checks the root of an .svg logo with many leading comments in time', () => {
     const comments = (n) => `${'<!---->'.repeat(n)}x`;
     expect(OLD_SVG_ROOT.test('<!-- a --> text <!-- b --><svg>')).toBe(true);
