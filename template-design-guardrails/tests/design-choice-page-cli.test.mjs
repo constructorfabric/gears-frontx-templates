@@ -266,15 +266,16 @@ const check = (root, arg) => {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 };
 
-// Every name on the checked path in the wrong case (this block is the same text in both skills' command-line tests). On
-// a volume that folds case another spelling reaches the same file or folder, and the check takes every name on the path
-// by its name on disk: the answer for any spelling is the answer for the name on disk, so a record file is read as one
-// whatever its spelling, and a file whose name on disk is no record name is never read as that record (`clean: false`:
-// never clean). A name not made yet has no name on disk: it keeps the spelling typed and is held to the exact names, so
-// a temporary file or a page id not made yet, typed in another case, is no such file. `only` names the one skill a row
+// Every mark and temporary file name in the wrong case (this block is the same text in both skills' command-line tests).
+// On a volume that folds case another spelling reaches the same file, and the check takes the name by its name on disk:
+// the answer for any spelling is the answer for the name on disk, so a mark or a temporary record file is read as one
+// whatever its spelling, and a file whose name on disk is no such name is never read as one (`clean: false`: never
+// clean; the tag is on mark and temporary file names only). A name not made yet has no name on disk: it keeps the
+// spelling typed and is held to the exact names, so a temporary file or a page id not made yet, typed in another case,
+// is no such file. The folder names on the path are held by the folder tests above. `only` names the one skill a row
 // holds for. Each row lays out `disk` under the record folder: a mark (`mark`, the text of its record name), a record of
-// a worked example's r1 moved to that name (`record`), a worked example with that name renamed from `right`
-// (`example`), or only the folder above it (`missing`, where `disk` is the name typed).
+// a worked example's r1 moved to that name (`record`), or only the folder above it (`missing`, where `disk` is the name
+// typed).
 const NAME_CASE_ROWS = [
   { lay: 'mark', right: 'p/declined.md', disk: 'p/declined.md', typed: 'p/DECLINED.md' },
   { lay: 'mark', right: 'p/declined.md', disk: 'p/Declined.md', typed: 'p/declined.md', clean: false },
@@ -290,18 +291,8 @@ const NAME_CASE_ROWS = [
   { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.CHOICE.md.tmp', typed: 'invite-teammate/r1/.choice.md.tmp' },
   { lay: 'record', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.choice.md.tmp', typed: 'invite-teammate/r1/.CHOICE.md.tmp', clean: false },
   { lay: 'missing', right: 'invite-teammate/r1/.CHOICE.md.tmp', disk: 'invite-teammate/r1/.Choice.md.tmp', typed: 'invite-teammate/r1/.Choice.md.tmp' },
+  // Any other file given is read as a page, whatever its spelling.
   { lay: 'record', right: 'invite-teammate/r1/CHOICE.md', disk: 'invite-teammate/r1/CHOICE.md', typed: 'invite-teammate/r1/choice.md' },
-  { lay: 'record', right: 'invite-teammate/r1/CHOICE.md', disk: 'invite-teammate/r1/Choice.md', typed: 'invite-teammate/r1/CHOICE.md' },
-  { lay: 'example', right: 'team-tasks/r2/proposal.html', disk: 'team-tasks/r2/proposal.html', typed: 'team-tasks/r2/PROPOSAL.html' },
-  { lay: 'example', right: 'team-tasks/r2/proposal.html', disk: 'team-tasks/r2/Proposal.html', typed: 'team-tasks/r2/proposal.html' },
-  { lay: 'example', right: 'team-tasks/r2/look.json', disk: 'team-tasks/r2/look.json', typed: 'team-tasks/r2/Look.json', only: 'design-choice-page' },
-  { lay: 'example', right: 'team-tasks/r2/look.json', disk: 'team-tasks/r2/LOOK.json', typed: 'team-tasks/r2/look.json', only: 'design-choice-page' },
-  { lay: 'example', right: 'team-tasks/r2/survey.json', disk: 'team-tasks/r2/survey.json', typed: 'team-tasks/r2/Survey.json', only: 'frontx-design-proposal' },
-  { lay: 'example', right: 'team-tasks/r2/survey.json', disk: 'team-tasks/r2/SURVEY.json', typed: 'team-tasks/r2/survey.json', only: 'frontx-design-proposal' },
-  { lay: 'example', right: 'team-tasks/r2', disk: 'team-tasks/r2', typed: 'team-tasks/R2' },
-  { lay: 'example', right: 'team-tasks/r2', disk: 'team-tasks/R2', typed: 'team-tasks/r2', clean: false },
-  { lay: 'example', right: 'team-tasks', disk: 'team-tasks', typed: 'Team-Tasks' },
-  { lay: 'example', right: 'team-tasks', disk: 'Team-Tasks', typed: 'team-tasks', clean: false },
   { lay: 'missing', right: 'notes', disk: 'Notes', typed: 'Notes' },
 ];
 const MARK_TEXT = {
@@ -314,17 +305,13 @@ describe.skipIf(!foldsCase || process.platform === 'win32')('the check takes eve
     const at = (rel) => path.join(root, REC, rel);
     mkdirSync(path.dirname(at(row.disk)), { recursive: true });
     if (row.lay === 'mark') writeFileSync(at(row.disk), MARK_TEXT[path.basename(row.right).replace(/^\.(.*)\.tmp$/, '$1')]);
-    if (row.lay === 'record' || row.lay === 'example') {
-      const name = row.right.split('/')[0];
-      cpSync(path.join(skill, 'assets/proposals', name), at(name), { recursive: true });
-      rmSync(at(`${name}/CHOICE.selected.md`), { force: true });
-    }
     if (row.lay === 'record') {
+      cpSync(path.join(skill, 'assets/proposals/invite-teammate'), at('invite-teammate'), { recursive: true });
+      rmSync(at('invite-teammate/CHOICE.selected.md'), { force: true });
       const text = readFileSync(at('invite-teammate/r1/CHOICE.md'));
       rmSync(at('invite-teammate/r1/CHOICE.md'));
       writeFileSync(at(row.disk), text);
     }
-    if (row.lay === 'example' && row.disk !== row.right) renameSync(at(row.right), at(row.disk));
   };
   const answer = (r) => [r.status, r.stdout, r.stderr];
 
