@@ -5,6 +5,8 @@
  *
  * - `surveyed` (references/record.md, "Entering again", row 6): the survey written and the framing questions asked,
  *   kept for the next entry, in r1 and in a later revision.
+ * - a record whose Status is missing, unknown or mixed (row 11): its one way out, the answer published as the next
+ *   revision with Replaces naming it, and the publication after that.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -108,5 +110,58 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
     expect(JSON.parse(readText(path.join(root, page, 'r3/survey.json'))).request).toBe('Show the list as cards.');
     expect(stateOf(root, page)).toBe('uncommitted');
     expect(existsSync(path.join(root, page, 'r2/CHOICE.md'))).toBe(true);
+  });
+});
+
+describe('a record whose Status is missing, unknown or mixed: the answer goes into the next revision', () => {
+  const page = '.frontx/proposals/team-tasks';
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
+  const KINDS = {
+    missing: (t) => t.replace(/^- Status:.*\n/m, ''),
+    unknown: (t) => set(t, 'Status', 'pending'),
+    mixed: (t) => set(t, 'Chosen', 'design'),
+  };
+  /** Publishes `text` as `rev`'s CHOICE.md as record.md, invariant 1, says: the temporary file, its check, mv -f. */
+  const publish = (root, rev, text) => {
+    const tmp = `${page}/${rev}/.CHOICE.md.tmp`;
+    writeFileSync(path.join(root, tmp), text);
+    const checked = check(root, tmp);
+    if (checked.code === 0) execFileSync('mv', ['-f', tmp, `${page}/${rev}/CHOICE.md`], { cwd: root });
+    return checked;
+  };
+
+  it.each(Object.keys(KINDS))('Status %s: r3 replaces r2, which stays as it is; the next choice is recorded in r3', (kind) => {
+    const root = project();
+    cpSync(example, path.join(root, page), { recursive: true });
+    rmSync(path.join(root, page, 'CHOICE.selected.md'));
+    const awaiting = readText(path.join(example, 'r2/CHOICE.md'));
+    const damaged = KINDS[kind](awaiting);
+    writeFileSync(path.join(root, page, 'r2/CHOICE.md'), damaged);
+    expect(stateOf(root, page)).toBe('record-findings');
+    // Publishing over r2 is refused, naming the way out.
+    const over = publish(root, 'r2', awaiting);
+    expect(over.code).toBe(1);
+    expect(over.lines[0]).toContain('nothing is published over it: ask the person; the answer goes into a new revision r3 with Replaces r2');
+    // The way out: references/revise.md, step 2 (the copy, the page set to its own folder), then step 3.
+    const step = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+    const block = /```bash\n([\s\S]*?)```/.exec(step)[1].replaceAll('r<n+1>', 'r3').replaceAll('r<n>', 'r2').replaceAll('<page-id>', 'team-tasks');
+    execFileSync('sh', ['-c', block], { cwd: root, stdio: 'pipe' });
+    const html = path.join(root, page, 'r3/proposal.html');
+    writeFileSync(html, readText(html).replaceAll('<code>r2</code>', '<code>r3</code>').replaceAll('revision r2)', 'revision r3)').replace('Changed since r1:', 'Changed since r2:'));
+    expect(stateOf(root, page)).toBe('uncommitted');
+    const r3 = set(set(awaiting, 'Revision', 'r3'), 'Replaces', 'r2');
+    expect(publish(root, 'r3', r3)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(check(root, page)).toEqual({ code: 0, lines: [`r2/CHOICE.md: [history] its Status is ${kind === 'mixed' ? 'mixed with its decision fields' : kind}; kept as it is, damaged history that r3 replaces`, 'state: awaiting', 'clean: 0 findings'] });
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
+    // r2 takes the same bytes only: no refusal, its own findings still reported by the content check.
+    expect(publish(root, 'r2', awaiting).lines[0]).toContain('r2 is below the highest revision r3');
+    const same = publish(root, 'r2', damaged);
+    expect(same.lines.filter((l) => l.startsWith('CHOICE.md: [record] team-tasks/r2: '))).toEqual([]);
+    expect(same.code).toBe(1);
+    // A second entry: the person chooses, recorded in r3.
+    const chosen = set(set(readText(path.join(example, 'CHOICE.selected.md')), 'Revision', 'r3'), 'Replaces', 'r2');
+    expect(publish(root, 'r3', chosen)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(stateOf(root, page)).toBe('selected');
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
   });
 });

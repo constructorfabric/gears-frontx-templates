@@ -110,7 +110,7 @@ describe('the entry state of a page folder, over every state of its marks and it
   const SHAPES = ['absent', 'whole', 'empty', 'no-heading', 'bad-date', 'unquoted'];
   // template: a bare copy of templates/CHOICE.md; placeholder: a written record whose Revision keeps the template's.
   const D4 = ['absent', 'names-it', 'names-another', 'template', 'placeholder', 'not-a-file', 'over-cap'];
-  const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unwritten', 'missing', 'not-a-file', 'over-cap', 'malformed', 'names-another'];
+  const D6 = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unknown', 'mixed', 'unwritten', 'missing', 'not-a-file', 'over-cap', 'malformed', 'names-another'];
   const REPLACES = ['r1', 'r3', 'none', 'R1'];
   const D7 = ['awaiting', 'selected', 'declined', 'replaced-from-feedback', 'replaced-from-selected', 'replaced-from-declined', 'mixed', 'unknown'];
   const D8 = ['clean', 'record', 'page', 'both'];
@@ -160,7 +160,7 @@ describe('the entry state of a page folder, over every state of its marks and it
     }
     // Rows 5 and 6: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 7.
     // With survey.json alone (no CHOICE.md, no page) it is row 6, kept; otherwise row 5, removed.
-    const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
+    const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'unknown', 'mixed', 'missing'];
     if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : c.d4 === 'absent' && !c.page ? 'surveyed' : 'uncommitted';
     // Row 7: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
     if (c.d4 !== 'names-it') return 'damaged';
@@ -173,7 +173,10 @@ describe('the entry state of a page folder, over every state of its marks and it
     // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 11), not a broken lineage.
     const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7) || (c.top === 2 && ['none', 'R1'].includes(c.rep));
     if (pair) return recordFinding ? 'record-findings' : 'replace-pending';
-    if ((c.top === 2 && (c.rep === 'r3' || c.prev !== 'replaced')) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
+    // Row 10: a revision before that is neither replaced nor, named under Replaces, a record whose Status is missing,
+    // unknown or mixed (row 11's way out, kept as damaged history).
+    const history = ['unknown', 'mixed'].includes(c.prev) && c.rep === 'r1';
+    if ((c.top === 2 && (c.rep === 'r3' || (c.prev !== 'replaced' && !history))) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
     if (recordFinding) return 'record-findings';
     if (c.d7 === 'declined') return 'revision-declined';
     if (c.d8 !== 'clean') return 'page-findings';
@@ -787,8 +790,10 @@ describe('the publication of a record and a mark, and a record folder the check 
     for (const [first, second, want] of [
       [recordIn(1, 'selected'), awaiting, 'replace-pending'],
       [recordIn(1, 'declined'), awaiting, 'replace-pending'],
-      [set(recordIn(1, 'selected'), 'Route', NONE), awaiting, 'damaged'],
-      [set(recordIn(1, 'declined'), 'Chosen', 'a'), awaiting, 'damaged'],
+      // A selected or declined r1 mixed with its decision fields is no pair: r2 naming it is the way out of row 11,
+      // r1 kept as damaged history, r2 deciding.
+      [set(recordIn(1, 'selected'), 'Route', NONE), awaiting, 'awaiting'],
+      [set(recordIn(1, 'declined'), 'Chosen', 'a'), awaiting, 'awaiting'],
       [recordIn(1, 'selected'), recordIn(2, 'selected'), 'lineage-broken'],
       [recordIn(1, 'declined'), recordIn(2, 'selected'), 'lineage-broken'],
       [recordIn(1, 'selected'), recordIn(2, 'declined'), 'lineage-broken'],

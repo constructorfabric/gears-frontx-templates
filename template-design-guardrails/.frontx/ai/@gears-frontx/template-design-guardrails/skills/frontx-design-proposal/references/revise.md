@@ -13,6 +13,8 @@ What happens to `r<n>/CHOICE.md` depends on what that revision was:
 - awaiting selection: the feedback is recorded first, in one publication of the whole file (`references/record.md`, "Entering again", invariant 1): Status `replaced`, "Person's words" the reply quoted word for word, Chosen, Answers and Requested changes as far as the reply settles them; Selected on and every "Build hand-off" field stay `none yet`;
 - selected (a substantial new design request changes the chosen page) or declined (the person who refused asks to see a design): nothing is written in `r<n>` yet. Its Selection and "Build hand-off" fields keep the person's earlier choice and the hand-off filled from it, or the refusal and its date, and its Status becomes `replaced` only after `r<n+1>` is published (step 3); the new request is quoted in `r<n+1>`.
 
+- a Status missing, unknown or mixed (`references/record.md`, "Entering again", row 11): nothing is ever written in `r<n>`, which stays as it is, damaged history; the person's answer is `r<n+1>`, which names it under Replaces.
+
 The old page is not changed: it records what was shown.
 
 ## 2. Copy and edit by sections
