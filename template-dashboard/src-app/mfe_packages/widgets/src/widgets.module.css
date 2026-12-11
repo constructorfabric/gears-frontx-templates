@@ -49,6 +49,18 @@
   font-size: var(--text-micro-size);
 }
 
+/* A pie slice's value or share on the slice: the tile text colour, which reads on a tile fill, with a card halo
+   over any slice colour. */
+.pieSliceLabel {
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+  font-size: var(--text-micro-size);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The value of a series' lowest or highest point beside its mark: body text contrast, with a card halo over lines and areas. */
 .extremeLabel {
   fill: var(--foreground);

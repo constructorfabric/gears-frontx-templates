@@ -997,6 +997,37 @@ describe('pie_chart', () => {
     expect(container.querySelector('[class*="pieCenter"]')).toBeNull();
   });
 
+  it('writes no slice label without slice_labels, as before', () => {
+    for (const asked of [{}, { slice_labels: 'none' as const }]) {
+      const { container, unmount } = render(<PieChart payload={{ render: asked, data: { slices: [{ label: 'North', value: 70 }, { label: 'South', value: 30 }] } }} label="Share" />);
+      expect(container.querySelectorAll('text[class*="pieSliceLabel"]')).toHaveLength(0);
+      unmount();
+    }
+  });
+
+  it.each([
+    ['value', ['70', '25']],
+    ['share', ['70%', '25%']],
+  ] as const)('writes the %s of each slice on the slice, and none on a slice too small for it', (slice_labels, expected) => {
+    const slices = [{ label: 'North', value: 70 }, { label: 'South', value: 25 }, { label: 'East', value: 4.5 }, { label: 'West', value: 0.5 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels }, data: { slices } }} label="Share" />);
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(expected);
+  });
+
+  it('computes a share over the sum of the slices above 0, and writes none on a slice at or below it', () => {
+    const slices = [{ label: 'North', value: 60 }, { label: 'South', value: 30 }, { label: 'Lost', value: -10 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels: 'share' }, data: { slices } }} label="Share" />);
+    // Of 60 and 30 over the positive sum of 90, not over the sum of 80: 66.67% and 33.33%, and the negative slice writes none.
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(['66.67%', '33.33%']);
+  });
+
+  it('keeps the shares of a total past the largest number: they stay half and half, not 0', () => {
+    // Two slices of 1e308 sum to Infinity, so the shares are judged over the largest value, as the treemap does.
+    const slices = [{ label: 'North', value: 1e308 }, { label: 'South', value: 1e308 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels: 'share' }, data: { slices } }} label="Share" />);
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(['50%', '50%']);
+  });
+
   it('checks that a total stands in a donut, and that a centre caption comes with a total', () => {
     expect(checkPie({ radius: ['60%', '80%'], center: 'total', center_label: 'x' })).toBeNull();
     expect(checkPie({ center: 'none' })).toBeNull();

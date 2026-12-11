@@ -118,6 +118,15 @@
             "center_label": {
               "type": "string",
               "description": "Optional short caption under the total. Allowed with center total only (a cross-check the widget runs)."
+            },
+            "slice_labels": {
+              "enum": [
+                "none",
+                "value",
+                "share"
+              ],
+              "default": "none",
+              "description": "What a slice writes on itself, at the middle of its ring: value, its delivered value formatted by value_format; share, its percent of the sum of the slices above 0; none. A slice whose text does not fit it there writes none, and a slice at or below 0 writes no share. The tooltip, the legend and the text alternative still name every slice. Without it, none."
             }
           }
         }
