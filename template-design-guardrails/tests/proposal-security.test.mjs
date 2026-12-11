@@ -550,14 +550,15 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect([...coded.removed].sort()).toEqual(['class', 'onclick', 'style']);
   });
 
-  // Each attribute appears once: the root's own aria-hidden gives way to the one the cleaning writes, and a second copy
-  // of any other attribute is dropped, the first kept as an HTML parser keeps it.
+  // Each attribute appears once: the root's own aria-hidden gives way to the one the cleaning writes, and of two copies
+  // of any other attribute the first that survives cleaning is kept.
   it.each([
     ['aria-hidden="false" first', '<svg aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
     ['aria-hidden twice', '<svg aria-hidden="true" aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
     ['aria-hidden from code', '<svg aria-hidden={"false"} viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
     ['viewBox in two spellings', '<svg viewBox="0 0 1 1" viewbox="0 0 9 9"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
     ['fill twice on a shape', '<svg viewBox="0 0 1 1"><path d="M0 0" fill="red" fill="blue"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0" fill="red"/></svg>'],
+    ['fill twice, the first removed', '<svg viewBox="0 0 1 1"><path d="M0 0" fill="url(http://x)" fill="red"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0" fill="red"/></svg>'],
   ])('writes each attribute once: %s', (_, source, svg) => {
     expect(survey.sanitizeSvg(source).svg).toBe(svg);
   });
@@ -775,6 +776,9 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(result.lookFrom.font).toBe('kit theme.css --font-sans');
     expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.th-case', value: survey.KIT_HIDDEN }));
     expect(survey.kitValueFits('calc(var(--radius) - 2px)')).toBe(true);
+    // A var() in a calc() may hold a number or a length, each var() on its own; kinds no reading of the var()s fits stay hidden.
+    for (const v of ['calc(var(--count) * 8px)', 'calc(var(--space) * var(--scale))', 'calc(var(--s) * 4)', 'calc(var(--s) + 4px)']) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of ['calc(var(--s) * 2px * 3px)', 'calc(var(--s) + 4px + 2)', 'calc(2px / (var(--s) * 1px))', 'calc(1A * 8px)']) expect(survey.kitValueFits(v), v).toBe(false);
     // Every kind has a length cap read before its shape, a calc of lengths included, and it is read on the value as written,
     // before a var() is read as 0; a var() counts only with a name of the property shape and cap.
     const longCalc = `calc(${Array.from({ length: 10 }, (_, i) => `var(--${'n'.repeat(60)}${i})`).join(' + ')})`;

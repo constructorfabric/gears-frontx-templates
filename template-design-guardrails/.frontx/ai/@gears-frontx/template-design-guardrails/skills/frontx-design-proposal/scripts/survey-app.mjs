@@ -475,7 +475,7 @@ export function sanitizeSvg(source) {
       if (!SVG_ATTRIBUTES.has(attr)) { removed.add(attr); continue; }
       if (!safeSvgValue(attr, value)) { removed.add(`${attr}="${value}"`); continue; }
       const outName = { viewbox: 'viewBox', gradientunits: 'gradientUnits', gradienttransform: 'gradientTransform', clippathunits: 'clipPathUnits', maskunits: 'maskUnits', preserveaspectratio: 'preserveAspectRatio' }[attr] ?? attr;
-      // Each attribute once, the first kept, as an HTML parser keeps it: a second copy is dropped.
+      // Each attribute once: the first copy that survives cleaning is kept, any later copy is dropped.
       if (!attrs.some(([n]) => n === outName)) attrs.push([outName, value]);
     }
     const outTag = svgName(name);
@@ -879,8 +879,8 @@ const KIT_NAME_CAP = 64;
 export const KIT_HIDDEN = '[a kit value that fits no look kind]';
 /**
  * Whether a kit value may stand as it is: the value as written is within the cap of a look kind (LOOK_VALUE_CAPS) and,
- * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and, with each var(--name) read as the
- * length 0px, a length toPx reads (a calc of lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
+ * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and toPx reads a length from it with
+ * each var(--name) read as 0 of either kind, a number or a length (a calc of lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
  * fallback. Anything else, text, markup, a path or an address, is replaced by KIT_HIDDEN.
  */
 const KIT_CALC_CAP = 200;
@@ -896,7 +896,7 @@ export const kitValueFits = (value) => {
   const tripled = value.replace(KIT_VAR, '0 0 0');
   return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind]
     && (fits(bare) || (kind === 'colour' && (fits(tinted) || fits(tripled)))))
-    || (value.length <= KIT_CALC_CAP && toPx(value.replace(KIT_VAR, '0px')) !== null);
+    || (value.length <= KIT_CALC_CAP && toPx(value, KIT_VAR) !== null);
 };
 /**
  * The rules of a project or kit CSS file read through read(); kitStyle only for the kit's own style files. In a kit rule
@@ -1300,9 +1300,10 @@ function resolveVars(raw, lookup, depth = 0, cache = new Map()) {
  * A length in px: px, rem (16 px), or a calc() of them; null for anything
  * else, so a caller reads null as "unknown". A malformed number (more than
  * one dot, a lone dot or dash) is unknown too, and the plain branch never
- * returns NaN or Infinity.
+ * returns NaN or Infinity. With kitVar, each match of it in a calc() is a value of either kind, a number or a
+ * length, and the calc() is read when some kind of each gives a length.
  */
-function toPx(value) {
+function toPx(value, kitVar = null) {
   if (value === null || value === undefined) return null;
   const v = String(value).trim();
   const plain = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem)?$/.exec(v);
@@ -1315,10 +1316,12 @@ function toPx(value) {
   if (!calc) return null;
   // A number is read from its first digit only (the look-behind), so a long run of digits is scanned once, not once per digit.
   // A length keeps its kind as an L after its px value, so the parser can refuse what a browser drops.
-  const expr = calc[1].replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => `${Number(n) * 16}L`).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1L');
-  if (!/^[\d.+\-*/()\sL]+$/.test(expr)) return null;
-  const typed = calcTyped(expr);
-  return typed?.length ? typed.v : null;
+  // A kit var() becomes 0A, a 0 of either kind; an A written in the value itself is unknown.
+  if (kitVar && calc[1].replace(kitVar, '').includes('A')) return null;
+  const expr = (kitVar ? calc[1].replace(kitVar, '0A') : calc[1]).replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => `${Number(n) * 16}L`).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1L');
+  if (!(kitVar ? /^[\d.+\-*/()\sLA]+$/ : /^[\d.+\-*/()\sL]+$/).test(expr)) return null;
+  const typed = calcTyped(expr, Boolean(kitVar));
+  return typed && typed.length !== false ? typed.v : null;
 }
 
 /** The deepest nesting of parentheses a calc() body may hold (a nested calc( counts as one); deeper is unknown. */
@@ -1348,8 +1351,12 @@ export function calcValue(body) {
   return calcTyped(body)?.v ?? null;
 }
 
-/** calcValue with the kind of its result: { v, length } (length false for a number), or null. */
-function calcTyped(body) {
+/**
+ * calcValue with the kind of its result: { v, length } (length false for a number, null for either kind), or null.
+ * With either, an A right after a number marks a value of either kind: times a length or divided it is a number, beside
+ * a length or a number in + or - it is that kind, and a length times a length stays null.
+ */
+function calcTyped(body, either = false) {
   const s = String(body);
   let i = 0;
   let depth = 0;
@@ -1365,8 +1372,8 @@ function calcTyped(body) {
     const num = CALC_NUMBER.exec(s);
     if (num) {
       i = CALC_NUMBER.lastIndex;
-      const length = s[i] === 'L';
-      if (length) i += 1;
+      const length = s[i] === 'L' ? true : either && s[i] === 'A' ? null : false;
+      if (length !== false) i += 1;
       cur = { t: 'num', v: Number(num[0]), length, ws };
       return;
     }
@@ -1393,7 +1400,9 @@ function calcTyped(body) {
       advance();
       const r = value();
       if (op === '*' ? v.length && r.length : r.length) refuse();
-      v = { v: op === '*' ? v.v * r.v : v.v / r.v, length: v.length || r.length };
+      // A value of either kind times a length is a number, a divisor is a number: the result keeps the other kind.
+      const length = op === '/' ? v.length : v.length || r.length || (v.length === null || r.length === null ? null : false);
+      v = { v: op === '*' ? v.v * r.v : v.v / r.v, length };
     }
     return v;
   };
@@ -1405,8 +1414,8 @@ function calcTyped(body) {
       advance();
       if (!cur.ws) refuse(); // CSS needs white space on both sides of + and -
       const r = product();
-      if (v.length !== r.length) refuse();
-      v = { v: op === '+' ? v.v + r.v : v.v - r.v, length: v.length };
+      if (v.length !== null && r.length !== null && v.length !== r.length) refuse();
+      v = { v: op === '+' ? v.v + r.v : v.v - r.v, length: v.length ?? r.length };
     }
     return v;
   }
