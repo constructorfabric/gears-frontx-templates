@@ -1,4 +1,5 @@
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
+import { useCallback, useLayoutEffect, useState } from 'react';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, useOffset, usePlotArea, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -247,6 +248,18 @@ function EndLabel(props: LabelProps & { text?: string; last?: number; tops?: Lab
 export interface ExtremeRows {
   min?: number;
   max?: number;
+}
+
+/**
+ * The offsets of the laid-out chart, which the chart counts its legend's measured box into over its axes and margins:
+ * a legend above or below the plot takes its height from it. One component type for every render; it draws nothing.
+ */
+function LegendOffsetsOf({ report }: { report: (offsets: { top: number; bottom: number }) => void }) {
+  const offset = useOffset();
+  useLayoutEffect(() => {
+    if (offset) report({ top: offset.top, bottom: offset.bottom });
+  }, [offset, report]);
+  return null;
 }
 
 // About the width of one micro text character, for the room an extreme or reference label takes.
@@ -545,6 +558,11 @@ export function CartesianChart({
   // `decimals` fixes the fraction digits at least as hard as `max_decimals` caps them, so 0 of either promises whole values.
   const wholeTicks = wholeTicksOf(value_format, compoundUnit);
   const [measure, { width, height }] = useElementSize();
+  // The chart's offsets, which hold the height its legend takes, as the laid-out chart reports them (`LegendOffsetsOf`).
+  const [legendOffsets, setLegendOffsets] = useState<{ top: number; bottom: number } | null>(null);
+  const reportLegendOffsets = useCallback((next: { top: number; bottom: number }) => {
+    setLegendOffsets((current) => (current !== null && current.top === next.top && current.bottom === next.bottom ? current : next));
+  }, []);
   const laidOut = isLaidOut({ width, height });
   const compact = isCompact(height);
   if (!delivered) return <WidgetCannotBeShown texts={texts} problem="cartesian_chart: no data" />;
@@ -1088,7 +1106,15 @@ export function CartesianChart({
   const valueAxisHeight = (side: 'primary' | 'secondary') => 30 + ((side === 'primary' ? render.y_axis : render.y_axis_secondary)?.label ? AXIS_TITLE : 0);
   const plotWidth = horizontal ? width - categoryWidth - 8 : levelPlotWidth - leftOverhang - rightOverhang;
   // A horizontal bar's thickness: its share of the plot's height.
-  const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8;
+  // The height a legend above or below the plot takes from it, as the laid-out chart reserves it: the offsets hold the
+  // legend's measured box over the axes, so what they hold over the axes is the legend's. Nothing is subtracted before
+  // the chart reports the offsets, and a legend beside the plot takes width, not height.
+  const legendAt = legend === 'none' ? 'none' : render.legend_position ?? 'bottom';
+  const legendHeight =
+    !horizontal || legendAt === 'none' || (legendAt !== 'top' && legendAt !== 'bottom') || legendOffsets === null
+      ? 0
+      : Math.max(0, legendAt === 'top' ? legendOffsets.top - 8 - (secondary ? valueAxisHeight('secondary') : 0) : legendOffsets.bottom - valueAxisHeight('primary'));
+  const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8 - legendHeight;
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
@@ -1305,6 +1331,7 @@ export function CartesianChart({
                 )}
               />
               {legendOf(legend)}
+              <LegendOffsetsOf report={reportLegendOffsets} />
               {referenceLinesOf(render.reference_lines, horizontal, axis)}
               {data.series.map((series, index) => {
                 const key = `s${index}`;

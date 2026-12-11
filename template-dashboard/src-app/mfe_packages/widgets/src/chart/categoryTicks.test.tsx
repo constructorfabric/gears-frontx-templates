@@ -314,3 +314,43 @@ describe('cartesian_chart labels at the edges of a category axis', () => {
     }
   });
 });
+
+describe('cartesian_chart room a legend leaves a horizontal chart', () => {
+  // jsdom lays nothing out: the legend is given the height a browser measures, 40 px here. The tests' charts are
+  // 640 by 320 pixels, the primary value axis 30 px tall, so 18 categories label every one with no legend
+  // (a slot of 282 px / 18 over the 15 px of a label line) and every second one once the legend is counted.
+  const CATEGORIES = Array.from({ length: 18 }, (_, index) => `category-${String(index + 1).padStart(2, '0')}`);
+  const ticksOfY = (container: HTMLElement) => [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+
+  it('thins the category labels of a horizontal chart with a legend by the height the legend takes, and not without one', () => {
+    // A spy of its own, on top of the file's beforeEach and untouched by it: recharts measures every text in one
+    // hidden span, so the span gets the chart's own estimate, the legend wrapper the 40 px height a browser measures
+    // here, and everything else its real box.
+    const real = Element.prototype.getBoundingClientRect;
+    const spanSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('recharts-legend-wrapper')) {
+        const width = 640;
+        const height = 40;
+        return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
+      }
+      if (this.id === 'recharts_measurement_span') {
+        const width = (this.textContent ?? '').length * TICK_CHAR_WIDTH;
+        return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+      }
+      return real.call(this);
+    });
+    try {
+      const { container, unmount } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withLegend = ticksOfY(container);
+      unmount();
+      const plain = render(<CartesianChart payload={{ render: { orientation: 'horizontal', legend_position: 'none', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withoutLegend = ticksOfY(plain.container);
+      plain.unmount();
+      expect(withoutLegend, 'every category is labelled with no legend').toHaveLength(CATEGORIES.length);
+      expect(withLegend, 'the legend takes room from the plot, so the axis labels every second category').toHaveLength(CATEGORIES.length / 2);
+      expect(withLegend).toEqual(CATEGORIES.filter((_, index) => index % 2 === 0));
+    } finally {
+      spanSpy.mockRestore();
+    }
+  });
+});
