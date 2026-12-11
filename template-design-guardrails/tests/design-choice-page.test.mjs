@@ -79,6 +79,15 @@ describe('the design-choice-page skill checks its own examples and skeleton', ()
     }
   });
 
+  it('gives every look value of every worked example one source note in lookFrom, as references/look.md asks', () => {
+    for (const folder of examples()) {
+      const record = JSON.parse(readText(path.join(folder, 'look.json')));
+      const from = record.lookFrom ?? {};
+      expect(Object.keys(from).sort(), path.relative(skill, folder)).toEqual(Object.keys(record.look).sort());
+      for (const [key, note] of Object.entries(from)) expect(typeof note === 'string' && note.trim().length > 0, `${path.relative(skill, folder)} ${key}`).toBe(true);
+    }
+  });
+
   it('keeps the skeleton\'s app-look shape, zoom dialog and block set when its placeholders are filled', () => {
     // The sections keep placeholders of their own; the frame findings are the ones the skeleton
     // must never have, whatever the sections hold.
