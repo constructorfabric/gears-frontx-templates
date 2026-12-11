@@ -48,6 +48,8 @@ describe('the shell translation loader', () => {
     expect(word(en, 'loadFailed.title')).toBe('This screen could not be loaded');
     expect(word(en, 'loadFailed.description')).toBe('Check the connection and try again.');
     expect(word(en, 'loadFailed.retry')).toBe('Retry');
+    expect(word(en, 'stylesFailed.title')).toBe('This screen could not be shown');
+    expect(word(en, 'stylesFailed.description')).toBe('Its styles could not be loaded.');
     expect(word(en, 'menu.expand')).toBe('Expand menu');
     expect(word(en, 'menu.collapse')).toBe('Collapse menu');
     expect(word(en, 'menu.close')).toBe('Close menu');
@@ -55,6 +57,7 @@ describe('the shell translation loader', () => {
     expect(word(en, 'header.language')).toBe('Language');
     expect(word(en, 'header.signOut')).toBe('Sign out');
     expect(word(en, 'modal.close')).toBe('Close');
+    expect(word(en, 'fragment.loading')).toBe('Loading');
   });
 
   it('serves the German words', async () => {
@@ -63,6 +66,8 @@ describe('the shell translation loader', () => {
     expect(word(de, 'loadFailed.title')).toBe('Dieser Bildschirm konnte nicht geladen werden');
     expect(word(de, 'loadFailed.description')).toBe('Verbindung prüfen und erneut versuchen.');
     expect(word(de, 'loadFailed.retry')).toBe('Erneut versuchen');
+    expect(word(de, 'stylesFailed.title')).toBe('Dieser Bildschirm konnte nicht angezeigt werden');
+    expect(word(de, 'stylesFailed.description')).toBe('Seine Stile konnten nicht geladen werden.');
     expect(word(de, 'menu.expand')).toBe('Menü ausklappen');
     expect(word(de, 'menu.collapse')).toBe('Menü einklappen');
     expect(word(de, 'menu.close')).toBe('Menü schließen');
@@ -70,6 +75,7 @@ describe('the shell translation loader', () => {
     expect(word(de, 'header.language')).toBe('Sprache');
     expect(word(de, 'header.signOut')).toBe('Abmelden');
     expect(word(de, 'modal.close')).toBe('Schließen');
+    expect(word(de, 'fragment.loading')).toBe('Wird geladen');
   });
 
   it('carries the same keys in the German dictionary as in the English one', async () => {

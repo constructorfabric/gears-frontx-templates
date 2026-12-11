@@ -1,7 +1,7 @@
 import { test, expect, type CDPSession, type Page } from '@playwright/test';
 import { menuItemTestId, LAZY_IMPORT_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 import { roundsOf, type Req } from './roundsOf';
 
 /**
@@ -118,6 +118,7 @@ for (const c of CASES) {
     await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
     await page.getByTestId(menuItemTestId(LAZY_IMPORT_EXTENSION_ID)).click();
     await waitForMountedScreen(page, LAZY_IMPORT_EXTENSION_ID);
+    await waitForRevealedScreen(page, LAZY_IMPORT_EXTENSION_ID);
 
     // Everything below observes the lazy step only.
     const errors: string[] = [];

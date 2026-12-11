@@ -1,0 +1,52 @@
+.probe {
+  font: 14px system-ui;
+  padding: 8px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.probe button {
+  padding: 6px 10px;
+}
+
+.probe input {
+  padding: 4px 6px;
+}
+
+/*
+ * The top-layer probe's dialog and popover: pinned to the shell's header band,
+ * so a screenshot of the top 48 px answers whether they paint. While the gate
+ * is closed they must paint nothing there; after the reveal they cover it.
+ */
+.probe .top-dialog {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  width: 240px;
+  height: 56px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: rgb(255, 0, 255);
+  color: rgb(0, 0, 0);
+}
+
+.probe .top-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.probe .top-popover {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  right: 0;
+  width: 240px;
+  height: 56px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: rgb(0, 255, 255);
+  color: rgb(0, 0, 0);
+}

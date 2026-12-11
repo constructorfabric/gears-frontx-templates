@@ -118,13 +118,48 @@ scaffold step deletes it.
 2. **Wrap it in a Module Federation lifecycle**
    ```tsx
    // src/lifecycle-my-screen.tsx
+   import React from 'react';
+   import type { ChildMfeBridge, MfeMountContext } from '@gears-frontx/react/mfe';
    import { ThemeAwareReactLifecycle } from '@gears-frontx/react/mfe';
+   import { PortalContainerProvider } from '@gears-frontx/ui-kit';
    import { mfeApp } from './init';
    import { MyScreen } from './screens/my-screen/MyScreen';
 
    class MyScreenLifecycle extends ThemeAwareReactLifecycle {
+     // The container of the current mount, cleared again at unmount. The base
+     // class renders the screen during super.mount(), so renderContent reads
+     // it from this field.
+     private portalContainer: HTMLElement | ShadowRoot | undefined;
+
      constructor() { super(mfeApp); }
-     protected renderContent(bridge) { return <MyScreen bridge={bridge} />; }
+
+     override mount(
+       container: Element | ShadowRoot,
+       bridge: ChildMfeBridge,
+       mountContext?: MfeMountContext,
+     ): void {
+       // Recorded before super.mount(): the first commit must find it here.
+       this.portalContainer =
+         container instanceof HTMLElement || container instanceof ShadowRoot ? container : undefined;
+       super.mount(container, bridge, mountContext);
+     }
+
+     override async unmount(container: Element | ShadowRoot): Promise<void> {
+       this.portalContainer = undefined;
+       return super.unmount(container);
+     }
+
+     // Kit popups resolve their target through the provider; without it they
+     // land on the kit's document-body default, outside the shadow root.
+     protected override renderContent(bridge: ChildMfeBridge): React.ReactNode {
+       const screen = <MyScreen bridge={bridge} />;
+       if (this.portalContainer === undefined) {
+         return screen;
+       }
+       return (
+         <PortalContainerProvider value={this.portalContainer}>{screen}</PortalContainerProvider>
+       );
+     }
    }
    export default new MyScreenLifecycle();
    ```
@@ -142,8 +177,18 @@ scaffold step deletes it.
    ```
 
 4. **Expose the module** - add `./lifecycle-my-screen` to the MFE's
-   `vite.config.ts` exposes, then re-run `npm run dev:all`. The screen appears
-   in the menu automatically.
+   `vite.config.ts` exposes (`'./lifecycle-my-screen': './src/lifecycle-my-screen.tsx'`),
+   and bind the new entry to it in the top-level `exposes` map of `mfe.json`,
+   under the same key:
+   ```jsonc
+   "exposes": {
+     "./lifecycle": ["gts…entry_mf.v1~frontx.my_mfe.mfe.home.v1"],
+     "./lifecycle-my-screen": ["gts…entry_mf.v1~frontx.my_mfe.mfe.my_screen.v1"]
+   }
+   ```
+   The build refuses an entry that no key of this map lists, and a key that
+   `vite.config.ts` does not expose. Then re-run `npm run dev:all`. The screen
+   appears in the menu automatically.
 
 ## Add a microfrontend
 

@@ -47,6 +47,17 @@ describe('LoadGuards — every guard judges head against the merge base at the n
     expect(r.finding).toMatch(/MFE load-to-mount/);
   });
 
+  // The reveal guards share the margin rule the guards above prove; each
+  // keeps its own label.
+  it('judgeMfeLoadToReveal: reports under its own label', () => {
+    expect(g.judgeMfeLoadToReveal({ headMs: 1151, baseMs: 1000, ...cell }).finding).toMatch(/^MFE load-to-reveal/);
+  });
+
+  it('judgeSessionReveal: reports under its own label per session kind', () => {
+    const r = g.judgeSessionReveal({ headMs: 6901, baseMs: 6000, sessionKind: 'shell+5-sequential', ...cell });
+    expect(r.finding).toMatch(/^session reveal shell\+5-sequential/);
+  });
+
   it('judgeHttp1Boot: office-LAN and Fast 4G, within and beyond the margin', () => {
     const lan = g.judgeHttp1Boot({ profile: 'office-lan', headMs: 170, baseMs: 181 });
     expect(lan.pass).toBe(true);
@@ -61,10 +72,14 @@ describe('LoadGuards — every guard judges head against the merge base at the n
     expect(() => g.judgeBoot({ headMs: 1, baseMs, ...cell })).toThrow(/base measurement/);
     expect(() => g.judgeHttp1Boot({ profile: 'fast-4g', headMs: 1, baseMs })).toThrow(/base measurement/);
     expect(() => g.judgeMfeLoadToMount({ headMs: 1, baseMs, ...cell })).toThrow(/fails closed/);
+    expect(() => g.judgeMfeLoadToReveal({ headMs: 1, baseMs, ...cell })).toThrow(/fails closed/);
+    expect(() => g.judgeSessionReveal({ headMs: 1, baseMs, sessionKind: 'shell+1', ...cell })).toThrow(/fails closed/);
   });
 
   it.each([undefined, null, 0, Number.NaN])('fails closed on a head measurement that is %s', (headMs) => {
     expect(() => g.judgeBoot({ headMs, baseMs: 1000, ...cell })).toThrow(/head measurement/);
+    expect(() => g.judgeMfeLoadToReveal({ headMs, baseMs: 1000, ...cell })).toThrow(/head measurement/);
+    expect(() => g.judgeSessionReveal({ headMs, baseMs: 1000, sessionKind: 'shell+1', ...cell })).toThrow(/head measurement/);
   });
 
   it('records the gate cell context in every verdict', () => {

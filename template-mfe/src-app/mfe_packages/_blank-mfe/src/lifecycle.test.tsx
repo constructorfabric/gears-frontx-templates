@@ -2,6 +2,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePortalContainer } from '@gears-frontx/ui-kit';
 import { createMfeBridgeFixture } from '../../../__test-utils__/createMfeBridgeFixture';
 import { FRONTX_SHARED_PROPERTY_LANGUAGE, FRONTX_SHARED_PROPERTY_THEME } from './shellContract';
 
@@ -20,6 +21,18 @@ const {
   useScreenTranslationsMock: vi.fn(),
 }));
 
+/*
+ * The portal probe replaces HomeScreen only while it is active. Inside the
+ * screen tree usePortalContainer answers exactly what the lifecycle's provider
+ * hands down, so the portal tests record it instead of inspecting the
+ * provider. The default keeps the real screen so the existing screen test
+ * keeps exercising it.
+ */
+const homeScreenProbe = vi.hoisted(() => ({
+  active: false,
+  recorded: [] as Array<unknown>,
+}));
+
 vi.mock('@gears-frontx/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/react')>();
   return {
@@ -33,6 +46,7 @@ vi.mock('@gears-frontx/react', async (importOriginal) => {
 
 vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/react/mfe')>();
+  const { render } = await import('@testing-library/react');
   return {
     ...actual,
     ThemeAwareReactLifecycle: class ThemeAwareReactLifecycle {
@@ -40,6 +54,23 @@ vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
 
       mount(container: Element | ShadowRoot, bridge: TestBridge, mountContext?: unknown): void {
         superMountSpy(container, bridge, mountContext);
+        /*
+         * The real base class renders the screen during super.mount(): it
+         * builds the renderContent() tree inside that call and commits it. The
+         * mock does the same, so the screen is rendered with whatever the
+         * lifecycle had recorded when super.mount() ran, and the portal probe
+         * below answers for the screen at mount time exactly as it does under
+         * the real base class.
+         */
+        render(
+          React.createElement(
+            React.Fragment,
+            null,
+            (this as unknown as { renderContent: (b: TestBridge) => React.ReactNode }).renderContent(
+              bridge
+            )
+          )
+        );
       }
 
       async unmount(_container: Element | ShadowRoot): Promise<void> {}
@@ -62,6 +93,20 @@ vi.mock('./api/_BlankApiService', () => ({
 vi.mock('./shared/useScreenTranslations', () => ({
   useScreenTranslations: useScreenTranslationsMock,
 }));
+
+vi.mock('./screens/home/HomeScreen', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./screens/home/HomeScreen')>();
+  function HomeScreenPortalProbe(): null {
+    homeScreenProbe.recorded.push(usePortalContainer());
+    return null;
+  }
+  return {
+    HomeScreen: (...args: Parameters<typeof actual.HomeScreen>) =>
+      homeScreenProbe.active
+        ? React.createElement(HomeScreenPortalProbe)
+        : React.createElement(actual.HomeScreen, ...args),
+  };
+});
 
 /*
  * The lifecycle module pays its whole Vite transform on first import (it pulls
@@ -130,6 +175,7 @@ describe('blank-mfe lifecycle', () => {
       isError: false,
       error: null,
     });
+    homeScreenProbe.recorded.length = 0;
   });
 
   afterEach(async () => {
@@ -164,7 +210,9 @@ describe('blank-mfe lifecycle', () => {
     });
 
     expect(typeof renderContent).toBe('function');
-    render(<>{renderContent(bridge) as React.ReactNode}</>);
+    // The method reads the mounted container off the instance, so it is
+    // called with the lifecycle as its receiver.
+    render(<>{(renderContent as (b: TestBridge) => React.ReactNode).call(lifecycle, bridge)}</>);
 
     expect(await screen.findByText('blank-domain')).toBeTruthy();
     expect(screen.getByText('blank-instance')).toBeTruthy();
@@ -352,5 +400,80 @@ describe('blank-mfe lifecycle', () => {
     mountedContainers.push(container);
 
     expect(container.getAttribute('data-theme')).toBe('dark');
+  });
+
+  /*
+   * The mocked base class renders the screen during mount, the same way the
+   * real one does, so the tests below only mount and then read what the probe
+   * recorded while super.mount() was running: the container the screen saw at
+   * that moment.
+   */
+  it('gives the mounted shadow root to the screen as the kit portal container', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+    };
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRoot, bridge);
+      mountedContainers.push(shadowRoot);
+
+      expect(homeScreenProbe.recorded).toEqual([shadowRoot]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
+
+  it('gives a plain element container to the screen as the kit portal container', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+    };
+    const container = document.createElement('div');
+    const { bridge } = createThemeBridgeFake('dark');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(container, bridge);
+      mountedContainers.push(container);
+
+      expect(homeScreenProbe.recorded).toEqual([container]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
+  });
+
+  /*
+   * After unmount nothing renders the screen again, so this case renders
+   * renderContent() by hand: it is the only place the cleared container shows.
+   */
+  it('leaves the screen without a portal container after unmount', async () => {
+    const module = await import('./lifecycle');
+    const lifecycle = module.default as {
+      mount: (container: Element | ShadowRoot, bridge: TestBridge) => void;
+      unmount: (container: Element | ShadowRoot) => Promise<void>;
+    };
+    const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+    const { bridge } = createThemeBridgeFake('light');
+
+    homeScreenProbe.active = true;
+    try {
+      lifecycle.mount(shadowRoot, bridge);
+      await lifecycle.unmount(shadowRoot);
+
+      const renderContent = Reflect.get(lifecycle, 'renderContent') as (
+        b: TestBridge
+      ) => React.ReactNode;
+      render(<>{renderContent.call(lifecycle, bridge)}</>);
+
+      // The first entry is the screen at mount; the second, after unmount, has
+      // no provider above it, so the kit's own default applies.
+      expect(homeScreenProbe.recorded).toEqual([shadowRoot, undefined]);
+    } finally {
+      homeScreenProbe.active = false;
+    }
   });
 });

@@ -5,7 +5,7 @@
  * text builder alone, and the whole script of each example against a small
  * stand-in for the page's answer form.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -200,7 +200,7 @@ describe('check-proposal.mjs on broken copies of the answer block', () => {
     ['an option renamed', edit(r1, '<b>B. Cards</b>', '<b>B. Tiles</b>'), 'differ from the page\'s'],
     ['an option with another letter', edit(r1, 'value="C" data-say="Board by status"', 'value="D" data-say="Board by status"'), 'differ from the page\'s'],
     ['one design without its two cards', edit(r2, '<b>Change it first</b>', '<b>Something else</b>'), 'differ from the page\'s'],
-    ['one design whose card says another answer, named with the data-say it needs', edit(r2, 'data-say="change it first, as written under Changes"', 'data-say="change it later"'), 'change "Change it first" say "change it first, as written under Changes")'],
+    ['one design whose card says another answer, named with the data-say it needs', edit(r2, 'data-say="change it first, as written under Changes"', 'data-say="change it later"'), 'change "Change it first" say "change it first, as written under Change")'], // the data-say it needs, cut like any value
     ['a question missing from the block', r1.replaceOrFail(/<fieldset class="ans-q" data-q="3">[\s\S]*?<\/fieldset>\n/, ''), 'open question 3 is not in the answer block'],
     ['a question the page has not', r1.replaceOrFail(/<li id="q-3">[\s\S]*?<\/li>/, ''), 'which the open questions do not have'],
     ['one ready answer', r1.replaceOrFail(Q2_WRONG, ''), 'question 2 has 1 ready answer(s)'],
@@ -268,15 +268,18 @@ describe('check-proposal.mjs on broken copies of the answer block', () => {
   });
 
   it('reads "Skip" alone as not decided, and a ready answer that starts with Skip as a real one', () => {
-    const as = (label) => check.checkPage(edit(r1, Q2_WRONG, Q2_WRONG.replaceAllOrFail('Under All, with the rest', label))).findings;
+    // The record the page was drawn from: the frame-look block the page carries is read against it.
+    const record = JSON.parse(readFileSync(path.join(proposals, 'team-tasks/r1/survey.json'), 'utf8'));
+    const as = (label) => check.checkPage(edit(r1, Q2_WRONG, Q2_WRONG.replaceAllOrFail('Under All, with the rest', label)), { survey: record }).findings;
     expect(as('Skip the Done tab entirely')).toEqual([]);
     expect(as('Skip')).toContain('[answer] the answer "Skip" of question 2 is a "not decided" placeholder; offer real answers and pick the suggested one');
   });
 
   it('keeps four ready answers and a full sentence with "not" in it clean', () => {
+    const record = JSON.parse(readFileSync(path.join(proposals, 'team-tasks/r1/survey.json'), 'utf8'));
     const four = edit(r1, Q2_WRONG, Q2_WRONG + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Under a Done tab').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under their own Done tab only.')
       + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Hidden after a week').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under All for a week, then are not shown.'));
-    expect(check.checkPage(four).findings).toEqual([]);
+    expect(check.checkPage(four, { survey: record }).findings).toEqual([]);
   });
 });
 
@@ -359,12 +362,29 @@ describe('the Ready answers field of CHOICE.md', () => {
   it('is required', () => {
     const choice = readFileSync(path.join(proposals, 'team-tasks/r2/CHOICE.md'), 'utf8');
     expect(check.checkChoice(choice, { options: [] })).toEqual([]);
-    expect(check.checkChoice(choice.replaceOrFail(/^- Ready answers: .*\n/m, ''), { options: [] })).toContain('[choice] field "Ready answers" is missing');
+    expect(check.checkChoice(choice.replaceOrFail(/^- Ready answers:\n(?:  - .*\n)*/m, ''), { options: [] })).toContain('[choice] field "Ready answers" is missing');
   });
 
   it('records the text pasted from r2\'s answer block word for word as the person\'s words', () => {
     const selected = readFileSync(path.join(proposals, 'team-tasks/CHOICE.selected.md'), 'utf8');
     const pasted = defaultAnswer(readFileSync(path.join(proposals, 'team-tasks/r2/proposal.html'), 'utf8')).filter(Boolean).join(' / ');
     expect(/^- Person's words: (.*)$/m.exec(selected)[1]).toBe(`"${pasted}"`);
+  });
+});
+
+describe('the answer preview in a narrow page', () => {
+  it('wraps a long unbroken word or address in the skeleton and every example', () => {
+    const pages = [path.join(skill, 'templates/proposal.html')];
+    for (const name of readdirSync(proposals)) {
+      for (const rev of readdirSync(path.join(proposals, name))) {
+        if (/^r\d+$/.test(rev)) pages.push(path.join(proposals, name, rev, 'proposal.html'));
+      }
+    }
+    expect(pages.length).toBe(6);
+    for (const page of pages) {
+      const rule = /^\.ans-out pre \{([^}]*)\}/m.exec(readFileSync(page, 'utf8'));
+      expect(rule, page).not.toBeNull();
+      expect(rule[1], page).toMatch(/overflow-wrap:\s*anywhere/);
+    }
   });
 });

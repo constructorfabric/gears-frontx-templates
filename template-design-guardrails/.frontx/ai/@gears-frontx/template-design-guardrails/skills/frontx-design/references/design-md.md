@@ -39,6 +39,50 @@ this skill's rules), `sourcePrecedence` in `rules/design-contract.json` is
 the order, within the scope `sourcePrecedenceScope` sets. For the value a
 token has in this app, read the rendered app, not this file.
 
+## Patterns in use
+
+Keep the project's implemented page patterns in `DESIGN-PATTERNS.md` at the
+project root: which solution serves which job, including page frames,
+headers, card families, lists, controls and state presentations. Keep this
+file project-owned; never ship it with the template or replace it during a
+template upgrade. Create it with the first checked, implemented pattern.
+Inspect existing solutions for the same job even when the file is absent.
+
+Read it before any design decision of a build, a proposal, a revision of a
+proposal or a page adapted from another app, and when reviewing a page.
+Apply "Pattern choice" in `references/components.md` to reuse a pattern or
+resolve a conflict.
+
+Keep one entry per job, with:
+
+- the job: the task, content and behavior it serves, and where it applies;
+- the components and their variants, or the supported parts of a
+  composition;
+- the composition: content hierarchy, parts, alignment, density and sizes,
+  including count badges where present;
+- the applicable states and responsive behavior, including narrow screens;
+- for selection controls, what is selected, one or several values, optional
+  or required, and what changes after selection; otherwise, not applicable;
+- for interactive parts, accessible names, keyboard and focus behavior;
+  otherwise, not applicable;
+- the kit and version it was checked on;
+- a link to the code that implements it.
+
+Record a pattern only after it is implemented and checked. For every
+pattern, check task fit, kit use, semantic structure, applicable states, the
+text size floor in `references/typography.md`, and narrow-screen behavior.
+Check accessible names, keyboard and focus behavior for every interactive
+part, including controls inside a header, card, list or state presentation.
+For selection controls, also check the selection model and that a required
+selection cannot be emptied. Keep every applicable gate binding; these
+checks do not replace the normal verification workflow.
+
+Do not record a pattern that fails a check or has not been checked. Treat
+first use as history, not authority. Before reusing an entry, verify that
+its linked code still matches it. Keep proposed choices in the proposal
+record or component map until implemented and checked. Link established
+entries from proposal records and handoffs instead of copying them.
+
 ## Check it
 
 From the project root, with the kit installed:

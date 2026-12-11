@@ -15,7 +15,7 @@
  *   selectors escape the number, so the pin and its note light up.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -31,7 +31,8 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 
 const temps = [];
 const tempDir = () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-'));
+  // The real path: checkTarget refuses a path through a link, and on macOS the temp folder lies under one (/var).
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'fx-proposal-'));
   temps.push(dir);
   return dir;
 };
@@ -158,7 +159,7 @@ describe('check-proposal.mjs on the worked examples', () => {
     const checked = run('check-proposal.mjs', [path.join(example, 'r1')]);
     expect([checked.status, checked.stdout.trim().split('\n').at(-1)]).toEqual([0, 'clean: 0 findings']);
     const help = run('survey-app.mjs', ['--help']);
-    expect([help.status, help.stdout.split('\n')[0]]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]']);
+    expect([help.status, help.stdout.split('\n')[0]]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]']);
   });
 
   it('exits 0 clean, 1 with findings, 2 on bad input', () => {
@@ -173,7 +174,10 @@ describe('check-proposal.mjs on the worked examples', () => {
 describe('check-proposal.mjs on broken copies', () => {
   const page = readFileSync(path.join(example, 'r1/proposal.html'), 'utf8');
   const choice = readFileSync(path.join(example, 'r1/CHOICE.md'), 'utf8');
-  const kinds = (html) => check.checkPage(html).findings;
+  // The record the page was drawn from: the frame-look block the page carries is read against it, as a
+  // revision folder check reads the record beside the page.
+  const record = JSON.parse(readFileSync(path.join(example, 'r1/survey.json'), 'utf8'));
+  const kinds = (html) => check.checkPage(html, { survey: record }).findings;
   const swap = (from, to) => {
     expect(page.includes(from), from).toBe(true);
     return page.replaceOrFail(from, to);
@@ -181,7 +185,7 @@ describe('check-proposal.mjs on broken copies', () => {
 
   it.each([
     ['external', 'points outside the page', swap('</main>', '<img src="https://example.org/x.png"></main>')],
-    ['external', 'url(x.png)', swap('</main>', '<span style="background: url(x.png)"></span></main>')],
+    ['external', 'url("x.png")', swap('</main>', '<span style="background: url(x.png)"></span></main>')],
     ['frame', 'the draw block differs', swap('.d-app, .d-app * { box-sizing: border-box; }', '.d-app, .d-app * { box-sizing: content-box; }')],
     ['frame', 'only --d-* properties', swap('--d-nav-text: color-mix(in oklab, #f1f5f9 70%, #0f172a);', '--d-nav-text: color-mix(in oklab, #f1f5f9 70%, #0f172a); color: red;')],
     ['sections', 'required section #asked is missing', swap('<section class="sec" id="asked">', '<section class="sec" id="asked-x">')],
@@ -227,14 +231,17 @@ describe('check-proposal.mjs on broken copies', () => {
   it('reports a selected record without the person\'s words and an unknown option', () => {
     const selected = choice.replaceOrFail('- Status: replaced', '- Status: selected').replaceOrFail('- Chosen: a', '- Chosen: d').replaceOrFail(/^- Person's words: .*$/m, "- Person's words: none yet");
     const found = check.checkChoice(selected, { options: ['a', 'b', 'c'] });
-    expect(found).toContain('[choice] "Person\'s words" must be filled once selected');
+    // Person's words "none yet" in a selected record is a mixed record: one finding naming both sides.
+    expect(found.filter((f) => f.startsWith('[choice] Status "selected" does not fit its Selection and Build hand-off fields: "none yet" in Person\'s words, ')), found.join('\n')).toHaveLength(1);
     expect(found).toContain('[choice] Chosen "d" is not one of a, b, c');
   });
 
   it.each([
     ['without its page', (dir) => rmSync(path.join(dir, 'proposal.html')), ['proposal.html: [record] missing']],
     ['without its record', (dir) => rmSync(path.join(dir, 'CHOICE.md')), ['CHOICE.md: [record] missing']],
-    ['with a broken survey.json', (dir) => writeFileSync(path.join(dir, 'survey.json'), '{'), ['survey.json: [record] not valid JSON']],
+    // A record the check cannot read is no record to read the page's frame-look block against, so the page
+    // check adds its frame-look finding beside the record one.
+    ['with a broken survey.json', (dir) => writeFileSync(path.join(dir, 'survey.json'), '{'), ['survey.json: [record] not valid JSON', 'proposal.html: [frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record']],
   ])('reports a revision folder %s', (_, breakIt, want) => {
     const dir = path.join(tempDir(), 'team-tasks', 'r1');
     cpSync(path.join(example, 'r1'), dir, { recursive: true });
@@ -249,7 +256,8 @@ describe('check-proposal.mjs on broken copies', () => {
     writeFileSync(record, readFileSync(record, 'utf8').replaceOrFail(/^- Revision: r1$/m, '- Revision: r2').replaceOrFail(/^- Replaces: none$/m, '- Replaces: r1'));
     const found = check.checkTarget(dir);
     expect(found).toContain('proposal.html: [revision] the page facts name page "account-settings", revision "r1", but the page lies in account-settings/r2: a copied page names its own folder');
-    expect(found).toContain('proposal.html: [answer] data-subject "the Account settings proposal (page account-settings, revision r1)" does not name page account-settings and revision r2 as its folder does');
+    // The data-subject echo goes through snippet (40 characters, JSON-quoted), so a finding line stays bounded.
+    expect(found).toContain('proposal.html: [answer] data-subject "the Account settings proposal (page acco" does not name page account-settings and revision r2 as its folder does');
     expect(check.checkTarget(path.join(skill, 'assets/proposals/account-settings/r1'))).toEqual([]);
   });
 
@@ -314,7 +322,8 @@ describe('survey-app.mjs on a top header app that styles itself', () => {
     const json = silent();
     expect(survey.main(['--project', app, '--json'], json.io)).toBe(0);
     expect(JSON.parse(json.out.join('\n')).screens).toHaveLength(2);
-    const file = path.join(tempDir(), 'r1', 'survey.json');
+    // Into the project surveyed, the only place --out writes.
+    const file = path.join(app, '.frontx/proposals/p/r1/survey.json');
     const saved = silent();
     expect(survey.main(['--project', app, '--out', file], saved.io)).toBe(0);
     expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
@@ -342,10 +351,10 @@ describe('check-proposal.mjs against the survey beside the page', () => {
   });
 
   it.each([
-    ['app-look', '--d-radius is 14px but survey.json gives 10px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px;\n')],
+    ['app-look', '--d-radius is "14px" but survey.json gives 10px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px;\n')],
     ['app-look', '--d-radius is missing', swap('  --d-radius: 10px;\n', '')],
     ['app-look', '--d-glow is not in survey.json', swap('  --d-radius: 10px;\n', '  --d-radius: 10px;\n  --d-glow: 4px;\n')],
-    ['app-look', '--d-radius is 14px', swap('  --d-radius: 10px;\n', '  --d-radius: 14px; /* why: */\n')],
+    ['app-look', '--d-radius is "14px"', swap('  --d-radius: 10px;\n', '  --d-radius: 14px; /* why: */\n')],
     ['variants', 'the navigation lacks d-active--filled', swap('<nav class="d-side d-active--filled"><span class="d-brand d-brand--initials"><span class="d-mark">TH</span>Team Hub</span><span class="d-navlink">Home</span><span class="d-navlink">Docs</span><span class="d-navlink d-navlink--active">Tasks</span></nav>', '<nav class="d-side"><span class="d-brand d-brand--initials"><span class="d-mark">TH</span>Team Hub</span><span class="d-navlink">Home</span><span class="d-navlink">Docs</span><span class="d-navlink d-navlink--active">Tasks</span></nav>')],
     ['strip', 'starts with a side-by-side strip', page.replaceOrFail(/ {2}<div class="strip">[\s\S]*?<\/div>\n/, '')],
     ['strip', 'option #option-c has 0 strip cells', swap('data-strip-of="draw-c"', 'data-strip-of="draw-a"')],
@@ -369,7 +378,7 @@ describe('check-proposal.mjs against the survey beside the page', () => {
     const dir = path.join(tempDir(), 'team-tasks', 'r1');
     cpSync(path.join(example, 'r1'), dir, { recursive: true });
     writeFileSync(path.join(dir, 'survey.json'), JSON.stringify({ ...saved, look: { ...saved.look, radius: '4px' } }));
-    expect(check.checkTarget(dir)).toEqual(['proposal.html: [app-look] --d-radius is 10px but survey.json gives 4px; use the survey value or give the reason in a comment beside it (/* why: ... */)']);
+    expect(check.checkTarget(dir)).toEqual(['proposal.html: [app-look] --d-radius is "10px" but survey.json gives 4px; use the survey value or give the reason in a comment beside it (/* why: ... */)']);
   });
 });
 
@@ -377,12 +386,15 @@ describe('the record lookup in references/build.md', () => {
   const block = /```bash\n([\s\S]*?)```/.exec(readFileSync(path.join(skill, 'references/build.md'), 'utf8'))?.[1] ?? '';
   const lookup = block.split('\n').find((line) => line.includes('<page-id>')) ?? '';
 
-  it.skipIf(process.platform === 'win32')('prints the highest revision by its number, r10 after r9, with the shell tools of macOS and Linux', () => {
+  // The lookup is the check of the page folder (references/record.md, "Entering again"): it reads the highest revision
+  // by its number, so of r1, r2, r9 and r10, copies of r1's page without its CHOICE.md as revise.md copies them, r10 is
+  // the highest, unfinished above an unwritten r9 (text order would name r9).
+  it.skipIf(process.platform === 'win32')('checks the highest revision by its number, r10 after r9, with the shell of macOS and Linux', () => {
     const root = tempDir();
-    for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true });
-    const run = spawnSync('sh', ['-c', lookup.replaceAll('<page-id>', 'team-tasks')], { cwd: root, encoding: 'utf8' });
+    for (const r of ['r1', 'r2', 'r9', 'r10']) cpSync(path.join(example, 'r1'), path.join(root, '.frontx/proposals/team-tasks', r), { recursive: true, filter: (src) => r === 'r1' || path.basename(src) !== 'CHOICE.md' });
+    const run = spawnSync('sh', ['-c', `S='${skill}'; ${lookup.replaceAll('<page-id>', 'team-tasks')}`], { cwd: root, encoding: 'utf8' });
     expect(run.stderr).toBe('');
-    expect(run.stdout).toBe('r10\n');
+    expect(run.stdout).toBe('r10: [record] no CHOICE.md, an unfinished revision, above r9, which is not written either; both are kept and reported, never removed\nstate: damaged\n1 finding(s)\n');
   });
 
   it('names no GNU-only listing option in SKILL.md or any reference', () => {

@@ -82,15 +82,15 @@ const categoryFallback = (
 export const UIKitElementsScreen: React.FC<UIKitElementsScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   /*
-   * Every kit component that portals — Select, DropdownMenu, Tooltip, Dialog,
-   * Toaster — defaults to `<body>`, which is outside this shadow root: the
-   * shadow root's component stylesheets and the tokens on this host both stop at the
-   * boundary, so a popup left on the default renders unstyled in the light DOM.
-   * They all take a `container`, and Base UI accepts a ref, so this one node
-   * serves all five. It has to render before them: Base UI reads the ref in a
-   * layout effect on its consumer's first commit, and refs attach in tree order
-   * interleaved with those effects, so a consumer placed above this node reads
-   * `null` and falls back to `<body>` for good.
+   * Every kit component that portals - Select, DropdownMenu, Tooltip, Dialog,
+   * Toaster - reads its popup target from the portal container default the
+   * lifecycle puts in place, which is this shadow root. This screen passes an
+   * explicit node instead, the example of the `container` prop outranking
+   * that default, and one node serves all five because Base UI accepts a ref.
+   * It has to render before them: Base UI reads the ref in a layout effect on
+   * its consumer's first commit, and refs attach in tree order interleaved
+   * with those effects, so a consumer placed above this node reads `null` and
+   * falls back to `<body>` for good.
    */
   const portalContainerRef = useRef<HTMLDivElement>(null);
   const [activeElement, setActiveElement] = useState<string | undefined>();

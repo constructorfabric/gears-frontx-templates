@@ -10,7 +10,7 @@ import { ParallelCaseChecks } from '../scripts/load-matrix/ParallelCaseChecks.mj
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
 import { HELLO_WORLD_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen, waitForSettledStylesheets, hasStyleGate } from './mountedScreen';
 import { applyEnvCpuThrottle } from './cpuThrottle';
 import { SESSION_FIXTURES, PARALLEL_STARTUP_ROUTES } from './sessionScreens';
 import { resolveStartupEntries, dispatchStartupLoads } from './startupDispatch';
@@ -29,7 +29,12 @@ const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
  * and the session (shell+1, shell+5 sequential, shell+5 parallel startup).
  * Each run records requests (total / from cache / classified network vs
  * blob/data/cacheServed), bytes, evaluated bytes (via CDP
- * Debugger.scriptParsed), time to mount. Medians over LOAD_GATE_RUNS runs.
+ * Debugger.scriptParsed), time to mount and, next to each real mount's
+ * mount sample, its load-to-reveal time (the wait until the screen's own
+ * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`; a served
+ * tree without the gate records the reveal as not measured, and the
+ * parallel-startup cell keeps its entry-module capture boundary). Medians
+ * over LOAD_GATE_RUNS runs.
  * After boot the spec waits for the shell's cache fill (its own `fetch()`
  * requests to its unit URLs, until all have finished). The cache state
  * is selectable per cell: cold clears the browser cache before every
@@ -234,15 +239,31 @@ async function measureSession(
   page: Page,
   session: string,
   net: NetRequest[],
-): Promise<{ mounts: number[]; sessionStart: number; entryUrls: string[] }> {
+): Promise<{
+  mounts: number[];
+  reveals: (number | null)[];
+  revealMeasured: boolean;
+  revealNotMeasuredReason?: string;
+  sessionStart: number;
+  entryUrls: string[];
+}> {
   const mounts: number[] = [];
+  const reveals: (number | null)[] = [];
   let entryUrls: string[] = [];
   let sessionStart = net.length;
+  // The style gate decides whether a reveal can be measured at all: a tree
+  // without a `[data-mfe-style-gate]` element (the merge base predates it)
+  // records no reveal and the runner reports the comparison as observational.
+  let gate = false;
   if (session === 'shell+1' || session === 'shell+5-sequential' || session === 'shell+5-parallel-startup') {
     // Timings start after the default screen (Hello World) the shell
     // mounts at boot, so the session measures only its own work. No session
-    // includes the default screen.
+    // includes the default screen. Its stylesheets are waited for too, by
+    // the settle point both trees share (with or without the style gate), so
+    // a session never starts while they are still travelling.
     await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 120_000);
+    await waitForSettledStylesheets(page, HELLO_WORLD_EXTENSION_ID, 120_000);
+    gate = await hasStyleGate(page);
   }
   if (session === 'shell+1') {
     const t0 = Date.now();
@@ -250,6 +271,10 @@ async function measureSession(
     await page.getByTestId(menuItemTestId(singleExtensionId)).click();
     await waitForMountedScreen(page, singleExtensionId, 120_000);
     mounts.push(Date.now() - t0);
+    if (gate) {
+      await waitForRevealedScreen(page, singleExtensionId, { timeout: 120_000 });
+      reveals.push(Date.now() - t0);
+    }
   } else if (session === 'shell+5-sequential') {
     const extensionIds = SESSION_FIXTURES.select('shell+5-sequential').map(({ id }) => id);
     for (const extensionId of extensionIds) {
@@ -257,6 +282,13 @@ async function measureSession(
       await page.getByTestId(menuItemTestId(extensionId)).click();
       await waitForMountedScreen(page, extensionId, 120_000);
       mounts.push(Date.now() - t0);
+      if (gate) {
+        await waitForRevealedScreen(page, extensionId, { timeout: 120_000 });
+        reveals.push(Date.now() - t0);
+      }
+      // The next screen is clicked only once this one's stylesheets have
+      // settled, the same point on both trees.
+      await waitForSettledStylesheets(page, extensionId, 120_000);
     }
   } else if (session === 'shell+5-parallel-startup') {
     // Five startup extensions, populated together right after the shell's
@@ -271,6 +303,10 @@ async function measureSession(
     // tree under test, each package manifest the boot file names) before the
     // measured window opens: those requests are not part of the measurement
     // and never appear in the page's network log.
+    //
+    // The capture boundary is unchanged: the counted batch ends there, and
+    // no reveal is waited for or recorded inside it (the session holds no
+    // real mount).
     const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
     const t0 = Date.now();
     sessionStart = net.length;
@@ -284,7 +320,28 @@ async function measureSession(
       .toBe(PARALLEL_STARTUP_ROUTES.length);
     mounts.push(Date.now() - t0);
   }
-  return { mounts, sessionStart, entryUrls };
+  if (session === 'shell+5-parallel-startup') {
+    return {
+      mounts,
+      reveals,
+      revealMeasured: false,
+      revealNotMeasuredReason:
+        'the parallel-startup session ends on entry-module completion and holds no real mount to reveal',
+      sessionStart,
+      entryUrls,
+    };
+  }
+  if (!gate) {
+    return {
+      mounts,
+      reveals,
+      revealMeasured: false,
+      revealNotMeasuredReason: 'the served tree renders no [data-mfe-style-gate] element',
+      sessionStart,
+      entryUrls,
+    };
+  }
+  return { mounts, reveals, revealMeasured: reveals.length > 0, sessionStart, entryUrls };
 }
 
 function median(values: number[]): number {
@@ -305,6 +362,9 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
   test.setTimeout(Math.max(1_800_000, RUNS * 60_000));
   const bootSamples: number[] = [];
   const sessionSamples: number[][] = [];
+  const sessionRevealSamples: (number | null)[][] = [];
+  let revealMeasured = false;
+  let revealNotMeasuredReason: string | undefined;
   const requestSummaries: any[] = [];
   const evaluatedBytesSamples: number[] = [];
   const parallelChecks: ReturnType<typeof checkParallelStartup>[] = [];
@@ -338,6 +398,9 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
       parallelChecks.push(checkParallelStartup(net, sessionResult.sessionStart, sessionResult.entryUrls));
     }
     sessionSamples.push(sessionResult.mounts);
+    sessionRevealSamples.push(sessionResult.reveals);
+    revealMeasured = sessionResult.revealMeasured;
+    revealNotMeasuredReason = sessionResult.revealNotMeasuredReason;
 
     // Classify requests into network / blob / data / cacheServed.
     // The reconciled network count excludes blob/data/cache-served.
@@ -373,6 +436,21 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
     ? sessionSamples[0].map((_, idx) => median(sessionSamples.map((s) => s[idx] ?? 0)))
     : [];
 
+  // The reveal medians per mount position, over the runs that measured the
+  // reveal. Unmeasured runs (a tree without the style gate) contribute
+  // nothing and the cell records the reveal as not measured.
+  const revealRuns = sessionRevealSamples.filter(
+    (r) => r.length > 0 && r.every((v) => v !== null),
+  );
+  const sessionRevealMedians =
+    revealMeasured && revealRuns.length > 0
+      ? revealRuns[0].map((_, idx) =>
+          median(
+            revealRuns.map((s) => s[idx] as number),
+          ),
+        )
+      : undefined;
+
   const medianNetworkReqs = median(requestSummaries.map((r) => r.network));
   const medianTotalReqs = median(requestSummaries.map((r) => r.total));
   const medianCacheServedReqs = median(requestSummaries.map((r) => r.cacheServed));
@@ -396,6 +474,12 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
       spread(sessionSamples.map((s) => s[idx] ?? 0)),
     ),
     sessionSamples,
+    // Load-to-reveal for the session's real mounts, recorded next to the
+    // mount samples; absent when the tree has no style gate or the session
+    // holds none (the parallel-startup cell).
+    ...(sessionRevealMedians !== undefined
+      ? { revealMeasured, sessionRevealMedians, sessionRevealSamples: sessionRevealSamples.filter((r) => r.length > 0) }
+      : { revealMeasured: false, ...(revealNotMeasuredReason ? { revealNotMeasuredReason } : {}) }),
     // The reconciled network count and the full classification.
     requestClassification: {
       network: medianNetworkReqs,
@@ -428,6 +512,9 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
   console.log(
     `[${CELL_NAME}] median boot=${result.medianBoot}ms ` +
       `session medians=${JSON.stringify(sessionMedians)} ` +
+      (sessionRevealMedians !== undefined
+        ? `session reveal medians=${JSON.stringify(sessionRevealMedians)} `
+        : `reveal=not measured${revealNotMeasuredReason ? ` (${revealNotMeasuredReason})` : ''} `) +
       `boot spread=${result.bootSpread}ms ` +
       `network reqs=${medianNetworkReqs} (total ${medianTotalReqs}) ` +
       `evaluatedBytes=${medianEvaluatedBytes}`,

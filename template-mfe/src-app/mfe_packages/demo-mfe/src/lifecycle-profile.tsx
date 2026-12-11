@@ -25,7 +25,7 @@ class ProfileLifecycle extends KitThemedLifecycle {
     super(mfeApp);
   }
 
-  protected renderContent(bridge: ChildMfeBridge): React.ReactNode {
+  protected renderScreen(bridge: ChildMfeBridge): React.ReactNode {
     return <ProfileScreen bridge={bridge} />;
   }
 

@@ -35,7 +35,7 @@ describe.each([
   ['the head takeaway of thirty words', 30, (n) => edit(tasks, 'A Tasks link in the side menu opens every team task with its owner, status and due date in one of three layouts; a task opens its details.', `${words(n)}.`), 'head', 'the takeaway runs'],
   ['a text of sixteen words in a drawing', 16, (n) => edit(tasks, '<span class="d-muted">10 tasks across the team</span></div><span class="d-btn d-btn--primary" data-note="1">', `<span class="d-muted">${words(n)}</span></div><span class="d-btn d-btn--primary" data-note="1">`), 'drawing', 'drawings carry labels, not paragraphs'],
   ['a mapping cell of twelve words', 12, (n) => edit(docs, '<td>the Section filter beside search</td>', `<td>${words(n)}</td>`), 'label', 'in a table cell; 12 at most'],
-  ['a built line of forty words', 40, (n) => edit(tasks, '<p class="takeaway">The page head, a table in a card, badges and search that Home and Docs already use; new: status tabs, filters, owner initials and, in C, board columns.</p>', `<p class="takeaway">${words(n)}.</p>`), 'built', 'is one short line'],
+  ['a built line of forty words', 40, (n) => edit(tasks, '<p class="takeaway">The page head, a table in a card, badges and search that Home and Docs already use; new: the status filter, filters, owner initials and, in C, board columns.</p>', `<p class="takeaway">${words(n)}.</p>`), 'built', 'is one short line'],
   ['a storyboard caption of sixteen words', 16, (n) => edit(invite, 'Sent: it says to whom, and until when the link works.', `${words(n)}.`), 'storyboard', 'the caption of frame 3 runs past sixteen words'],
   ['a flow label of five words', 5, (n) => edit(invite, '>No: used or expired</span>', `>${words(n)}</span>`), 'flow', 'runs past five words'],
 ])('%s', (_, limit, build, kind, piece) => {
@@ -71,7 +71,7 @@ describe('a section of 120 words of prose', () => {
 describe('the reason beside a value that differs from the survey', () => {
   const page = (why) => edit(tasks, '  --d-radius: 10px;\n', `  --d-radius: 14px; /* why: ${why} */\n`);
   it('passes with three words', () => expect(findings(page('rounder card corners'), { survey })).toEqual([]));
-  it('fails with two words', () => expect(of(page('rounder corners'), 'app-look', '--d-radius is 14px', { survey })).toHaveLength(1));
+  it('fails with two words', () => expect(of(page('rounder corners'), 'app-look', '--d-radius is "14px"', { survey })).toHaveLength(1));
 });
 
 describe('the position cue past seven sections', () => {

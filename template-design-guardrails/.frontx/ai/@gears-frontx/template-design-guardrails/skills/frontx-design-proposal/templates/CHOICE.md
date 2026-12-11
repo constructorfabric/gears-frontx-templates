@@ -1,6 +1,6 @@
 # Proposal record: <page title>
 
-The hand-off between the proposal and the build (references/record.md). Fill every field before the page is shown; a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`. Check it with `scripts/check-proposal.mjs <revision-dir>`.
+The hand-off between the proposal and the build (references/record.md). Published whole before the page is shown: written to `.CHOICE.md.tmp` beside the page, checked, then renamed to CHOICE.md; every field filled, and a field with nothing to say gets `none`. Until the person answers, every field under "Selection" and "Build hand-off" reads `none yet`; a choice fills them all in one publication, and a refusal (Status `declined`) fills Person's words and Selected on, the date of the answer, and leaves the rest `none yet`. Check it with `node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp` before the rename and `node "$S/scripts/check-proposal.mjs" <revision-dir>` after it; `S` is set in `references/propose.md`, its `S=` line.
 
 ## Revision
 
@@ -26,13 +26,15 @@ The hand-off between the proposal and the build (references/record.md). Fill eve
 - Option a: <name>. Best for: <...>. Trade-off: <...>.
 - Option b: <name>. Best for: <...>. Trade-off: <...>.
 - Recommended: <option letter and the concrete reason | none (one design)>
-- Open questions: <each question with the part it touches; separate with "; ">
-- Ready answers: <for each open question its number, then its ready answers as the answer block shows them, the suggested one marked "(suggested)"; separate the answers with ", " and the questions with "; ">
+- Open questions:
+  - q-<n>: <the question as the page asks it, then in brackets the page's note on the part it touches word for word, without its label ("Touches:" in English), and no brackets when the page has no such note; one line per open question, in the page's order>
+- Ready answers:
+  - q-<n>: <its ready answers word for word and in order as the answer block shows them, the suggested one marked "(suggested)"; separate them with ", "; one line per question>
 - Decisions: <each choice the page draws, with its source and state: "<choice> (<the request | the survey | your feedback | our proposal>): <accepted | proposed | open q-n>"; separate with "; ">
-- Reuses: <each part reused, in plain words, with its kit component and the existing screen that uses it; then "New:" and each new part with its kit component or "a kit gap">
+- Reuses: <each reused solution with its entry in DESIGN-PATTERNS.md, or its kit components or composition and the screen that uses it when no entry exists, checked against the installed component docs. Then "New:" and each proposed solution with its kit components or composition, or a recorded kit gap. Include or link the choice record for choices with plausible alternatives, and any conflicts.>
 - Optional parts: <for each of flow, storyboard, guarantees and position cue: "added" or "not added", then why, from its rule in references/page-parts.md; separated by semicolons>
 
-Delete the Option lines with one design.
+Delete the Option lines with one design. With no open questions, write `- Open questions: none` and `- Ready answers: none` and delete the lines under them.
 
 ## Versions and survey
 

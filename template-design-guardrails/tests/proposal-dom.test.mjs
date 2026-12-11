@@ -141,3 +141,22 @@ describe('a worked example page run whole on a DOM', () => {
     expect(check.checkPage(page).findings.filter((f) => f.startsWith('[answer] the options of the answer block'))).toHaveLength(1);
   });
 });
+
+describe('the class lookups of the check', () => {
+  const survey = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/survey.json'), 'utf8'));
+  const anchor = '<span class="d-muted">10 tasks across the team</span>';
+
+  // Each element's class list is read once and kept: a page dense with elements of kit classes (a repeated name and a
+  // double space included) gives the same result as the page without them, and a class repeated on one element is
+  // still named once per time it is written.
+  it('gives a page dense with kit-class elements the result of the page without them', () => {
+    const page = read('team-tasks/r1');
+    const dense = page.replaceOrFail(anchor, `${anchor}${'<span class="d-muted  d-muted">x</span>'.repeat(20000)}`);
+    expect(check.checkPage(dense, { survey })).toEqual(check.checkPage(page, { survey }));
+  });
+
+  it('names a class outside the kit once per time an element writes it', () => {
+    const page = read('team-tasks/r1').replaceOrFail(anchor, `${anchor}<span class="d-muted zz  zz">x</span>`);
+    expect(check.checkPage(page, { survey }).findings).toEqual(['[drawing] #draw-place: class "zz" is not in the drawing kit', '[drawing] #draw-place: class "zz" is not in the drawing kit']);
+  });
+});

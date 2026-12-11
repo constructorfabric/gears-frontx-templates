@@ -315,6 +315,18 @@ describe('Menu', () => {
     expect(screen.queryByText('Tasks')).toBeNull();
   });
 
+  it('renders the FrontX mark in the sidebar header as a 30 by 30 decorative image', async () => {
+    await renderSettled();
+
+    // The header button carries the accessible name, so the mark itself is
+    // decorative and its alt text is empty.
+    const logo = screen.getByAltText('');
+    expect(logo.tagName).toBe('IMG');
+    expect(logo.getAttribute('src')).toMatch(/frontx-mark\.svg$/);
+    expect(logo.getAttribute('width')).toBe('30');
+    expect(logo.getAttribute('height')).toBe('30');
+  });
+
   it('keeps the current language when an earlier dictionary finishes late', async () => {
     let resolveEnglish!: (labels: Map<string, string>) => void;
     let resolveFrench!: (labels: Map<string, string>) => void;

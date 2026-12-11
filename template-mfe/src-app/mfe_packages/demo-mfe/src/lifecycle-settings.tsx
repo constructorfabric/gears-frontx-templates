@@ -9,7 +9,7 @@ class SettingsLifecycle extends KitThemedLifecycle {
     super(mfeApp);
   }
 
-  protected renderContent(bridge: ChildMfeBridge): React.ReactNode {
+  protected renderScreen(bridge: ChildMfeBridge): React.ReactNode {
     return <SettingsScreen bridge={bridge} />;
   }
 }

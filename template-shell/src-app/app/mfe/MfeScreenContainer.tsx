@@ -27,6 +27,12 @@
  * drove writes nothing. A failed bootstrap is not safe to repeat in the same
  * page (`bootstrapOnce.ts`), so its Retry reloads the page.
  *
+ * Both slots sit inside a style gate (`MfeStyleGate.tsx`, `mfeStyleWatch.ts`):
+ * a mounted fragment stays hidden, and takes no pointer, until every
+ * stylesheet in its shadow root is applied, so it is never painted without
+ * its styles. A stylesheet that fails or does not arrive in time shows
+ * `LoadFailed` in the slot's place.
+ *
  * When the bootstrap has settled and the address names no screen, the first
  * item of the menu is opened in the address's place (`defaultScreen.ts`), with
  * the `replace` history intent, so the visit gains no history entry. A deep
@@ -57,16 +63,40 @@ import {
 } from './releaseRecovery';
 import { addressScreenEntry, firstScreenId, type RegistryScreenExtension } from './defaultScreen';
 import { screenState } from './screenState';
+import { MfeStyleGate } from './MfeStyleGate';
+import { MFE_STYLES_APPLIED, MFE_STYLES_ATTRIBUTE } from './mfeStyleWatch';
 import { FRONTX_SCREEN_DOMAIN, screenDomain, popupDomain } from '../../../src/index';
 import { FRONTX_ACTION_MOUNT_EXT, FRONTX_ACTION_UNMOUNT_EXT } from '@gears-frontx/gts-plugin';
 import styles from './MfeScreenContainer.module.css';
 
 /**
+ * Whether an element is a style gate whose stylesheets are not applied yet
+ * (`MfeStyleGate.tsx`): the gate element carries the gate attribute from its
+ * first commit, and the watch writes the applied mark on it when the slot's
+ * stylesheets are in. While the mark is missing the gate hides what it holds,
+ * but the content is not `inert`: it stays focusable, so the layer's Tab
+ * handling and its tab-stop walk keep the closed gate out.
+ */
+function isClosedStyleGate(element: Element): boolean {
+  return (
+    element.hasAttribute('data-mfe-style-gate') &&
+    element.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_APPLIED
+  );
+}
+
+/** The closed style gates under `root`, if any. */
+function closedGateIn(root: ParentNode): Element | null {
+  return (
+    Array.from(root.querySelectorAll('[data-mfe-style-gate]')).find(isClosedStyleGate) ?? null
+  );
+}
+
+/**
  * The error state without a UI kit, for projects created without one. The
  * page's one level-one heading is the header's, so the title is level two.
  */
-function PlainLoadFailed({ onRetry }: LoadFailedProps) {
-  const text = useLoadFailedText();
+function PlainLoadFailed({ onRetry, reason }: LoadFailedProps) {
+  const text = useLoadFailedText(reason);
   return (
     <div role="alert">
       <h2>{text.title}</h2>
@@ -164,14 +194,18 @@ function isTabStop(element: HTMLElement): boolean {
 /**
  * The elements under `root` that Tab stops at, in document order, including
  * the ones inside open shadow roots: a host with a shadow root is walked
- * through that root. Subtrees under `hidden` or `inert` are skipped. Positive
- * `tabindex` values are taken in document order.
+ * through that root. Subtrees under `hidden` or `inert` are skipped, and so
+ * is every subtree inside a style gate that is not applied: while the gate is
+ * closed its content is hidden (`MfeStyleGate.tsx`), so none of it is a Tab
+ * stop of the layer, however focusable it stays for the fragment's own sake.
+ * Positive `tabindex` values are taken in document order.
  */
 function collectTabbable(root: Element): HTMLElement[] {
   const found: HTMLElement[] = [];
   const visit = (parent: Element | ShadowRoot) => {
     for (const child of Array.from(parent.children)) {
       if (child.hasAttribute('hidden') || child.hasAttribute('inert')) continue;
+      if (isClosedStyleGate(child)) continue;
       if (child instanceof HTMLElement && isTabStop(child)) found.push(child);
       visit(child.shadowRoot ?? child);
     }
@@ -207,7 +241,11 @@ function hostInDocument(node: Node): Node {
  * answers Escape, both by sending `unmount_ext` for the mounted extension; a
  * non-cancelable one renders neither. Focus that leaves the layer is brought
  * back into it, and Tab and Shift+Tab wrap between its first and last
- * controls, through the shadow root the modal renders into.
+ * controls, through the shadow root the modal renders into. While the slot's
+ * style gate is closed, the wrap runs over the panel and the visible controls
+ * outside the gate (the close button, the error card's Retry): the gate's
+ * content is hidden but focusable, so the browser's own Tab move would land
+ * in it.
  *
  * The layer renders through a portal into `document.body`, not where the
  * component tree puts it: the tree mounts the container inside the layout's
@@ -220,7 +258,13 @@ function hostInDocument(node: Node): Node {
  * into it, and every rule the layer's CSS module carries travels with the
  * classes. The focus handling is document-level, so it needs no change.
  */
-function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
+function ModalExtensionLayer({
+  registry,
+  LoadFailed,
+}: {
+  registry: MfeRegistry;
+  LoadFailed: ComponentType<LoadFailedProps>;
+}) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const mountedId = useSyncExternalStore(modalState.subscribe, modalState.getSnapshot);
@@ -283,6 +327,36 @@ function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
       const last = tabbable[tabbable.length - 1];
       const active = deepActiveElement();
       const inside = active instanceof Node && layer.contains(hostInDocument(active));
+
+      // While a style gate of the layer is closed, its content is hidden but
+      // not `inert` (`MfeStyleGate.tsx`), so the walk above no longer bounds
+      // the browser's own move: from the last control, from the panel, or from
+      // focus preserved inside the closed gate (a mounted fragment's own focus
+      // survives the close), a native Tab would land in that hidden content or
+      // leave the layer. Every move is then decided here, over the allowed
+      // visible controls of the modal - the panel, then the walk's tab stops
+      // (the close button, and the error card's Retry when a stylesheet
+      // failed: the card sits beside the gate, not in it), in document order,
+      // wrapping - and the native default is prevented, so no Tab reaches a
+      // hidden control. Focus events are not touched: focus that a fragment
+      // sets inside the closed gate stays where it was put.
+      if (closedGateIn(layer) !== null) {
+        const controls: HTMLElement[] = [panel, ...tabbable];
+        const current = active instanceof HTMLElement ? controls.indexOf(active) : -1;
+        const next =
+          current < 0
+            ? // Focus sits outside the allowed controls: in the hidden content
+              // of the closed gate, or outside the layer. The move goes to the
+              // end of the allowed run the hidden content follows: the gate is
+              // the panel's last content, so Tab wraps to the first control
+              // and Shift+Tab steps back to the last one.
+              controls[event.shiftKey ? controls.length - 1 : 0]
+            : controls[(current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
+        event.preventDefault();
+        next.focus();
+        return;
+      }
+
       if (!first || !last) {
         event.preventDefault();
         panel.focus();
@@ -329,21 +403,30 @@ function ModalExtensionLayer({ registry }: { registry: MfeRegistry }) {
         className={size === 'full' ? styles.modalPanelFull : styles.modalPanelMedium}
       >
         {open && cancelable ? (
-          <button type="button" className={styles.modalClose} onClick={unmountMountedModal}>
+          <button
+            type="button"
+            className={styles.modalClose}
+            onClick={unmountMountedModal}
+          >
             {closeLabel}
           </button>
         ) : null}
+        {/* The style gate keeps the modal hidden until its stylesheets are
+            applied (`MfeStyleGate.tsx`); no ancestor of the panel is made
+            `inert`, so the panel keeps taking focus. */}
         {/* The slot reports its root to `modalSlotAttached`: a `mount_ext` into
             the popup domain sent before this attach fails with "no root
             attached for domain" (the sign-in chain's live walk, issue 112), so
             its senders wait for the signal instead. */}
-        <ExtensionDomainSlot
-          registry={registry}
-          domainId={popupDomain.id}
-          className={styles.modalSlot}
-          onAttached={markModalSlotAttached}
-          onDetached={markModalSlotDetached}
-        />
+        <MfeStyleGate LoadFailed={LoadFailed} variant="modal">
+          <ExtensionDomainSlot
+            registry={registry}
+            domainId={popupDomain.id}
+            className={styles.modalSlot}
+            onAttached={markModalSlotAttached}
+            onDetached={markModalSlotDetached}
+          />
+        </MfeStyleGate>
       </div>
     </div>,
     // Outside the layout's content column, which the narrow menu makes inert
@@ -543,14 +626,20 @@ export function MfeScreenContainer({
           </div>
         ) : null}
         {bootstrapped && app.mfeRegistry ? (
-          <ExtensionDomainSlot
-            registry={app.mfeRegistry}
-            domainId={screenDomain.id}
-            className={styles.slot}
-          />
+          // A mounted screen stays hidden until its stylesheets are applied
+          // (`MfeStyleGate.tsx`); the slot stays the host's parent.
+          <MfeStyleGate LoadFailed={LoadFailed} variant="screen">
+            <ExtensionDomainSlot
+              registry={app.mfeRegistry}
+              domainId={screenDomain.id}
+              className={styles.slot}
+            />
+          </MfeStyleGate>
         ) : null}
       </div>
-      {bootstrapped && app.mfeRegistry ? <ModalExtensionLayer registry={app.mfeRegistry} /> : null}
+      {bootstrapped && app.mfeRegistry ? (
+        <ModalExtensionLayer registry={app.mfeRegistry} LoadFailed={LoadFailed} />
+      ) : null}
     </>
   );
 }

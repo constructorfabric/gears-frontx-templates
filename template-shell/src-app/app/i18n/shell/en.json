@@ -4,6 +4,10 @@
     "description": "Check the connection and try again.",
     "retry": "Retry"
   },
+  "stylesFailed": {
+    "title": "This screen could not be shown",
+    "description": "Its styles could not be loaded."
+  },
   "releaseRecovery": {
     "title": "A new version is available",
     "reload": "Reload"
@@ -20,5 +24,8 @@
   },
   "modal": {
     "close": "Close"
+  },
+  "fragment": {
+    "loading": "Loading"
   }
 }

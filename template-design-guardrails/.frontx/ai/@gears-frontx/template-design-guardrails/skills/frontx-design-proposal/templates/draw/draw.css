@@ -7,22 +7,27 @@
   proposal page sets them in its app-look style. Shapes the app's chrome can
   take (where the header links sit, how the active link is marked, a phone
   header with a second row of links) are block variants: classes the survey
-  names. The defaults below are the kit's light values, so a block renders
-  without them. This file is copied unchanged into templates/proposal.html; a
-  drawing uses only these classes and never restyles them.
+  names. The defaults below are system colour fallbacks (Canvas, CanvasText,
+  Highlight, HighlightText) for the base pair and the accent, so a block
+  renders without the app's values, and every key the survey writes still
+  overrides its default; the rest of the colours derive from the base pair
+  (--d-bg, --d-text; --d-surface follows --d-bg), so a partial look never
+  mixes app and system colours. This file is copied unchanged into templates/proposal.html;
+  a drawing uses only these classes and never restyles them.
 */
 .d-app {
-  --d-bg: #f1f5f9; --d-surface: #ffffff; --d-text: #0f172a; --d-muted: #334155;
-  --d-subtle: #f1f5f9; --d-line: #e2e8f0; --d-accent: #0065e3; --d-accent-text: #ffffff;
-  --d-ok: #047857; --d-ok-soft: #e8f8f1; --d-warn: #92400e; --d-warn-soft: #fff7d6;
-  --d-danger: #be123c; --d-danger-soft: #fff1f2; --d-info: #2563eb; --d-info-soft: #eaf2ff;
-  --d-nav-bg: #0f172a; --d-nav-text: #b3b9c3; --d-nav-active: #0065e3; --d-nav-active-text: #ffffff;
+  --d-bg: Canvas; --d-surface: var(--d-bg); --d-text: CanvasText;
+  --d-muted: var(--d-text); --d-subtle: color-mix(in srgb, var(--d-text) 8%, var(--d-surface)); --d-line: color-mix(in srgb, var(--d-text) 20%, var(--d-surface));
+  --d-accent: Highlight; --d-accent-text: HighlightText;
+  --d-ok: var(--d-text); --d-ok-soft: var(--d-bg); --d-warn: var(--d-text); --d-warn-soft: var(--d-bg);
+  --d-danger: var(--d-text); --d-danger-soft: var(--d-bg); --d-info: var(--d-text); --d-info-soft: var(--d-bg);
+  --d-nav-bg: var(--d-bg); --d-nav-text: var(--d-text); --d-nav-active: var(--d-accent); --d-nav-active-text: var(--d-accent-text);
   --d-radius: 0.625rem; --d-font: ui-sans-serif, system-ui, sans-serif;
   --d-h1: 1.25rem; --d-h2: 1rem; --d-body: 0.875rem; --d-small: 0.75rem;
   --d-h1-weight: 600; --d-h1-track: normal; --d-lead: 0.875rem; --d-stat: 1.75rem; --d-th-case: none;
   --d-gutter: 28px; --d-max: 100%; --d-top: 24px; --d-btn-h: 34px; --d-btn-radius: 8px;
   --d-nav-h: 52px; --d-nav-pad: 20px; --d-nav-gap: 16px; --d-nav-size: 0.875rem;
-  --d-toplink: #334155; --d-toplink-active: #0f172a; --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: #0f172a;
+  --d-toplink: var(--d-text); --d-toplink-active: var(--d-text); --d-brand-size: 1rem; --d-mark: 20px; --d-mark-color: var(--d-accent); --d-tab-active: var(--d-text);
   --d-h1-phone: 1.25rem; --d-gutter-phone: 16px; --d-top-phone: 16px; --d-nav-h-phone: 52px; --d-navrow-h-phone: 40px;
   --d-section: calc(var(--d-h1) * 0.8); --d-section-phone: calc(var(--d-h1-phone) * 0.8);
   --d-band-bg: var(--d-accent); --d-band-text: var(--d-accent-text); --d-band-alt-bg: var(--d-text); --d-band-alt-text: var(--d-surface);
@@ -64,7 +69,9 @@
 .d-top { display: flex; align-items: center; gap: var(--d-nav-gap); padding: 0 var(--d-nav-pad); height: var(--d-nav-h); background: var(--d-surface); border-bottom: 1px solid var(--d-line); }
 .d-top .d-brand { padding: 0; color: var(--d-text); }
 .d-top .d-navlink { color: var(--d-toplink); font-size: var(--d-nav-size); }
-.d-top .d-navlink--active { background: var(--d-subtle); color: var(--d-toplink-active); }
+/* The active link keeps a cue of its own beyond colour (the weight), so it reads when the look gives the
+   two states one colour. */
+.d-top .d-navlink--active { background: var(--d-subtle); color: var(--d-toplink-active); font-weight: 600; }
 .d-top .d-navlink::before { display: none; }
 .d-topend { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .d-top--end > .d-brand { margin-right: auto; }

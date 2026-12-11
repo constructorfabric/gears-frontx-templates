@@ -274,6 +274,97 @@ what the package owns:
    Module: the string carries no class map, so components reading
    `styles.frame` get `undefined`.
 
+Kit popups (Select, Popover, DropdownMenu, Combobox, Dialog, Tooltip,
+Toaster) are placed inside the screen's shadow root by the template's
+kit-aware lifecycles (the blank MFE's lifecycle and demo-mfe's
+`KitThemedLifecycle`), which wrap the screen in the kit's
+`PortalContainerProvider` with the mount container. A lifecycle that extends
+`ThemeAwareReactLifecycle` directly must wrap its screen in
+`PortalContainerProvider` with the mount container itself, the way
+`KitThemedLifecycle` does: the base class adds no provider, so record the
+mount container in `mount` before `super.mount`, clear it in `unmount`, and
+wrap the screen in the provider in `renderContent`.
+Pass `container` to an overlay only to place it somewhere else.
+
+Kit popups in a screen (Popover, DropdownMenu, Tooltip, and Select with `alignItemWithTrigger={false}`) portal into the screen's shadow root and stay inside the screen's scroll area. Near its top or bottom edge they open on the other side of the trigger, and a menu's height shrinks to the room that is left, but they never cover the shell header; in a modal they stay inside the viewport the same way. A Popover sets no maximum height of its own, so content taller than the visible area is cut at the bottom: keep popover content short or give it its own scroll area. A trigger inside a transformed or filtered container passes `positionMethod="fixed"`, as the kit documents, so its popup is placed against the viewport.
+
+### The style gate around the slot: what the shell hides and what it does not
+
+The shell wraps every mount slot in a style gate (`MfeStyleGate`) that stays
+closed until every stylesheet the mounted fragment uses is applied. While it
+is closed, the gate paints its content out and takes the pointer away, but it
+does not make the content `inert`. In plain words, while a fragment's
+stylesheets are still travelling:
+
+- Its content is hidden but still focusable. In the screen slot a visitor can
+  reach the hidden controls with Tab, a focused control takes input, and
+  assistive technology sees the content. In the modal slot the shell routes
+  Tab over the visible controls only, so Tab does not reach the hidden ones.
+- A click on the hidden content does nothing: the shell marks every fragment
+  host it discovers and sets `pointer-events: none` on those hosts and on the
+  plain light-DOM content of the slot, and its own sheet inside each shadow
+  root does the same for what the fragment renders there. A descendant that
+  declares `pointer-events: auto` of its own still takes a click.
+- Focus set during mount (an `autoFocus` control, a `focus()` call in an
+  effect) survives the reveal, and focus survives a gate that closes again
+  when a late stylesheet arrives. Focus does not survive a style failure (the
+  failed slot gives up its room, `display: none`) or an unmount. A late load
+  after the bound opens the gate and the card goes; focus is not given back
+  (focus that was in the slot or on the card is on the body).
+- A native modal the fragment opens while the gate is closed (`showModal()`,
+  a popover) is painted out by the gate's own sheet, but its modality is not
+  cancelled: the rest of the page, the shell's own controls included, stays
+  inert while that modal is open, even though the modal itself is invisible.
+  A fragment should not open a native modal before its stylesheets are
+  applied.
+- The gate's rules can be beaten. A fragment that sets its own `!important`
+  `opacity`, `pointer-events` or `transition` on the host element, or on a
+  dialog or popover it opens, overrides the gate's rules where its
+  declaration comes after the gate's: the gate's sheet is an ordinary
+  stylesheet appended to the shadow root when the shell discovers the host,
+  and a fragment sheet added later with its own `!important` declaration on
+  the same element and property wins.
+- What the gate's sheet does not reach: the sheet sits in the fragment
+  host's shadow root, so it cannot match anything inside a shadow root
+  nested in the fragment, and a native modal or popover opened from inside
+  such a nested root stays visible. A fullscreen element is not hidden
+  either: the sheet hides `dialog:modal`, a popover and their backdrops, and
+  a fullscreen element is none of those.
+- When a fragment has opened a native modal dialog and then one of its
+  stylesheets fails, the dialog stays modal under the gate's hiding, so the
+  page outside it, the error card's Retry button included, cannot be used
+  until the page is reloaded. A fragment should not open a native modal
+  before its stylesheets are applied.
+
+A host that loads fragments from other origins must allow their stylesheet
+origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A
+stylesheet the policy blocks never arrives: the gate reads it as failed as
+soon as the browser reports it, keeps the fragment hidden and shows the error
+card in its place ("This screen could not be shown", "Its styles could not be
+loaded."). The shell writes one console warning naming the addresses that did
+not load; the browser console names the cause, with the blocked address and
+the directive.
+
+The gate counts a stylesheet link as applied only on that link's own `load`
+event, observed by the shell; a sheet attached to the link proves nothing,
+since a browser can attach one to a link it then blocks. A link appended to
+the shadow root gets its `load` even from the cache. A link that had already
+loaded before the shell saw it, or whose events never come, keeps the
+fragment hidden and turns into the error card after 10 seconds. After that
+bound the error card is shown; a stylesheet that still loads later opens the
+screen. A stylesheet that failed keeps the error card.
+
+A fragment that changes `href` or `rel` of a stylesheet link it already
+inserted is outside the gate's guarantee; it inserts a new link instead.
+Nothing in a link's events names the request they belong to, so after such a
+change an event of the earlier request can be taken for the new one: a `load`
+of the earlier request that arrives while the link holds the new request's
+sheet opens the screen until the new request fails, and an `error` of the
+earlier request that arrives after the new sheet loaded turns a working
+screen into the error card. That error card stays: a later `load` does not
+open the screen again, only the next address change and that request's own
+`load` do.
+
 **Package-owned CSS must never carry a base reset of its own.**
 A second reset inside the shadow root - one the package compiled itself - lands
 after the UI-kit component CSS and its element resets (`button { background:

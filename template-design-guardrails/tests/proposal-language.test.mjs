@@ -19,8 +19,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
 const examples = ['account-settings/r1', 'docs-redesign/r1', 'invite-teammate/r1', 'team-tasks/r1', 'team-tasks/r2'];
+// The page's own record: a revision folder check reads survey.json beside the page, and the frame-look block the
+// page carries is read against it, so a page-only check here carries the record of the page it was read from.
+// Each call names the revision its page was read from, so the record never comes from an earlier read.
+const surveyOf = (rev) => JSON.parse(readFileSync(path.join(skill, 'assets/proposals', rev, 'survey.json'), 'utf8'));
 const read = (rev) => readFileSync(path.join(skill, 'assets/proposals', rev, 'proposal.html'), 'utf8');
-const findings = (html) => check.checkPage(html).findings;
+const findings = (html, rev) => check.checkPage(html, { survey: surveyOf(rev) }).findings;
+/** The Japanese page below is built on this revision. */
+const JA = 'account-settings/r1';
 
 const CHIPS = { accepted: 'angenommen', proposed: 'vorgeschlagen', open: 'offen' };
 const COLUMNS = { Part: 'Teil', Today: 'Heute', Proposed: 'Vorschlag', Screen: 'Bildschirm', Address: 'Adresse', 'Today the same link opens': 'Heute öffnet derselbe Link' };
@@ -65,34 +71,34 @@ describe('a page in the person\'s own language', () => {
   it.each(examples)('%s relabelled in German reads clean', (rev) => {
     const page = german(read(rev));
     expect(page).not.toMatch(/Proposal: |<dt>Best for|<dt>The same in every option|<dt>What differs|class="tag">suggested|Changed since|<th>Today|data-start="Start"|data-phrase-choose="For/);
-    expect(findings(page)).toEqual([]);
+    expect(findings(page, rev)).toEqual([]);
   });
 
   it('finds the comparison of a page not in English by its structure: the overview\'s dl with two terms or more', () => {
     const page = german(read('team-tasks/r1'));
     expect(page).toContain('<dt>In jeder Option gleich</dt>');
     const message = '[overview] with options the overview marks "The same in every option" and "What differs"';
-    expect(findings(page.replaceOrFail(/<dl class="compare">[\s\S]*?<\/dl>/, ''))).toContain(message);
-    expect(findings(page.replaceOrFail('<dt>Was sich unterscheidet</dt>', ''))).toContain(message);
+    expect(findings(page.replaceOrFail(/<dl class="compare">[\s\S]*?<\/dl>/, ''), 'team-tasks/r1')).toContain(message);
+    expect(findings(page.replaceOrFail('<dt>Was sich unterscheidet</dt>', ''), 'team-tasks/r1')).toContain(message);
   });
 
   it('keeps the English labels on a page in English', () => {
     const page = read('team-tasks/r1').replaceOrFail('<dt>Best for</dt>', '<dt>Am besten für</dt>');
-    expect(findings(page)).toContain('[options] option #option-a has no "Best for"');
+    expect(findings(page, 'team-tasks/r1')).toContain('[options] option #option-a has no "Best for"');
   });
 
   it('asks for the language of the page on <html>', () => {
-    expect(findings(read('account-settings/r1').replaceOrFail('<html lang="en">', '<html>'))).toContain('[head] the page has no lang on <html>: the language the page is written in, the person\'s own');
+    expect(findings(read('account-settings/r1').replaceOrFail('<html lang="en">', '<html>'), 'account-settings/r1')).toContain('[head] the page has no lang on <html>: the language the page is written in, the person\'s own');
   });
 
   it.each(['English', 'en_US'])('reads a lang that is not a language tag (%s) as a finding and keeps the English labels', (lang) => {
-    const found = findings(read('team-tasks/r1').replaceOrFail('<html lang="en">', `<html lang="${lang}">`).replaceOrFail('<dt>Best for</dt>', '<dt>Am besten für</dt>'));
+    const found = findings(read('team-tasks/r1').replaceOrFail('<html lang="en">', `<html lang="${lang}">`).replaceOrFail('<dt>Best for</dt>', '<dt>Am besten für</dt>'), 'team-tasks/r1');
     expect(found).toContain(`[head] the lang on <html> is not a language tag: "${lang}" (two or three letters, then optional parts joined by hyphens, as de or pt-BR)`);
     expect(found).toContain('[options] option #option-a has no "Best for"');
   });
 
   it.each(['EN', 'en-GB', ' en', ''])('keeps the English labels for the lang "%s"', (lang) => {
-    const found = findings(read('team-tasks/r1').replaceOrFail('<html lang="en">', `<html lang="${lang}">`).replaceOrFail('<dt>Best for</dt>', '<dt>Am besten für</dt>'));
+    const found = findings(read('team-tasks/r1').replaceOrFail('<html lang="en">', `<html lang="${lang}">`).replaceOrFail('<dt>Best for</dt>', '<dt>Am besten für</dt>'), 'team-tasks/r1');
     expect(found).toContain('[options] option #option-a has no "Best for"');
     expect(found.filter((f) => f.includes('not a language tag'))).toEqual([]);
   });
@@ -102,19 +108,19 @@ describe('a page in the person\'s own language', () => {
     ['addresses', '<th>Heute öffnet derselbe Link</th>', '<th></th>'],
     ['mapping', '<th>Heute</th><th>Vorschlag</th>', '<th>Heute</th><th></th>'],
   ])('finds an empty column heading in the %s table of a page not in English', (table, heading, emptied) => {
-    const found = findings(german(read('docs-redesign/r1')).replaceOrFail(heading, emptied));
+    const found = findings(german(read('docs-redesign/r1')).replaceOrFail(heading, emptied), 'docs-redesign/r1');
     expect(found.filter((f) => f.startsWith(`[${table}]`) && f.includes('column without a heading')), found.join('\n')).toHaveLength(1);
   });
 
   it('finds a removed column heading in the paths table of a page not in English', () => {
-    const found = findings(german(read('docs-redesign/r1')).replaceOrFail('<th>Step 3</th><th>Heute</th>', '<th>Step 3</th>'));
+    const found = findings(german(read('docs-redesign/r1')).replaceOrFail('<th>Step 3</th><th>Heute</th>', '<th>Step 3</th>'), 'docs-redesign/r1');
     expect(found.filter((f) => f.startsWith('[paths]') && f.includes('column without a heading')), found.join('\n')).toHaveLength(1);
   });
 
   it.each(['choose', 'answer', 'questions', 'changes', 'none', 'copied', 'failed', 'wide-part'])('asks a page not in English for the words data-phrase-%s', (key) => {
     const page = german(read('team-tasks/r1'));
     for (const broken of [page.replaceOrFail(new RegExp(` data-phrase-${key}="[^"]*"`), ''), page.replaceOrFail(new RegExp(` data-phrase-${key}="[^"]*"`), ` data-phrase-${key}=""`)]) {
-      expect(findings(broken).filter((f) => f.startsWith(`[answer] the answer form has no words in data-phrase-${key}`))).toHaveLength(1);
+      expect(findings(broken, 'team-tasks/r1').filter((f) => f.startsWith(`[answer] the answer form has no words in data-phrase-${key}`))).toHaveLength(1);
     }
   });
 
@@ -123,8 +129,8 @@ describe('a page in the person\'s own language', () => {
   it.each(['choose', 'answer', 'questions', 'changes', 'none', 'copied', 'failed', 'wide-part'])('finds data-phrase-%s left in the skeleton\'s English on a page not in English', (key) => {
     const english = new RegExp(` data-phrase-${key}="[^"]*"`).exec(skeleton)[0];
     const page = german(read('team-tasks/r1'));
-    expect(findings(page)).toEqual([]);
-    const found = findings(page.replaceOrFail(new RegExp(` data-phrase-${key}="[^"]*"`), english));
+    expect(findings(page, 'team-tasks/r1')).toEqual([]);
+    const found = findings(page.replaceOrFail(new RegExp(` data-phrase-${key}="[^"]*"`), english), 'team-tasks/r1');
     expect(found.filter((f) => f.startsWith(`[answer] data-phrase-${key} keeps the skeleton's English`)), found.join('\n')).toHaveLength(1);
   });
 
@@ -133,14 +139,14 @@ describe('a page in the person\'s own language', () => {
     ['change', 'change it first, as written under Changes', 'erst ändern, wie unter Änderungen beschrieben'],
   ])('finds the card %s\'s data-say left in the skeleton\'s English on a one-design page not in English', (value, english, own) => {
     const page = german(read('account-settings/r1'));
-    expect(findings(page)).toEqual([]);
-    const found = findings(page.replaceOrFail(`value="${value}" data-say="${own}"`, `value="${value}" data-say="${english}"`));
-    expect(found).toEqual([`[answer] the card ${value}'s data-say keeps the skeleton's English "${english}" on a page not in English; write it in the page's language`]);
+    expect(findings(page, 'account-settings/r1')).toEqual([]);
+    const found = findings(page.replaceOrFail(`value="${value}" data-say="${own}"`, `value="${value}" data-say="${english}"`), 'account-settings/r1');
+    expect(found).toEqual([`[answer] the card ${value}'s data-say keeps the skeleton's English ${JSON.stringify(english.slice(0, 40))} on a page not in English; write it in the page's language`]);
   });
 
   it('lets a page in English leave the words to the scripts\' English', () => {
     const page = read('team-tasks/r1').replaceOrFail(/ data-phrase-choose="[^"]*"[^>]*>/, '>').replace(/ data-start="Start"/g, ' data-start');
-    expect(findings(page)).toEqual([]);
+    expect(findings(page, 'team-tasks/r1')).toEqual([]);
   });
 
   it.each([
@@ -148,24 +154,24 @@ describe('a page in the person\'s own language', () => {
     ['answer', '{answer}', 'Für {subject} antworte ich: {answer}.', 'Für {subject} antworte ich.'],
     ['changes', '{changes}', 'Änderungen: {changes}', 'Änderungen'],
   ])('finds data-phrase-%s without its place %s', (key, place, from, to) => {
-    const found = findings(german(read('team-tasks/r1')).replaceOrFail(`data-phrase-${key}="${from}"`, `data-phrase-${key}="${to}"`));
+    const found = findings(german(read('team-tasks/r1')).replaceOrFail(`data-phrase-${key}="${from}"`, `data-phrase-${key}="${to}"`), 'team-tasks/r1');
     expect(found).toContain(`[answer] data-phrase-${key} leaves out ${place}, the place the script fills in`);
   });
 
   it('asks a page not in English for the word above a flow\'s start', () => {
     const page = german(read('invite-teammate/r1'));
     expect(page).toContain(' data-start="Beginn"');
-    expect(findings(page.replaceOrFail(' data-start="Beginn"', ' data-start'))).toContain('[flow] the start has no word in data-start: the word shown above it, "Start" in the page\'s language');
+    expect(findings(page.replaceOrFail(' data-start="Beginn"', ' data-start'), 'invite-teammate/r1')).toContain('[flow] the start has no word in data-start: the word shown above it, "Start" in the page\'s language');
   });
 
   it.each([
-    ['options', 'option #option-a has fewer than two fields (dl.fields: what it is best for, its trade-off)', () => german(read('team-tasks/r1')).replaceOrFail('<dt>Nachteil</dt>', '')],
-    ['answer', 'question 1 marks 0 answers suggested', () => german(read('team-tasks/r1')).replaceOrFail(/(data-q="1">[\s\S]*?)<span class="tag">empfohlen<\/span>/, '$1')],
-    ['paths', 'the paths table needs a Today column', () => german(read('docs-redesign/r1')).replace(/<td class="today"[^>]*>[\s\S]*?<\/td>/g, '')],
-    ['revision', 'revision r2 needs the line "Changed since r1: ..."', () => german(read('team-tasks/r2')).replaceOrFail('Geändert seit r1:', 'Geändert:')],
-    ['head', 'the title must read', () => german(read('account-settings/r1')).replaceOrFail('<h1 class="topbar-title">Vorschlag: ', '<h1 class="topbar-title">')],
-  ])('still finds a missing %s part: %s', (kind, message, make) => {
-    const found = findings(make());
+    ['options', 'option #option-a has fewer than two fields (dl.fields: what it is best for, its trade-off)', 'team-tasks/r1', (page) => german(page).replaceOrFail('<dt>Nachteil</dt>', '')],
+    ['answer', 'question 1 marks 0 answers suggested', 'team-tasks/r1', (page) => german(page).replaceOrFail(/(data-q="1">[\s\S]*?)<span class="tag">empfohlen<\/span>/, '$1')],
+    ['paths', 'the paths table needs a Today column', 'docs-redesign/r1', (page) => german(page).replace(/<td class="today"[^>]*>[\s\S]*?<\/td>/g, '')],
+    ['revision', 'revision r2 needs the line "Changed since r1: ..."', 'team-tasks/r2', (page) => german(page).replaceOrFail('Geändert seit r1:', 'Geändert:')],
+    ['head', 'the title must read', 'account-settings/r1', (page) => german(page).replaceOrFail('<h1 class="topbar-title">Vorschlag: ', '<h1 class="topbar-title">')],
+  ])('still finds a missing %s part: %s', (kind, message, rev, make) => {
+    const found = findings(make(read(rev)), rev);
     expect(found.filter((f) => f.startsWith(`[${kind}]`) && f.includes(message)), found.join('\n')).toHaveLength(1);
   });
 });
@@ -177,7 +183,7 @@ describe('a page in the person\'s own language', () => {
  * spaces stand between words.
  */
 const japanese = () => {
-  const page = read('account-settings/r1');
+  const page = read(JA);
   const main = readFileSync(path.join(here, 'fixtures/proposal-ja/account-settings-main.html'), 'utf8');
   const from = page.indexOf('<h1 class="topbar-title">');
   const to = page.indexOf('</main>\n') + '</main>\n'.length;
@@ -193,25 +199,25 @@ describe('a page in a language written without spaces', () => {
     const page = japanese();
     expect(page).toContain('<h1 class="topbar-title">提案：アカウント設定</h1>');
     expect(page).toMatch(/<p class="takeaway">[^<]*。<\/p>/);
-    expect(findings(page), 'no finding: not "one sentence" for a takeaway ending in 。, not "the title must read" for 提案：…, '
+    expect(findings(page, JA), 'no finding: not "one sentence" for a takeaway ending in 。, not "the title must read" for 提案：…, '
       + 'not "a data-say of fewer than five words" or "gives no reason for its suggested answer" for one Japanese sentence').toEqual([]);
   });
 
   it('takes the full-width colon with a space after it too', () => {
-    expect(findings(japanese().replaceAllOrFail('提案：アカウント設定', '提案： アカウント設定'))).toEqual([]);
+    expect(findings(japanese().replaceAllOrFail('提案：アカウント設定', '提案： アカウント設定'), JA)).toEqual([]);
   });
 
   it('still finds two sentences in a takeaway, a short data-say and a short reason', () => {
     const page = japanese();
-    expect(findings(page.replaceOrFail('新しい部品はありません。</p>', '新しい部品はありません。保存も同じです。</p>'))).toContain('[takeaway] the takeaway of #built is not one sentence');
+    expect(findings(page.replaceOrFail('新しい部品はありません。</p>', '新しい部品はありません。保存も同じです。</p>'), JA)).toContain('[takeaway] the takeaway of #built is not one sentence');
     for (const say of ['はい', 'はいはい']) {
-      expect(findings(page.replaceOrFail('data-say="メールアドレスは表示名と同じように、このページで変えられます。"', `data-say="${say}"`))).toContain('[answer] the answer "ここで変えられる" of question 1 has a data-say of fewer than five words; write the full sentence the copied answer carries');
+      expect(findings(page.replaceOrFail('data-say="メールアドレスは表示名と同じように、このページで変えられます。"', `data-say="${say}"`), JA)).toContain('[answer] the answer "ここで変えられる" of question 1 has a data-say of fewer than five words; write the full sentence the copied answer carries');
     }
-    expect(findings(page.replaceOrFail(/<span class="small why">[^<]*<\/span>/, '<span class="small why">はい</span>'))).toContain('[answer] open question 1 gives no reason for its suggested answer (.why)');
+    expect(findings(page.replaceOrFail(/<span class="small why">[^<]*<\/span>/, '<span class="small why">はい</span>'), JA)).toContain('[answer] open question 1 gives no reason for its suggested answer (.why)');
   });
 
   const BUILT = 'ホームのページが使っているカード、入力欄、選択、スイッチ、ボタンだけで、新しい部品はありません。';
-  const builtSays = (takeaway) => findings(japanese().replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`)).filter((f) => f.startsWith('[takeaway]'));
+  const builtSays = (takeaway) => findings(japanese().replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`), JA).filter((f) => f.startsWith('[takeaway]'));
   const TWO = ['[takeaway] the takeaway of #built is not one sentence'];
 
   it.each([['．', '．'], ['｡', '｡']])('takes %s as a sentence end: two sentences are two, one ending in it is one', (_, mark) => {
@@ -261,7 +267,7 @@ describe('a page in a language written without spaces', () => {
   });
 
   // The page's takeaway of #built in another language, its lang set to match; only #built's takeaway findings.
-  const builtIn = (lang, takeaway) => findings((lang === 'ja' ? japanese() : japanese().replaceOrFail('<html lang="ja">', `<html lang="${lang}">`)).replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`)).filter((f) => f.startsWith('[takeaway] the takeaway of #built'));
+  const builtIn = (lang, takeaway) => findings((lang === 'ja' ? japanese() : japanese().replaceOrFail('<html lang="ja">', `<html lang="${lang}">`)).replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`), JA).filter((f) => f.startsWith('[takeaway] the takeaway of #built'));
   const NOT_ONE = '[takeaway] the takeaway of #built is not one sentence';
 
   it.each([
@@ -326,7 +332,7 @@ describe('a page in a language written without spaces', () => {
   const HEAD_TAKEAWAY = '<p class="takeaway">A Tasks link in the side menu opens every team task with its owner, status and due date in one of three layouts; a task opens its details.</p>';
   const HEAD_NOT_ONE = '[head] the takeaway must be one sentence';
   const thaiHead = (takeaway) => findings(read('team-tasks/r1').replaceOrFail('<html lang="en">', '<html lang="th">')
-    .replaceOrFail(HEAD_TAKEAWAY, `<p class="takeaway">${takeaway}</p>`)).filter((f) => f === HEAD_NOT_ONE);
+    .replaceOrFail(HEAD_TAKEAWAY, `<p class="takeaway">${takeaway}</p>`), 'team-tasks/r1').filter((f) => f === HEAD_NOT_ONE);
   it.each([['an empty', ''], ['a blank', '   ']])('finds %s head takeaway on a page in th, which needs no end mark only when it has words', (_, takeaway) => {
     expect(thaiHead(takeaway)).toEqual([HEAD_NOT_ONE]);
   });
@@ -343,7 +349,7 @@ describe('a page in a language written without spaces', () => {
   // #built with its heading and takeaway in another language.
   const builtWith = (lang, heading, takeaway) => findings(japanese().replaceOrFail('<html lang="ja">', `<html lang="${lang}">`)
     .replaceOrFail('<h2>アプリにすでにあるもので作る</h2>', `<h2>${heading}</h2>`)
-    .replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`)).filter((f) => f === REPEAT);
+    .replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${takeaway}</p>`), JA).filter((f) => f === REPEAT);
 
   it.each([
     ['hi', 'कार्ड', 'हम केवल दो कार्ड दिखाते हैं।'],
@@ -368,7 +374,7 @@ describe('a page in a language written without spaces', () => {
   const SHORT_SAY = '[answer] the answer "ここで変えられる" of question 1 has a data-say of fewer than five words; write the full sentence the copied answer carries';
   const sayFindings = (say, lang = 'ja') => {
     const page = lang === 'ja' ? japanese() : japanese().replaceOrFail('<html lang="ja">', `<html lang="${lang}">`);
-    return findings(page.replaceOrFail(SAY, `data-say="${say}"`)).filter((f) => f === SHORT_SAY);
+    return findings(page.replaceOrFail(SAY, `data-say="${say}"`), JA).filter((f) => f === SHORT_SAY);
   };
 
   it('counts English text on a Japanese page as words between spaces, as on an English page', () => {
@@ -403,19 +409,19 @@ describe('a page in a language written without spaces', () => {
 
   it('counts characters for a disclosure\'s summary on a Japanese page', () => {
     const DISCLOSURE = 'a disclosure whose summary does not say what it hides';
-    const withSummary = (summary) => findings(japanese().replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${BUILT}</p>\n<details class="more"><summary>${summary}</summary><span>古い記録です。</span></details>`)).filter((f) => f.includes(DISCLOSURE));
+    const withSummary = (summary) => findings(japanese().replaceOrFail(`<p class="takeaway">${BUILT}</p>`, `<p class="takeaway">${BUILT}</p>\n<details class="more"><summary>${summary}</summary><span>古い記録です。</span></details>`), JA).filter((f) => f.includes(DISCLOSURE));
     expect(withSummary('Excel')).toEqual([`[disclosure] ${DISCLOSURE}`]);
     expect(withSummary('はい a b')).toEqual([]);
   });
 
   it('counts characters for a removed part\'s reason on a Japanese page', () => {
     const REMOVED = '<td>Removed: documents are read in the app now, <a href="#q-1">question 1</a></td>';
-    const reason = (td) => findings(read('docs-redesign/r1').replaceOrFail('<html lang="en">', '<html lang="ja">').replaceOrFail(REMOVED, td)).filter((f) => f.startsWith('[mapping]'));
+    const reason = (td) => findings(read('docs-redesign/r1').replaceOrFail('<html lang="en">', '<html lang="ja">').replaceOrFail(REMOVED, td), 'docs-redesign/r1').filter((f) => f.startsWith('[mapping]'));
     expect(reason('<td>不要 PDF</td>')).toEqual(['[mapping] the removed part "Download all" does not say why it goes']);
     expect(reason('<td>不要 a b</td>')).toEqual([]);
   });
 
   it('keeps counting words between spaces on a page in English', () => {
-    expect(findings(read('account-settings/r1').replaceOrFail('data-say="The email address can be changed on this page, like the display name."', 'data-say="Changeable on this page."'))).toContain('[answer] the answer "Changeable here" of question 1 has a data-say of fewer than five words; write the full sentence the copied answer carries');
+    expect(findings(read('account-settings/r1').replaceOrFail('data-say="The email address can be changed on this page, like the display name."', 'data-say="Changeable on this page."'), 'account-settings/r1')).toContain('[answer] the answer "Changeable here" of question 1 has a data-say of fewer than five words; write the full sentence the copied answer carries');
   });
 });

@@ -167,9 +167,11 @@ describe('checkChoice reports each field rule', () => {
     ['Design is "options" but fewer than two "- Option <letter>:" lines', () => edit(awaiting, '- Design: one', '- Design: options'), {}],
     ['Design is "one" but option lines are listed', () => edit(awaiting, '- Design: one', '- Design: one\n- Option a: Table. Best for: x. Trade-off: y.'), {}],
     ['the page shows one design but CHOICE.md lists options', () => edit(awaiting, '- Design: one', '- Design: options\n- Option a: Table. Best for: x. Trade-off: y.\n- Option b: Cards. Best for: x. Trade-off: y.'), { options: [] }],
-    ['"Chosen" must be "none yet" while awaiting selection', () => edit(awaiting, '- Chosen: none yet', '- Chosen: design'), {}],
-    ['Selected on must be a date, YYYY-MM-DD', () => edit(selected, /^- Selected on: .*$/m, '- Selected on: yesterday'), {}],
-    ["Person's words must be the reply quoted word for word", () => edit(selected, /^- Person's words: "(.*)"$/m, "- Person's words: $1"), {}],
+    // The selection and hand-off fields follow one requirement table per record state: a filled field while awaiting
+    // selection is a mixed record (one finding), and the rules of a selected record name the state they hold in.
+    ['Status "awaiting selection" does not fit its Selection and Build hand-off fields', () => edit(awaiting, '- Chosen: none yet', '- Chosen: design'), {}],
+    ['"Selected on" must be a date, YYYY-MM-DD, once selected', () => edit(selected, /^- Selected on: .*$/m, '- Selected on: yesterday'), {}],
+    ['"Person\'s words" must be the person\'s reply quoted word for word, in double quotes, once selected', () => edit(selected, /^- Person's words: "(.*)"$/m, "- Person's words: $1"), {}],
   ])('%s', (message, build, opts) => {
     const found = check.checkChoice(build(), opts);
     expect(found.filter((f) => f.startsWith(`[choice] ${message}`)), found.join('\n')).toHaveLength(1);

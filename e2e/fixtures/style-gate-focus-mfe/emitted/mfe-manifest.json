@@ -1,0 +1,293 @@
+{
+  "manifest": {
+    "id": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.styledgate.mfe.manifest.v1",
+    "exposes": {
+      "./focus-effect": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1"
+        ],
+        "module": "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./focus-autofocus": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1"
+        ],
+        "module": "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./toplayer": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1"
+        ],
+        "module": "assets/lifecycle-toplayer-C5PixIUL.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      },
+      "./popup": {
+        "entries": [
+          "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1"
+        ],
+        "module": "assets/lifecycle-popup-D-L76inc.js",
+        "css": [
+          "assets/probe-CFw-MsaB.css"
+        ]
+      }
+    },
+    "metaData": {
+      "publicPath": "auto",
+      "sharedBase": "./shared/"
+    },
+    "units": [
+      {
+        "location": "react-dom@19.2.4/client.8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df.js",
+        "contentHash": "8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df",
+        "answers": [
+          "react-dom/client"
+        ],
+        "imports": [
+          "react",
+          "react-dom",
+          "scheduler",
+          {
+            "unit": "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6"
+          },
+          {
+            "unit": "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1"
+          },
+          {
+            "unit": "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3"
+          }
+        ]
+      },
+      {
+        "location": "react-dom@19.2.4/index.ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1.js",
+        "contentHash": "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1",
+        "answers": [
+          "react-dom"
+        ],
+        "imports": [
+          "react",
+          {
+            "unit": "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6"
+          }
+        ]
+      },
+      {
+        "location": "react@19.2.4/index.1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6.js",
+        "contentHash": "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6",
+        "answers": [
+          "react"
+        ],
+        "imports": []
+      },
+      {
+        "location": "react@19.2.4/jsx-runtime.27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88.js",
+        "contentHash": "27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88",
+        "answers": [
+          "react/jsx-runtime"
+        ],
+        "imports": []
+      },
+      {
+        "location": "scheduler@0.27.0/index.ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3.js",
+        "contentHash": "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3",
+        "answers": [
+          "scheduler",
+          "scheduler/index.js"
+        ],
+        "imports": []
+      }
+    ],
+    "lists": {
+      "assets/_virtual_mf-localSharedImportMap___mfe_internal__styleGateFocusMfe__mf_owner__1-CU2tP-iO.js": {
+        "units": [],
+        "ownChunks": [
+          "assets/index-BEDcFE4N.js"
+        ]
+      },
+      "assets/lifecycle-focus-autofocus-D19Pn7sg.js": {
+        "units": [],
+        "ownChunks": []
+      },
+      "assets/lifecycle-focus-effect-B9Cn5f8J.js": {
+        "units": [],
+        "ownChunks": []
+      },
+      "assets/lifecycle-popup-D-L76inc.js": {
+        "units": [],
+        "ownChunks": []
+      },
+      "assets/lifecycle-toplayer-C5PixIUL.js": {
+        "units": [],
+        "ownChunks": []
+      },
+      "assets/virtualExposes-D3lu3toj.js": {
+        "units": [],
+        "ownChunks": [
+          "assets/vite-preload-helper-bFjQlsqE.js"
+        ]
+      },
+      "remoteEntry.js": {
+        "units": [],
+        "ownChunks": [
+          "assets/index-BEDcFE4N.js",
+          "assets/vite-preload-helper-bFjQlsqE.js"
+        ]
+      },
+      "./focus-effect": {
+        "units": [
+          "8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df",
+          "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1",
+          "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6",
+          "27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88",
+          "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3"
+        ],
+        "ownChunks": [],
+        "lazy": [
+          "assets/_virtual_mf-localSharedImportMap___mfe_internal__styleGateFocusMfe__mf_owner__1-CU2tP-iO.js",
+          "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+          "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+          "assets/lifecycle-popup-D-L76inc.js",
+          "assets/lifecycle-toplayer-C5PixIUL.js",
+          "assets/virtualExposes-D3lu3toj.js",
+          "remoteEntry.js"
+        ]
+      },
+      "./focus-autofocus": {
+        "units": [
+          "8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df",
+          "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1",
+          "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6",
+          "27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88",
+          "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3"
+        ],
+        "ownChunks": [],
+        "lazy": [
+          "assets/_virtual_mf-localSharedImportMap___mfe_internal__styleGateFocusMfe__mf_owner__1-CU2tP-iO.js",
+          "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+          "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+          "assets/lifecycle-popup-D-L76inc.js",
+          "assets/lifecycle-toplayer-C5PixIUL.js",
+          "assets/virtualExposes-D3lu3toj.js",
+          "remoteEntry.js"
+        ]
+      },
+      "./toplayer": {
+        "units": [
+          "8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df",
+          "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1",
+          "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6",
+          "27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88",
+          "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3"
+        ],
+        "ownChunks": [],
+        "lazy": [
+          "assets/_virtual_mf-localSharedImportMap___mfe_internal__styleGateFocusMfe__mf_owner__1-CU2tP-iO.js",
+          "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+          "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+          "assets/lifecycle-popup-D-L76inc.js",
+          "assets/lifecycle-toplayer-C5PixIUL.js",
+          "assets/virtualExposes-D3lu3toj.js",
+          "remoteEntry.js"
+        ]
+      },
+      "./popup": {
+        "units": [
+          "8a671b49a3ea2ab8c5f420da0739777bff63766ce63bcf60422e4c7722bd99df",
+          "ca5b39b4e35d4615555683a4abc3e36a429f445d06a82e3e7fbf2c5343f88dd1",
+          "1d75cbe5c9ec7d171ae15b9964be1bc999efc41ac7706a45577023a16c599fa6",
+          "27224127d73c4113355086650402ce831961c9a7cdfdd11b56a50dfdb5b42e88",
+          "ae15a9a8ac22de5f3f409bfea8d768e0e26a47186157147dbb3ea8ca1312ece3"
+        ],
+        "ownChunks": [],
+        "lazy": [
+          "assets/_virtual_mf-localSharedImportMap___mfe_internal__styleGateFocusMfe__mf_owner__1-CU2tP-iO.js",
+          "assets/lifecycle-focus-autofocus-D19Pn7sg.js",
+          "assets/lifecycle-focus-effect-B9Cn5f8J.js",
+          "assets/lifecycle-popup-D-L76inc.js",
+          "assets/lifecycle-toplayer-C5PixIUL.js",
+          "assets/virtualExposes-D3lu3toj.js",
+          "remoteEntry.js"
+        ]
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": []
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": []
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": []
+    },
+    {
+      "id": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
+      "requiredProperties": [],
+      "actions": [],
+      "domainActions": []
+    }
+  ],
+  "extensions": [
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.effect.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.effect.v1",
+      "route": "/gate-effect",
+      "presentation": {
+        "label": "Style Gate Effect Focus",
+        "icon": "lucide:focus",
+        "order": 300
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.autofocus.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.autofocus.v1",
+      "route": "/gate-autofocus",
+      "presentation": {
+        "label": "Style Gate Autofocus",
+        "icon": "lucide:crosshair",
+        "order": 301
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.styledgate.screens.toplayer.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.toplayer.v1",
+      "route": "/gate-toplayer",
+      "presentation": {
+        "label": "Style Gate Top Layer",
+        "icon": "lucide:layers",
+        "order": 302
+      }
+    },
+    {
+      "id": "gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.styledgate.modal.probe.v1",
+      "domain": "gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.popup.v1",
+      "entry": "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.styledgate.mfe.popup.v1",
+      "route": "/gate-popup",
+      "presentation": {
+        "label": "Style Gate Probe Modal",
+        "size": "medium",
+        "cancelable": true
+      }
+    }
+  ]
+}

@@ -155,6 +155,34 @@ export class LoadGuards {
   }
 
   /**
+   * MFE load-to-reveal guard: menu click to the screen's own style gate
+   * reporting `data-mfe-styles="applied"` (the mounted content is visible).
+   * Judged like load-to-mount: head against the merge base at the noise
+   * margin, no absolute budget. A tree without a `[data-mfe-style-gate]`
+   * element measures no reveal; the runner reports that comparison as
+   * observational instead of calling this guard.
+   *
+   * @param {{ headMs: number, baseMs: number, profile: Profile, protocol: Protocol, compression: Compression }} opts
+   * @returns {GuardResult}
+   */
+  judgeMfeLoadToReveal(opts) {
+    return this.#judgeCold('MFE load-to-reveal', opts);
+  }
+
+  /**
+   * Session reveal guard (real mounts only): boot plus the session's
+   * load-to-reveal times, compared the way the session's mount times are.
+   * A base without the style gate measures no reveal; the runner reports
+   * the comparison as observational instead of calling this guard.
+   *
+   * @param {{ headMs: number, baseMs: number, sessionKind: SessionKind, profile: Profile, protocol: Protocol, compression: Compression }} opts
+   * @returns {GuardResult}
+   */
+  judgeSessionReveal({ sessionKind, ...opts }) {
+    return this.#judgeCold(`session reveal ${sessionKind}`, opts);
+  }
+
+  /**
    * HTTP/1.1 shell boot (office-LAN or Fast 4G): head ≤ base ×
    * (1 + noiseMargin).
    *

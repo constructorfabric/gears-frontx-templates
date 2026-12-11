@@ -4,7 +4,7 @@
  * (references/propose.md, step 1). Reads files only; no model, no build, no
  * browser, no network.
  *
- *   node survey-app.mjs [--project <root>] [--json] [--out <file>]
+ *   node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]
  *
  * It reports the app as it renders, not as the kit would draw it:
  * - screens: the screen extensions the app registers and shows. A package
@@ -112,13 +112,15 @@
  *
  * Output: a short readable list, then the JSON; with --json only the JSON;
  * with --out <file> the JSON is written to that file and the list is printed.
- * Inside the project every folder below the root is checked one at a time: a
- * symbolic link is refused, a missing folder is made, and the JSON goes to a
- * new file that is renamed onto the target, so it is never written through a
- * symbolic or a hard link. Outside the project (and above its root) the
- * folders are made as given, only the file and its own folder are refused
- * when they are a symbolic link, and the JSON goes to a new file renamed onto
- * the target as well, so no existing file is written through there either.
+ * The --out file is only survey.json in a revision folder (r1, r2, ...) of a page
+ * folder that sits directly in .frontx/proposals, and that revision is the next
+ * by number (r1 first); any other target is refused.
+ * The --out path follows the link rule of every record script (link-guard.mjs):
+ * a symbolic link at any level of it, the file included, is refused and named,
+ * so the real path is given instead; the only exception is the working folder
+ * and its parents. A missing folder is made, and the JSON goes to a new file
+ * that is renamed onto the target, so it is never written through a symbolic
+ * or a hard link.
  * Exit 0 everything resolved, 1 something unresolved (printed "unresolved":
  * the agent fills it by reading the files the list names, a skipped one only
  * as references/propose.md step 1 allows), 2 input error
@@ -129,12 +131,20 @@
 import { closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardPath } from './link-guard.mjs';
+import { entry, isProposalsPath, onDisk, PAGE_ID, REVISION } from './check-proposal.mjs';
+import { LOOK_KINDS, isWs, LOOK_VALUE_CAPS, SHAPES, lookValueFits, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP,
+  SVG_ELEMENTS, svgName, SVG_ATTRIBUTES, decodeEntities, safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
+export { LOOK_KINDS, asciiTrim, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, FRAME_LOOK_VARS,
+  FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP, SVG_ELEMENTS, svgName, SVG_ATTRIBUTES,
+  safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 
-const USAGE = `usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]
+const USAGE = `usage: node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]
 
   --project <root>   The FrontX project root (default: the current folder)
   --json             Print only the JSON
   --out <file>       Write the JSON to <file> (for example the revision's survey.json)
+  --request <text>   The request the survey is made for, word for word, kept as "request" in the JSON
   --help             Print this message
 
 Exit 0 everything resolved, 1 something unresolved, 2 input error.`;
@@ -207,7 +217,9 @@ const PAGE_ROLES = {
   lead: { sel: [/pageLead/i, /\.lead\b/i, /\.description(?![\w-])/], prop: ['font-size'], at: 'desktop', kit: '--text-body-size' },
   body: { sel: [/\.body\b/], prop: ['font-size'], at: 'desktop', kit: '--text-body-size' },
   small: { sel: [/\.(label|meta|small|note)\b/], prop: ['font-size'], at: 'desktop', kit: '--text-meta-size' },
-  stat: { sel: [/(kpi|stat|metric|count)\w*(value|number|figure)/i, /\.(kpi|stat|metric)\b/i], prop: ['font-size'], at: 'desktop', kit: '--text-kpi-size' },
+  // A role pattern that reads a word run reads it once from the run's start (\b, then the first keyword taken whole by a
+  // lookahead and a backreference), so a long selector of repeated keywords costs linear time, not one rescan per keyword.
+  stat: { sel: [/\b(?=(\w*?(?:kpi|stat|metric|count)))\1\w*?(?:value|number|figure)/i, /\.(kpi|stat|metric)\b/i], prop: ['font-size'], at: 'desktop', kit: '--text-kpi-size' },
   radius: { sel: [/card/i], prop: ['border-radius'], at: 'desktop', kit: '--radius', raw: true },
   gutter: { sel: COLUMN, prop: ['padding-inline', 'padding'], side: 'x', at: 'desktop' },
   'gutter-phone': { sel: COLUMN, prop: ['padding-inline', 'padding'], side: 'x', at: 'phone' },
@@ -218,107 +230,14 @@ const PAGE_ROLES = {
   'btn-radius': { sel: BUTTON, prop: ['--radius-lg', 'border-radius'], at: 'desktop', raw: true },
   'th-case': { sel: [/tableHead|columnHead|(^|[\s,])th\b/i], prop: ['text-transform'], at: 'desktop', raw: true },
   // The active tab's text: the kit's line tabs keep --secondary-foreground; an app may colour it.
-  'tab-active': { sel: [/tab\w*(\[data-(active|state=["']?active)|\[aria-selected|--active\b|Active\b|\.active\b)/i], prop: ['color'], at: 'desktop', kit: '--secondary-foreground', raw: true },
-};
-
-/** The kind of every --d-* value; a value the survey copies must fit its kind, else it is dropped. */
-const COLOUR_KEYS = ['bg', 'surface', 'text', 'muted', 'subtle', 'line', 'accent', 'accent-text', 'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-soft', 'info', 'info-soft', 'nav-bg', 'nav-text', 'nav-active', 'nav-active-text', 'tab-active', 'toplink', 'toplink-active', 'band-bg', 'band-text', 'band-alt-bg', 'band-alt-text', 'mark-color'];
-const LENGTH_KEYS = ['h1', 'h1-phone', 'h1-track', 'h2', 'lead', 'body', 'small', 'stat', 'radius', 'gutter', 'gutter-phone', 'max', 'top', 'top-phone', 'btn-h', 'btn-radius', 'nav-h', 'nav-pad', 'nav-gap', 'nav-size', 'brand-size', 'mark', 'nav-h-phone', 'navrow-h-phone', 'band-title', 'band-title-phone', 'section', 'section-phone'];
-const LOOK_KINDS = Object.fromEntries([
-  ...COLOUR_KEYS.map((k) => [k, 'colour']), ...LENGTH_KEYS.map((k) => [k, 'length']),
-  ['font', 'font family list'], ['h1-weight', 'weight'], ['band-title-weight', 'weight'], ['th-case', 'text case'],
-]);
-const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix']);
-/** The CSS named colours, with transparent and currentcolor: the only single words a colour may be. */
-const NAMED_COLOURS = new Set(`aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
-cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
-darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
-deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow
-grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
-lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen
-linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
-mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen
-paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
-seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
-whitesmoke yellow yellowgreen transparent currentcolor`.split(/\s+/));
-/** The words color() and color-mix() take: in, the colour spaces, the hue interpolation words. */
-const COLOUR_SPACE_WORDS = new Set(['in', 'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'xyz', 'xyz-d50', 'xyz-d65', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb', 'shorter', 'longer', 'increasing', 'decreasing', 'hue']);
-const COLOUR_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?/iy;
-/** A hex colour has 3, 4, 6 or 8 digits. */
-const COLOUR_HEX = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})/iy;
-const COLOUR_WORD = /[a-z][a-z0-9-]*/y;
-/**
- * A colour function read token by token from `at` (just past its "("): every token is a number (sign, decimal part,
- * exponent, then % or an angle unit), a comma, a slash standing alone between tokens (the alpha separator) or the word
- * none; color() and color-mix() also take the words of COLOUR_SPACE_WORDS, and color-mix() a hex colour, a named
- * colour and a nested colour function read by the same rule. Nothing else: no dot outside a number, no free word, no
- * empty position (at least one token, and a token before every comma and before the ")").
- * Returns the index just past the closing ")", or -1.
- */
-function colourCall(v, fn, at, depth) {
-  const spaces = fn === 'color' || fn === 'color-mix';
-  let prev = null;
-  let i = at;
-  for (;;) {
-    while (i < v.length && isWs(v[i])) i += 1;
-    if (i >= v.length) return -1;
-    const c = v[i];
-    // No empty position: ")" and "," each follow a token, so "rgb()", "rgb(,1)", "rgb(1,,2)" and "rgb(1,)" are refused.
-    if (c === ')') return prev === 'token' ? i + 1 : -1;
-    let kind;
-    if (c === ',') {
-      if (prev !== 'token') return -1;
-      kind = ','; i += 1;
-    } else if (c === '/') {
-      if (prev === null || prev === '/' || prev === ',') return -1;
-      kind = '/'; i += 1;
-    } else {
-      let m;
-      if ((COLOUR_NUMBER.lastIndex = i, m = COLOUR_NUMBER.exec(v))) i += m[0].length;
-      else if (fn === 'color-mix' && (COLOUR_HEX.lastIndex = i, m = COLOUR_HEX.exec(v))) i += m[0].length;
-      else if ((COLOUR_WORD.lastIndex = i, m = COLOUR_WORD.exec(v))) {
-        const word = m[0];
-        i += word.length;
-        if (fn === 'color-mix' && v[i] === '(' && COLOUR_FUNCTIONS.has(word) && depth < 4) {
-          i = colourCall(v, word, i + 1, depth + 1);
-          if (i < 0) return -1;
-        } else if (!(word === 'none' || (spaces && COLOUR_SPACE_WORDS.has(word)) || (fn === 'color-mix' && NAMED_COLOURS.has(word)))) return -1;
-      } else return -1;
-      // A token ends at a space, a comma, a slash or ")": "1px2", "a.b" or "#fffg" is not two tokens.
-      if (i < v.length && !isWs(v[i]) && !',/)'.includes(v[i])) return -1;
-      kind = 'token';
-    }
-    if (prev === '/' && kind !== 'token') return -1;
-    prev = kind;
-  }
-}
-/** The longest value each look kind takes, applied before its shape is read. */
-const LOOK_VALUE_CAPS = { colour: 200, length: 40, 'font family list': 300, weight: 10, 'text case': 12 };
-const SHAPES = {
-  // #hex, a CSS named colour, or a colour function whose arguments are colour syntax only (colourCall). CSS reads
-  // names in any ASCII case (the kit writes currentColor), so the value is read in ASCII lower case; no other letter
-  // is folded, so a letter outside ASCII never turns into a name.
-  colour: (v) => { const l = asciiLower(v); return COLOUR_HEX_ONLY.test(l) || NAMED_COLOURS.has(l) || colourFunction(l); },
-  length: (v) => /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|%)?$/.test(v) || /^(?:normal|none)$/.test(v),
-  'font family list': (v) => /^[\w\s,'-]+$/.test(v) && (v.match(/'/g) ?? []).length % 2 === 0,
-  weight: (v) => /^(?:[1-9]00|normal|bold|bolder|lighter)$/.test(v),
-  'text case': (v) => /^(?:uppercase|lowercase|capitalize|none)$/.test(v),
-};
-const COLOUR_HEX_ONLY = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const asciiLower = (v) => v.replace(/[A-Z]/g, (c) => c.toLowerCase());
-const colourFunction = (v) => {
-  const m = /^([a-z-]+)\(/.exec(v);
-  return m !== null && COLOUR_FUNCTIONS.has(m[1]) && colourCall(v, m[1], m[0].length, 0) === v.length;
+  'tab-active': { sel: [/\b(?=(\w*?tab))\1(?=(\w*))\2(?:\[data-(?:active|state=["']?active)|\[aria-selected|--active\b|\.active\b|(?<=active))/i], prop: ['color'], at: 'desktop', kit: '--secondary-foreground', raw: true },
 };
 const FITS = Object.fromEntries(Object.entries(SHAPES).map(([kind, shape]) => [kind, (v) => v.length <= LOOK_VALUE_CAPS[kind] && shape(v)]));
-/** Whether a value fits the kind of --d-<key>; a key with no kind fits nothing. */
-export const lookValueFits = (key, value) => !!LOOK_KINDS[key] && FITS[LOOK_KINDS[key]](String(value).trim());
 
 /** Per screen: the section heading of a long page, and the coloured bands (a hero, a closing band). */
 const SECTION_ROLE = { sel: [/sectionTitle/i, /sectionHeading/i, /sectionHead\b/i], prop: ['font-size'], at: 'desktop' };
 const BAND = /\.(hero|band|banner|closing|promo|jumbotron|callout|outro|cover)\w*\b/i;
 const NOT_BAND = /btn|button|cta|link|badge|chip|tag|card|title|lead|grid|inner|aside|loading|text|item|icon/i;
-
 /**
  * The brand mark is drawn from the app's own logo when the survey can read
  * it safely: an SVG (inline in the shell, in a component the shell imports,
@@ -327,109 +246,14 @@ const NOT_BAND = /btn|button|cta|link|badge|chip|tag|card|title|lead|grid|inner|
  * URI up to RASTER_CAP bytes. Anything else falls back to the accent square
  * (a logo the survey cannot use) or to initials (no logo), and says why.
  */
-export const RASTER_CAP = 16 * 1024;
 export const SVG_CAP = 64 * 1024;
-export const SVG_ELEMENTS = new Set(['svg', 'symbol', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'use']);
-/** An svg element name as an author writes it (svg names are lowercased when read). */
-export const svgName = (name) => ({ lineargradient: 'linearGradient', radialgradient: 'radialGradient', clippath: 'clipPath', foreignobject: 'foreignObject' })[name] ?? name;
 const SVG_SHAPES = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use']);
-export const SVG_ATTRIBUTES = new Set([
-  'viewbox', 'xmlns', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'clip-path', 'mask', 'stroke', 'stroke-width', 'stroke-linecap',
-  'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'transform', 'd', 'cx', 'cy', 'r',
-  'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'fx', 'fy', 'width', 'height', 'points', 'id', 'offset', 'stop-color', 'stop-opacity',
-  'gradientunits', 'gradienttransform', 'clippathunits', 'maskunits', 'preserveaspectratio', 'href', 'aria-hidden',
-]);
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-/** The basic HTML entities of a text, decoded once: an app name is escaped once on the page, an svg value is judged as read. */
-const decodeEntities = (s) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (m, dec, hex, name) => {
-  if (name) return ENTITIES[name.toLowerCase()];
-  const code = dec ? Number(dec) : parseInt(hex, 16);
-  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-});
-const COLOR_FUNCTIONS = ['rgb', 'rgba', 'hsl', 'hsla'];
-const TRANSFORM_FUNCTIONS = ['matrix', 'translate', 'scale', 'rotate', 'skewx', 'skewy'];
-/**
- * The functions an svg attribute may call, by attribute; url( only with a fragment of the page (url(#id)), var( only
- * with the name of a custom property and nothing else (var(--brand)), which can load nothing.
- */
-const SVG_FUNCTIONS = {
-  fill: [...COLOR_FUNCTIONS, 'url', 'var'],
-  stroke: [...COLOR_FUNCTIONS, 'url', 'var'],
-  'stop-color': [...COLOR_FUNCTIONS, 'var'],
-  'clip-path': ['url'],
-  mask: ['url'],
-  transform: TRANSFORM_FUNCTIONS,
-  gradienttransform: TRANSFORM_FUNCTIONS,
-};
-const VAR_NAME_ONLY = /\s*--[\w-]{1,100}\s*\)/y;
-const isFunctionChar = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '-';
-/**
- * Whether every "(" of a value opens a function this attribute may call.
- * Each "(" looks back over the spaces and the name before it, which end at
- * the "(" before, so the value is read about twice: linear.
- */
-function callsAllowed(name, value) {
-  const allowed = SVG_FUNCTIONS[name] ?? [];
-  for (let p = value.indexOf('('); p !== -1; p = value.indexOf('(', p + 1)) {
-    let e = p;
-    while (e > 0 && isWs(value[e - 1])) e -= 1;
-    let s = e;
-    while (s > 0 && isFunctionChar(value[s - 1])) s -= 1;
-    const fn = value.slice(s, e).toLowerCase();
-    if (!allowed.includes(fn)) return false;
-    if (fn === 'url') {
-      let k = p + 1;
-      while (k < value.length && isWs(value[k])) k += 1;
-      if (value[k] === '"' || value[k] === "'") k += 1;
-      if (value[k] !== '#') return false;
-      // A browser percent-decodes the fragment before it looks the id up, so "%" could spell a page id.
-      for (k += 1; k < value.length && !isWs(value[k]) && !'()\'"'.includes(value[k]); k += 1) if (value[k] === '%') return false;
-    }
-    if (fn === 'var') {
-      VAR_NAME_ONLY.lastIndex = p + 1;
-      if (!VAR_NAME_ONLY.test(value)) return false;
-    }
-  }
-  return true;
-}
-/**
- * An attribute value an inlined mark may carry, judged by what it is allowed
- * to hold, not by a list of what is bad. The value is read as a browser
- * reads it, character references decoded once; one that still holds a
- * reference after that (a name the survey does not know, or a reference
- * written twice) is refused. A backslash is refused anywhere (a CSS escape
- * could spell any function name), and so is "<", ">", "{" or "}". A "(" may
- * only open a function the attribute takes (SVG_FUNCTIONS): url(#fragment),
- * a color function, a transform, var(--name). An href is a fragment of the
- * page with no space or control character, which a browser would trim. The
- * fragment of an href or a url(#...) holds no "%", which a browser would
- * percent-decode into another name.
- */
-export const safeSvgValue = (name, raw) => {
-  const value = decodeEntities(raw);
-  return !/&[#a-z]/i.test(value)
-    && !/[\\<>{}]/.test(value)
-    && callsAllowed(name, value)
-    && (name !== 'href' || (/^#[^ %]*$/.test(value) && ![...value].some((c) => c.codePointAt(0) < 0x20)));
-};
-const JSX_NAMES = { classname: 'class', strokewidth: 'stroke-width', strokelinecap: 'stroke-linecap', strokelinejoin: 'stroke-linejoin', strokemiterlimit: 'stroke-miterlimit', strokeopacity: 'stroke-opacity', strokedasharray: 'stroke-dasharray', strokedashoffset: 'stroke-dashoffset', fillrule: 'fill-rule', fillopacity: 'fill-opacity', cliprule: 'clip-rule', clippath: 'clip-path', stopcolor: 'stop-color', stopopacity: 'stop-opacity', xlinkhref: 'href', 'xlink:href': 'href' };
+// The JSX spelling of an attribute name, by its name in lower case. No prototype: an attribute named constructor or
+// __proto__ is a name the table does not hold, kept as written and refused by the allow-list like any other.
+const JSX_NAMES = { __proto__: null, classname: 'class', strokewidth: 'stroke-width', strokelinecap: 'stroke-linecap', strokelinejoin: 'stroke-linejoin', strokemiterlimit: 'stroke-miterlimit', strokeopacity: 'stroke-opacity', strokedasharray: 'stroke-dasharray', strokedashoffset: 'stroke-dashoffset', fillrule: 'fill-rule', fillopacity: 'fill-opacity', cliprule: 'clip-rule', clippath: 'clip-path', stopcolor: 'stop-color', stopopacity: 'stop-opacity', xlinkhref: 'href', 'xlink:href': 'href' };
 const DROPPED = /^(class|style|on\w+|aria-(?!hidden$)[\w-]+|role|focusable|tabindex|data-[\w-]+|xmlns:\w+|xml:\w+|version|key|ref)$/;
 /** The dropped attributes that would have styled or run something: the survey names them under removed. */
 const NAMED_DROP = /^(class|style|on\w+)$/;
-
-/** The text without every block from `open` to `close`; a block left open runs to the end. One pass, no regular expression. */
-export function withoutBlocks(text, open, close) {
-  let out = '';
-  let i = 0;
-  for (;;) {
-    const a = text.indexOf(open, i);
-    if (a === -1) return out + text.slice(i);
-    out += text.slice(i, a);
-    const b = text.indexOf(close, a + open.length);
-    if (b === -1) return out;
-    i = b + close.length;
-  }
-}
 
 /** The most attributes one tag of a logo may carry; a tag with more is refused, not read. */
 export const SVG_ATTR_CAP = 100;
@@ -440,7 +264,6 @@ export const SVG_ATTR_CAP = 100;
  * size while the source itself stays small.
  */
 const SVG_USE_CAP = 16;
-const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
 const isNameStart = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 const isNameChar = (c) => isNameStart(c) || (c >= '0' && c <= '9') || c === '_' || c === ':' || c === '-';
 
@@ -646,12 +469,14 @@ export function sanitizeSvg(source) {
         }
         value = literal[1] ?? literal[2] ?? literal[3];
       }
-      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*([\d.]+)/.exec(value)?.[1]; continue; }
+      // A size makes a viewBox only as a plain number, with or without px: 100%, 2em or 1.2.3 make none.
+      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*(\d+(?:\.\d+)?|\.\d+)\s*(?:px)?\s*$/i.exec(decodeEntities(value))?.[1]; continue; }
       if (DROPPED.test(attr)) { if (NAMED_DROP.test(attr)) removed.add(attr); continue; }
       if (!SVG_ATTRIBUTES.has(attr)) { removed.add(attr); continue; }
       if (!safeSvgValue(attr, value)) { removed.add(`${attr}="${value}"`); continue; }
       const outName = { viewbox: 'viewBox', gradientunits: 'gradientUnits', gradienttransform: 'gradientTransform', clippathunits: 'clipPathUnits', maskunits: 'maskUnits', preserveaspectratio: 'preserveAspectRatio' }[attr] ?? attr;
-      attrs.push([outName, value]);
+      // Each attribute once: the first copy that survives cleaning is kept, any later copy is dropped.
+      if (!attrs.some(([n]) => n === outName)) attrs.push([outName, value]);
     }
     const outTag = svgName(name);
     if (name === 'svg' && !open.length) {
@@ -660,7 +485,10 @@ export function sanitizeSvg(source) {
         if (!w || !h) return { error: 'the SVG has no viewBox and no width and height to make one' };
         attrs.unshift(['viewBox', `0 0 ${w} ${h}`]);
       }
-      if (!attrs.some(([n, v]) => n === 'aria-hidden' && v === 'true')) attrs.push(['aria-hidden', 'true']);
+      // The root is hidden from assistive technology: its own aria-hidden is dropped, so the one written here is the only one.
+      const own = attrs.findIndex(([n]) => n === 'aria-hidden');
+      if (own !== -1) attrs.splice(own, 1);
+      attrs.push(['aria-hidden', 'true']);
     }
     // A use is counted below, once the ids the logo defines are known.
     if (SVG_SHAPES.has(name) && name !== 'use') shapes += 1;
@@ -710,7 +538,8 @@ export function sanitizeSvg(source) {
   if (!shapes) return { error: 'the SVG draws no shape' };
   const svg = writeSvg(out);
   if (svg === null) return { error: 'an id of the SVG cannot be renamed apart from the ids of the page' };
-  if (svg.length > SVG_CAP) return { error: `the cleaned SVG is ${svg.length} bytes, over the ${SVG_CAP} byte cap` };
+  const svgBytes = Buffer.byteLength(svg, 'utf8');
+  if (svgBytes > SVG_CAP) return { error: `the cleaned SVG is ${svgBytes} bytes, over the ${SVG_CAP} byte cap` };
   return { svg, removed: [...removed] };
 }
 
@@ -740,7 +569,6 @@ let skipped = [];
 let readRoots = [];
 const skip = (file, why) => { skipped.push({ file, why }); };
 const lexists = (file) => { try { lstatSync(file); return true; } catch { return false; } };
-const lisLink = (file) => { try { return lstatSync(file).isSymbolicLink(); } catch { return false; } };
 /** Whether a file is there; a link to nothing is listed under skipped and is not there. */
 const exists = (file) => {
   if (existsSync(file)) return true;
@@ -816,7 +644,30 @@ const readRecord = (file) => {
   return skipped.length > before ? null : text;
 };
 const rel = (root, file) => path.relative(root, file).split(path.sep).join('/');
-const stripComments = (text) => withoutBlocks(text, '/*', '*/').replace(/(^|[^:])\/\/.*$/gm, '$1');
+// A // inside a quoted string or a template literal (src="//cdn/a//b.svg") or right after a colon
+// (a URL in JSX text) is not a comment. A quote or double quote ends at its line's end, so an
+// apostrophe in JSX text hides comments for that line only.
+const stripComments = (text) => {
+  const code = withoutBlocks(text, '/*', '*/');
+  const kept = [];
+  let from = 0;
+  let quote = null;
+  for (let i = 0; i < code.length; i += 1) {
+    const c = code[i];
+    if (quote !== null) {
+      if (c === '\\') i += 1;
+      else if (c === quote || (c === '\n' && quote !== '`')) quote = null;
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '/' && code[i + 1] === '/' && code[i - 1] !== ':') {
+      kept.push(code.slice(from, i));
+      const end = code.indexOf('\n', i);
+      from = end === -1 ? code.length : end;
+      i = from - 1;
+    }
+  }
+  kept.push(code.slice(from));
+  return kept.join('');
+};
 
 /**
  * Files under dir that keep() accepts. dir itself is walked only when its
@@ -1028,15 +879,24 @@ const KIT_NAME_CAP = 64;
 export const KIT_HIDDEN = '[a kit value that fits no look kind]';
 /**
  * Whether a kit value may stand as it is: the value as written is within the cap of a look kind (LOOK_VALUE_CAPS) and,
- * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and a length toPx reads (a calc of
- * lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
+ * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and toPx reads a length from it with
+ * each var(--name) read as 0 of either kind, a number or a length (a calc of lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
  * fallback. Anything else, text, markup, a path or an address, is replaced by KIT_HIDDEN.
  */
 const KIT_CALC_CAP = 200;
 const KIT_VAR = new RegExp(`var\\(\\s*--[A-Za-z0-9_-]{1,${KIT_NAME_CAP - 2}}\\s*\\)`, 'g');
 export const kitValueFits = (value) => {
+  // Each var(--name) stands for a value of the kind the shape reads: the value is tried bare, with every
+  // var() read as the number 0, and the colour kind is tried tinted and tripled too, where a bare number
+  // fits no colour shape (item 3 of ocr-palette-149-r2): rgb(var(--r) var(--g) var(--b)) is a colour
+  // through the bare number, rgb(var(--c) / .5) and hsl(var(--primary)) through the three numbers, and
+  // color-mix(in oklab, var(--primary) 40%, transparent) through the opaque colour.
   const bare = value.replace(KIT_VAR, '0');
-  return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind] && fits(bare)) || (value.length <= KIT_CALC_CAP && toPx(bare) !== null);
+  const tinted = value.replace(KIT_VAR, '#000000');
+  const tripled = value.replace(KIT_VAR, '0 0 0');
+  return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind]
+    && (fits(bare) || (kind === 'colour' && (fits(tinted) || fits(tripled)))))
+    || (value.length <= KIT_CALC_CAP && toPx(value, KIT_VAR) !== null);
 };
 /**
  * The rules of a project or kit CSS file read through read(); kitStyle only for the kit's own style files. In a kit rule
@@ -1287,6 +1147,38 @@ function themeObject(code) {
   return { found: false, hasVariables: false, open: -1, later: null, id: null, idName: null, appearance: null, why: [...why].join(' and ') };
 }
 
+const WORD_CHAR = /\w/;
+const CONST_SPACE = /\s*/y;
+const CONST_STOP = /[=;]/g;
+const CONST_VALUE = /=\s*['"]([\w-]+)['"]/y;
+/**
+ * The string the const name is set to in code (`const name = 'x'`, `const name: T = "x"`), read where name first starts
+ * a word and is followed by its value, or undefined. name comes from the app's code, so it is found with indexOf and no
+ * pattern is built from it. It reads what the pattern /\s*(?::[^=;]*)?=\s*['"]([\w-]+)['"]/ read after the name, in
+ * time linear in the code: a type after ":" runs to the first "=" or ";", found once and reused by every place of the
+ * name before it, and the value after one "=" is tried once, however many places of the name lead to it.
+ */
+function constString(code, name) {
+  let stop = -1; // the first "=" or ";" after the last ":" looked from; still the first for every later ":" before it
+  const tried = new Set();
+  for (let at = code.indexOf(name); at !== -1; at = at < code.length ? code.indexOf(name, at + 1) : -1) {
+    if (WORD_CHAR.test(code[at - 1] ?? '') === WORD_CHAR.test(name[0] ?? '')) continue; // \b before the name
+    CONST_SPACE.lastIndex = at + name.length;
+    CONST_SPACE.test(code);
+    let p = CONST_SPACE.lastIndex;
+    if (code[p] === ':') {
+      if (stop <= p) { CONST_STOP.lastIndex = p + 1; stop = CONST_STOP.exec(code)?.index ?? code.length; }
+      p = stop;
+    }
+    if (tried.has(p)) continue;
+    tried.add(p);
+    CONST_VALUE.lastIndex = p;
+    const m = CONST_VALUE.exec(code);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 /**
  * The active theme: the first file (by name) under src-app/app/themes whose text outside comments says default: true,
  * read from the variables object of its theme object (themeObject, readVariables), comments stripped: from names the
@@ -1326,7 +1218,7 @@ function readActiveTheme(root) {
   return {
     file: rel(root, file),
     // The id and appearance of the theme object the colours come from; an id given by name is read from that const.
-    id: theme.id ?? (theme.idName && code.match(new RegExp(`\\b${theme.idName.replaceAll('$', '\\$')}\\s*(?::[^=;]*)?=\\s*['"]([\\w-]+)['"]`))?.[1]) ?? UNRESOLVED,
+    id: theme.id ?? (theme.idName && constString(code, theme.idName)) ?? UNRESOLVED,
     appearance: theme.appearance ?? 'light',
     variables,
     from,
@@ -1408,9 +1300,10 @@ function resolveVars(raw, lookup, depth = 0, cache = new Map()) {
  * A length in px: px, rem (16 px), or a calc() of them; null for anything
  * else, so a caller reads null as "unknown". A malformed number (more than
  * one dot, a lone dot or dash) is unknown too, and the plain branch never
- * returns NaN or Infinity.
+ * returns NaN or Infinity. With kitVar, each match of it in a calc() is a value of either kind, a number or a
+ * length, and the calc() is read when some kind of each gives a length.
  */
-function toPx(value) {
+function toPx(value, kitVar = null) {
   if (value === null || value === undefined) return null;
   const v = String(value).trim();
   const plain = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem)?$/.exec(v);
@@ -1422,9 +1315,118 @@ function toPx(value) {
   const calc = /^calc\((.*)\)$/.exec(v);
   if (!calc) return null;
   // A number is read from its first digit only (the look-behind), so a long run of digits is scanned once, not once per digit.
-  const expr = calc[1].replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => String(Number(n) * 16)).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1');
-  if (!/^[\d.+\-*/()\s]+$/.test(expr)) return null;
-  try { const n = Function(`"use strict"; return (${expr});`)(); return Number.isFinite(n) ? n : null; } catch { return null; }
+  // A length keeps its kind as an L after its px value, so the parser can refuse what a browser drops.
+  // A kit var() becomes 0A, a 0 of either kind; an A written in the value itself is unknown.
+  if (kitVar && calc[1].replace(kitVar, '').includes('A')) return null;
+  const expr = (kitVar ? calc[1].replace(kitVar, '0A') : calc[1]).replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => `${Number(n) * 16}L`).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1L');
+  if (!(kitVar ? /^[\d.+\-*/()\sLA]+$/ : /^[\d.+\-*/()\sL]+$/).test(expr)) return null;
+  const typed = calcTyped(expr, Boolean(kitVar));
+  return typed && typed.length !== false ? typed.v : null;
+}
+
+/** The deepest nesting of parentheses a calc() body may hold (a nested calc( counts as one); deeper is unknown. */
+export const CALC_DEPTH_CAP = 32;
+const CALC_SPACE = /[ \t\n\r\f]+/y;
+const CALC_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/y;
+const CALC_REFUSED = Symbol('calc refused');
+
+/**
+ * The value of a calc() body after toPx's unit pass (digits, ".", "+ - * /", parentheses, white space, and an L
+ * right after a number that was a length), or null. It reads only the CSS calc() grammar (CSS Values 4) over numbers: a number is digits with an optional
+ * fraction or a fraction alone (".5"; "1." is not one; leading zeros are allowed, "08" is 8, as in CSS), with
+ * an optional sign only as part of the number ("-2", "1 - -2"); * and / between values, white space around
+ * them optional; + and - between values with white space required on both sides, as CSS requires; parentheses
+ * (a nested calc( arrives as one). White space is CSS white space (space, tab, line feed, carriage return,
+ * form feed). The white space reaches this parser as written: toPx only trims the value and replaces px and
+ * rem numbers in place, var() is replaced by its value, and CSS comments are removed with nothing in their
+ * place, which CSS reads as no white space too. Anything else is null: a sign apart from its number ("- 1",
+ * "-(1)", "+-1"), "**", "1.", JavaScript comments, a body that closes and reopens its parentheses ("1)+(2"),
+ * "1+2" or "1 -2" (no white space around the operator), empty parentheses, parentheses deeper than
+ * CALC_DEPTH_CAP, and a result that is not finite (a division by zero). The kinds follow CSS: + and - join two
+ * lengths or two numbers, * takes a number on at least one side, / a number on its right; a length times a length,
+ * a length plus a number, or a division by a length is null, as a browser drops such a declaration. One pass over
+ * the text: the only recursion is the parentheses, held by that cap.
+ */
+export function calcValue(body) {
+  return calcTyped(body)?.v ?? null;
+}
+
+/**
+ * calcValue with the kind of its result: { v, length } (length false for a number, null for either kind), or null.
+ * With either, an A right after a number marks a value of either kind: times a length or divided it is a number, beside
+ * a length or a number in + or - it is that kind, and a length times a length stays null.
+ */
+function calcTyped(body, either = false) {
+  const s = String(body);
+  let i = 0;
+  let depth = 0;
+  let cur;
+  const refuse = () => { throw CALC_REFUSED; };
+  // The next token; ws says white space stood before it.
+  const advance = () => {
+    CALC_SPACE.lastIndex = i;
+    const ws = CALC_SPACE.test(s);
+    if (ws) i = CALC_SPACE.lastIndex;
+    if (i >= s.length) { cur = { t: 'end', ws }; return; }
+    CALC_NUMBER.lastIndex = i;
+    const num = CALC_NUMBER.exec(s);
+    if (num) {
+      i = CALC_NUMBER.lastIndex;
+      const length = s[i] === 'L' ? true : either && s[i] === 'A' ? null : false;
+      if (length !== false) i += 1;
+      cur = { t: 'num', v: Number(num[0]), length, ws };
+      return;
+    }
+    if (!'+-*/()'.includes(s[i])) refuse(); // a "." that starts no number
+    cur = { t: s[i], ws };
+    i += 1;
+  };
+  const value = () => {
+    if (cur.t === 'num') { const v = { v: cur.v, length: cur.length }; advance(); return v; }
+    if (cur.t !== '(') refuse();
+    depth += 1;
+    if (depth > CALC_DEPTH_CAP) refuse();
+    advance();
+    const v = sum();
+    if (cur.t !== ')') refuse();
+    depth -= 1;
+    advance();
+    return v;
+  };
+  const product = () => {
+    let v = value();
+    while (cur.t === '*' || cur.t === '/') {
+      const op = cur.t;
+      advance();
+      const r = value();
+      if (op === '*' ? v.length && r.length : r.length) refuse();
+      // A value of either kind times a length is a number, a divisor is a number: the result keeps the other kind.
+      const length = op === '/' ? v.length : v.length || r.length || (v.length === null || r.length === null ? null : false);
+      v = { v: op === '*' ? v.v * r.v : v.v / r.v, length };
+    }
+    return v;
+  };
+  function sum() {
+    let v = product();
+    while (cur.t === '+' || cur.t === '-') {
+      const op = cur.t;
+      if (!cur.ws) refuse();
+      advance();
+      if (!cur.ws) refuse(); // CSS needs white space on both sides of + and -
+      const r = product();
+      if (v.length !== null && r.length !== null && v.length !== r.length) refuse();
+      v = { v: op === '+' ? v.v + r.v : v.v - r.v, length: v.length ?? r.length };
+    }
+    return v;
+  }
+  try {
+    advance();
+    const v = sum();
+    return cur.t === 'end' && Number.isFinite(v.v) ? v : null;
+  } catch (e) {
+    if (e === CALC_REFUSED) return null;
+    throw e;
+  }
 }
 
 /** The parts of a shorthand value, split at white space outside parentheses; one pass. */
@@ -1458,7 +1460,9 @@ function kitImports(files) {
     for (const m of read(file).matchAll(KIT_IMPORT)) {
       if (m[1]) continue;
       for (const part of m[2].split(',')) {
-        const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim();
+        // Split on white-space runs, linear on any run: the name counts only as one word, alone or before "as <alias>".
+        const words = part.trim().replace(/^type\s+/, '').split(/\s+/);
+        const name = words.length === 1 || (words.length > 2 && words[1] === 'as') ? words[0] : '';
         if (/^[A-Z]\w*$/.test(name) && !part.trim().startsWith('type ')) names.add(name);
       }
     }
@@ -1577,6 +1581,21 @@ function readServices(root, shown) {
   return { services, mocks };
 }
 
+/**
+ * A design contract file: a run of [\w.-] that holds design-contract and ends in .json or .md at the end of the path.
+ * The run is read only from its start (the lookbehind) and taken whole (a lookahead and a backreference), so the
+ * test is linear in the path's length; design-contract[\w.-]*\.(json|md)$ read the run again from every
+ * design-contract in it. Same result as that pattern on any text.
+ */
+const DESIGN_CONTRACT_FILE = /(?<![\w.-])(?=[\w.-]*?design-contract)(?=([\w.-]*))\1(?<=\.(?:json|md))$/i;
+
+/**
+ * A shell style file: Header, Menu or Sidebar, or a word run that holds Nav, right before .module.css at the end of
+ * the path. The run is read only from its start and taken whole, so the test is linear in the path's length;
+ * (Header|Menu|Sidebar|Nav\w*)\.module\.css$ read the run again from every Nav in it. Same result on any text.
+ */
+const SHELL_CSS_FILE = /(?:Header|Menu|Sidebar|(?<!\w)(?=\w*?Nav)(?=(\w*))\1)\.module\.css$/;
+
 function readDesignFiles(root) {
   // The project root itself is listed with readdirSync: a root the survey cannot list is an input error (exit 2).
   const found = readdirSync(root).filter((n) => {
@@ -1589,7 +1608,7 @@ function readDesignFiles(root) {
     skip(path.join(root, n), 'not a regular file');
     return false;
   }).sort();
-  for (const f of walk(path.join(root, '.frontx'), (file) => /design-contract[\w.-]*\.(json|md)$/i.test(file))) {
+  for (const f of walk(path.join(root, '.frontx'), (file) => DESIGN_CONTRACT_FILE.test(file))) {
     // walk() lists only regular files, follows no link and opens only folders list() checked, so this cannot skip anything today;
     // it stays so a later change to walk() cannot let a file out of the project through.
     const real = contained(f);
@@ -1618,7 +1637,9 @@ function pickRule(rules, role) {
   return null;
 }
 
-const describe = (hit) => `${hit.rule.file} ${hit.rule.selector.split(/\s*,\s*/)[0]}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
+/** The first selector of a list, white space before its comma dropped: an indexOf, linear on any white-space run, where a split on white space around the comma is not. */
+const firstSelector = (selector) => { const comma = selector.indexOf(','); return comma === -1 ? selector : selector.slice(0, comma).trimEnd(); };
+const describe = (hit) => `${hit.rule.file} ${firstSelector(hit.rule.selector)}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
 
 function readChrome(root, lookup) {
   const layoutDir = path.join(root, 'src-app/app/layout');
@@ -1633,7 +1654,7 @@ function readChrome(root, lookup) {
     else if (/<Header\b/.test(text)) chrome.nav = 'top';
     chrome.sources.nav = rel(root, layout);
   }
-  const shellCss = walk(layoutDir, (f) => /(Header|Menu|Sidebar|Nav\w*)\.module\.css$/.test(f));
+  const shellCss = walk(layoutDir, (f) => SHELL_CSS_FILE.test(f));
   const rules = shellCss.flatMap((f) => cssRules(f, rel(root, f)));
   // How the active link is marked.
   const activeRules = rules.filter((r) => /active|aria-current|selected/i.test(r.selector) && !/:hover|:focus/.test(r.selector));
@@ -1693,19 +1714,36 @@ function menuOwnRules(root, layoutDir, shellCss) {
   return [...css].sort().flatMap((f) => cssRules(f, rel(root, f)));
 }
 
-const RASTER = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+// The raster types by file extension. No prototype (and MAGIC below): a logo named logo.constructor is no image type.
+const RASTER = { __proto__: null, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const CODE_EXT = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
 
-/** A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package. */
+/** The path a relative or "@/" specifier names, before anything is looked up; null for any other specifier. */
+function importPath(root, from, spec) {
+  const file = spec.replace(/\?.*$/, ''); // a query (?react, ?v=2) names no file
+  if (file.startsWith('.')) return path.resolve(path.dirname(from), file);
+  if (file.startsWith('@/')) return path.join(root, 'src-app', file.slice(2));
+  return null;
+}
+
+/** Whether a relative or "@/" specifier names a path outside the project: such a path is never looked up. */
+const importLeaves = (root, from, spec) => { const p = importPath(root, from, spec); return p !== null && !within(p, root); };
+
+/**
+ * A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package,
+ * and null for a path outside the project, which is never looked up, so nothing about it (whether it is there) is known.
+ */
 function resolveImport(root, from, spec) {
-  let base;
-  if (spec.startsWith('.')) base = path.resolve(path.dirname(from), spec);
-  else if (spec.startsWith('@/')) base = path.join(root, 'src-app', spec.slice(2));
-  else if (spec.startsWith('/')) base = path.join(root, 'public', spec.slice(1));
-  else return null;
-  const plain = base.replace(/\?\w+$/, '');
-  if (existsSync(plain) && statSync(plain).isFile()) return plain;
-  return CODE_EXT.map((x) => plain + x).find((f) => existsSync(f)) ?? null;
+  let base = importPath(root, from, spec);
+  const file = spec.replace(/\?.*$/, '');
+  if (base !== null) { if (!within(base, root)) return null; }
+  else if (file.startsWith('/')) {
+    const pub = path.join(root, 'public');
+    base = path.join(pub, file.slice(1));
+    if (!within(base, pub)) return null;
+  } else return null;
+  if (existsSync(base) && statSync(base).isFile()) return base;
+  return CODE_EXT.map((x) => base + x).find((f) => existsSync(f)) ?? null;
 }
 
 /**
@@ -1737,13 +1775,51 @@ const IMPORT_SPAN = 2000;
 
 /** The first bytes each raster type starts with. */
 const MAGIC = {
+  __proto__: null,
   png: (b) => b.length > 8 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG',
   jpg: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   gif: (b) => b.toString('latin1', 0, 4) === 'GIF8',
   webp: (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
 };
 MAGIC.jpeg = MAGIC.jpg;
-const SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<svg\b/i;
+const SPACE_RUN = /\s*/y;
+const XML_DECLARATION = /<\?xml/iy;
+const DOCTYPE = /<!doctype/iy;
+const SVG_OPEN = /<svg\b/iy;
+/**
+ * Whether the text of an .svg file starts with an <svg> element, its prolog read as XML writes one: white space, an
+ * optional XML declaration, any number of comments, an optional doctype, any number of comments again, in that order,
+ * each followed by white space, then <svg. Text between them is no prolog (character data before the root is not XML),
+ * so it is refused. One forward scan with indexOf, so the time is linear in the text whatever it holds (a pattern with
+ * a repeated lazy comment was exponential in the number of comments). A comment ends at its first -->.
+ */
+function startsWithSvg(text) {
+  const skip = (i) => { SPACE_RUN.lastIndex = i; SPACE_RUN.exec(text); return SPACE_RUN.lastIndex; };
+  const at = (rx, i) => { rx.lastIndex = i; return rx.test(text); };
+  // The comments and the white space from i on: the place after them, or -1 when a comment is never closed.
+  const comments = (from) => {
+    let i = from;
+    while (text.startsWith('<!--', i)) { const end = text.indexOf('-->', i + 4); if (end === -1) return -1; i = skip(end + 3); }
+    return i;
+  };
+  let i = skip(0);
+  if (at(XML_DECLARATION, i)) { const end = text.indexOf('>', i); if (end === -1) return false; i = skip(end + 1); }
+  i = comments(i);
+  if (i === -1) return false;
+  if (at(DOCTYPE, i)) {
+    const end = text.indexOf('>', i);
+    if (end === -1) return false;
+    i = comments(skip(end + 1));
+    if (i === -1) return false;
+  }
+  return at(SVG_OPEN, i);
+}
+
+/**
+ * An <img> src the brand mark reads: {name}, "file", {`template`}, or {...} holding the word BASE_URL. It is tried on
+ * the first <img> tag only (sticky, at that tag), never on a later one.
+ */
+const IMG_SRC = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{(?=[^{}]*\})([^{}]*\bBASE_URL\b[^{}]*)\})/y;
 
 /** The most files one logo is followed through: the first file and the imports after it. */
 const LOGO_HOPS = 8;
@@ -1778,7 +1854,7 @@ function markFromFile(root, file, via, seen = new Set()) {
   if (stat.size > TEXT_CAP) return square(`is ${stat.size} bytes, over the ${TEXT_CAP} byte cap`);
   const text = load('utf8');
   if (text.failed) return square(`cannot be read (${text.failed})`);
-  if (ext === 'svg' && !SVG_ROOT.test(text)) return square('is named .svg but does not start with an <svg> element');
+  if (ext === 'svg' && !startsWithSvg(text)) return square('is named .svg but does not start with an <svg> element');
   if (!/<svg\b/i.test(text)) {
     // A component that renders an imported image or SVG file.
     const img = /<img\b[^<>]*\bsrc=\{(\w+)\}/.exec(text);
@@ -1799,22 +1875,66 @@ function readBrandMark(root, files) {
     if (name) {
       const target = importOf(root, file, code, name);
       if (!target) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) whose import the survey cannot find: drawn as the accent square` };
+      if (importLeaves(root, file, target.spec)) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from outside the project: drawn as the accent square` };
       if (!target.file) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from ${target.spec}, outside the app: drawn as the accent square` };
       return markFromFile(root, target.file, `${name}, imported by ${rel(root, file)}`);
     }
-    const img = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)")/.exec(code);
+    // The BASE_URL form is read only up to its closing brace, found first by the lookahead: the word is then looked
+    // for in that bounded run alone, so a src={ with many BASE_URL words and no closing brace costs linear time.
+    // Only the first <img> is the logo among the images: a src it holds in another form (single quotes, an expression,
+    // a helper call, an attribute with > before it) cannot be read, and a later image is never taken in its place. The
+    // file's inline logo is still read below; with none, that first image gives the accent square.
+    const firstImg = code.search(/<img\b/);
+    IMG_SRC.lastIndex = Math.max(firstImg, 0);
+    const img = firstImg === -1 ? null : IMG_SRC.exec(code);
     if (img) {
+      // The base URL followed by a quoted file name with + (import.meta.env.BASE_URL + 'frontx-mark.svg'):
+      // read as the template form below. The reverse order does not load at runtime: it cannot be read.
+      const shown = img[4] ?? img[3];
+      let literal = img[3];
+      if (img[4] !== undefined) {
+        const base = String.raw`(?:import\.meta\.env\.)?BASE_URL`;
+        const quoted = String.raw`(['"\x60])([^'"\x60$]*)\1`;
+        const joined = new RegExp(String.raw`^\s*${base}\s*\+\s*${quoted}\s*$`).exec(img[4]);
+        literal = joined ? `\${BASE_URL}${joined[2]}` : img[4];
+      }
+      // The base ends in / (Vite's default is /), so a / right after it makes //name at runtime, in the
+      // template form and the + form alike: an address of another host, not the public file.
+      if (literal !== undefined && /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}\//.test(literal)) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${shown}, outside the app: drawn as the accent square` };
+      // A template string of the build's base URL and a file name, as a built app's Header writes it
+      // (`${import.meta.env.BASE_URL}frontx-mark.svg`, `BASE_URL` alone taken too): the file in the
+      // app's public/ folder, where Vite serves it from. An absolute src (`/frontx-mark.svg`) is the
+      // same public file, which resolveImport below resolves.
+      const template = literal !== undefined ? /^\$\{\s*(?:import\.meta\.env\.)?BASE_URL\s*\}([\w][\w./-]*)(?:\?[^\s]*)?$/.exec(literal) : null;
+      if (literal !== undefined && !template) {
+        // A template literal the survey cannot resolve (dynamic parts, other variables, a name the
+        // capture cannot match): the accent square, as before the BASE_URL branch existed.
+        return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
+      }
+      if (template) {
+        const name = template[1];
+        const publicFile = path.join(root, 'public', name);
+        if (!within(publicFile, path.join(root, 'public'))) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot read (${shown}): drawn as the accent square` };
+        if (!existsSync(publicFile)) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${shown}): the app's public/ folder holds no ${name}: drawn as the accent square` };
+        return markFromFile(root, publicFile, `the image in ${rel(root, file)}`);
+      }
+      if (img[2] && /^(?:[a-z][\w+.-]*:|\/\/)/i.test(img[2])) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${img[2]}, outside the app: drawn as the accent square` };
       const target = img[1] ? importOf(root, file, code, img[1]) : { spec: img[2], file: resolveImport(root, file, img[2]) };
+      if (target && importLeaves(root, file, target.spec)) return { kind: 'logo', why: `an image in ${rel(root, file)} from outside the project: drawn as the accent square` };
       if (!target?.file) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[1] ?? img[2]}): drawn as the accent square` };
       return markFromFile(root, target.file, `the image in ${rel(root, file)}`);
     }
     const svgAt = code.search(/<svg\b/);
     const svgEnd = svgAt === -1 ? -1 : code.indexOf('</svg>', svgAt);
-    if (svgEnd !== -1 && /brand|logo|mark/i.test(code.slice(Math.max(0, svgAt - 300), svgAt + 200))) {
+    // The look-behind for a brand word never reaches back past the end of an <img> tag before the <svg>: that img's own
+    // words (className="logo") do not make an icon after it the logo.
+    const from = firstImg !== -1 && firstImg < svgAt ? Math.max(svgAt - 300, code.indexOf('>', firstImg) + 1) : Math.max(0, svgAt - 300);
+    if (svgEnd !== -1 && /brand|logo|mark/i.test(code.slice(from, svgAt + 200))) {
       const clean = sanitizeSvg(code.slice(svgAt, svgEnd + 6));
       if (clean.error) return { kind: 'logo', why: `an inline logo in ${rel(root, file)} cannot be inlined (${clean.error}): drawn as the accent square` };
       return { kind: 'svg', file: rel(root, file), svg: clean.svg, removed: clean.removed, why: `the inline logo in ${rel(root, file)}, its SVG inlined${clean.removed.length ? ` without ${clean.removed.join(', ')}` : ''}` };
     }
+    if (firstImg !== -1) return { kind: 'logo', why: `the first image in ${rel(root, file)} has a src the survey cannot read: drawn as the accent square` };
   }
   return { kind: 'initials', why: 'no logo in src-app/app/layout: drawn as initials' };
 }
@@ -2046,7 +2166,7 @@ function readLook(root, screens, chromeOf) {
       if (r.media !== null || !BAND.test(r.selector) || NOT_BAND.test(r.selector.replace(BAND, '')) || /:hover|:focus/.test(r.selector)) continue;
       const prop = r.decls.has('background-color') ? 'background-color' : r.decls.has('background') ? 'background' : null;
       if (!prop || !r.decls.has('color')) continue;
-      const name = r.selector.split(/\s*,\s*/)[0];
+      const name = firstSelector(r.selector);
       const source = `${r.file} ${name} ${prop} and color`;
       const [bgIn, textIn] = [resolveIn(r.decls.get(prop), { colour: true, bridged: own }), resolveIn(r.decls.get('color'), { colour: true, bridged: own })];
       // A band coloured through the theme or kit while the theme refuses it is kept, unresolved, with the reason.
@@ -2054,7 +2174,7 @@ function readLook(root, screens, chromeOf) {
       const [bg, text] = [bgIn.value, textIn.value];
       if (!bg || !text || /transparent|none|url\(/i.test(bg) || bg === look.bg) continue;
       if (!FITS.colour(bg) || !FITS.colour(text)) {
-        dropped.push({ key: `screenLooks.${s.label}.band`, value: `${bg} / ${text}`.slice(0, 120), source: `${r.file} ${r.selector.split(/\s*,\s*/)[0]}`, why: 'not a colour the drawing can take' });
+        dropped.push({ key: `screenLooks.${s.label}.band`, value: `${bg} / ${text}`.slice(0, 120), source: `${r.file} ${firstSelector(r.selector)}`, why: 'not a colour the drawing can take' });
         continue;
       }
       bands.push({ name, bg, text, source });
@@ -2137,8 +2257,10 @@ const LINK_EXPR = /\b(?:href|to)\s*=\s*\{(?!\s*['"])\s*|\b(?:href|to)\s*:\s*(?=[
 // A type annotation (href: string) in the key form is not a link.
 const TYPE_WORD = /^(?:string|number|boolean|any|unknown|undefined|null|void|never|object)\b/;
 // Nor is a member of a type declaration (type Name = { href: Address }, interface Name { to: To }). A declaration starts
-// a line, so the words in JSX text, a // comment or a string do not open one.
-const TYPE_DECL = /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+[A-Za-z_$][\w$]*[^{};=]{0,400}\{)/gm;
+// a line, so the words in JSX text, a // comment or a string do not open one. An interface's name and the run before its
+// brace are each taken whole (a lookahead and a backreference), so a line that has no brace is given up at once instead
+// of being tried at every split of the name and the run.
+const TYPE_DECL = /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+(?=([A-Za-z_$][\w$]*))\1(?=([^{};=]{0,400}))\2\{)/gm;
 
 /**
  * The spans of a file's type declarations, in order: an interface up to its closing brace, a type alias up to a ; or a
@@ -2300,12 +2422,10 @@ export function brandDefs(brand) {
   const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>$/.exec(brand.svg);
   if (!m) return null;
   // The symbol takes the logo's drawing attributes; its own id, xmlns and aria-hidden would clash with the symbol's.
-  const attrs = m[1].replace(/\s+(xmlns|aria-hidden|id)="[^"]*"/g, '');
+  // A match starts only where a white-space run starts, so each run is read a bounded number of times: linear.
+  const attrs = m[1].replace(/(?<!\s)\s+(xmlns|aria-hidden|id)="[^"]*"/g, '');
   return `<svg class="brand-defs" aria-hidden="true"><symbol id="brand-mark"${attrs}>${m[2]}</symbol></svg>`;
 }
-
-/** The mark a drawn brand writes when the logo is defined once: a use of #brand-mark. */
-export const BRAND_USE = '<svg aria-hidden="true"><use href="#brand-mark"/></svg>';
 
 /** The brand as the drawing writes it: the variant classes, the mark (the logo defined once, an embedded image, initials or none) and the app name. */
 function brandHtml(variants, brand, appName, initials) {
@@ -2330,6 +2450,7 @@ export function survey(root) {
   const { screens, notShown, registry } = readScreens(root);
   const { services, mocks } = readServices(root, new Set(screens.map((s) => s.package)));
   const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup));
+  const plan = frameLookPlan({ look });
   chrome.initials = chrome.mark === 'initials' ? initialsOf(appName) : null;
   const variants = variantsOf(chrome);
   const wasRead = (f) => !skipped.some((s) => s.file === path.join(root, f));
@@ -2358,6 +2479,12 @@ export function survey(root) {
     lookReal: real,
     appOverKit: disagree,
     dropped,
+    // The theme mode the captured look was read in, one value, and the groups the look's contrast leaves
+    // to the frame's system defaults (frameLookPlan, the list the check reconstructs and holds the record to).
+    // The mode is written only when the look holds a value the frame reads: a colorScheme beside no
+    // frame key is a record the checker's own shape check refuses, so the survey never writes one.
+    ...(FRAME_LOOK_GROUPS.some((g) => g.keys.some((k) => look[k] !== undefined)) ? { colorScheme: lookSources.appearance } : {}),
+    frameFallback: plan.fallback.length ? plan.fallback : null,
   };
   result.appLookCss = appLookCss(look);
   result.unresolved = [
@@ -2380,17 +2507,7 @@ export function survey(root) {
   return result;
 }
 
-/**
- * Text as the terminal may show it: a control character other than newline
- * and tab (below 0x20, or 0x7f to 0x9f) is written as a visible escape such
- * as \x1b, so no project text can move the cursor or recolour the screen;
- * so is a bidirectional control, a line or paragraph separator and U+FEFF
- * (written as \u202e), so none can reorder or break how a line looks.
- */
-const HIDDEN = /(?![\t\n])[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/gu;
-export const visible = (s) => s.replace(HIDDEN, (c) => (c.charCodeAt(0) > 0xff ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
-
-/** The survey as a short list for the person at the terminal; any project text in it goes through visible(). */
+/** The survey as a short list for the person at the terminal; every line goes through visible(). */
 export function readable(result) {
   const c = result.chrome;
   const navWord = result.nav === 'side' ? 'side menu' : result.nav === 'top' ? 'top header' : result.nav;
@@ -2437,84 +2554,91 @@ export function readable(result) {
   }
   for (const d of result.dropped) out.push(`Dropped, not written to the page: ${d.key} "${d.value}" (${d.source}): ${d.why}`);
   for (const s of result.skipped) out.push(`Skipped: ${s.file}, ${s.why}`);
+  // The frame-look block is built from these two record keys beside the look (references/drawing-kit.md, "The frame colours").
+  out.push(`Frame colours: ${result.colorScheme === undefined ? 'no theme mode captured (the look holds no value the frame reads)' : `captured in the ${result.colorScheme} theme`}; the groups the look's contrast leaves out, the surfaces among them painted with the background and a --surface-edge edge in the look's line colour or the text colour (frameFallback): ${result.frameFallback ? result.frameFallback.map((f) => `${f.group}, ${f.why}`).join('; ') : 'none'}`);
   out.push('App-look CSS for the proposal page:');
-  out.push(result.appLookCss);
+  out.push(...result.appLookCss.split('\n'));
   out.push(result.unresolved.length ? `Unresolved: ${result.unresolved.join(', ')}; read the files named above (a skipped one only as references/propose.md step 1 allows) and fill each with a "why" comment` : 'Unresolved: none');
-  return visible(out.join('\n'));
+  return out.map(visible).join('\n');
 }
 
 function parseArgs(argv) {
-  const opts = { project: '.', json: false, out: null, help: false };
+  const opts = { project: '.', json: false, out: null, request: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--json') opts.json = true;
     else if (arg === '--project' || arg === '--out') {
-      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${arg === '--out' ? 'file' : 'folder'}`);
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${{ '--out': 'file', '--project': 'folder' }[arg]}`);
       opts[arg.slice(2)] = argv[(i += 1)];
+    } else if (arg === '--request') {
+      // The request is kept word for word, so the next argument is taken whatever it starts with, -- included.
+      if (!argv[i + 1]) throw new Error('--request needs a text');
+      opts.request = argv[(i += 1)];
     } else throw new Error(`unknown argument: ${arg}`);
   }
   return opts;
 }
 
-/** The folders holding an absolute path, from the filesystem root down to its own folder; `p` is node:path or path.win32. */
-export function foldersOf(file, p = path) {
-  const up = [];
-  for (let dir = p.dirname(file); ; dir = p.dirname(dir)) {
-    up.unshift(dir);
-    if (p.dirname(dir) === dir) return up;
-  }
-}
-
+// The entry states of the page folder above the --out folder in which --out may write: no revision yet, with no record
+// or only a mark (the rows of references/record.md, "Entering again", that start r1). Beside them only the unfinished
+// highest revision (uncommitted) takes a survey.json; a written revision's survey.json is part of its record.
+const OUT_STATES = new Set(['no-record', 'offered', 'declined', 'skipped']);
+const OUT_TARGET = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
 /**
- * Writes the JSON for --out; returns null, or why it could not. Below the project root every folder is project
- * content: each is checked with lstat one at a time, a symbolic link is refused, a missing folder is made on its own
- * (not with recursive, which follows links), and the text goes to a new file in the last folder (flag wx) that is
- * then renamed onto the target, so nothing is written through a symbolic or a hard link. The root is found on the
- * target's path by identity (device and inode), not by spelling, so a root under a system link (macOS /var) or
- * spelled in another case on a case-insensitive volume is still found. When it is not found but the deepest existing
- * folder of the target still lies inside the project by real path, the write is refused. Folders above the root and a
- * target outside the project come from the person's own argument: there only the file and its own folder are checked,
- * and the text goes to a new file renamed onto the target there too, so no existing file is ever written through.
- * The new file takes the permission bits (0o777, never setuid, setgid or sticky) of an existing target file, so a
- * private survey.json stays private; a new target gets the default mode, like any file the person makes. An existing
- * target that is neither a regular file nor a folder (a FIFO, a socket, a device) is refused.
+ * Writes the JSON for --out into the project surveyed (`root`); returns null, or why it could not. The path is checked by the link rule of every record
+ * script (guardPath, link-guard.mjs): a symbolic link at any level of it, the file itself included, is refused and
+ * named, so the person gives the real path; the only exception is the working folder and its parents (macOS /tmp and
+ * /var). A target that exists and is no regular file (a folder, a FIFO, a socket, a device) is refused too. Missing
+ * folders are then made, and the text goes to a new file in the last folder (flag wx) that is renamed onto the target,
+ * so nothing is written through a hard link either. The new file takes the permission bits (0o777, never setuid,
+ * setgid or sticky) of an existing target file, so a private survey.json stays private; a new target gets the default
+ * mode, like any file the person makes. Limit: the check and the write are not atomic, as in guardPath.
  */
-function writeOut(root, file, text) {
+function writeOut(given, text, root) {
   try {
-    const id = statSync(root, { bigint: true });
-    const folders = foldersOf(file);
-    let below = -1;
-    let deepest = null;
-    for (let i = 0; i < folders.length && below === -1; i += 1) {
-      let stat;
-      try { stat = statSync(folders[i], { bigint: true }); } catch { break; }
-      deepest = folders[i];
-      if (stat.dev === id.dev && stat.ino === id.ino) below = i + 1;
+    const { refusal, path: file, stat: target } = guardPath(given, { file: true });
+    if (refusal?.why === 'link') return `${refusal.at === file ? 'it is' : 'its path passes through'} a symbolic link (${refusal.spelled}), which --out does not follow; give its real path`;
+    if (refusal?.why === 'up') return `its path goes up (..) out of ${refusal.at}, a symbolic link or no folder, which --out does not follow; give its real path`;
+    if (refusal) return 'it is not a regular file';
+    // The target rule, on the real path (a folder the working folder's exemption let through counts by where it
+    // leads), before anything is written: survey.json in a revision folder of a page folder in .frontx/proposals. The
+    // path is taken by its names on disk (onDisk) once, here, and only that form is judged and written from here on;
+    // the levels not made yet keep the names as typed, held to the same exact names (survey.json, rN, a page id).
+    const real = onDisk(file);
+    const [rev, page] = [path.dirname(real), path.dirname(path.dirname(real))];
+    if (path.basename(real) !== 'survey.json') return `its file name is ${path.basename(real)}, not survey.json; ${OUT_TARGET}`;
+    if (!REVISION.test(path.basename(rev))) return `its folder ${path.basename(rev)} is no revision folder (r1, r2, ...); ${OUT_TARGET}`;
+    if (!PAGE_ID.test(path.basename(page))) return `its page folder ${path.basename(page)} is no page id (lower-case letters, digits and single hyphens, never a revision name); ${OUT_TARGET}`;
+    if (!isProposalsPath(path.dirname(page))) return `its page folder ${path.basename(page)} is not in .frontx/proposals; ${OUT_TARGET}`;
+    // Only the project surveyed takes its survey: the two proposals folders are compared on their real paths, so
+    // another spelling of the same folder passes and another project's folder never does. The project's own .frontx and
+    // .frontx/proposals are held to the link rule (a link there would lead --out into another project), and the
+    // project folder itself counts by where it leads, since the survey reads that folder.
+    const base = onDisk(root);
+    for (const level of [path.join(base, '.frontx'), path.join(base, '.frontx', 'proposals')]) {
+      let stat = null;
+      try { stat = lstatSync(level); } catch { /* a level not made yet, or no folder: the comparison below decides */ }
+      if (stat?.isSymbolicLink()) return `the project's ${path.relative(base, level)} is a symbolic link, which --out does not follow; --out writes only into the project it surveys`;
     }
-    if (below === -1) {
-      const rel = deepest === null ? '..' : path.relative(realpathSync.native(root), realpathSync.native(deepest));
-      if (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return 'it lies inside the project, but the project folder is not on its path';
-      const link = lisLink(path.dirname(file)) ? 'its folder is a symbolic link' : lisLink(file) ? 'it is a symbolic link' : null;
-      if (link) return link;
-      mkdirSync(path.dirname(file), { recursive: true });
-    } else {
-      for (const dir of folders.slice(below)) {
-        let stat = null;
-        try { stat = lstatSync(dir); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-        if (!stat) mkdirSync(dir);
-        else if (stat.isSymbolicLink()) return 'its folder is a symbolic link';
-      }
-      if (lisLink(file)) return 'it is a symbolic link';
+    const own = path.join(base, '.frontx', 'proposals');
+    if (path.dirname(page) !== own) return `its page folder lies in ${path.dirname(page)}, not in ${own}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`;
+    // The record state decides before anything is written, so --out never replaces a written revision's survey.json:
+    // by entry() of check-proposal.mjs, the function its publish check uses.
+    const now = entry(page);
+    if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(rev))) {
+      return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(rev)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
     }
-    const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}-${Date.now()}.tmp`);
-    let mode = null;
-    let target = null;
-    try { target = lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-    // A FIFO, a socket or a device would be replaced by the rename; a folder makes the rename fail on its own.
-    if (target && !target.isFile() && !target.isDirectory()) return 'it is not a regular file';
+    // The revision surveyed is the next by number: r1 when the page folder has no revision folder, else one above the
+    // highest other revision folder, so no gap is opened (r99 as the first revision).
+    let others = [];
+    try { others = readdirSync(page).filter((n) => REVISION.test(n) && n !== path.basename(rev)); } catch { /* no page folder yet */ }
+    const next = `r${others.reduce((max, n) => (BigInt(n.slice(1)) > max ? BigInt(n.slice(1)) : max), 0n) + 1n}`;
+    if (path.basename(rev) !== next) return `its revision folder ${path.basename(rev)} is not the next revision, ${next}; --out writes survey.json only into the next revision of the page folder`;
+    mkdirSync(path.dirname(real), { recursive: true });
+    const temp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}-${Date.now()}.tmp`);
     // Only the permission bits: no setuid, setgid or sticky bit is ever copied.
-    if (target?.isFile()) mode = target.mode & 0o777;
+    const mode = target ? target.mode & 0o777 : null;
     let made = false;
     try {
       // Over an existing file the new one is private while it is written and takes the target's bits last, so a write
@@ -2522,7 +2646,7 @@ function writeOut(root, file, text) {
       const fd = mode === null ? openSync(temp, 'wx') : openSync(temp, 'wx', 0o600);
       made = true;
       try { writeFileSync(fd, text); if (mode !== null) fchmodSync(fd, mode); } finally { closeSync(fd); }
-      renameSync(temp, file);
+      renameSync(temp, real);
     } catch (err) {
       // Only a file this call made is removed (not one already at the name); the first error is the one reported.
       if (made) try { unlinkSync(temp); } catch { /* keep the first error */ }
@@ -2534,22 +2658,25 @@ function writeOut(root, file, text) {
 
 export function main(argv, { log = console.log, error = console.error } = {}) {
   let opts;
-  try { opts = parseArgs(argv); } catch (err) { error(`${err.message}\n\n${USAGE}`); return 2; }
+  try { opts = parseArgs(argv); } catch (err) { error(`${visible(err.message)}\n\n${USAGE}`); return 2; }
   if (opts.help) { log(USAGE); return 0; }
   const root = path.resolve(opts.project);
-  if (!existsSync(root) || !statSync(root).isDirectory()) { error(`no such folder: ${opts.project}`); return 2; }
+  if (!existsSync(root) || !statSync(root).isDirectory()) { error(`no such folder: ${visible(opts.project)}`); return 2; }
   let result;
   try { result = survey(root); } catch (err) { error(`the survey could not read the project: ${visible(err.message)}`); return 2; }
-  // JSON escapes the control characters below 0x20; the rest of HIDDEN is escaped too, so the printed JSON carries none raw.
-  const json = JSON.stringify({ ...result, project: '.' }, null, 2).replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  // JSON escapes the control characters below 0x20 and its own lines break only between values; visible() escapes the
+  // rest of its list line by line, as a JSON escape, so the printed and the saved JSON carry none raw.
+  // The request is kept beside the survey: when the step stops after the framing questions, the next entry reads it
+  // from here (references/record.md, "Entering again", surveyed).
+  const json = JSON.stringify({ ...result, project: '.', ...(opts.request === null ? {} : { request: opts.request }) }, null, 2).split('\n').map(visible).join('\n');
   if (opts.out) {
-    const problem = writeOut(root, path.resolve(opts.out), `${json}\n`);
-    if (problem) { error(`cannot write ${opts.out}: ${problem}`); return 2; }
+    const problem = writeOut(opts.out, `${json}\n`, root);
+    if (problem) { error(`cannot write ${visible(opts.out)}: ${visible(problem)}`); return 2; }
   }
   if (opts.json) log(json);
   else {
     log(readable(result));
-    if (opts.out) log(`Saved the JSON to ${opts.out}`);
+    if (opts.out) log(`Saved the JSON to ${visible(opts.out)}`);
     else log(`\n${json}`);
   }
   return result.unresolved.length ? 1 : 0;

@@ -33,7 +33,16 @@ The numbers (spacing scale, fallback grid, regions, responsive order) are in
   main task surface, optional inspector, footer or pagination.
 - One parent owns each divider, border and inset; adjacent children never
   draw doubled borders.
+- A divider follows its owner's intended span: edge to edge for a
+  full-width boundary, or aligned to the content inset for an inset
+  divider. Avoid accidental gaps and doubled edges; preserve the kit's
+  documented anatomy.
 - Title, toolbar, content and footer share one content inset (LAY-003).
+- When the design calls for a full-width band, extend it across the page
+  region available inside the shell and align its content to the page's
+  content column. Preserve the shell's navigation, insets and scrolling
+  boundaries; use the app's supported layout pattern instead of
+  viewport-width or negative-margin fixes.
 - Repeated items share column starts, baselines and action alignment, and
   labels and values do not drift between cards of one family (LAY-005).
 - Icons align to the optical centre of the control; text aligns to text
@@ -70,6 +79,8 @@ the shell's menu rail are in `references/app-screens.md` (APP-005).
 | Actions | visible | tertiary actions move to a labelled overflow menu; job and primary action stay visible | sticky positioning goes when it hides focused or readable content |
 | Table | full | low-value columns removed | a compact list when the table cannot reflow, otherwise table semantics with local horizontal scroll |
 
+For new page styles, start with a usable narrow layout and add wider arrangements as the available space allows. Follow the app's responsive conventions and content-driven breakpoints; do not rewrite working responsive styles only to change their query direction.
+
 ## Overflow
 
 - No horizontal scroll of the page, or of the box the shell scrolls the page
@@ -77,6 +88,10 @@ the shell's menu rail are in `references/app-screens.md` (APP-005).
   grid or timeline (LAY-002). Content scrolling inside its own box is
   measured at that box's visible content area, and the box keeps its own
   padding.
+- When a row of tabs or links does not fit, use the documented responsive
+  pattern: wrap, a suitable compact control, or local scrolling. A
+  scrolling row keeps every item and focus indicator reachable and does
+  not cause horizontal page scrolling.
 - Actions and statuses are never clipped. Menus, dialogs, popovers and
   tooltips stay inside the viewport and reachable at zoom.
 - Loading reserves the final geometry so nothing shifts on arrival (STA-005).

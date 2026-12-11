@@ -141,6 +141,22 @@ describe('the brand mark', () => {
     expect(survey.sanitizeSvg('<p>no drawing</p>').error).toBe('no <svg> element');
   });
 
+  // A browser gives a percentage, an em size or a malformed size no user units: only a plain number (px allowed)
+  // makes the viewBox; any other size makes none, and the SVG with no viewBox is refused as one with no size.
+  it.each([
+    ['24px', '16', '0 0 24 16'],
+    [' 1.5 ', '.5PX', '0 0 1.5 .5'],
+    ['100%', '100%', null],
+    ['2em', '2em', null],
+    ['1.2.3', '4', null],
+    ['4x', '4', null],
+    ['', '4', null],
+  ])('builds a viewBox from width %j and height %j only when both are plain numbers', (w, h, box) => {
+    const out = survey.sanitizeSvg(`<svg width="${w}" height="${h}"><path d="M0 0"/></svg>`);
+    if (box) expect(out.svg).toBe(`<svg viewBox="${box}" aria-hidden="true"><path d="M0 0"/></svg>`);
+    else expect(out.error).toBe('the SVG has no viewBox and no width and height to make one');
+  });
+
   it('draws the accent square for a logo whose only drawing is a use of an address outside the page', () => {
     const hostile = survey.survey(topApp({ [ICON]: 'export const AppLogoIcon = () => (<svg viewBox="0 0 10 10"><a href="https://example.org"><rect onload="x()" width="1" height="1"/></a><use href="https://example.org/y"/></svg>);\n' }));
     expect(hostile.brandMark.kind).toBe('logo');
@@ -169,7 +185,9 @@ describe('the check on the logo, defined once', () => {
     expect(page.split(use).length - 1).toBe(3);
     expect(page.split(inner).length - 1).toBe(1);
     expect(findings(page)).toEqual([]);
-    expect(check.checkPage(page).findings).toEqual([]);
+    // Without its record the page's frame-look block is read against nothing: that finding is the only one,
+    // so the logo rules themselves hold record-less too.
+    expect(check.checkPage(page).findings).toEqual(['[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record']);
   });
 
   it.each([
@@ -606,6 +624,26 @@ describe('the rules a stylesheet yields', () => {
       expect(result.lookFrom.max, value).toBe(`${HOME_CSS} .column max-width: a value the survey cannot resolve`);
     }
   });
+
+  // A browser drops a calc() whose kinds do not fit: a length times a length, a length plus a bare number, a division
+  // by a length, or a result that is a bare number. Such a value is unknown; a calc() of fitting kinds reads as its length.
+  it.each([
+    ['calc(2rem * 2rem)', null], ['calc(1rem + 2)', null], ['calc(2 + 1px)', null], ['calc(10px / 2px)', null],
+    ['calc(10 / 1px)', null], ['calc(2 * 3)', null], ['calc((1px + 1px) * (2px))', null],
+    ['calc(40rem * 2)', '1280px'], ['calc(2 * 40rem)', '1280px'], ['calc(75rem + 80px)', '1280px'], ['calc(5120px / 4)', '1280px'],
+    ['calc((1 + 1) * 640px)', '1280px'], ['calc(calc(430px * 3) - 10px)', '1280px'],
+  ])('reads the kinds of %s as a browser does', (value, same) => {
+    const at = (v) => survey.survey(topApp({ [HOME_CSS]: (t) => t.replaceOrFail('.column { max-width: 1240px;', `.column { max-width: ${v};`) }));
+    const result = at(value);
+    if (same === null) {
+      expect(result.look.max).toBe('unresolved');
+      expect(result.lookFrom.max).toBe(`${HOME_CSS} .column max-width: a value the survey cannot resolve`);
+    } else {
+      const plain = at(same);
+      expect([result.look.max, result.lookReal.max]).toEqual([plain.look.max, plain.lookReal.max]);
+      expect(plain.look.max).not.toBe('unresolved');
+    }
+  });
 });
 
 describe('the active tab text', () => {
@@ -619,10 +657,11 @@ describe('the active tab text', () => {
     expect([plain.look['tab-active'], plain.lookFrom['tab-active']]).toEqual(['#0f172a', 'kit --secondary-foreground (the app sets none)']);
   });
 
-  it('draw.css colours the active tab with --d-tab-active, the kit text colour by default', () => {
+  it('draw.css colours the active tab with --d-tab-active, derived from the kit text by default', () => {
     const css = readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8');
     expect(css).toMatch(/\.d-tab--active \{ color: var\(--d-tab-active\);/);
-    expect(css).toMatch(/--d-tab-active: #0f172a;/);
+    // The tab colour is a dependent of the kit base pair, never a system colour or a literal of its own.
+    expect(css).toMatch(/--d-tab-active: var\(--d-text\);/);
   });
 });
 

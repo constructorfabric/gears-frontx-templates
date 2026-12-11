@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT, SHELL_PORT_CSP_BLOB, SHELL_PORT_CSP_STRICT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 
 declare global {
   interface Window {
@@ -38,6 +38,10 @@ test('the page works under a CSP permitting blob: script-src', async ({ page }) 
   // instead of sleeping; a CSP failure surfaces as a page error before
   // the screen settles.
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
+  // The mounted screen must also be revealed: its style gate reports the
+  // stylesheets applied, so a CSP failure that leaves a hidden fragment is
+  // not a pass.
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
   expect(
     errors.filter((e) => /Content Security Policy|CSP|resolve module specifier/i.test(e)),
   ).toEqual([]);

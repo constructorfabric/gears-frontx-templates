@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import styles from './MfeScreenContainer.module.css';
+import gateStyles from './MfeStyleGate.module.css';
 
 const mockBootstrapMFE = vi.fn();
 const mockUseFrontX = vi.fn();
@@ -23,6 +24,13 @@ const SCREEN_SLOT_TEST_ID = 'extension-domain-slot-screen-domain';
 const POPUP_SLOT_TEST_ID = `extension-domain-slot-${POPUP_DOMAIN_ID}`;
 // The unmount action type id the layer's close button and Escape send.
 const FRONTX_ACTION_UNMOUNT_EXT_ID = 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~';
+
+// The style gate's error card reloads the page through this seam
+// (`pageReload.ts`); jsdom implements no navigation.
+const mockReloadPage = vi.hoisted(() => vi.fn());
+vi.mock('./pageReload', () => ({
+  reloadPage: () => mockReloadPage(),
+}));
 
 vi.mock('./bootstrap', () => ({
   bootstrapMFE: (...args: never[]) => mockBootstrapMFE(...args),
@@ -224,6 +232,166 @@ describe('MfeScreenContainer', () => {
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
     }
+  });
+
+  describe('the style gate around the slots', () => {
+    // The fake slot above is a plain div, so a fragment is mounted the way the
+    // runtime does it: a host built with its shadow root and stylesheet links
+    // while detached, then put into the slot. jsdom loads no stylesheet; the
+    // cases fire `load` and `error` on the links themselves.
+    function mountFragment(slot: HTMLElement, hrefs: string[]): HTMLLinkElement[] {
+      const host = document.createElement('div');
+      host.setAttribute('data-extension-id', 'fragment');
+      const root = host.attachShadow({ mode: 'open' });
+      const links = hrefs.map((href) => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        root.appendChild(link);
+        return link;
+      });
+      root.appendChild(document.createElement('main'));
+      slot.appendChild(host);
+      return links;
+    }
+
+    const gateOf = (slot: HTMLElement): HTMLElement | null => slot.closest('[data-mfe-style-gate]');
+
+    // A stylesheet that arrives: the browser attaches the link's sheet, then
+    // fires `load`; the watch counts a `load` only while the link holds it.
+    function fireLoad(link: HTMLLinkElement): void {
+      const sheet = { href: link.href, cssRules: [] } as unknown as CSSStyleSheet;
+      Object.defineProperty(link, 'sheet', { configurable: true, get: () => sheet });
+      link.dispatchEvent(new Event('load'));
+    }
+
+    beforeEach(() => {
+      mockReloadPage.mockReset();
+    });
+
+    it('wraps the screen slot in a gate that stays closed while nothing is mounted', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      await act(async () => {});
+
+      const gate = gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID));
+      expect(gate).not.toBeNull();
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The closed gate is never `inert`: what it holds stays focusable.
+      expect(gate?.hasAttribute('inert')).toBe(false);
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('wraps the modal slot in a gate of its own that stays closed while nothing is mounted', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      await act(async () => {});
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      const gate = gateOf(popupSlot);
+      expect(gate).not.toBeNull();
+      expect(gate).not.toBe(gateOf(screen.getByTestId(SCREEN_SLOT_TEST_ID)));
+      expect(gate?.closest('[data-modal-layer]')).not.toBeNull();
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(gate?.hasAttribute('inert')).toBe(false);
+    });
+
+    it('keeps a mounted screen hidden behind a loader until its stylesheets load, then shows it', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/screen.css']);
+      });
+
+      const gate = gateOf(slot);
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(gate?.hasAttribute('inert')).toBe(false);
+      // The watch marks the host it discovered while the gate is closed: the
+      // closed-gate CSS reads the mark to take the pointer away.
+      const host = slot.querySelector('[data-extension-id]');
+      expect(host?.hasAttribute('data-mfe-style-gate-host')).toBe(true);
+      expect(screen.getByRole('status').textContent).toBe('Loading');
+
+      await act(async () => {
+        fireLoad(links[0]);
+      });
+
+      expect(gate?.getAttribute('data-mfe-styles')).toBe('applied');
+      expect(gate?.hasAttribute('inert')).toBe(false);
+      expect(host?.hasAttribute('data-mfe-style-gate-host')).toBe(false);
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('marks the frame failed and renders the error card in place of a screen whose stylesheet fails, and its Retry reloads the page', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/missing.css']);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+
+      expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The frame carries the failed class, the class whose rule takes the
+      // gate out of layout; that layout is measured in the browser e2e case.
+      expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);
+      const alert = screen.getByRole('alert');
+      // The card says what is known, that the styles did not load, and
+      // points at no cause the shell cannot see.
+      expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be shown');
+      expect(within(alert).getByText('Its styles could not be loaded.')).toBeTruthy();
+      expect(within(alert).queryByText(/connection/i)).toBeNull();
+
+      fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+      expect(mockReloadPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
+      const MODAL_ID =
+        'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.example.modals.terms.v1';
+      app.mfeRegistry = {
+        getExtensionsForDomain: (domainId: string) =>
+          domainId === POPUP_DOMAIN_ID
+            ? [{ id: MODAL_ID, presentation: { label: 'Terms of use', size: 'medium', cancelable: false } }]
+            : [],
+        executeActionsChain: vi.fn(),
+      } as never;
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { modalState } = await import('./modalDomain');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(popupSlot, ['/assets/modal.css']);
+        modalState.set(MODAL_ID);
+      });
+
+      const dialog = screen.getByRole('dialog');
+      expect(gateOf(popupSlot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      expect(within(dialog).getByRole('status')).not.toBeNull();
+      // No ancestor of the dialog is made `inert`: the closed gate is not,
+      // and the panel keeps taking focus.
+      expect(dialog.closest('[inert]')).toBeNull();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      await act(async () => {
+        fireLoad(links[0]);
+      });
+      expect(gateOf(popupSlot)?.getAttribute('data-mfe-styles')).toBe('applied');
+    });
   });
 
   describe('a screen that failed to load', () => {
@@ -759,6 +927,10 @@ describe('MfeScreenContainer', () => {
       screen.getByTestId(POPUP_SLOT_TEST_ID).appendChild(host);
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = '<input name="user" /><button type="submit">Sign in</button>';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 
@@ -799,6 +971,10 @@ describe('MfeScreenContainer', () => {
         '<div style="display: none"><input name="nested" /></div>' +
         '<input name="ghost" style="visibility: hidden" />' +
         '<input name="off" disabled />';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 
@@ -811,6 +987,211 @@ describe('MfeScreenContainer', () => {
       // the hidden input after it.
       expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
       expect(shadow.activeElement).toBe(submit);
+    });
+
+    it('while the modal style gate is closed, Tab and Shift+Tab move between the panel and the close button, never into the hidden content', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      // What a mounted fragment whose stylesheets are still on their way
+      // leaves in the slot: focusable content the closed gate hides. No shadow
+      // root, so the gate has no host to read and stays closed.
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" /><button type="button">Hidden action</button>';
+      await act(async () => {});
+
+      const gate = document.querySelector('[data-mfe-style-gate]');
+      expect(gate).not.toBeNull();
+      // Closed: the watch has written no applied mark on it.
+      expect(gate?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The content is not hidden the way the walk above usually skips it:
+      // rendered, not disabled, no negative tabindex. Only the closed gate
+      // hides it.
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      const hiddenAction = slot.querySelector('button') as HTMLButtonElement;
+      expect(hiddenField.checkVisibility()).toBe(true);
+      expect(hiddenField.tabIndex).toBe(0);
+
+      const panel = screen.getByRole('dialog').querySelector(
+        'div[tabindex="-1"]',
+      ) as HTMLDivElement;
+      const close = screen.getByRole('button', { name: 'Close' });
+
+      // The panel holds focus when the modal opens.
+      panel.focus();
+      expect(document.activeElement).toBe(panel);
+
+      // Tab from the panel goes to the close button, not into the gate.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(close);
+
+      // Tab from the close button wraps back to the panel.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Shift+Tab from the panel goes to the close button.
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(close);
+
+      // Shift+Tab from the close button wraps back to the panel.
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Focus preserved inside the closed gate (a fragment's own focus that
+      // survived the close) leaves it on Tab: to the panel, never to the
+      // hidden action after it, and the native default is prevented.
+      hiddenField.focus();
+      expect(document.activeElement).toBe(hiddenField);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+      expect(document.activeElement).not.toBe(hiddenAction);
+
+      // And Shift+Tab from the hidden field steps back to the close button.
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(close);
+      expect(document.activeElement).not.toBe(hiddenAction);
+    });
+
+    it('a non-cancelable modal with a closed gate keeps Tab on the panel', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Session locked', size: 'medium', cancelable: false },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" />';
+      await act(async () => {});
+      expect(document.querySelector('[data-mfe-style-gate]')?.hasAttribute('data-mfe-styles')).toBe(
+        false,
+      );
+
+      const panel = screen.getByRole('dialog').querySelector(
+        'div[tabindex="-1"]',
+      ) as HTMLDivElement;
+      panel.focus();
+      // No close button: the panel is the only allowed control, and Tab from
+      // it is prevented instead of moving into the hidden content or out of
+      // the layer.
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      // Tab from the hidden content comes back to the panel too.
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+    });
+
+    // A fragment whose one stylesheet fails: the gate stays closed and the
+    // error card with its Retry is shown beside it, outside the gate.
+    async function failModalStylesheet(): Promise<HTMLInputElement> {
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      const host = document.createElement('div');
+      host.setAttribute('data-extension-id', 'fragment');
+      const root = host.attachShadow({ mode: 'open' });
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/assets/missing.css';
+      root.appendChild(link);
+      const hiddenField = document.createElement('input');
+      root.appendChild(hiddenField);
+      await act(async () => {
+        slot.appendChild(host);
+      });
+      await act(async () => {
+        link.dispatchEvent(new Event('error'));
+      });
+      expect(document.querySelector('[data-mfe-style-gate]')?.hasAttribute('data-mfe-styles')).toBe(
+        false,
+      );
+      return hiddenField;
+    }
+
+    it('a cancelable modal whose stylesheet failed reaches Retry by Tab, never the hidden content', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+      const hiddenField = await failModalStylesheet();
+
+      const dialog = screen.getByRole('dialog');
+      const panel = dialog.querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      const close = screen.getByRole('button', { name: 'Close' });
+      const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' });
+
+      panel.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(close);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+
+      // Focus left inside the closed gate leaves it for the allowed controls.
+      hiddenField.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+    });
+
+    it('a non-cancelable modal whose stylesheet failed moves Tab between the panel and Retry', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Session locked', size: 'medium', cancelable: false },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+      await failModalStylesheet();
+
+      const panel = screen.getByRole('dialog').querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' });
+
+      panel.focus();
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+      expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(panel);
+      expect(fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(retry);
+    });
+
+    it('focus that leaves the layer while the gate is closed returns to the panel', async () => {
+      stubRegistry({
+        id: MODAL_EXTENSION_ID,
+        presentation: { label: 'Terms of use', size: 'medium', cancelable: true },
+      });
+      const { modalState } = await renderSettledLayer();
+      act(() => modalState.set(MODAL_EXTENSION_ID));
+
+      const slot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      slot.innerHTML = '<input name="hidden-field" />';
+      await act(async () => {});
+
+      const panel = screen.getByRole('dialog').querySelector('div[tabindex="-1"]') as HTMLDivElement;
+      const hiddenField = slot.querySelector('input') as HTMLInputElement;
+      hiddenField.focus();
+      // Focus that stays inside the layer is left where it is.
+      fireEvent.focusIn(hiddenField);
+      expect(document.activeElement).toBe(hiddenField);
+
+      // The closed gate changes no focus handling, only Tab: focus that
+      // leaves the layer is brought back to the panel.
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+      expect(document.activeElement).toBe(panel);
+      outside.remove();
     });
 
     it('the fallback without checkVisibility still skips a trailing visibility:hidden control', async () => {
@@ -829,6 +1210,10 @@ describe('MfeScreenContainer', () => {
       shadow.innerHTML =
         '<input name="user" /><button type="submit">Sign in</button>' +
         '<input name="ghost" style="visibility: hidden" />';
+      // The slot's style gate opens in a mutation observer callback, a
+      // microtask after the fragment is mounted, before the browser paints
+      // and so before any key can be pressed; let it run.
+      await act(async () => {});
       const submit = shadow.querySelector('button') as HTMLButtonElement;
       const close = screen.getByRole('button', { name: 'Close' });
 

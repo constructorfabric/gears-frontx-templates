@@ -1,0 +1,126 @@
+/* The style gate around a slot (MfeStyleGate.tsx, mfeStyleWatch.ts). The
+   frame and the gate are flex columns that pass the slot's room down to it,
+   so the slot keeps the sizes MfeScreenContainer.module.css gives it: the
+   screen slot's `height: 100%` resolves against the gate, and the modal
+   slot's `flex: 1 1 0%; min-height: 0; overflow: auto` flexes inside it. */
+.frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The screen: the full height of the scroller, where the slot was. */
+.frameScreen {
+  height: 100%;
+}
+
+/* The modal: the room the slot took in the panel's flex column. */
+.frameModal {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.gate {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Closed unless the watch has written the applied mark: the default is the
+   hidden one, so whatever the watch does not foresee stays hidden. The gate
+   is painted out with `opacity` alone: it is not inherited, so a fragment's
+   shadow root with its `:host { all: initial }` cannot turn it back on, and
+   nothing painted inside this element can undo it. `transition` is switched
+   off, so the reveal is one frame even where a host stylesheet asks for a
+   fade. What is hidden stays focusable and reachable for assistive
+   technology; that is the accepted cost of keeping focus set during mount
+   alive, and the package contract writes it down in plain words. The pointer
+   is taken away separately, by the rule below and by the sheet the watch
+   keeps in every observed shadow root while closed. */
+.gate:not([data-mfe-styles='applied']) {
+  opacity: 0;
+  transition: none;
+}
+
+/* While the gate is closed, nothing in it takes a pointer. The hosts are the
+   ones the watch has discovered and marked (`mfeStyleWatch.ts` decides which
+   those are, and discovery does not ask for `data-extension-id`); the
+   `!important` is what beats a fragment's own normal `:host` reset on the
+   host element, and `pointer-events` reaches the shadow tree by inheritance.
+   The first selector covers the slot and the plain light-DOM content in it.
+   A descendant that declares `pointer-events: auto` of its own still takes a
+   click; the package contract documents that. */
+[data-mfe-style-gate]:not([data-mfe-styles='applied']) :not([data-mfe-style-gate-host]),
+[data-mfe-style-gate]:not([data-mfe-styles='applied']) [data-mfe-style-gate-host] {
+  pointer-events: none !important;
+}
+
+/* A failed slot shows the error card in the gate's place; the hidden
+   fragment keeps no room under it. */
+.frameFailed > .gate {
+  display: none;
+}
+
+/* The loader while the stylesheets travel: over the hidden slot, and drawn
+   only after a short delay, so a stylesheet that arrives at once shows no
+   loader at all. */
+.loader {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  animation: loader-appear 150ms ease-out 300ms forwards;
+}
+
+.spinner {
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: loader-turn 800ms linear infinite;
+}
+
+/* The loader's words, for assistive technology only. */
+.label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The error card: the same gutter as the container's own error state. */
+.failed {
+  padding: 0 var(--frontx-screen-inline-padding, var(--space-4));
+}
+
+@keyframes loader-appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes loader-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* No spinning for visitors who ask for less motion, and no fade: the loader
+   still waits for the same delay before it shows. */
+@media (prefers-reduced-motion: reduce) {
+  .loader {
+    animation: loader-appear 0s linear 300ms forwards;
+  }
+
+  .spinner {
+    animation: none;
+  }
+}

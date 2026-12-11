@@ -1,10 +1,11 @@
+/* Temporary white-page workaround pending UI kit background correction: page areas paint var(--surface) because the kit's light --background is not white. Remove when the kit's light --background is white. */
 .header {
   display: flex;
   align-items: center;
   height: 4rem;
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border);
-  background-color: var(--background);
+  background-color: var(--surface);
 }
 
 /* The header is a flex row and the control renders before the user block, so

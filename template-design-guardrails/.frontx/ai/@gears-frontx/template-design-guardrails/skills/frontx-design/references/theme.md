@@ -1,27 +1,29 @@
 # Author or fix a theme
 
-Use when adding a brand or product theme, porting a palette, or when kit
-components render unstyled, transparent or with light surfaces in a dark
-theme after a theme change.
+Use when adding a theme that changes no colour (shape, spacing, type, the
+shell's own tokens), when maintaining the template's own shipped themes, or
+when kit components render unstyled, transparent or with light surfaces in a
+dark theme after a theme change.
 
 A theme is a `ThemeConfig` object registered with the shell, not a
 stylesheet. The kit's `theme.css` is the palette every theme starts from: it
 declares every colour, radius and type token for both appearances. A theme's
 variables apply on top of it on the document root and the kit consumes them
-as they are, so the value format is a contract. A theme repaints kit tokens;
-it never brings a parallel token set.
+as they are, so the value format is a contract. A project theme declares no
+colour token; only the template's own shipped themes repaint kit colour
+tokens, and no theme brings a parallel token set. The one exception: the
+shell's own tokens the template already ships (the `--left-menu*` family)
+stay, as mappings and mixes of kit tokens exactly as the shipped themes
+declare them; no new colour literal and no new colour token.
 
 ## Decide the kind
 
 1. **On the kit palette.** The theme declares the shell's own tokens (left
-   menu, spacing, shadows, transitions, `--radius-none`) and at
-   most a few kit tokens it overrides on purpose, such as a brand
-   `--primary`. The shell's `light`, `dark` and `default` override none.
-2. **A palette of its own.** A theme that repaints the page surface
-   (`--background`), like the shell's Dracula themes
-   (`src-app/app/themes/draculaPalette.ts`), overrides every colour token the
-   kit declares for its appearance. A token left out resolves to the kit's
-   value, and a kit component then paints in two palettes.
+   menu, spacing, shadows, transitions, `--radius-none`) and no kit colour
+   token. The shell's `light`, `dark` and `default` override none.
+2. **A palette of its own.** Only the template's shipped Dracula themes
+   (`src-app/app/themes/draculaPalette.ts`) are palettes of their own; a
+   project does not author a colour theme.
 
 Shape is one knob: override `--radius`, never the derived `--radius-*` steps.
 Start from the existing theme of the same kind in `src-app/app/themes/`, and
@@ -29,13 +31,20 @@ list a new theme in `frontxThemes` (`src-app/app/themes/index.ts`) as well as
 registering it: the shell's `themes.test.ts` checks every theme there
 against the installed kit.
 
-The kit is the only token source. When a kit-consumed token cannot be mapped
-from the context, ask for its value before finishing; if no answer comes,
-leave the kit value and flag it.
+The kit is the only colour source: a project never maps, ports or invents a
+colour value. The one exception: the shell's own tokens the template already
+ships (the `--left-menu*` family) stay, as mappings and mixes of kit tokens
+exactly as the shipped themes declare them; no new colour literal and no new
+colour token. When a non-colour kit-consumed token cannot be mapped from the
+context, ask for its value before finishing; if no answer comes, leave the
+kit value and flag it.
 
 ## Value format
 
-Each failure below renders as "the kit looks broken", never as an error:
+These rules apply to the template's own shipped colour themes (the Dracula
+palettes); a project theme has no colour token for them to check, besides the
+`--left-menu*` mappings of kit tokens the exception above keeps. Each
+failure below renders as "the kit looks broken", never as an error:
 
 1. **Every colour token is a full CSS colour**: `hsl(240 10% 3.9%)`, a hex
    value, `oklch(...)`.
@@ -77,9 +86,14 @@ the theme as registered but unverified.
 
 ## Report
 
-Pass or fail for each of the five value-format rules, read from the theme's
-declared values (rule 4 has nothing to check for a theme that overrides
-neither `--primary` nor `--card`); a theme with any rule unchecked is not
-done. Then: theme id and appearance; the kit tokens it overrides and why; any
-kit-consumed token left at the kit value; the evidence (host and shadow-root
-screens seen, contrast findings); the states not switched to, as unverified.
+A project theme that declares any colour token fails, whatever else it
+passes. The one exception: the shell's own tokens the template already ships
+(the `--left-menu*` family) stay, as mappings and mixes of kit tokens exactly
+as the shipped themes declare them; no new colour literal and no new colour
+token. Pass or fail for each of the five value-format rules, read from the
+theme's declared values (rule 4 has nothing to check for a theme that
+overrides neither `--primary` nor `--card`); a theme with any rule unchecked
+is not done. Then: theme id and appearance; the kit tokens it overrides and
+why; any kit-consumed token left at the kit value; the evidence (host and
+shadow-root screens seen, contrast findings); the states not switched to, as
+unverified.

@@ -11,7 +11,7 @@ import {
   menuItemTestId,
 } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 
@@ -100,7 +100,10 @@ async function bootShell(page: Page) {
 /**
  * A signature for the currently mounted screen — its extension id plus
  * its rendered text — so a re-mount can wait for the OLD screen to be
- * replaced, not just for any screen to exist.
+ * replaced, not just for any screen to exist. The signature is the
+ * REVEALED screen: it is empty until the host has mounted content and its
+ * own nearest `[data-mfe-style-gate]` reports the styles applied, so a
+ * poll on the signature cannot accept a mounted-but-still-hidden screen.
  */
 async function mountedScreenSignature(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -108,6 +111,9 @@ async function mountedScreenSignature(page: Page): Promise<string> {
     if (!host) return '';
     const el = host as HTMLElement;
     const root = el.shadowRoot ?? el;
+    if (root.childElementCount === 0) return '';
+    const gate = el.closest('[data-mfe-style-gate]');
+    if (gate?.getAttribute('data-mfe-styles') !== 'applied') return '';
     return `${el.dataset.extensionId}|${(root.textContent ?? '').slice(0, 200)}`;
   });
 }
@@ -174,6 +180,7 @@ test('realm cache: a unit the shell fetched is reused by an MFE with no second f
   // Wait on the mount-settled signal (the screen rendered) — not a
   // fixed sleep — so every fetch the mount triggered is accounted for.
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
 
   const mfeRequests = requests.slice(before);
   // No unit the shell already delivered is fetched again — the realm
@@ -200,6 +207,7 @@ test('blob minting is end-to-end: an MFE screen mounts from minted unit blobs', 
     .poll(() => mintedCount(page), { timeout: 30_000 })
     .toBeGreaterThan(before);
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
 });
 
 test('lazy chunk loading: mounting a screen fetches its lazy chunks on demand', async ({
@@ -224,6 +232,9 @@ test('re-mount: navigating away and back remounts the MFE screen', async ({ page
   await bootShell(page);
   await mount(page, BLANK_HOME_EXTENSION_ID);
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
+  // The signature is the revealed screen, so the reveal has to be reached
+  // before the baseline signature is read.
+  await waitForRevealedScreen(page, BLANK_HOME_EXTENSION_ID);
   const first = await mountedScreenSignature(page);
   expect(first).not.toBe('');
 

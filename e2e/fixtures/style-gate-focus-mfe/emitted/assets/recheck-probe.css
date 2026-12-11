@@ -1,0 +1,3 @@
+/* Recheck stylesheet the shell-modal Tab case appends to close the modal's
+ * style gate again. Served by the spec's own fixture server. */
+.probe { padding: 9px; }

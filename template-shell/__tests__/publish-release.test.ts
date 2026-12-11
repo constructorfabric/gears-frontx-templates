@@ -59,6 +59,15 @@ interface PublishReleaseModule {
   };
   pruneReleases(options: Record<string, unknown>): PruneResult;
   publishRelease(options: Record<string, unknown>): PublishResult;
+  LockRemovalError: new (lockPath: string, removalError: unknown, result: PublishResult | PruneResult) => LockRemovalFailure;
+}
+
+/** The structured error the steps throw when only the lock removal failed. */
+interface LockRemovalFailure extends Error {
+  lockVanished: boolean;
+  lockPath: string;
+  removalError: unknown;
+  result: PublishResult | PruneResult;
 }
 
 const {
@@ -70,6 +79,7 @@ const {
   nodeFs,
   pruneReleases,
   publishRelease,
+  LockRemovalError,
 } = (await import(publishModulePath)) as PublishReleaseModule;
 
 const SCRIPT = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
@@ -106,7 +116,7 @@ function distA(dir: string): void {
     [SHARED_UNIT]: 'react unit',
     'mfe/x/remoteEntry.js': 'A remote',
     'mfe/x/assets/lifecycle-aw4bhpiR.js': 'A lifecycle',
-    'vite.svg': '<svg />',
+    'frontx-mark.svg': '<svg />',
   });
 }
 
@@ -124,7 +134,7 @@ function distB(dir: string): void {
     [SHARED_UNIT]: 'react unit',
     'mfe/x/remoteEntry.js': 'B remote',
     'mfe/x/assets/lifecycle-Zz81kq9L.js': 'B lifecycle',
-    'vite.svg': '<svg />',
+    'frontx-mark.svg': '<svg />',
   });
 }
 
@@ -187,6 +197,44 @@ function facadeFailingOnIndexHtml(): Record<string, unknown> {
   };
 }
 
+/** The real facade whose lock removal fails: other paths still go through `nodeFs`. */
+function facadeFailingOnLockRemoval(): Record<string, unknown> {
+  return {
+    ...nodeFs,
+    removeFile(path: string) {
+      if (path.endsWith('.lock')) {
+        throw new Error('injected: the lock removal failed');
+      }
+      nodeFs.removeFile(path);
+    },
+  };
+}
+
+/** The real facade whose lock is gone at removal: another process took it down during the run. */
+function facadeWhoseLockVanishes(): Record<string, unknown> {
+  return {
+    ...nodeFs,
+    removeFile(path: string) {
+      if (path.endsWith('.lock')) nodeFs.removeFile(path);
+      nodeFs.removeFile(path);
+    },
+  };
+}
+
+/**
+ * Runs one step and hands back the structured error it must raise when only
+ * the lock removal failed: the run's own result and the removal error.
+ */
+function catchLockRemovalError(run: () => unknown): LockRemovalFailure {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(LockRemovalError);
+    return error as LockRemovalFailure;
+  }
+  throw new Error('expected the run to throw');
+}
+
 /**
  * The real facade with a recorder on the renames: every write lands through a
  * temporary name and a same-folder rename, so the destinations of the renames
@@ -247,7 +295,7 @@ describe('publishRelease', () => {
     expect(read('mfe/x/assets/lifecycle-Zz81kq9L.js')).toBe('B lifecycle');
     expect(read(SHARED_UNIT)).toBe('react unit');
     expect(read('mfe/x/remoteEntry.js')).toBe('B remote');
-    expect(read('vite.svg')).toBe('<svg />');
+    expect(read('frontx-mark.svg')).toBe('<svg />');
 
     const state = readState();
     expect(state.releases).toHaveLength(2);
@@ -291,10 +339,10 @@ describe('publishRelease', () => {
     expect(existsSync(join(site, 'mfe/x/assets/lifecycle-aw4bhpiR.js'))).toBe(true);
     expect(existsSync(join(site, 'assets/index-Q9xY2bWv.js'))).toBe(true);
     expect(existsSync(join(site, 'mfe/x/assets/lifecycle-Zz81kq9L.js'))).toBe(true);
-    expect(existsSync(join(site, 'vite.svg'))).toBe(true);
+    expect(existsSync(join(site, 'frontx-mark.svg'))).toBe(true);
     expect(readState().releases).toHaveLength(3);
     // Only A's two own files wait for a prune; B's files and the files B and
-    // C share (the fill chunk, the shared unit, `vite.svg`) stay covered.
+    // C share (the fill chunk, the shared unit, `frontx-mark.svg`) stay covered.
     expect(third.prunable).toBe(2);
     expect(third.kept).toBe(5);
   });
@@ -624,7 +672,7 @@ describe('pruneReleases', () => {
     // A file the current release also names stays.
     expect(read(SHARED_UNIT)).toBe('react unit');
     expect(read('assets/frontx-shell-fill-BFSHwnBf.js')).toBe('A fill');
-    expect(read('vite.svg')).toBe('<svg />');
+    expect(read('frontx-mark.svg')).toBe('<svg />');
     expect(readState().releases.map((record) => record.id)).toEqual([second.releaseId]);
     expect(readState().releases).toHaveLength(1);
   });
@@ -823,6 +871,28 @@ describe('the release lock', () => {
     expect(read(INDEX_FILE)).toContain('release B');
   });
 
+  it('throws when the run throws undefined, and still removes the lock', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    // The run's own failure carries no error value: a facade method that
+    // throws undefined. The run still counts as failed, so its failure is
+    // reported and the lock still comes down.
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      rename(from: string, to: string) {
+        if (to.endsWith(`/${INDEX_FILE}`)) {
+          throw undefined;
+        }
+        nodeFs.rename(from, to);
+      },
+    };
+
+    expect(() => publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs })).toThrow();
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
   it('takes no lock and writes nothing on a dry run, even with a lock already there', () => {
     distA(join(root, 'dist-a'));
     writeFileSync(lockFile(), '424242 2026-01-01T00:00:00.000Z\n');
@@ -870,6 +940,139 @@ describe('the release lock', () => {
     const result = prune({ now: T4, keepDays: 14 });
 
     expect(result.pruned).toBe(2);
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it('publishes into a folder whose parent does not exist yet', () => {
+    distA(join(root, 'dist-a'));
+
+    publishRelease({ from: join(root, 'dist-a'), to: join(root, 'new', 'site'), now: T1 });
+
+    expect(existsSync(join(root, 'new', 'site', INDEX_FILE))).toBe(true);
+    expect(existsSync(join(root, 'new', 'site.releases.json'))).toBe(true);
+    expect(existsSync(join(root, 'new', 'site.releases.json.lock'))).toBe(false);
+  });
+
+  it('publishes with a state file in a folder that does not exist yet', () => {
+    distA(join(root, 'dist-a'));
+    const records = join(root, 'records', 'state.json');
+
+    publishRelease({ from: join(root, 'dist-a'), to: site, statePath: records, now: T1 });
+
+    expect(existsSync(records)).toBe(true);
+    expect(existsSync(`${records}.lock`)).toBe(false);
+  });
+
+  it('refuses a prune whose state file folder does not exist with the missing-state message, and creates no folder', () => {
+    distA(join(root, 'dist-a'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const records = join(root, 'records', 'state.json');
+
+    let message = '';
+    try {
+      pruneReleases({ to: site, statePath: records, now: T3 });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/does not exist, so nothing was published/);
+    expect(message).not.toContain('ENOENT');
+    expect(existsSync(join(root, 'records'))).toBe(false);
+  });
+
+  it('refuses a prune at once when the state folder is missing, even if a publish creates it right after the check', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    const statePath = join(root, 'records', 'state.json');
+    publishRelease({ from: join(root, 'dist-a'), to: site, statePath, now: T1 });
+    publishRelease({ from: join(root, 'dist-b'), to: site, statePath, now: T2 });
+    const stateBefore = readFileSync(statePath);
+    // The script resolves every path through the file system's real spelling,
+    // so the stub answers for the records folder's real path. The folder is
+    // there, but its first existence check comes back false: that is what a
+    // publish creating the folder right after the check looks like to the
+    // prune, which must then refuse at once and never touch the state.
+    const records = join(realpathSync(root), 'records');
+    let recordsChecks = 0;
+    const fs: Record<string, unknown> = {
+      ...nodeFs,
+      exists(path: string): boolean {
+        if (path === records) {
+          recordsChecks += 1;
+          if (recordsChecks === 1) return false;
+        }
+        return nodeFs.exists(path);
+      },
+    };
+
+    expect(() => pruneReleases({ to: site, statePath, now: T2, keepDays: 0, fs })).toThrow(
+      /does not exist, so nothing was published/,
+    );
+
+    expect(readFileSync(statePath)).toEqual(stateBefore);
+  });
+
+  it('keeps the error of the run when removing the lock fails too', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    publish({ from: join(root, 'dist-a'), now: T1 });
+    const fs: Record<string, unknown> = {
+      ...facadeFailingOnLockRemoval(),
+      rename(from: string, to: string) {
+        if (to.endsWith(`/${INDEX_FILE}`)) {
+          throw new Error(`injected: the rename onto ${to} failed`);
+        }
+        nodeFs.rename(from, to);
+      },
+    };
+
+    expect(() => publishRelease({ from: join(root, 'dist-b'), to: site, now: T2, fs })).toThrow(/index\.html/);
+  });
+
+  it('carries the run result and the removal error when only the lock removal fails', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+
+    const publishFailure = catchLockRemovalError(() =>
+      publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs: facadeFailingOnLockRemoval() }),
+    );
+    expect(publishFailure.message).toContain('could not be removed');
+    expect(publishFailure.message).toContain('injected: the lock removal failed');
+    expect(publishFailure.message).toContain('The next publish or prune is blocked until it is removed');
+    // The error names the lock and keeps both halves of the outcome: the
+    // result the run returned and the error the removal threw.
+    expect(publishFailure.lockPath).toBe(join(realpathSync(root), 'site.releases.json.lock'));
+    expect((publishFailure.removalError as Error).message).toBe('injected: the lock removal failed');
+    expect(publishFailure.result.dryRun).toBe(false);
+    expect(publishFailure.result.statePath).toBe(join(realpathSync(root), 'site.releases.json'));
+    expect((publishFailure.result as PublishResult).written).toBe(8);
+    // And the release itself landed.
+    expect(read(INDEX_FILE)).toContain('release A');
+
+    // The failed removal left the lock behind; take it down so the normal
+    // publish below is not refused for a lock that is not a run's own.
+    rmSync(lockFile(), { force: true });
+    publish({ from: join(root, 'dist-b'), now: T3 });
+
+    const pruneFailure = catchLockRemovalError(() => prune({ now: T4, keepDays: 14, fs: facadeFailingOnLockRemoval() }));
+    expect(pruneFailure.lockPath).toBe(join(realpathSync(root), 'site.releases.json.lock'));
+    expect((pruneFailure.result as PruneResult).pruned).toBe(2);
+    expect((pruneFailure.result as PruneResult).releasesDropped).toBe(1);
+    // And the prune itself landed: A's own files are gone.
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+  });
+
+  it('reports a lock that vanished during the run as a folder to check, not as a block', () => {
+    distA(join(root, 'dist-a'));
+
+    const failure = catchLockRemovalError(() =>
+      publishRelease({ from: join(root, 'dist-a'), to: site, now: T1, fs: facadeWhoseLockVanishes() }),
+    );
+    expect(failure.lockVanished).toBe(true);
+    expect((failure.removalError as NodeJS.ErrnoException).code).toBe('ENOENT');
+    expect(failure.message).toContain('vanished during the run');
+    expect(failure.message).toContain('check the release folder and its state file');
+    expect(failure.message).not.toContain('blocked');
+    expect((failure.result as PublishResult).written).toBe(8);
     expect(existsSync(lockFile())).toBe(false);
   });
 });
@@ -940,7 +1143,7 @@ describe('isHashedName', () => {
       ['generated-packages.json', false],
       ['mfe/x/mfe-manifest.1a2b3c4d.json', false],
       ['index.html', false],
-      ['vite.svg', false],
+      ['frontx-mark.svg', false],
       ['mfe/x/labels/en.json', false],
       ['assets/logo.svg', false],
     ];
@@ -1113,5 +1316,117 @@ describe('command line', () => {
     expect(result.stderr).toContain('does not exist');
     expect(read(INDEX_FILE)).toContain('hand made');
     expect(existsSync(stateFile)).toBe(false);
+  });
+
+  /**
+   * Runs the script as the CLI with one injected failure: the lock file
+   * cannot be removed. The injection is a preload module, because the
+   * facade cannot be handed to a spawned process: it patches
+   * `fs.unlinkSync` for `.lock` paths only, so every other removal the run
+   * makes still lands. The preload also records the order the CLI printed
+   * to stdout and stderr, so a test can check the summary precedes the
+   * warning.
+   */
+  function runWithFailingLockRemoval(...args: string[]): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
+    return runWithLockRemoval("    throw new Error('injected: the lock removal failed');", args);
+  }
+
+  /** The CLI run whose lock is gone at removal: the preload removes it once before the real removal. */
+  function runWithVanishingLock(...args: string[]): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
+    return runWithLockRemoval('    unlink(path);', args);
+  }
+
+  function runWithLockRemoval(
+    onLock: string,
+    args: string[],
+  ): { status: number | null; stdout: string; stderr: string; printedOrder: string } {
+    const preload = join(root, 'fail-lock-removal.preload.cjs');
+    const printedOrder = join(root, 'print-order.log');
+    writeFileSync(
+      preload,
+      [
+        "const fs = require('node:fs');",
+        'const mark = (stream) => fs.appendFileSync(process.env.LOCK_REMOVAL_PRINT_ORDER, stream + "\\n");',
+        'const log = console.log.bind(console);',
+        'const error = console.error.bind(console);',
+        'console.log = (...a) => { mark("log"); log(...a); };',
+        'console.error = (...a) => { mark("error"); error(...a); };',
+        'const unlink = fs.unlinkSync;',
+        'fs.unlinkSync = (path, ...rest) => {',
+        '  if (String(path).endsWith(".lock")) {',
+        onLock,
+        '  }',
+        '  return unlink(path, ...rest);',
+        '};',
+        '',
+      ].join('\n'),
+    );
+    const result = spawnSync(process.execPath, ['--require', preload, SCRIPT, ...args], {
+      encoding: 'utf-8',
+      env: { ...process.env, LOCK_REMOVAL_PRINT_ORDER: printedOrder },
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+      printedOrder: readFileSync(printedOrder, 'utf-8'),
+    };
+  }
+
+  it('prints the publish summary, then the lock warning, and exits non-zero when only the lock removal fails', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    expect(run('--from', join(root, 'dist-a'), '--to', site, '--now', T1).status).toBe(0);
+
+    const result = runWithFailingLockRemoval('--from', join(root, 'dist-b'), '--to', site, '--now', T2);
+
+    expect(result.status).toBe(1);
+    // The operation's summary comes out first, so the operator sees the
+    // release landed, and the warning about the lock follows it.
+    expect(result.stdout).toContain('published release');
+    expect(result.printedOrder).toBe('log\nerror\n');
+    expect(result.stderr).toContain(join(realpathSync(root), 'site.releases.json.lock'));
+    expect(result.stderr).toContain('could not be removed');
+    expect(result.stderr).toContain('injected: the lock removal failed');
+    expect(result.stderr).toContain('The next publish or prune is blocked until it is removed');
+    // The release itself landed, and the lock that could not be removed is still there.
+    expect(read(INDEX_FILE)).toContain('release B');
+    expect(existsSync(`${stateFile}.lock`)).toBe(true);
+  });
+
+  it('prints the summary, then says the lock vanished and the folder needs checking, and exits non-zero', () => {
+    distA(join(root, 'dist-a'));
+
+    const result = runWithVanishingLock('--from', join(root, 'dist-a'), '--to', site, '--now', T1);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('published release');
+    expect(result.printedOrder).toBe('log\nerror\n');
+    expect(result.stderr).toContain('vanished during the run');
+    expect(result.stderr).toContain('check the release folder and its state file');
+    expect(result.stderr).not.toContain('blocked');
+    expect(existsSync(`${stateFile}.lock`)).toBe(false);
+  });
+
+  it('prints the prune summary, then the lock warning, and exits non-zero when only the lock removal fails', () => {
+    distA(join(root, 'dist-a'));
+    distB(join(root, 'dist-b'));
+    expect(run('--from', join(root, 'dist-a'), '--to', site, '--now', T1).status).toBe(0);
+    expect(run('--from', join(root, 'dist-b'), '--to', site, '--now', T2).status).toBe(0);
+
+    const result = runWithFailingLockRemoval('--prune', '--to', site, '--keep-days', '0', '--now', T3);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('pruned release files 2');
+    expect(result.stdout).toContain('releases dropped 1');
+    expect(result.printedOrder).toBe('log\nerror\n');
+    expect(result.stderr).toContain(join(realpathSync(root), 'site.releases.json.lock'));
+    expect(result.stderr).toContain('could not be removed');
+    expect(result.stderr).toContain('injected: the lock removal failed');
+    expect(result.stderr).toContain('The next publish or prune is blocked until it is removed');
+    // The prune itself landed: A's own files are gone, and the lock that
+    // could not be removed is still there.
+    expect(existsSync(join(site, 'assets/index-oFrN8pMp.js'))).toBe(false);
+    expect(existsSync(`${stateFile}.lock`)).toBe(true);
   });
 });

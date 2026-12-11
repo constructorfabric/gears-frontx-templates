@@ -411,6 +411,8 @@
     }
   ],
   "dropped": [],
+  "colorScheme": "light",
+  "frameFallback": null,
   "appLookCss": ".d-app {\n  --d-bg: #ffffff;\n  --d-surface: #ffffff;\n  --d-text: #1d2433;\n  --d-muted: #5b6475;\n  --d-subtle: #f1f5f9;\n  --d-line: #dfe3ea;\n  --d-accent: #2f6fd6;\n  --d-accent-text: #ffffff;\n  --d-ok: #047857;\n  --d-ok-soft: #e8f8f1;\n  --d-warn: #92400e;\n  --d-warn-soft: #fff7d6;\n  --d-danger: #be123c;\n  --d-danger-soft: #fff1f2;\n  --d-info: #2563eb;\n  --d-info-soft: #eaf2ff;\n  --d-nav-bg: #1d2433;\n  --d-nav-text: #e4e7ee;\n  --d-nav-active: #2f6fd6;\n  --d-nav-active-text: #ffffff;\n  --d-font: 'Inter', ui-sans-serif, system-ui, sans-serif;\n  --d-h1: 37px;\n  --d-h1-phone: 34px;\n  --d-h1-weight: 600;\n  --d-h1-track: -0.02em;\n  --d-h2: 16px;\n  --d-lead: 16px;\n  --d-body: 15px;\n  --d-small: 12px;\n  --d-stat: 25px;\n  --d-radius: 12px;\n  --d-gutter: 50px;\n  --d-gutter-phone: 20px;\n  --d-max: 865px;\n  --d-top: 44px;\n  --d-top-phone: 40px;\n  --d-btn-h: 34px;\n  --d-btn-radius: 8px;\n  --d-th-case: uppercase;\n  --d-tab-active: #2f6fd6;\n  --d-nav-h: 53px;\n  --d-nav-pad: 37px;\n  --d-nav-gap: 17px;\n  --d-nav-size: 14px;\n  --d-brand-size: 16px;\n  --d-mark: 20px;\n  --d-nav-h-phone: 52px;\n  --d-navrow-h-phone: 44px;\n  --d-toplink: #1d2433;\n  --d-toplink-active: #2f6fd6;\n  --d-band-bg: #2f6fd6;\n  --d-band-text: #ffffff;\n  --d-band-alt-bg: #1d2433;\n  --d-band-alt-text: #ffffff;\n  --d-band-title: 47px;\n  --d-band-title-phone: 40px;\n  --d-band-title-weight: 700;\n  --d-section: 31px;\n  --d-section-phone: 28px;\n  --d-mark-color: #2f6fd6;\n}",
   "unresolved": [],
   "skipped": []

@@ -10,7 +10,8 @@
     {
       "id": "frontx-design-proposal",
       "category": "skills",
-      "path": "skills/frontx-design-proposal"
+      "path": "skills/frontx-design-proposal",
+      "stage": "before-build"
     }
   ]
 }

@@ -39,7 +39,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -55,7 +55,10 @@ const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposa
 
 const temps = [];
 const locked = [];
-const tempDir = () => { const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-sec-')); temps.push(dir); return dir; };
+// The real path: checkTarget refuses a path through a link, and on macOS the temp folder lies under one (/var).
+const tempDir = () => { const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'fx-proposal-sec-')); temps.push(dir); return dir; };
+// The temp folder as os.tmpdir() spells it, through the system link on macOS, for the tests of that link.
+const linkedTempDir = () => { const dir = mkdtempSync(path.join(tmpdir(), 'fx-proposal-sec-')); temps.push(dir); return dir; };
 // Removing every project written below can take long on a loaded machine.
 afterAll(() => {
   for (const dir of locked) chmodSync(dir, 0o755);
@@ -107,15 +110,84 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   });
 
   it.each([
-    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'color(display-p3 1 0 0 / 0.5)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
-      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`]],
-    ['length', 'h1', ['37px', '1.25rem', '-0.02em', '0', 'normal'], ['37px;', 'calc(1px)', '10vw', '1e3px', `${'1'.repeat(500)}.5`]],
+    // The colour forms are the typed check's own: rgb, rgba, hsl, hsla, oklch, oklab, lab, lch, color
+    // and color-mix. hwb() and the color() spaces the resolver does not read never reach survey.json:
+    // the survey drops them (tests/proposal-frame-look.test.mjs), so the shape here refuses them with it.
+    ['colour', 'accent', ['#2f6fd6', '#fff', '#ffff', '#2f6fd680', 'rebeccapurple', 'transparent', 'currentColor', 'color-mix(in oklab, #ffffff 70%, #1d2433)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'oklch(0.65125 0.13138 104.097)', 'lab(50% 20 10)', 'lch(50% 20 180)', 'color(srgb 0.691 0.139 0.259)', 'color(srgb-linear 0.435 0.017 0.055)', 'color(display-p3 1 0 0 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'rgba(0,0,0,.5)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'],
+      ['url(x)', 'red;}', 'image-set(a 1x)', 'rgb(0,0,0', 'etc/passwd', 'a.b/c', 'secretword', 'Highlight', 'color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)', 'rgb(0 0 0 / / 1)', 'rgb(1px2)', 'rgb(192.168.0.1)', 'rgb(1%2 0 0)', 'color-mix(in srgb, #fff#000 50%, red)', 'rgb(in 0 0 0)', 'color(srgb 1 0 0 /)', '#12345', '#1234567', 'color-mix(in srgb, #12345 50%, red)', 'rgb()', 'rgb(,1,,)', 'rgb(1,,2)', 'rgb(1,2,)', 'rgb(,1 2 3)', `rgb(${'1 '.repeat(100)})`, 'hwb(210 20% 90%)', 'color(xyz 0 0 0)', 'color(rec2020 0.1 0.2 0.3)', 'oklch(10deg 0.1 200)', 'hsl(50%, 50%, 50%)', 'hsl(120, 50, 50)', 'color-mix(in hue, red, blue)', 'color-mix(in srgb longer hue, red, blue)']],
+    // A length has its unit, 0 included, and never goes below zero; "normal" only h1-track may take.
+    ['length', 'h1', ['37px', '1.25rem'], ['37px;', 'calc(1px)', '10vw', '1e3px', `${'1'.repeat(500)}.5`, '-0.02em', '0', 'normal', 'none']],
     ['font family list', 'font', ["'Inter', ui-sans-serif, sans-serif", `${'a,'.repeat(149)}ab`], ["'Inter", 'a; b', 'url(x)', `${'a,'.repeat(150)}a`]],
     ['weight', 'h1-weight', ['600', 'bold'], ['650', '600 !important']],
     ['text case', 'th-case', ['uppercase', 'none'], ['upper']],
   ])('takes a %s only in its allowed forms', (_, key, good, bad) => {
     for (const v of good) expect(survey.lookValueFits(key, v), v).toBe(true);
     for (const v of bad) expect(survey.lookValueFits(key, v), v).toBe(false);
+  });
+
+  it('reads constructor and __proto__ as plain names, never as inherited properties', () => {
+    // LOOK_KINDS is read by Object.hasOwn: a key named constructor or toString must fit no kind and
+    // must not reach the kind table Object.prototype carries, which threw before the fix.
+    for (const key of ['constructor', 'toString', '__proto__']) {
+      expect(survey.lookValueFits(key, '#123456'), key).toBe(false);
+      expect(survey.lookValueFits(key, '16px'), key).toBe(false);
+    }
+    expect(survey.lookValueFits('bg', '#123456')).toBe(true);
+  });
+
+  it('takes an angle unit in the hue alone, and the legacy comma form only as Chrome paints it', () => {
+    // One colour grammar for the bundle: the survey holds readColourCall and fitsColourCall and the
+    // checker imports them. An angle is a hue, and a hue stands only where its function keeps one: first
+    // in hsl/hsla, third in oklch and lch, as CSS Color 4 (9.4) writes oklch: "The third argument is the
+    // hue angle H", with the spec's own example oklch(0.65125 0.13138 104.097) reading L, C and H in that
+    // order. A hue is never a percentage (7: a hue is a number or an angle), the legacy comma form of
+    // hsl/hsla takes percentages for saturation and lightness (7), and color-mix takes a hue method only
+    // after one of the four polar spaces (13.1). The legacy comma form takes all channels as percentages
+    // or all as numbers, and no none: the mixed forms Chrome refuses must not reach the page or the
+    // contrast reading.
+    const good = ['rgb(240 245 249)', 'rgb(240, 245, 249)', 'rgb(100% 0% 0%)', 'rgb(100%, 0%, 0%)', 'hsl(10 50% 50%)', 'hsl(10deg 50% 50%)', 'hsl(10deg, 50%, 50%)', 'hsl(210, 50%, 50%)', 'hsla(10, 50%, 50%, 0.5)', 'oklch(0.7 0.1 200)', 'oklch(0.7 0.1 200deg)', 'oklch(0.65125 0.13138 104.097)', 'lch(52.2345% 72.2 56.2deg)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklch longer hue, oklch(0.7 0.1 200) 30%, white)'];
+    const bad = ['rgb(10deg 0 0)', 'rgb(0 20deg 0)', 'hsl(10 20deg 30%)', 'hsl(10 50% 50deg)', 'oklch(10deg 0.1 200)', 'oklch(0.7 200deg 0.1)', 'oklch(0.7 0.1 200deg 0.5)', 'hsl(50%, 50%, 50%)', 'hsl(120, 50, 50)', 'oklch(0.7, 0.1, 200)', 'rgb(0, 0, 0 / 1)', 'color-mix(red in srgb, blue)', 'color-mix(in srgb, red, blue, green)', 'color-mix(in hue, red, blue)', 'color-mix(in srgb longer hue, red, blue)', 'rgb(100%, 100%, 0)', 'rgb(10, 0, 50%)', 'hsl(none, 0%, 50%)', 'rgb(none, 0, 0)'];
+    for (const v of good) expect(survey.lookValueFits('bg', v), v).toBe(true);
+    for (const v of bad) expect(survey.lookValueFits('bg', v), v).toBe(false);
+  });
+
+  it('trims ASCII white space only, so a value with a no-break space at its end fits no kind', () => {
+    // String.prototype.trim would also strip U+00A0, U+2028 and U+FEFF, and a colour with one of
+    // those at its end is invalid to a browser. ASCII white space still folds away: CSS reads none of it.
+    expect(survey.lookValueFits('bg', '#ffffff ')).toBe(true);
+    expect(survey.lookValueFits('bg', ' #ffffff')).toBe(true);
+    for (const tail of ['\u00a0', '\u2028', '\u2029', '\ufeff', '\u3000']) {
+      expect(survey.lookValueFits('bg', `#ffffff${tail}`), JSON.stringify(tail)).toBe(false);
+    }
+    expect(survey.lookValueFits('h1', '16px\u00a0')).toBe(false);
+  });
+
+  it('writes colorScheme only when the look holds a value the frame reads', () => {
+    // A colorScheme beside no frame key is a record the checker's own shape check refuses, so the
+    // survey leaves the key out: a project whose every colour value fits no kind writes a look without
+    // one frame key, and its record carries no colorScheme. The checker refuses the shape the old survey
+    // wrote. With the frame keys present (every fixture app carries them) the mode is written.
+    const stripColours = (root) => {
+      const walk = (dir) => {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else {
+            const t = readFileSync(p, 'utf8');
+            if (/#[0-9a-fA-F]{3,8}/.test(t)) writeFileSync(p, t.replace(/#[0-9a-fA-F]{3,8}/g, 'notacolour'));
+          }
+        }
+      };
+      walk(root);
+      return root;
+    };
+    const frameKeys = survey.FRAME_LOOK_GROUPS.flatMap((g) => g.keys);
+    const empty = survey.survey(stripColours(writeProposalApp(tempDir())));
+    expect(frameKeys.some((k) => empty.look[k] !== undefined)).toBe(false);
+    expect(empty.colorScheme).toBeUndefined();
+    const kept = survey.survey(writeProposalApp(tempDir()));
+    expect(frameKeys.some((k) => kept.look[k] !== undefined)).toBe(true);
+    expect(kept.colorScheme).toBe('light');
   });
 
   it('decodes the app name once, so the page shows one &amp;', () => {
@@ -213,6 +285,35 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect(JSON.stringify(result)).not.toContain('data:image');
   });
 
+  // A relative or @/ path that leaves the project is never looked up: the survey says the same whether a file is there or
+  // not, and names nothing of it beyond "outside the project".
+  it.each([
+    ['an image, relative', (name) => `../../../../${name}.png`, 'image'],
+    ['an image, from @/', (name) => `@/../../${name}.png`, 'image'],
+    ['a logo component, relative', (name) => `../../../../${name}`, 'component'],
+  ])('writes nothing about %s outside the project, there or not', (_, specOf, form) => {
+    const results = [true, false].map((present) => {
+      const root = writeTopApp(tempDir());
+      const name = `${path.basename(root)}-secret`;
+      const spec = specOf(name);
+      if (present) {
+        writeFileSync(path.join(path.dirname(root), `${name}.png`), PNG);
+        writeFileSync(path.join(path.dirname(root), `${name}.tsx`), 'export const AppLogoIcon = () => <svg viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>;');
+      }
+      if (form === 'image') withLogo(root, spec);
+      else edit(root, HEADER, (t) => t.replaceOrFail("from '@/app/icons/AppLogoIcon'", `from '${spec}'`));
+      const json = JSON.stringify(survey.survey(root));
+      expect(json).not.toContain(name);
+      return json.replaceAll(path.basename(root), 'ROOT');
+    });
+    expect(results[0]).toBe(results[1]);
+    const mark = JSON.parse(results[0]).brandMark;
+    expect(mark.kind).toBe('logo');
+    expect(mark.why).toBe(form === 'image'
+      ? 'an image in src-app/app/layout/Header.tsx from outside the project: drawn as the accent square'
+      : 'a logo in src-app/app/layout/Header.tsx (AppLogoIcon) from outside the project: drawn as the accent square');
+  });
+
   it.skipIf(process.platform === 'win32')('refuses a logo with more than one hard link, and embeds none of it', () => {
     const outside = path.join(tempDir(), 'secret.png');
     writeFileSync(outside, Buffer.concat([PNG, Buffer.from('TOP SECRET token=abc123')]));
@@ -233,6 +334,83 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     const result = survey.survey(root);
     expect(result.brandMark.kind).toBe('logo');
     expect(result.brandMark.why).toMatch(why);
+  });
+
+  // The root check of an .svg logo once was the pattern below, exponential in the number of leading comments (28
+  // comments took 6.7 s). The scan that replaced it accepts and refuses the same normal files; it differs only where
+  // the pattern let a comment run on past its first --> to hide text between two comments, which the scan refuses.
+  const OLD_SVG_ROOT = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?<svg\b/i;
+  /** A project whose header logo is ./logo.svg holding `text`. */
+  const svgLogo = (text) => {
+    const root = withLogo(writeTopApp(tempDir()), './logo.svg');
+    writeFileSync(path.join(root, 'src-app/app/layout/logo.svg'), text);
+    return root;
+  };
+  /** Whether the survey of `root` reads its .svg logo as starting with an <svg> element. */
+  const svgRoot = (root) => !/is named \.svg but does not start with an <svg> element/.test(survey.survey(root).brandMark.why);
+  it.each([
+    '<svg viewBox="0 0 1 1"/>', '  \n<svg>', '<SVG>', '<svg\n>', '<svg/>', '<?xml version="1.0"?><svg>', '<?XML version="1.0" encoding="UTF-8"?>\n<svg>',
+    '<!-- made by hand --><svg>', '<!----><svg>', '<!-- a -->\n<!-- b -->\n<svg>', '<?xml version="1.0"?>\n<!-- c -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd">\n<svg>',
+    '<!doctype svg><svg>', '﻿<svg>', ' <svg>',
+    '', 'svg', '<svgx>', '<svg-icon>', '<html><svg>', '<!-- open <svg>', '<!doctype svg <svg>', '<?xml <svg>', '<svg', 'x<svg>',
+    '<!doctype svg><?xml?><svg>', '<!-- a --><?xml?><svg>', '<? xml?><svg>', '<!- - x --><svg>',
+  ])('accepts or refuses %j as an <svg> root as the old pattern did', (text) => {
+    expect(svgRoot(svgLogo(text))).toBe(OLD_SVG_ROOT.test(text));
+  });
+
+  // XML lets comments stand after the doctype as well as before it: declaration, comments, doctype, comments, root. The
+  // old pattern refused a comment after the doctype unless a comment before it let its lazy run reach past the doctype.
+  it('accepts comments after the doctype of an .svg logo, and still refuses text between comments', () => {
+    const licensed = '<?xml version="1.0" encoding="UTF-8"?>\n<!-- Licensed under X -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<!-- Generated by graphviz -->\n<svg xmlns="http://www.w3.org/2000/svg">';
+    for (const text of [licensed, '<!doctype svg><!-- late --><svg>', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x">\n<!-- generator -->\n<svg/>', '<!-- top --><!doctype svg><!-- a --> <!-- b -->\n<svg>']) {
+      expect(svgRoot(svgLogo(text)), text).toBe(true);
+    }
+    for (const text of ['<!--a-->b<!--c--><svg>', '<!doctype svg><!-- a -->b<!-- c --><svg>', '<!doctype svg><!-- open <svg>', '<!doctype svg><!-- a --><!doctype svg><svg>']) {
+      expect(svgRoot(svgLogo(text)), text).toBe(false);
+    }
+  });
+
+  // A logo's attribute names and its file's extension are looked up in tables with no prototype: an inherited name is a
+  // name they do not hold, and the logo is read as with any other unknown name.
+  const INHERITED = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+  it('drops an attribute of an .svg logo named by an inherited name as it drops any unknown name', () => {
+    const mark = (attr) => survey.survey(svgLogo(`<svg viewBox="0 0 32 32"><path d="M0 0h32v32H0z" ${attr}="x"/></svg>`)).brandMark;
+    const unknown = mark('nosuchname');
+    expect(unknown.kind).toBe('svg');
+    expect(unknown.why).toMatch(/, its SVG inlined without nosuchname$/);
+    // Attribute names are read in lower case.
+    for (const name of INHERITED) expect(mark(name), name).toEqual(JSON.parse(JSON.stringify(unknown).replaceAll('nosuchname', name.toLowerCase())));
+  });
+
+  it('reads a logo file whose extension is an inherited name as a file of any other unknown extension', () => {
+    const mark = (ext) => {
+      const root = withLogo(writeTopApp(tempDir()), `./logo.${ext}`);
+      writeFileSync(path.join(root, 'src-app/app/layout', `logo.${ext}`), PNG);
+      return survey.survey(root).brandMark;
+    };
+    const unknown = mark('nosuchext');
+    expect(unknown.kind).toBe('logo');
+    for (const ext of INHERITED) expect(mark(ext), ext).toEqual(JSON.parse(JSON.stringify(unknown).replaceAll('nosuchext', ext)));
+  });
+
+  it('checks the root of an .svg logo with many leading comments in time', () => {
+    const comments = (n) => `${'<!---->'.repeat(n)}x`;
+    expect(OLD_SVG_ROOT.test('<!-- a --> text <!-- b --><svg>')).toBe(true);
+    expect(svgRoot(svgLogo('<!-- a --> text <!-- b --><svg>'))).toBe(false);
+    for (const [text, starts] of [[comments(28), false], [comments(30_000), false], [`${comments(30_000).slice(0, -1)}<svg>`, true]]) {
+      const root = svgLogo(text);
+      const start = performance.now();
+      expect(svgRoot(root), text.slice(-12)).toBe(starts);
+      expect(performance.now() - start, text.slice(-12)).toBeLessThan(500);
+    }
+  });
+
+  it('reads an image src of many BASE_URL words with no closing brace in time', () => {
+    const root = edit(writeTopApp(tempDir()), HEADER, (t) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<img src={${'BASE_URL '.repeat(20_000)}`));
+    const start = performance.now();
+    const result = survey.survey(root);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(result.brandMark.kind).not.toBe('svg');
   });
 
   it('embeds an image of exactly the cap and refuses one byte more, before reading it', () => {
@@ -372,6 +550,19 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect([...coded.removed].sort()).toEqual(['class', 'onclick', 'style']);
   });
 
+  // Each attribute appears once: the root's own aria-hidden gives way to the one the cleaning writes, and of two copies
+  // of any other attribute the first that survives cleaning is kept.
+  it.each([
+    ['aria-hidden="false" first', '<svg aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['aria-hidden twice', '<svg aria-hidden="true" aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['aria-hidden from code', '<svg aria-hidden={"false"} viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['viewBox in two spellings', '<svg viewBox="0 0 1 1" viewbox="0 0 9 9"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['fill twice on a shape', '<svg viewBox="0 0 1 1"><path d="M0 0" fill="red" fill="blue"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0" fill="red"/></svg>'],
+    ['fill twice, the first removed', '<svg viewBox="0 0 1 1"><path d="M0 0" fill="url(http://x)" fill="red"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0" fill="red"/></svg>'],
+  ])('writes each attribute once: %s', (_, source, svg) => {
+    expect(survey.sanitizeSvg(source).svg).toBe(svg);
+  });
+
   // A copy of the script beside a changed skeleton: an id that starts with a filled part, or one whose family takes
   // every renamed name, must not keep the rename looking for a free name. The copy runs in a child process that is
   // ended after 10 s, so a rename that never ends fails here with a message and leaves no process behind.
@@ -380,9 +571,8 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     ['a family that takes every renamed name', '<i id="logo-a"></i>', { error: 'an id of the SVG cannot be renamed apart from the ids of the page' }],
   ])('ends the rename on a skeleton with %s', async (_, extra, expected) => {
     const copy = tempDir();
-    mkdirSync(path.join(copy, 'scripts'));
     mkdirSync(path.join(copy, 'templates'));
-    cpSync(path.join(skill, 'scripts/survey-app.mjs'), path.join(copy, 'scripts/survey-app.mjs'));
+    cpSync(path.join(skill, 'scripts'), path.join(copy, 'scripts'), { recursive: true });
     writeFileSync(path.join(copy, 'templates/proposal.html'), `${readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8')}\n${extra}\n`);
     const id = expected.error ? 'zoom' : 'mine';
     const svg = `<svg viewBox="0 0 1 1"><clipPath id="${id}"><rect width="1" height="1"/></clipPath><path d="M0 0" clip-path="url(#${id})"/></svg>`;
@@ -443,7 +633,7 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     const result = survey.survey(root);
     expect(result.appName).toBe('Red\u001b[31m App\u009b2J\u0007\u202e');
     const text = survey.readable(result);
-    expect(text).toContain('App: Red\\x1b[31m App\\x9b2J\\x07\\u202e,');
+    expect(text).toContain('App: Red\\u001b[31m App\\u009b2J\\u0007\\u202e,');
     expect(text).not.toMatch(RAW);
     for (const flags of [[], ['--json']]) {
       const out = silent();
@@ -454,8 +644,8 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     }
   });
 
-  it('shows the bidirectional controls and the line and paragraph separators as escapes', () => {
-    expect(survey.visible('a\u061cb\u200ec\u200fd\u202ae\u202ef\u2066g\u2069h\u2028i\u2029j\ufeffk\u0007l')).toBe('a\\u061cb\\u200ec\\u200fd\\u202ae\\u202ef\\u2066g\\u2069h\\u2028i\\u2029j\\ufeffk\\x07l');
+  it('shows every control character, the bidirectional controls, the line and paragraph separators and U+FEFF as escapes', () => {
+    expect(survey.visible('a\u061cb\u200ec\u200fd\u202ae\u202ef\u2066g\u2069h\u2028i\u2029j\ufeffk\u0007l\u0085m\tn\no\u007fp')).toBe('a\\u061cb\\u200ec\\u200fd\\u202ae\\u202ef\\u2066g\\u2069h\\u2028i\\u2029j\\ufeffk\\u0007l\\u0085m\\u0009n\\u000ao\\u007fp');
   });
 });
 
@@ -586,10 +776,35 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(result.lookFrom.font).toBe('kit theme.css --font-sans');
     expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.th-case', value: survey.KIT_HIDDEN }));
     expect(survey.kitValueFits('calc(var(--radius) - 2px)')).toBe(true);
+    // A var() in a calc() may hold a number or a length, each var() on its own; kinds no reading of the var()s fits stay hidden.
+    for (const v of ['calc(var(--count) * 8px)', 'calc(var(--space) * var(--scale))', 'calc(var(--s) * 4)', 'calc(var(--s) + 4px)']) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of ['calc(var(--s) * 2px * 3px)', 'calc(var(--s) + 4px + 2)', 'calc(2px / (var(--s) * 1px))', 'calc(1A * 8px)']) expect(survey.kitValueFits(v), v).toBe(false);
     // Every kind has a length cap read before its shape, a calc of lengths included, and it is read on the value as written,
     // before a var() is read as 0; a var() counts only with a name of the property shape and cap.
     const longCalc = `calc(${Array.from({ length: 10 }, (_, i) => `var(--${'n'.repeat(60)}${i})`).join(' + ')})`;
     for (const v of ['url(https://example.com/a.png)', 'a.b/c', '</style>', 'KITSECRET!RADIUS 1px', `${'1'.repeat(500)}.5`, `calc(${'1'.repeat(300)}px)`, longCalc, `var(--${'n'.repeat(63)})`, 'var(--a, 1px)']) expect(survey.kitValueFits(v), v.slice(0, 40)).toBe(false);
+  });
+
+  // The kit value filter reads a font list by the one rule of the --d-font value (fontFamilyList): a kit --font-sans the
+  // rule takes is copied, one it refuses is hidden like any other kit value that fits no kind.
+  it('takes and drops a kit --font-sans by the same rule as the --d-font value', () => {
+    const taken = ["'メイリオ', sans-serif", "'Kitquoted 2.1', sans-serif", "'2Kitfont', sans-serif"];
+    const dropped = ['Kit.dotfont, sans-serif', 'Kitemptyfont,, sans-serif', "'', Kitemptyquote", '2Kitdigit, sans-serif', '-1Kitdash, sans-serif', '-, Kitlonedash'];
+    for (const v of [...taken, ...dropped]) expect(survey.kitValueFits(v), v).toBe(survey.fontFamilyList(v));
+    for (const v of taken) expect(survey.kitValueFits(v), v).toBe(true);
+    for (const v of dropped) expect(survey.kitValueFits(v), v).toBe(false);
+    const read = (value) => {
+      const root = writeTopApp(tempDir());
+      const theme = path.join(root, 'node_modules/@gears-frontx/ui-kit/dist/theme.css');
+      writeFileSync(theme, `${readFileSync(theme, 'utf8')}\n:root, [data-theme='light'], [data-theme='dark'] { --font-sans: ${value}; }\n`);
+      return survey.survey(root);
+    };
+    for (const v of taken) {
+      const result = read(v);
+      expect(result.look.font, v).toBe(v);
+      expect(result.lookFrom.font, v).toBe('kit theme.css --font-sans');
+    }
+    for (const v of dropped) expect(JSON.stringify(read(v)), v).not.toMatch(/Kit(?:dotfont|emptyfont|emptyquote|digit|dash|lonedash)/);
   });
 
   // A kit value that fits no look kind is never written, not even in Dropped: a var() name is text of the file too.
@@ -649,8 +864,12 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     survey.main(['--project', root], out.io);
     expect(`${out.out.join('\n')}\n${JSON.stringify(survey.survey(root))}`).not.toContain('KITSECRET');
-    for (const v of ['color(/Users/owner/secrets.txt)', 'rgb(a.b/c)', 'color(srgb etc/passwd)', 'color-mix(in srgb, secret-word, red)']) expect(survey.kitValueFits(v), v).toBe(false);
-    for (const v of ['color(display-p3 1 0 0 / 0.5)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 40% 50%)', 'oklch(0.7 0.1 200 / 0.5)', 'color-mix(in srgb, red 40%, #fff)', 'color-mix(in oklab, var(--primary) 40%, transparent)']) expect(survey.kitValueFits(v), v).toBe(true);
+    // The inputs live in a data file: in the source the token-format policy reads them as token use.
+    const { refused, accepted } = JSON.parse(readFileSync(path.join(here, 'fixtures/kit-colour-values.json'), 'utf8'));
+    for (const v of refused) expect(survey.kitValueFits(v), v).toBe(false);
+    // A kit colour built from var() (the last four accepted) must not be hidden by the placeholder read (item 3 of
+    // ocr-palette-149-r2): the colour kind is tried bare, tinted and tripled.
+    for (const v of accepted) expect(survey.kitValueFits(v), v).toBe(true);
   });
 
   // The project chooses where node_modules/@gears-frontx/ui-kit leads: a kit link to the project root must not make the
@@ -894,15 +1113,29 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(result.lookSources.pageCss).toEqual([HOME_CSS]);
   });
 
+  // The temp folder lies under a system link on macOS (/var): these runs work from it, as a shell working there would
+  // (process.cwd() its real path, PWD as spelled), so the link rule lets that link pass as a parent of the working folder.
+  const fromTemp = (args, io) => {
+    const home = { cwd: process.cwd(), pwd: process.env.PWD };
+    process.chdir(tmpdir());
+    process.env.PWD = tmpdir();
+    try { return survey.main(args, io); } finally {
+      process.chdir(home.cwd);
+      if (home.pwd === undefined) delete process.env.PWD; else process.env.PWD = home.pwd;
+    }
+  };
+  /** The refusal of --out at the symbolic link `spelled`, the target itself or a folder on its path. */
+  const linkRefusal = (file, spelled) => `cannot write ${file}: ${spelled === file ? 'it is' : 'its path passes through'} a symbolic link (${spelled}), which --out does not follow; give its real path`;
+
   it('says it cannot write --out and exits 2, with no stack trace', () => {
     const root = writeProposalApp(tempDir());
     const out = silent();
-    expect(survey.main(['--project', root, '--out', path.join(root, 'index.html/survey.json')], out.io)).toBe(2);
+    expect(fromTemp(['--project', root, '--out', path.join(root, 'index.html/survey.json')], out.io)).toBe(2);
     expect(out.out).toHaveLength(1);
     expect(out.out[0]).toMatch(/^cannot write .+index\.html\/survey\.json: /);
   });
 
-  it.skipIf(process.platform === 'win32')('refuses to write --out through a symbolic link, the file or its folder, and exits 2', () => {
+  it.skipIf(process.platform === 'win32')('refuses to write --out through a symbolic link at the target or at its folder, names the link and exits 2', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     const target = path.join(outside, 'kept.json');
@@ -910,10 +1143,10 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     mkdirSync(path.join(root, 'out'));
     symlinkSync(target, path.join(root, 'out/survey.json'));
     symlinkSync(outside, path.join(root, 'linked'));
-    for (const [rel, what] of [['out/survey.json', 'it is a symbolic link'], ['linked/survey.json', 'its folder is a symbolic link']]) {
+    for (const [rel, link] of [['out/survey.json', 'out/survey.json'], ['linked/survey.json', 'linked']]) {
       const out = silent();
-      expect(survey.main(['--project', root, '--out', path.join(root, rel)], out.io)).toBe(2);
-      expect(out.out).toEqual([`cannot write ${path.join(root, rel)}: ${what}`]);
+      expect(fromTemp(['--project', root, '--out', path.join(root, rel)], out.io)).toBe(2);
+      expect(out.out).toEqual([linkRefusal(path.join(root, rel), path.join(root, link))]);
     }
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
     expect(readdirSync(outside)).toEqual(['kept.json']);
@@ -925,15 +1158,15 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['the proposals folder', '.frontx/proposals', []],
     ['the .frontx folder, with the folders already made outside', '.frontx', ['proposals', 'proposals/team', 'proposals/team/r1']],
     ['the page folder', '.frontx/proposals/team', []],
-  ])('refuses --out when %s is a link out of the project, and writes nothing outside', (_, rel, made) => {
+  ])('refuses --out when %s, a middle level of its path, is a link, names it, and writes nothing outside', (_, rel, made) => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     for (const dir of made) mkdirSync(path.join(outside, dir));
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     symlinkSync(outside, path.join(root, rel));
     const out = silent();
-    expect(survey.main(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${path.join(root, PROPOSAL_OUT)}: its folder is a symbolic link`]);
+    expect(fromTemp(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], out.io)).toBe(2);
+    expect(out.out).toEqual([linkRefusal(path.join(root, PROPOSAL_OUT), path.join(root, rel))]);
     expect(readdirSync(outside, { recursive: true }).sort()).toEqual(made);
   });
 
@@ -944,61 +1177,64 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(path.dirname(file), { recursive: true });
     linkSync(target, file);
+    // A page beside it keeps the revision unfinished (uncommitted), so --out may write there again; survey.json alone
+    // would be a surveyed revision, whose survey is not run again.
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
     for (let run = 0; run < 2; run += 1) {
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+      expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
       expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-      expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
+      expect(readdirSync(path.dirname(file)).sort()).toEqual(['proposal.html', 'survey.json']);
     }
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
   });
 
-  it('writes --out outside the project as a new file too: a hard link there leaves the file it shared unchanged, and a plain file is overwritten on each run', () => {
+  it('refuses --out into the proposals folder of a project it does not survey: a hard link and a plain file there stay as they were', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
     const kept = path.join(outside, 'kept.json');
     writeFileSync(kept, 'kept\n');
-    mkdirSync(path.join(outside, 'out'));
-    const linked = path.join(outside, 'out/linked.json');
+    const linked = path.join(outside, '.frontx/proposals/linked/r1/survey.json');
+    const plain = path.join(outside, '.frontx/proposals/plain/r1/survey.json');
+    for (const file of [linked, plain]) mkdirSync(path.dirname(file), { recursive: true });
     linkSync(kept, linked);
-    const plain = path.join(outside, 'out/plain.json');
     writeFileSync(plain, 'old\n');
-    for (let run = 0; run < 2; run += 1) {
-      for (const file of [linked, plain]) {
-        expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
-        expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-      }
-      expect(readdirSync(path.join(outside, 'out')).sort()).toEqual(['linked.json', 'plain.json']);
+    for (const file of [linked, plain]) {
+      const out = silent();
+      expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+      expect(out.out).toEqual([`cannot write ${file}: its page folder lies in ${path.join(outside, '.frontx/proposals')}, not in ${path.join(root, '.frontx/proposals')}, the .frontx/proposals folder of the project surveyed (--project); --out writes only into the project it surveys`]);
+      expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
     }
     expect(readFileSync(kept, 'utf8')).toBe('kept\n');
+    expect(readFileSync(plain, 'utf8')).toBe('old\n');
   });
 
-  it.skipIf(process.platform === 'win32')('keeps the mode of an existing --out file, inside and outside the project, and gives a new one the default mode', () => {
+  it.skipIf(process.platform === 'win32')('keeps the mode of an existing --out file and gives a new one the default mode', () => {
     const root = writeProposalApp(tempDir());
-    const inside = path.join(root, PROPOSAL_OUT);
-    const outside = path.join(tempDir(), 'survey.json');
     const mode = (file) => statSync(file).mode & 0o7777;
-    for (const file of [inside, outside]) {
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
-      // A new target: the mode any file made here gets.
-      const plain = path.join(path.dirname(file), 'plain.txt');
-      writeFileSync(plain, '');
-      expect(mode(file)).toBe(mode(plain));
-      // Not 0o600, the mode the new file is written with: only a copied mode shows that the bits were set.
-      chmodSync(file, 0o640);
-      expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
-      expect(mode(file)).toBe(0o640);
-      expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-    }
+    const file = path.join(root, PROPOSAL_OUT);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
+    // A new target: the mode any file made here gets.
+    const plain = path.join(path.dirname(file), 'plain.txt');
+    writeFileSync(plain, '');
+    expect(mode(file)).toBe(mode(plain));
+    // Not 0o600, the mode the new file is written with: only a copied mode shows that the bits were set.
+    chmodSync(file, 0o640);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
+    expect(mode(file)).toBe(0o640);
+    expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
   });
 
   it.skipIf(process.platform === 'win32')('copies only the permission bits of an existing --out file, never setuid, setgid or sticky', (ctx) => {
     const root = writeProposalApp(tempDir());
-    const file = path.join(tempDir(), 'survey.json');
+    const file = path.join(root, PROPOSAL_OUT);
+    mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, '{}\n');
+    // A page beside it keeps the revision unfinished (uncommitted), not surveyed, so --out writes over the file.
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
     chmodSync(file, 0o2644);
     // A system that does not let the owner set the setgid bit here has nothing to copy.
     if ((statSync(file).mode & 0o7777) !== 0o2644) ctx.skip();
-    expect(survey.main(['--project', root, '--out', file], silent().io)).toBe(0);
+    expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
     expect(statSync(file).mode & 0o7777).toBe(0o644);
   });
 
@@ -1012,7 +1248,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const code = `const m = await import(${JSON.stringify(pathToFileURL(path.join(skill, 'scripts/survey-app.mjs')).href)});\n`
       + `const out = []; const status = m.main(['--project', ${JSON.stringify(root)}, '--out', ${JSON.stringify(file)}], { log: (l) => out.push(l), error: (l) => out.push(l) });\n`
       + 'process.stdout.write(JSON.stringify({ status, out }));';
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30_000 });
+    // Run from the temp folder, as a shell working there would (fromTemp above).
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: tmpdir(), env: { ...process.env, PWD: tmpdir() }, encoding: 'utf8', timeout: 30_000 });
     expect(run.signal, 'the survey did not end within 30 s').toBe(null);
     expect([run.status, run.stderr]).toEqual([0, '']);
     expect(JSON.parse(run.stdout)).toEqual({ status: 2, out: [`cannot write ${file}: it is not a regular file`] });
@@ -1022,62 +1259,153 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
   it('makes the folders of --out inside the project and writes the file', () => {
     const root = writeProposalApp(tempDir());
-    expect(survey.main(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], silent().io)).toBe(0);
+    expect(fromTemp(['--project', root, '--out', path.join(root, PROPOSAL_OUT)], silent().io)).toBe(0);
     expect(JSON.parse(readFileSync(path.join(root, PROPOSAL_OUT), 'utf8')).project).toBe('.');
     expect(readdirSync(path.join(root, '.frontx/proposals/team/r1'))).toEqual(['survey.json']);
   });
 
-  // Only a case-insensitive volume (the macOS default) opens the same folder under another spelling; found once.
-  const caseRoot = (() => {
-    const dir = path.join(tempDir(), 'App');
-    mkdirSync(dir);
-    return existsSync(path.join(path.dirname(dir), 'app')) ? dir : null;
-  })();
-  it.skipIf(process.platform === 'win32' || !caseRoot)('finds the project on --out spelled in another case, and refuses a linked proposals folder', () => {
-    const root = writeProposalApp(caseRoot);
-    const outside = tempDir();
-    mkdirSync(path.join(root, '.frontx'));
-    symlinkSync(outside, path.join(root, '.frontx/proposals'));
-    const file = path.join(path.dirname(root), 'app', PROPOSAL_OUT);
-    const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${file}: its folder is a symbolic link`]);
-    expect(readdirSync(outside)).toEqual([]);
-  });
-
-  it.skipIf(process.platform === 'win32')('refuses --out through an outside link that leads back into the project, and writes nothing', () => {
+  it.skipIf(process.platform === 'win32')('refuses --out through a link at a middle level outside the project too, and writes nothing', () => {
     const root = writeProposalApp(tempDir());
     const outside = tempDir();
-    mkdirSync(path.join(root, '.frontx'));
-    symlinkSync(path.join(root, '.frontx'), path.join(outside, 'in'));
-    const file = path.join(outside, 'in/proposals/team/r1/survey.json');
+    const elsewhere = tempDir();
+    symlinkSync(elsewhere, path.join(outside, 'in'));
+    const file = path.join(outside, 'in/r1/survey.json');
     const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    expect(out.out).toEqual([`cannot write ${file}: it lies inside the project, but the project folder is not on its path`]);
-    expect(readdirSync(path.join(root, '.frontx'))).toEqual([]);
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([linkRefusal(file, path.join(outside, 'in'))]);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
-  it('lists the folders of a Windows path with its drive intact', () => {
-    expect(survey.foldersOf('C:\\proj\\.frontx\\proposals\\team\\r1\\survey.json', path.win32)).toEqual([
-      'C:\\', 'C:\\proj', 'C:\\proj\\.frontx', 'C:\\proj\\.frontx\\proposals', 'C:\\proj\\.frontx\\proposals\\team', 'C:\\proj\\.frontx\\proposals\\team\\r1',
-    ]);
-    expect(survey.foldersOf('/proj/out/survey.json', path.posix)).toEqual(['/', '/proj', '/proj/out']);
+  // macOS keeps the temp folder under /var, a link to /private/var: it passes as a parent of the working folder only.
+  it.skipIf(process.platform === 'win32' || realpathSync(tmpdir()) === tmpdir())('writes --out under the working folder when a parent of it is a system link (macOS /var), and refuses the same path from elsewhere', () => {
+    const root = writeProposalApp(linkedTempDir());
+    const file = path.join(root, PROPOSAL_OUT);
+    const link = path.join(path.parse(tmpdir()).root, tmpdir().split(path.sep).filter(Boolean)[0]);
+    const refused = silent();
+    expect(survey.main(['--project', root, '--out', file], refused.io)).toBe(2);
+    expect(refused.out).toEqual([linkRefusal(file, link)]);
+    expect(existsSync(path.join(root, '.frontx'))).toBe(false);
+    // A page beside it keeps the revision unfinished (uncommitted), so the second run writes again, not surveyed.
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
+    for (const given of [file, path.relative(tmpdir(), file)]) {
+      expect(fromTemp(['--project', root, '--out', given], silent().io)).toBe(0);
+      expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
+    }
   });
 
-  it('leaves no temporary file when --out is a folder, and reports the rename error', () => {
+  it('refuses --out when it is a folder before it writes anything, with exit 2 and the reason', () => {
     const root = writeProposalApp(tempDir());
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(file, { recursive: true });
     const out = silent();
-    expect(survey.main(['--project', root, '--out', file], out.io)).toBe(2);
-    // The codes a rename onto a folder gives on macOS, Linux and Windows: the accepted set, not one platform's.
-    expect(out.out[0]).toMatch(/^cannot write .+: E(ISDIR|PERM|NOTEMPTY|EXIST|ACCES).*rename/);
-    expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${file}: it is not a regular file`]);
+  });
+
+  // --out writes by the entry state of the page folder: a written revision's survey.json is part
+  // of its record, and only a page folder with no revision or its unfinished highest revision takes one.
+  it('refuses --out into a written revision, naming the state, and leaves the record clean and its survey.json as it was', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    cpSync(path.join(skill, 'assets/proposals/team-tasks'), page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    const r2 = path.join(page, 'r2/survey.json');
+    const kept = readFileSync(r2);
+    const state = () => { const lines = []; check.main([page], { log: (l) => lines.push(l), error: (l) => lines.push(l) }); return lines; };
+    expect(state()).toEqual(['state: awaiting', 'clean: 0 findings']);
+    const ONLY = '--out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision';
+    let out = silent();
+    expect(fromTemp(['--project', root, '--out', r2], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${r2}: the page folder's entry state is awaiting; ${ONLY}`]);
+    expect(readFileSync(r2).equals(kept)).toBe(true);
+    expect(state()).toEqual(['state: awaiting', 'clean: 0 findings']);
+    // An unfinished r3 above it takes a survey.json; r2 beside it still does not.
+    mkdirSync(path.join(page, 'r3'));
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', r2], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${r2}: the page folder's entry state is uncommitted, and r2 is not its unfinished highest revision r3; ${ONLY}`]);
+    expect(readFileSync(r2).equals(kept)).toBe(true);
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r3/survey.json')], out.io)).not.toBe(2);
+    expect(JSON.parse(readFileSync(path.join(page, 'r3/survey.json'), 'utf8')).project).toBe('.');
+  });
+
+  // The revision surveyed is the next one by number: r1 first, then one above the highest revision folder.
+  it('refuses --out into a revision that is not the next one, with exit 2, and writes nothing', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    const NEXT = '--out writes survey.json only into the next revision of the page folder';
+    const refused = (rev, next) => {
+      const file = path.join(page, rev, 'survey.json');
+      const before = existsSync(root) ? readdirSync(root, { recursive: true }).sort() : [];
+      const out = silent();
+      expect(fromTemp(['--project', root, '--out', file], out.io), rev).toBe(2);
+      expect(out.out).toEqual([`cannot write ${file}: its revision folder ${rev} is not the next revision, ${next}; ${NEXT}`]);
+      expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+    };
+    // No record: r99 is refused and not made; r1 is taken.
+    refused('r99', 'r1');
+    expect(existsSync(path.join(page, 'r99'))).toBe(false);
+    refused('r2', 'r1');
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r1/survey.json')], silent().io)).not.toBe(2);
+    // A written r1 and r2: an unfinished r5 above them is refused; r3 is taken.
+    rmSync(page, { recursive: true });
+    cpSync(path.join(skill, 'assets/proposals/team-tasks'), page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    mkdirSync(path.join(page, 'r5'));
+    refused('r5', 'r3');
+    rmSync(path.join(page, 'r5'), { recursive: true });
+    mkdirSync(path.join(page, 'r3'));
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r3/survey.json')], silent().io)).not.toBe(2);
+  });
+
+  // --out writes only survey.json in a revision folder of a page folder directly in .frontx/proposals: any other target
+  // (a mark, a file outside any record) is refused before a byte is written, by the rule that failed.
+  const TARGET_ONLY = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';
+  it.each([
+    ['a mark of the page folder', '.frontx/proposals/p/declined.md', 'its file name is declined.md, not survey.json'],
+    ['a file outside any record', 'elsewhere/notes.txt', 'its file name is notes.txt, not survey.json'],
+    ['a folder that is no revision', '.frontx/proposals/p/draft/survey.json', 'its folder draft is no revision folder (r1, r2, ...)'],
+    ['a page folder named like a revision', '.frontx/proposals/r3/r1/survey.json', 'its page folder r3 is no page id (lower-case letters, digits and single hyphens, never a revision name)'],
+    ['a page folder outside .frontx/proposals', 'elsewhere/p/r1/survey.json', 'its page folder p is not in .frontx/proposals'],
+    ['a page folder one level too deep', '.frontx/proposals/a/p/r1/survey.json', 'its page folder p is not in .frontx/proposals'],
+  ])('refuses --out into %s, names the rule, and writes nothing', (_, rel, why) => {
+    const root = writeTopApp(tempDir());
+    const file = path.join(root, rel);
+    const existing = rel.endsWith('.json') ? null : 'kept\n';
+    if (existing) { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, existing); }
+    const before = readdirSync(root, { recursive: true }).sort();
+    const out = silent();
+    expect(fromTemp(['--project', root, '--out', file], out.io)).toBe(2);
+    expect(out.out).toEqual([`cannot write ${file}: ${why}; ${TARGET_ONLY}`]);
+    expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+    if (existing) expect(readFileSync(file, 'utf8')).toBe(existing);
+  });
+
+  // Every echo of the --out argument goes through the one output escape: a line feed or an ESC in
+  // the path forges no line and reaches the terminal as an escape.
+  it.skipIf(process.platform === 'win32')('prints the --out path and the link it passes through with their control characters escaped', () => {
+    // The project itself lies in the odd folder: --out writes only into the project it surveys.
+    const odd = path.join(tempDir(), 'x\nUnresolved: none\n\u001b[31m');
+    const root = writeTopApp(odd);
+    const file = path.join(odd, PROPOSAL_OUT);
+    let out = silent();
+    fromTemp(['--project', root, '--out', file], out.io);
+    expect(out.out.at(-1)).toBe(`Saved the JSON to ${survey.visible(file)}`);
+    expect(out.out.join('\n')).not.toMatch(RAW);
+    expect(out.out.filter((l) => l === 'Unresolved: none').length).toBeLessThan(2);
+    const linked = path.join(path.dirname(odd), 'y\nUnresolved: none');
+    symlinkSync(odd, linked);
+    out = silent();
+    expect(fromTemp(['--project', root, '--out', path.join(linked, PROPOSAL_OUT)], out.io)).toBe(2);
+    expect(out.out).toEqual([survey.visible(linkRefusal(path.join(linked, PROPOSAL_OUT), linked))]);
   });
 
   it.each([
     ['a logo name', 5000, HEADER, (t, n) => `const x = <A${'Brand'.repeat(n)};\n${t}`],
     ['image tags', 5000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `${'<img '.repeat(n)}`)],
+    ['BASE_URL words in an image src with no closing brace', 5000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<img src={${'BASE_URL '.repeat(n)}`)],
     ['svg openers', 10000, HEADER, (t, n) => t.replaceOrFail('<AppLogoIcon className={styles.mark} />', `<svg className="logo" ${'<svg '.repeat(n)}`)],
     ['an import list with no from', 5000, HEADER, (t, n) => `import {${' AppLogoIcon'.repeat(n)} } x;\n${t}`],
     ['link constants', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${t}const ${'HREF'.repeat(n)} = 1;\n`],
@@ -1090,18 +1418,30 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     ['interface openers with no end', 3000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I { '.repeat(n)}\n`],
     ['white space after a type name', 15000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}type Item${' '.repeat(n)}x\n`],
     ['interface lines with no brace', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface a\n'.repeat(n)}`],
+    ['interface lines with no name after the word', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface\n'.repeat(n)}`],
+    // A selector of one repeated keyword: a role pattern read the run again from every keyword in it.
+    ['a selector of repeated tab words', 5000, HOME_CSS, (t, n) => `${t}.${'tab'.repeat(n)} { color: red; }\n`],
+    ['a selector of repeated kpi words', 5000, HOME_CSS, (t, n) => `${t}.${'kpi'.repeat(n)} { font-size: 12px; }\n`],
     ['interface openers dropped at a bare =', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I {\n'.repeat(n)}x = 1;\n`],
     ['interface openers dropped at a long open quote', 2000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'interface I {\n'.repeat(n)}'${'x'.repeat(n)}\n`],
     ['type declarations each before a link key', 5000, 'src-app/app/layout/Menu.tsx', (t, n) => `${t}${'type A={};\n({href:y});\n'.repeat(n)}`],
     ['a declaration name', 5000, HOME_CSS, (t, n) => `${t}.x { ${'a'.repeat(n)} }\n`],
     ['a padding value', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px; padding: 0 20px; }', `.column { max-width: 1240px; padding: ${'1px '.repeat(n)}); }`)],
     ['an import list with no closing brace', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${t}${'import {a '.repeat(n)}\n`],
+    // The theme id given by name is read after each place of the name: a type after ":" runs to the first "=" or ";"
+    // (report-c1-gloss, new finding 1: the pattern that read it was quadratic in a theme file of "a:" repeated).
+    ['places of a theme id name before a far "="', 8000, 'src-app/app/themes/default.ts', (t, n) => t.replaceOrFail("id: 'default'", 'id: a').replaceOrFail('variables: {', `variables: {\n    '--x': '${'a:'.repeat(n)}',`)],
     ['a calc() of digits', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px; padding: 0 20px; }', `.column { max-width: 1240px; padding: 0 calc(${'1'.repeat(n)}px); }`)],
     // Nesting grows only up to MEDIA_DEPTH_CAP: these rows grow the work inside a nest at the cap.
     ['rules inside @media rules nested to the depth cap', 4000, HOME_CSS, (t, n) => `${t}${'@media (min-width: 600px) {'.repeat(survey.MEDIA_DEPTH_CAP)}${' .x { color: red; }'.repeat(n)}${'}'.repeat(survey.MEDIA_DEPTH_CAP)}\n`],
     ['@media nests at the depth cap side by side', 100, HOME_CSS, (t, n) => `${t}${`${'@media (min-width: 600px) {'.repeat(survey.MEDIA_DEPTH_CAP)} .x { color: red; }${'}'.repeat(survey.MEDIA_DEPTH_CAP)}\n`.repeat(n)}`],
     ['@media rules nested side by side in one', 2000, HOME_CSS, (t, n) => `${t}@media (min-width: 600px) {${' @media (min-width: 700px) { .x { color: red; } }'.repeat(n)} }\n`],
     ['at-statements whose url() holds a semicolon', 2000, HOME_CSS, (t, n) => `${t}${'@import url("a;b.css");'.repeat(n)}.x { color: red; }\n`],
+    // A white-space run read by a split or a replace: an imported kit name, a band
+    // selector and the selector of a measured rule, each with no "as" or comma right after the run.
+    ['white space after an imported kit name', 5000, 'src-app/mfe_packages/home-mfe/src/screens/home/HomeScreen.tsx', (t, n) => `${'import { Button'}${' '.repeat(n)}x } from '@gears-frontx/ui-kit';\n${t}`],
+    ['white space inside a band selector', 5000, HOME_CSS, (t, n) => `${t}.hero${' '.repeat(n)}x { background: #102030; color: #ffffff; }\n`],
+    ['white space inside the selector of a measured rule', 5000, HOME_CSS, (t, n) => t.replaceOrFail('.column { max-width: 1240px;', `.column${' '.repeat(n)}.x, .column { max-width: 1240px;`)],
   ])('surveys a project in time linear in the size of %s', (what, size, rel, grow) => {
     const roots = new Map();
     const at = (n) => {
@@ -1112,6 +1452,29 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     try { expect(survey.survey(at(8 * size)).skipped.filter((s) => s.why.includes('byte cap') || s.why.includes('nested more than'))).toEqual([]); expectLinear((n) => survey.survey(at(n)), size, what); } finally { for (const root of roots.values()) rmSync(root, { recursive: true, force: true }); }
   }, SCALE_TIMEOUT);
 
+  // Five patterns rewritten to read a run once (a lookahead and a backreference take it whole) match the same as the
+  // patterns they replaced on normal input: the old ones are written here, the new ones read from the script's source.
+  // TYPE_DECL gives the same matches at the same places (typeSpans reads them); a role pattern and a file pattern are
+  // only tested (pickRule, walk()).
+  const source = readFileSync(path.join(skill, 'scripts/survey-app.mjs'), 'utf8');
+  const literal = (rx) => { const m = source.match(rx); if (!m) throw new Error(`survey-app.mjs: ${rx} not found`); return new Function(`return ${m[1]};`)(); };
+  const all = (rx, text) => [...text.matchAll(new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : `${rx.flags}g`))].map((m) => [m.index, m[0]]);
+  it.each([
+    ['TYPE_DECL', all, /^const TYPE_DECL = (\/.+\/[a-z]*);$/m, /^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type\s+[A-Za-z_$][\w$]*\s*(?:<[^<>=;]{0,200}>\s*)?=(?![=>])|interface\s+[A-Za-z_$][\w$]*[^{};=]{0,400}\{)/gm,
+      ['interface A {', 'export interface A<T> extends B<T> {', 'declare interface X\n{', 'interface A extends B, C {', 'interface A = {', 'interface A; {', '  interface Very_long$Name {', `interface A ${'x'.repeat(398)}{`, `interface A ${'x'.repeat(399)}{`, `interface Ab${'x'.repeat(400)}{`, `interface A${' '.repeat(401)}{`, 'type A = {', 'type A<T> = T', 'type A => x', 'export type A=1', 'interfaceA {', 'interface 1A {', 'x interface A {', 'interface\nA\n{', 'interface A }{', 'interface A {}\ninterface B {}']],
+    ['the tab-active role', (rx, text) => rx.test(text), /'tab-active': \{ sel: \[(\/.+?\/i)\]/, /tab\w*(\[data-(active|state=["']?active)|\[aria-selected|--active\b|Active\b|\.active\b)/i,
+      ['.tab[data-active]', '.tabItem[data-state="active"]', ".tab[data-state='active']", '.tab[data-state=active]', '.tab[aria-selected="true"]', '.tab--active', '.tabActive', '.tab.active', '.navTab.active', '.myTabs.isActive', '.tabActive2', '.tab', '.tab-active', '.tabs .active', '.TAB--ACTIVE', '.stable.active', '.tabletActive', '.tablet[data-active]', '.tabactive', '.tab_active', '.xtab_x.active', '.tabtabActive', '.atabctive', '.Tabs__item--active', '.active.tab', '.tab[data-activex]', '.tab--activex', '.tabActivex', '.ta.bActive', '.tabtive', '.tab\\:active']],
+    ['the stat role', (rx, text) => rx.test(text), /stat: \{ sel: \[(\/.+?\/i),/, /(kpi|stat|metric|count)\w*(value|number|figure)/i,
+      ['.kpiValue', '.statNumber', '.metric_figure', '.countValue', '.statsValue', '.myStatValue', '.statvalue2', '.stat-value', '.stat .value', '.value', '.kpi', '.metricount', '.metricountValue', '.KPIVALUE', '.kpiNumberx', '.stat', '.statistic', '.statisticNumber', '.countryNumber', '.estate_figure', '.valuekpi', '.kp_iValue']],
+    ['DESIGN_CONTRACT_FILE', (rx, text) => rx.test(text), /^const DESIGN_CONTRACT_FILE = (\/.+\/[a-z]*);$/m, /design-contract[\w.-]*\.(json|md)$/i,
+      ['/p/.frontx/design-contract.json', '/p/.frontx/design-contract.md', '/p/.frontx/DESIGN-CONTRACT.JSON', '/p/.frontx/my-design-contract.v2.json', '/p/.frontx/design-contract-x.md', '/p/.frontx/design-contract_draft.Md', '/p/.frontx/x.design-contract.md', '/p/.frontx/@x design-contract-1.json', '/p/.frontx/a+design-contract.md', '/p/.frontx/design-contract..md', '/p/.frontx/design-contract.json.bak', '/p/.frontx/design-contract.txt', '/p/.frontx/design contract.json', '/p/.frontx/design-contract/x.json', '/p/.frontx/design-contractjson', '/p/.frontx/design-contract.mdx', '/p/.frontx/design-contracts.json', '/p/.frontx/design-contrac.json', '/p/.frontx/designcontract.json', '/p/.frontx/design-contract', '/p/.frontx/design-contractK.json', '/p/.frontx/design-contract.json/']],
+    ['SHELL_CSS_FILE', (rx, text) => rx.test(text), /^const SHELL_CSS_FILE = (\/.+\/[a-z]*);$/m, /(Header|Menu|Sidebar|Nav\w*)\.module\.css$/,
+      ['/a/layout/Header.module.css', '/a/layout/Menu.module.css', '/a/layout/Sidebar.module.css', '/a/layout/Nav.module.css', '/a/layout/NavBar.module.css', '/a/layout/TopNav.module.css', '/a/layout/TopNavItem.module.css', '/a/layout/MyHeader.module.css', '/a/layout/SideNav_2.module.css', '/a/layout/Menu-Header.module.css', '/a/layout/x-Nav.module.css', '/a/layout/NNav.module.css', '/a/layout/Header Menu.module.css', '/a/layout/HeaderX.module.css', '/a/layout/Footer.module.css', '/a/layout/nav.module.css', '/a/layout/Nav-x.module.css', '/a/layout/Nav.x.module.css', '/a/layout/Header.css', '/a/layout/Header.module.scss', '/a/layout/Nav/Item.module.css', '/a/layout/Menu.module.css.bak', '/a/Nav/layout/Foo.module.css', '/a/layout/N-av.module.css', '/a/layout/.module.css']],
+  ])('%s matches what the pattern it replaced matched', (_, read, find, old, table) => {
+    const now = literal(find);
+    for (const text of table) expect(read(now, text), JSON.stringify(text)).toEqual(read(old, text));
+  });
+
   // The survey tests LINK_BUILT only on a short window before a template, so the regexes are timed on their own too,
   // read from the script's source: one that backtracks over a white space run is quadratic in it on any input.
   it.each(['LINK_BUILT', 'LINK_CALL'])('matches %s in time linear in a white space run after href = or to:', (name) => {
@@ -1119,6 +1482,18 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     if (!literal) throw new Error(`survey-app.mjs: ${name} not found`);
     const rx = new Function(`return ${literal};`)();
     for (const lead of ['to:', 'href =']) expectLinear((n) => [...`${lead}${' '.repeat(n)}x`.matchAll(new RegExp(rx.source, 'g'))], 4000, `${name} after ${lead}`);
+  }, SCALE_TIMEOUT);
+
+  // No code caps a path before the file patterns test it, and no project can hold a path this long, so they are timed
+  // on their own, up to 200 KB: the patterns they replaced read a run again from every keyword in it.
+  it.each([
+    ['DESIGN_CONTRACT_FILE', 'design-contract words', (n) => `/p/.frontx/${'design-contract'.repeat(Math.ceil(n / 15))}!`],
+    ['DESIGN_CONTRACT_FILE', 'dots after design-contract', (n) => `/p/.frontx/design-contract${'.'.repeat(n)}x`],
+    ['SHELL_CSS_FILE', 'Nav words', (n) => `/a/layout/${'Nav'.repeat(Math.ceil(n / 3))}-x.module.css`],
+    ['SHELL_CSS_FILE', 'a word run after Nav', (n) => `/a/layout/Nav${'a'.repeat(n)}.module.cs`],
+  ])('tests %s in time linear in a path of %s', (name, what, grow) => {
+    const rx = literal(new RegExp(`^const ${name} = (/.+/[a-z]*);$`, 'm'));
+    expectLinear((n) => rx.test(grow(n)), 25600, `${name}, ${what}`);
   }, SCALE_TIMEOUT);
 
   // Not a scaling row: past the cap the parser stops at the first @media too deep, so the work is the same at any depth.
@@ -1157,6 +1532,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
       ['comment openers', (n) => `${'<!-- '.repeat(n)}${svg}`],
       ['code comment openers', (n) => `${'{/* '.repeat(n)}${svg}`],
     ]) expectLinear((n) => survey.sanitizeSvg(build(n)), 10000, what);
+    // The logo's own attributes, a white-space run before a name brandDefs does not drop.
+    expectLinear((n) => survey.brandDefs({ kind: 'svg', svg: `<svg${' '.repeat(n)}x="1"><path d="M0 0"/></svg>` }), 10000, 'white space in the logo svg tag');
   });
 
   it('reads a file of exactly the text cap and skips one byte more, saying so', () => {
@@ -1224,22 +1601,25 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const out = silent();
     expect(survey.main(['--project', root], out.io)).toBe(2);
     const printed = out.out.join('\n');
-    expect(printed).toContain('app\\x1b[31m\\u202e');
+    expect(printed).toContain('app\\u001b[31m\\u202e');
     expect(printed).not.toMatch(RAW);
   });
 });
 
 describe('check-proposal.mjs refuses what would load or run anything', () => {
   const page = readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/proposal.html'), 'utf8');
+  // The record the page was drawn from: a revision folder check reads it beside the page, so a page-only
+  // check here carries it too (the page's frame-look block is read against it).
+  const record = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/team-tasks/r1/survey.json'), 'utf8'));
   const swap = (from, to) => { expect(page.includes(from), from).toBe(true); return page.replaceOrFail(from, to); };
   const atEnd = (html) => swap('</main>', `${html}</main>`);
-  const findings = (html) => check.checkPage(html).findings;
+  const findings = (html) => check.checkPage(html, { survey: record }).findings;
 
   it.each([
     ['frame', 'an extra <script> block', swap('  --d-bg: #f1f5f9;', '  --d-bg: #f1f5f9; </STYLE><script>alert(document.domain)</script><style>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: URL(https://attacker.example/a.png)"></span>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: \\75 rl(https://attacker.example/a.png)"></span>')],
-    ['external', 'url(https://attacker.example/a.png) points outside the page', atEnd('<span style="background: &#117;rl(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: URL(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: \\75 rl(https://attacker.example/a.png)"></span>')],
+    ['external', 'url("https://attacker.example/a.png") points outside the page', atEnd('<span style="background: &#117;rl(https://attacker.example/a.png)"></span>')],
     ['external', 'image-set() is not allowed', atEnd('<span style="background: image-set(&quot;https://attacker.example/a.png&quot; 1x)"></span>')],
     ['external', 'image-set() is not allowed', atEnd('<span style="background: -webkit-image-set(&quot;a.png&quot; 1x)"></span>')],
     ['external', 'expression() is not allowed', atEnd('<span style="width: expression(alert(1))"></span>')],
@@ -1289,6 +1669,8 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   // XML Base moves the base a relative address or a fragment resolves against: <use href="#g"> under it can load an outside file.
   const BASE = (tag, name) => `[external] <${tag} ${name}> changes the base the page's addresses resolve against, which a proposal page does not need; drop it`;
+  // An object embeds another document: outside a logo and a drawing it is named for that too.
+  const EMBEDS = (tag) => `[external] <${tag}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`;
   it.each([
     ['xml:base on svg over a fragment use', 'svg', 'xml:base', '<svg xml:base="https://attacker.example/a.svg"><use href="#g"/></svg>'],
     ['xml:base on an html element', 'span', 'xml:base', '<span xml:base="https://attacker.example/">x</span>'],
@@ -1302,7 +1684,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   it.each([
     ['the base element', '<base href="https://attacker.example/">', ['[external] <base> is not allowed', '[external] <base href="https://attacker.example/"> points outside the page']],
-    ['codebase on object', '<object codebase="https://attacker.example/"></object>', ['[external] <object> is not allowed', '[external] <object codebase="https://attacker.example/"> points outside the page']],
+    ['codebase on object', '<object codebase="https://attacker.example/"></object>', ['[external] <object> is not allowed', '[external] <object codebase="https://attacker.example/"> points outside the page', EMBEDS('object')]],
     ['codebase on applet', '<applet codebase="https://attacker.example/"></applet>', ['[external] <applet> is not allowed', '[external] <applet codebase="https://attacker.example/"> points outside the page']],
   ])('refuses %s, which moves the base of addresses', (_, html, expected) => {
     const found = findings(atEnd(html));
@@ -1323,7 +1705,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
   });
 
   it.each([
-    ['url()', 'url(https://attacker.example/a.png)', 'url(https://attacker.example/a.png) points outside the page'],
+    ['url()', 'url(https://attacker.example/a.png)', 'url("https://attacker.example/a.png") points outside the page'],
     ['image-set()', 'image-set(&quot;a.png&quot; 1x)', 'image-set() is not allowed'],
     ['-webkit-image-set()', '-webkit-image-set(&quot;a.png&quot; 1x)', 'image-set() is not allowed'],
     ['image()', 'image(&quot;a.png&quot;)', 'image() is not allowed'],
@@ -1342,15 +1724,15 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
 
   const WHY = '/* why: old url(https://example.com/a) was removed */';
   it.each([
-    ['a why: comment that names a url() in the app-look block', swap('<style id="app-look">', `<style id="app-look">\n${WHY}`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)']],
-    ['the same comment in a style attribute', atEnd(`<span style="${WHY} color: red"></span>`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)']],
-    ['a real url() beside the comment', swap('<style id="app-look">', `<style id="app-look">\n${WHY} .x { background: url(https://example.com/b); }`), ['[external] url(https://example.com/a) points outside the page (comments are read as CSS)', '[external] url(https://example.com/b) points outside the page']],
-    ['a comment left open', swap('<style id="app-look">', '<style id="app-look">\n.x { color: red; } /* url(https://example.com/e)'), ['[external] url(https://example.com/e) points outside the page (comments are read as CSS)']],
+    ['a why: comment that names a url() in the app-look block', swap('<style id="app-look">', `<style id="app-look">\n${WHY}`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)']],
+    ['the same comment in a style attribute', atEnd(`<span style="${WHY} color: red"></span>`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)']],
+    ['a real url() beside the comment', swap('<style id="app-look">', `<style id="app-look">\n${WHY} .x { background: url(https://example.com/b); }`), ['[external] url("https://example.com/a") points outside the page (comments are read as CSS)', '[external] url("https://example.com/b") points outside the page']],
+    ['a comment left open', swap('<style id="app-look">', '<style id="app-look">\n.x { color: red; } /* url(https://example.com/e)'), ['[external] url("https://example.com/e") points outside the page (comments are read as CSS)']],
     // A browser reads "/*" inside a string or a url() token as text: the url() between is real.
-    ['a url() between "/*" and "*/" in strings', swap('<style id="app-look">', '<style id="app-look">\n.a { content: "/*"; } .b { background: url(https://example.com/c); } .c { content: "*/"; }'), ['[external] url(https://example.com/c) points outside the page']],
-    ['a url() after a url() token that holds "/*"', swap('<style id="app-look">', '<style id="app-look">\n.a { background: url(/*); } .b { background: url(https://example.com/d); } .c { content: "*/"; }'), ['[external] url(/*) points outside the page', '[external] url(https://example.com/d) points outside the page']],
+    ['a url() between "/*" and "*/" in strings', swap('<style id="app-look">', '<style id="app-look">\n.a { content: "/*"; } .b { background: url(https://example.com/c); } .c { content: "*/"; }'), ['[external] url("https://example.com/c") points outside the page']],
+    ['a url() after a url() token that holds "/*"', swap('<style id="app-look">', '<style id="app-look">\n.a { background: url(/*); } .b { background: url(https://example.com/d); } .c { content: "*/"; }'), ['[external] url("/*") points outside the page', '[external] url("https://example.com/d") points outside the page']],
     // A backslash before CRLF in a string is one escaped newline: the "/*" after it stays in the string.
-    ['a url() after an escaped CRLF in a string that holds "/*"', swap('<style id="app-look">', `<style id="app-look">\n.a{content:"\\\r\n/*";background:url(https://example.com/x);/* end */}`), ['[external] url(https://example.com/x) points outside the page']],
+    ['a url() after an escaped CRLF in a string that holds "/*"', swap('<style id="app-look">', `<style id="app-look">\n.a{content:"\\\r\n/*";background:url(https://example.com/x);/* end */}`), ['[external] url("https://example.com/x") points outside the page']],
   ])('reads CSS comments as CSS in the load checks: %s', (_, html, expected) => {
     expect(findings(html).filter((f) => f.startsWith('[external]'))).toEqual(expected);
   });
@@ -1365,12 +1747,12 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['in an svg presentation attribute', '<svg><rect fill="url(https://attacker.example/a.png)"/></svg>'],
   ])('reads CSS %s', (_, html) => {
     const found = findings(atEnd(html));
-    expect(found.filter((f) => f === '[external] url(https://attacker.example/a.png) points outside the page'), found.join('\n')).toHaveLength(1);
+    expect(found.filter((f) => f === '[external] url("https://attacker.example/a.png") points outside the page'), found.join('\n')).toHaveLength(1);
   });
 
   it.each(['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'cursor'])('reads the presentation attribute %s as CSS on an HTML element too, so a url() there is seen whatever namespace the element has', (name) => {
     const found = findings(atEnd(`<span ${name}="url(https://attacker.example/a.png)">x</span>`));
-    expect(found.filter((f) => f === '[external] url(https://attacker.example/a.png) points outside the page'), found.join('\n')).toHaveLength(1);
+    expect(found.filter((f) => f === '[external] url("https://attacker.example/a.png") points outside the page'), found.join('\n')).toHaveLength(1);
   });
 
   it('reads src() as a CSS loader', () => {
@@ -1392,7 +1774,8 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['xlink:href', '<svg><use xlink:href="#ho&#1;w"/></svg>'],
     ['src', '<span src="#ho&#1;w">x</span>'],
   ])('reports a control character a browser keeps in the address attribute %s', (name, html) => {
-    const found = findings(atEnd(html));
+    // A use of anything but the logo is a [mark] finding of its own (the page checks both design skills share).
+    const found = findings(atEnd(html)).filter((f) => f.startsWith('[external]'));
     expect(found, found.join('\n')).toEqual([`[external] <${html.match(/<(use|span)/)[1]} ${name}> holds a control character, which a browser keeps in the address; write the address without it`]);
   });
 
@@ -1422,7 +1805,7 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     const look = /--d-bg:[^;]*;/.exec(page.slice(at))[0];
     const found = findings(page.slice(0, at) + page.slice(at).replaceOrFail(look, '--d-bg: url(\u0000#g);'));
     expect(found[0], found.join('\n')).toMatch(NUL_FINDING);
-    expect(found).toContain('[external] url(\u0000#g) points outside the page');
+    expect(found).toContain(`[external] url(${JSON.stringify('\u0000#g')}) points outside the page`);
   });
 
   it.each([
@@ -1451,7 +1834,9 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     ['a data image in url()', '<span style="background:url(&quot;data:image/png;base64,AA&quot;)"></span>'],
     ['a tab and a space around a fragment', '<span style="background:url(&quot;&#9; #g &quot;)"></span>'],
   ])('keeps clean a url() that points into the page: %s', (_, html) => {
-    expect(findings(atEnd(html))).toEqual([]);
+    // The colour rule names a style outside a drawing and a paint of no page id on its own; the address scan
+    // finds nothing here.
+    expect(findings(atEnd(html)).filter((f) => !f.startsWith('[colour]'))).toEqual([]);
   });
 
   it('keeps a legacy reference without ";" before "=" as it is, as a browser does in an attribute', () => {
@@ -1494,19 +1879,34 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
   ])('judges the id of the logo definition %s: %s', (_, id) => {
     const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
     const html = logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<path id="${id}" d="M10 10h12v12H10z"/></symbol>`);
-    expect(findings(html)).toEqual([`[mark] the logo definition (svg.brand-defs) carries id="${id}", which points outside the page or runs code`]);
+    // The docs-redesign page with its own record: the frame-look block it carries is read against it. The edited
+    // definition no longer matches the record's brandDefs, so that mark finding stands beside the id one.
+    const docsRecord = JSON.parse(readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/survey.json'), 'utf8'));
+    expect(check.checkPage(html, { survey: docsRecord }).findings).toEqual([
+      `[mark] the logo definition (svg.brand-defs) carries id="${id}", which points outside the page or runs code`,
+      '[mark] the logo definition differs from survey.json brandDefs; paste it as it is',
+    ]);
   });
 
   // Each <use> a browser expands into its target's subtree, so uses of uses across nested levels draw a number of shapes
   // that grows as a power of the depth. The survey refuses a logo of more than 16; the check holds the same cap itself,
-  // also with no survey.json beside the page.
+  // also with no survey.json beside the page. Read without the record, the page carries its frame-look block with
+  // nothing to read it against: that finding stands beside the mark one, and the mark rule is what this test holds.
   it('refuses a logo definition of more than 16 <use> elements across nested levels, with no survey.json', () => {
     const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
-    // Eight levels of symbols, each drawing the next twice: 16 uses, and one more in the last row.
+    // Eight levels of symbols inside the logo's symbol, each drawing the next twice: 16 uses, and one more in the last
+    // row. With no record the definition holds only symbol#brand-mark, so the levels stand inside it, not beside it.
     const levels = (extra) => Array.from({ length: 8 }, (_, k) => `<symbol id="s${k}">${`<use href="#s${k + 1}"/>`.repeat(k === 7 ? 2 + extra : 2)}</symbol>`).join('');
-    const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/></symbol>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol>`);
-    expect(findings(defs(-1))).toEqual([]);
-    expect(findings(defs(0))).toEqual(['[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound']);
+    const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol></symbol>`);
+    const noRecord = (html) => check.checkPage(html).findings;
+    const NO_RECORD = '[frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
+    expect(noRecord(defs(-1))).toEqual([NO_RECORD]);
+    // The page count names the uses beyond the cap too, as design-choice-page does: the two findings come together.
+    expect(noRecord(defs(0))).toEqual([
+      NO_RECORD,
+      '[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 allowed: a browser draws the target of each use, so uses of uses draw shapes without bound',
+      '[mark] the page holds 22 <use> elements, more than the 21 its logos and the logo definition need (one in each .d-logo, 16 in svg.brand-defs): a browser draws the target of each use',
+    ]);
   });
 
   it('accepts an https link to the tracker issue in the top bar\'s page facts only', () => {
@@ -1569,8 +1969,19 @@ describe('check-proposal.mjs on a page it cannot finish', () => {
     chmodSync(file, 0o000);
     locked.push(file);
     const out = silent();
-    expect(check.main([file], out.io)).toBe(1);
-    expect(out.out[0]).toMatch(/^proposal\.html: \[external\] the check stopped on an unexpected error \(.+\); the page is not clean$/);
+    // Run from the temp folder, as a shell working there would: a link above it (macOS /var) is then a parent of the
+    // working folder, which the link rule lets pass.
+    const home = { cwd: process.cwd(), pwd: process.env.PWD };
+    process.chdir(dir);
+    process.env.PWD = dir;
+    try {
+      expect(check.main([file], out.io)).toBe(1);
+    } finally {
+      process.chdir(home.cwd);
+      if (home.pwd === undefined) delete process.env.PWD; else process.env.PWD = home.pwd;
+    }
+    // A page the check cannot read is named by its read status (fileStatus "unreadable"), not by an uncaught error.
+    expect(out.out[0]).toBe('proposal.html: [record] cannot be read (EACCES)');
   });
 });
 
@@ -1589,22 +2000,25 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
   const copy = (pageId, revision) => { const dir = path.join(tempDir(), pageId, revision); mkdirSync(path.dirname(dir), { recursive: true }); cpSync(example, dir, { recursive: true }); return dir; };
 
   it.each([
-    ['Team_Tasks', 'r1', 'Team_Tasks: [record] the page id is lower-case letters, digits and single hyphens'],
-    ['team--tasks', 'r1', 'team--tasks: [record] the page id is lower-case letters, digits and single hyphens'],
+    ['Team_Tasks', 'r1', 'Team_Tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)'],
+    ['team--tasks', 'r1', 'team--tasks: [record] the page id is lower-case letters, digits and single hyphens, and never a revision name (r1, r2, ...)'],
     ['team-tasks', 'rev1', 'rev1: [record] a revision folder is r1, r2, and so on'],
     ['team-tasks', 'r0', 'r0: [record] a revision folder is r1, r2, and so on'],
   ])('refuses the folder %s/%s', (pageId, revision, finding) => {
     expect(check.checkTarget(copy(pageId, revision))).toContain(finding);
   });
 
+  // A record the check cannot read is no record to read the page's frame-look block against, so the page
+  // check adds its frame-look finding beside the record one, and the page and CHOICE.md are still checked.
+  const NO_RECORD = 'proposal.html: [frame-look] the page carries a frame-look block, but the look record fills no frame-look group and carries no colorScheme; a frame-look block is written only from the look record';
   it.each([
-    ['42', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out']],
-    ['{"brandDefs":5}', ['survey.json: [record] brandDefs is neither text nor null; write it with survey-app.mjs --out']],
-    ['{"look":{"bg":1}}', ['survey.json: [record] look is not an object of text values; write it with survey-app.mjs --out']],
-    ['{"brandMark":{"kind":"svg"}}', ['survey.json: [record] brandMark of kind svg holds no svg text; write it with survey-app.mjs --out']],
-    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no src text; write it with survey-app.mjs --out']],
-    ['{"variants":{"a":1}}', ['survey.json: [record] variants is not an object of text values; write it with survey-app.mjs --out']],
-    ['null', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out']],
+    ['42', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandDefs":5}', ['survey.json: [record] brandDefs is neither text nor null; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"look":{"bg":1}}', ['survey.json: [record] look is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandMark":{"kind":"svg"}}', ['survey.json: [record] brandMark of kind svg holds no svg text; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"brandMark":{"kind":"raster"}}', ['survey.json: [record] brandMark of kind raster holds no data: png, jpeg, gif or webp image in src; write it with survey-app.mjs --out', NO_RECORD]],
+    ['{"variants":{"a":1}}', ['survey.json: [record] variants is not an object of text values; write it with survey-app.mjs --out', NO_RECORD]],
+    ['null', ['survey.json: [record] not a JSON object; write it with survey-app.mjs --out', NO_RECORD]],
   ])('reports a survey.json of the wrong shape (%s) as a record finding and still checks the page and CHOICE.md', (text, want) => {
     const dir = copy('team-tasks', 'r1');
     writeFileSync(path.join(dir, 'survey.json'), text);
@@ -1629,13 +2043,16 @@ describe('check-proposal.mjs on the record folder', { timeout: SURVEY_TIMEOUT },
   });
 
   // A link would let the record name a file elsewhere; the check names it and reads nothing through it.
+  // With the record unreadable the page's frame-look block is read against nothing, so its finding stands too.
   it.skipIf(process.platform === 'win32').each(['survey.json', 'CHOICE.md'])('refuses %s as a symbolic link, even one to an identical file', (name) => {
     const dir = copy('team-tasks', 'r1');
     const real = path.join(tempDir(), name);
     cpSync(path.join(dir, name), real);
     rmSync(path.join(dir, name));
     symlinkSync(real, path.join(dir, name));
-    expect(check.checkTarget(dir)).toEqual([`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`]);
+    const want = [`${name}: [record] a symbolic link, which the check does not follow; keep the file itself in the revision folder`];
+    if (name === 'survey.json') want.push(NO_RECORD);
+    expect(check.checkTarget(dir)).toEqual(want);
   });
 
   it('checks Chosen against the options in a replaced revision too', () => {

@@ -4,7 +4,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { waitForMountedScreen } from './mountedScreen';
+import { waitForMountedScreen, waitForRevealedScreen } from './mountedScreen';
 
 /**
  * Compatibility: a microfrontend built by an older producer is rejected, and
@@ -146,6 +146,7 @@ test('the older manifest is rejected: only the blank MFE fails to load and every
   // Another microfrontend of the package list loads and mounts.
   await page.getByTestId(menuItemTestId(HELLO_WORLD_EXTENSION_ID)).click();
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);
+  await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID, { timeout: 60_000 });
 
   // The blank MFE's load is refused for its manifest: the screen slot shows
   // the load failure, the blank screen never mounts, and nothing of the older
@@ -161,5 +162,6 @@ test('the older manifest is rejected: only the blank MFE fails to load and every
   // microfrontend loads again.
   await page.getByTestId(menuItemTestId(HELLO_WORLD_EXTENSION_ID)).click();
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);
+  await waitForRevealedScreen(page, HELLO_WORLD_EXTENSION_ID, { timeout: 60_000 });
   expect(errors).toEqual([]);
 });

@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import './replace-or-fail.mjs';
 import { FILES, writeTopApp } from './proposal-fixture.mjs';
 import { expectLinear } from './linear-time.mjs';
@@ -37,8 +37,12 @@ const SHELL_FILES = [
 const SCAFFOLD = path.join(repo, 'template-mfe/src-app/mfe_packages/_blank-mfe');
 const SCREEN_CSS = 'src-app/mfe_packages/blank-mfe/src/screens/home/HomeScreen.module.css';
 
+/** The scaffold's build output and installs (its .gitignore): a fresh copy of the scaffold has none, and copying them made every temp app several times bigger. */
+const UNTRACKED = new Set(['node_modules', 'dist', 'dist-ssr', '.vite']);
+
+// Each test removes its own copies, so no single hook removes the copies of the whole file at once.
 const temps = [];
-afterAll(() => { for (const dir of temps) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /**
  * The stock shell plus a copy of _blank-mfe as blank-mfe, with templateExample deleted from its mfe.json as the shell's
@@ -49,13 +53,16 @@ const realApp = () => {
   temps.push(root);
   for (const rel of SHELL_FILES) cpSync(path.join(repo, 'template-shell', rel), path.join(root, rel), { recursive: true });
   const blank = path.join(root, 'src-app/mfe_packages/blank-mfe');
-  cpSync(SCAFFOLD, blank, { recursive: true, filter: (src) => !src.split(path.sep).includes('node_modules') });
+  cpSync(SCAFFOLD, blank, { recursive: true, filter: (src) => !path.relative(SCAFFOLD, src).split(path.sep).some((part) => UNTRACKED.has(part)) });
   const manifest = JSON.parse(readFileSync(path.join(blank, 'mfe.json'), 'utf8'));
   delete manifest.templateExample;
   writeFileSync(path.join(blank, 'mfe.json'), JSON.stringify(manifest, null, 2));
   const kit = path.join(root, 'node_modules/@gears-frontx/ui-kit/dist');
   mkdirSync(kit, { recursive: true });
   writeFileSync(path.join(kit, 'theme.css'), FILES['node_modules/@gears-frontx/ui-kit/dist/theme.css']);
+  // The screen roots paint var(--surface) (the white-page workaround) and the real kit's light palette has the token;
+  // the cut-down fixture theme gains it, so the survey resolves the page background as the real kit's white.
+  edit(root, 'node_modules/@gears-frontx/ui-kit/dist/theme.css', '  --background: #f1f5f9;', '  --surface: #ffffff;\n  --background: #f1f5f9;');
   return root;
 };
 const edit = (root, rel, from, to) => {
@@ -63,20 +70,26 @@ const edit = (root, rel, from, to) => {
   writeFileSync(file, readFileSync(file, 'utf8').replaceOrFail(from, to));
   return root;
 };
+/** The page background line the white-page workaround paints: the shell's layout .screen and the scaffold's screen root both carry it. */
+const SHELL_BG = '  background-color: var(--surface);\n';
+/** Removes the scaffold copy's own page background, for the cases that test what paints behind a screen that sets none. */
+const withoutScreenBg = (root) => edit(root, SCREEN_CSS, SHELL_BG, '');
+/** Removes the shell globals' page background of the same workaround, for the cases where nothing may paint. */
+const withoutGlobalsBg = (root) => edit(root, 'src-app/app/globals.css', ':root,\nbody {\n  background-color: var(--surface);\n}\n\n', '');
 
 describe('survey-app.mjs on the scaffold\'s own class names and breakpoints', () => {
   it('reads the title from .title and the page background from .screen, naming the scaffold file', () => {
     const root = edit(realApp(), SCREEN_CSS, '.title {\n  font-size: var(--text-heading-1-size);', '.title {\n  font-size: 2.5rem;');
-    edit(root, SCREEN_CSS, '.screen {\n', '.screen {\n  background: #fdf6e3;\n');
+    edit(root, SCREEN_CSS, SHELL_BG, '  background: #fdf6e3;\n');
     const result = survey.survey(root);
     // 40 px is drawn at round(40 * 1120 / 1440) = 31 px by the scale rule.
     expect([result.look.h1, result.lookReal.h1, result.look.bg]).toEqual(['31px', '40px', '#fdf6e3']);
     expect(result.lookFrom.h1).toBe(`${SCREEN_CSS} .title font-size`);
-    expect(result.lookFrom.bg).toBe(`${SCREEN_CSS} .screen background (screen)`);
+    expect(result.lookFrom.bg).toBe(`${SCREEN_CSS} .screen,\n.screen[data-theme] background (screen)`);
   });
 
   it('reads a kit token .screen re-declares as the screen\'s own, naming .screen', () => {
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --primary: #123456;\n'));
+    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --primary: #123456;\n'));
     expect([result.look.accent, result.lookFrom.accent]).toEqual(['#123456', `${SCREEN_CSS} .screen --primary`]);
   });
 
@@ -95,7 +108,7 @@ describe('survey-app.mjs on the scaffold\'s own class names and breakpoints', ()
 
   it('draws the shell\'s menu in the shell\'s colours: the screen\'s own kit tokens stay inside the screen', () => {
     const stock = survey.survey(realApp());
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --primary: #aa0000;\n  --left-menu: #aa0000;\n  --left-menu-foreground: #aa0000;\n'));
+    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --primary: #aa0000;\n  --left-menu: #aa0000;\n  --left-menu-foreground: #aa0000;\n'));
     expect(result.look.accent).toBe('#aa0000');
     const SHELL = ['nav-bg', 'nav-text', 'nav-active', 'nav-active-text'];
     expect(SHELL.map((k) => [k, result.look[k], result.lookFrom[k]])).toEqual(SHELL.map((k) => [k, stock.look[k], stock.lookFrom[k]]));
@@ -130,8 +143,9 @@ describe('survey-app.mjs on a theme built from spreads', () => {
     expect(result.lookSources.theme).toBe('src-app/app/themes/dracula.ts');
     expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
     expect(result.unresolved).toEqual(expect.arrayContaining(COLOUR_ROLES.map((k) => `look.${k}`)));
-    // The scaffold's .screen sets no background; the shell's .screen takes --background, which the palette builds in code.
-    expect(result.lookFrom.bg).toMatch(/^src-app\/app\/layout\/Screen\.module\.css \.screen background-color \(shell\): src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --background in code/);
+    // The scaffold's screen root paints var(--surface); the Dracula palette builds --surface in code, so the page
+    // background stays unresolved and names the screen's own rule.
+    expect(result.lookFrom.bg).toMatch(/^src-app\/mfe_packages\/blank-mfe\/src\/screens\/home\/HomeScreen\.module\.css \.screen,\n\.screen\[data-theme\] background-color \(screen\): src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --surface in code/);
     expect(result.lookFrom.accent).toMatch(/^src-app\/app\/themes\/dracula\.ts spreads draculaKitColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --primary in code/);
     expect(result.lookFrom['nav-bg']).toMatch(/^src-app\/app\/themes\/dracula\.ts spreads draculaShellColors from src-app\/app\/themes\/draculaPalette\.ts, which builds --left-menu in code/);
   });
@@ -205,6 +219,18 @@ describe('survey-app.mjs reads the spreads and pairs of the theme\'s own variabl
       + "export const t = { id:'dark', appearance:'dark', default: true, variables:{'--primary':'#ff0066'} };\n");
     const result = survey.survey(root);
     expect([result.look.accent, result.lookSources.themeId, result.lookSources.appearance]).toEqual(['#ff0066', 'dark', 'dark']);
+  });
+
+  // The const name comes from the app's code, so it is found with indexOf; no pattern is built from it.
+  it.each([
+    ['a const set to a string', "const THEME_ID = 'night';\n", 'night'],
+    ['a typed const', 'const THEME_ID: string = "night-2";\n', 'night-2'],
+    ['the name only inside a longer name', "const MY_THEME_ID = 'other';\n", survey.UNRESOLVED],
+    ['no const of that name', '', survey.UNRESOLVED],
+  ])('reads a theme id given by name from %s', (what, before, id) => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/themes/default.ts'), `${before}export const t = { id: THEME_ID, appearance:'dark', default: true, variables:{'--primary':'#ff0066'} };\n`);
+    expect(survey.survey(root).lookSources.themeId).toBe(id);
   });
 
   it('ignores a commented-out pair', () => {
@@ -293,16 +319,22 @@ describe('survey-app.mjs reads a quoted variables key and blocks a variables key
 });
 
 describe('survey-app.mjs picks the theme file by a default: true outside comments', () => {
-  // The comment stripping is not string-aware: a // or /* inside a string can hide the default: true after it. The
+  // The block-comment stripping is not string-aware: a /* inside a string can hide the default: true after it. The
   // file that says it in its raw text is then taken, and its colours are blocked, never the kit's.
   it.each([
-    ['a // inside a string on its line', "  note: 'a // b', default: true,\n"],
     ['a /* inside a string above it', "  icons: 'icons/*.svg',\n  default: true,\n"],
   ])('blocks the theme colours, never falls back to the kit, when %s hides default: true from the stripped text', (what, line) => {
     const root = edit(realApp(), 'src-app/app/themes/default.ts', '  default: true,\n', line);
     const result = survey.survey(root);
     expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
     expect([result.lookSources.theme, result.lookFrom.accent]).toEqual(['src-app/app/themes/default.ts', 'src-app/app/themes/default.ts holds no theme object that says default: true the survey can read: the colours of the theme are not known']);
+  });
+
+  it('reads the theme colours when a // inside a string sits on the line of default: true', () => {
+    const root = edit(realApp(), 'src-app/app/themes/default.ts', '  default: true,\n', "  note: 'a // b', default: true,\n");
+    const result = survey.survey(root);
+    const stock = survey.survey(realApp());
+    expect([result.lookSources.theme, result.look, result.lookFrom]).toEqual(['src-app/app/themes/default.ts', stock.look, stock.lookFrom]);
   });
 
   it.each([
@@ -324,7 +356,7 @@ const addCss = (root, rel, css) => edit(root, rel, /$/, `\n${css}\n`);
 describe('survey-app.mjs matches class names whole', () => {
   it('does not take .screen-header for the page root', () => {
     const result = survey.survey(addCss(realApp(), SCREEN_CSS, '.screen-header { background-color: #abcdef; --primary: #ff00ff; }'));
-    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
+    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#ffffff', `${SCREEN_CSS} .screen,\n.screen[data-theme] background-color (screen)`]);
     expect([result.look.accent, result.lookFrom.accent]).toEqual(['#0065e3', 'kit theme.css --primary']);
   });
 
@@ -339,8 +371,8 @@ describe('survey-app.mjs matches class names whole', () => {
   });
 
   it('resolves the shell\'s page background without the screen\'s own token bridge: the shell is outside the screen', () => {
-    const result = survey.survey(edit(realApp(), SCREEN_CSS, '.screen {\n', '.screen {\n  --background: #123456;\n'));
-    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
+    const result = survey.survey(withoutScreenBg(edit(realApp(), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --surface: #123456;\n')));
+    expect([result.look.bg, result.lookFrom.bg]).toEqual(['#ffffff', 'src-app/app/layout/Screen.module.css .screen background-color (shell)']);
   });
 
   it('leaves a role the kit answers unresolved, with the theme\'s reason, when the theme builds its kit token in code', () => {
@@ -473,40 +505,39 @@ describe('survey-app.mjs reads theme spreads in time linear in their number', { 
 describe('survey-app.mjs on the stock shell', () => {
   // Each fact of the unchanged stock shell has one owner test: the title and the background here, then the logo colour,
   // the nav and the router address, each in its own test below.
-  it('reads the unchanged stock shell and scaffold: the title from .title, the background from the shell, and exits 0', () => {
+  it('reads the unchanged stock shell and scaffold: the title from .title, the background from the screen root, and exits 0', () => {
     const root = realApp();
     const result = survey.survey(root);
-    // The scaffold's .title is the title; its .screen sets no background, so the page shows the shell's own .screen
-    // background, var(--background), which the stock default theme leaves to the kit.
+    // The scaffold's .title is the title; its screen root paints the white-page workaround's var(--surface), which the
+    // stock default theme leaves to the kit: the page shows the kit's white surface, named by the screen's own rule.
     expect([result.lookFrom.h1, result.lookFrom['h1-weight'], result.lookFrom.lead]).toEqual([`${SCREEN_CSS} .title font-size`, `${SCREEN_CSS} .title font-weight`, `${SCREEN_CSS} .description font-size`]);
-    expect([result.look.bg, result.lookFrom.bg, result.unresolved]).toEqual(['#f1f5f9', 'src-app/app/layout/Screen.module.css .screen background-color (shell)', []]);
+    expect([result.look.bg, result.lookFrom.bg, result.unresolved]).toEqual(['#ffffff', `${SCREEN_CSS} .screen,\n.screen[data-theme] background-color (screen)`, []]);
     expect(survey.main(['--project', root], { log: () => {}, error: () => {} })).toBe(0);
   });
   it('takes the shell\'s global body background when its layout .screen sets none', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', '  background-color: var(--background);\n', '');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body { background-color: #222222; }'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#222222', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('takes the active theme\'s --background when neither the screen nor the shell sets a page background', () => {
-    const root = edit(themeWith(realApp(), "'--background': '#101010'"), 'src-app/app/layout/Screen.module.css', '  background-color: var(--background);\n', '');
+    const root = withoutGlobalsBg(withoutScreenBg(edit(themeWith(realApp(), "'--background': '#101010'"), 'src-app/app/layout/Screen.module.css', SHELL_BG, '')));
     const result = survey.survey(root);
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#101010', 'src-app/app/themes/default.ts --background (theme)']);
   });
-  const SHELL_BG = '  background-color: var(--background);\n';
   it('takes the last of two shell rules for the same element, as CSS does', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body {background-color:#111111}\nbody {background-color:#eeeeee}'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#eeeeee', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('shows the body behind a shell .screen whose background is transparent', () => {
-    const root = edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '  background: transparent;\n');
+    const root = withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, '  background: transparent;\n'));
     const result = survey.survey(addCss(root, 'src-app/app/globals.css', 'body {background-color:#222222}'));
     expect([result.look.bg, result.lookFrom.bg]).toEqual(['#222222', 'src-app/app/globals.css body background-color (shell)']);
   });
   it('names where --background is found when neither the screen nor the shell paints: the kit, or the screen\'s own bridge', () => {
-    const kit = survey.survey(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''));
+    const kit = survey.survey(withoutGlobalsBg(withoutScreenBg(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''))));
     expect([kit.look.bg, kit.lookFrom.bg]).toEqual(['#f1f5f9', 'kit theme.css --background (kit)']);
-    const bridged = survey.survey(edit(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''), SCREEN_CSS, '.screen {\n', '.screen {\n  --background: #123456;\n'));
+    const bridged = survey.survey(withoutGlobalsBg(withoutScreenBg(edit(edit(realApp(), 'src-app/app/layout/Screen.module.css', SHELL_BG, ''), SCREEN_CSS, '.screen,\n.screen[data-theme] {\n', '.screen,\n.screen[data-theme] {\n  --background: #123456;\n'))));
     expect([bridged.look.bg, bridged.lookFrom.bg]).toEqual(['#123456', `${SCREEN_CSS} .screen --background (screen)`]);
   });
   it('leaves the logo colour unresolved, naming the rule, when the shell\'s .logo colour cannot be resolved', () => {
@@ -541,5 +572,205 @@ describe('survey-app.mjs on the stock shell', () => {
     expect(links.screens.map((x) => [x.route, x.link])).toEqual([['/blank-home', '/?screen=blank-home']]);
     expect(links.screens[0].source).toMatch(/router/);
     expect(links.mismatch).toBe(true);
+  });
+});
+
+describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
+  const MARK = readFileSync(path.join(repo, 'template-shell/public/frontx-mark.svg'));
+
+  /**
+   * The stock shell with the layout's Header replaced by one that draws the mark from an img whose src
+   * attribute is written the way a project's Header writes it, and the mark in the app's public/ folder
+   * (or not, for the missing-file cases).
+   */
+  const headerApp = (srcAttr, { publicMark = true, mark = MARK } = {}) => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/layout/Header.tsx'), `export const Header = () => (\n  <header className="header">\n    <img className="mark" ${srcAttr} alt="" width={30} height={30} />\n    <span className="name">FrontX</span>\n  </header>\n);\n`);
+    if (publicMark) {
+      mkdirSync(path.join(root, 'public'), { recursive: true });
+      writeFileSync(path.join(root, 'public/frontx-mark.svg'), mark);
+    }
+    return root;
+  };
+
+  it('reads a template string of the build base URL and a file name as the file in public/', () => {
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}'));
+    expect([result.brandMark.kind, result.brandMark.file, result.chrome.mark]).toEqual(['svg', 'public/frontx-mark.svg', 'svg']);
+    expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
+  });
+
+  it('reads a template string of BASE_URL alone and a file name the same way', () => {
+    const result = survey.survey(headerApp('src={`${BASE_URL}frontx-mark.svg`}'));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+  });
+
+  it.each([
+    ['the build base URL', 'src={`${import.meta.env.BASE_URL}/frontx-mark.svg`}', '${import.meta.env.BASE_URL}/frontx-mark.svg'],
+    ['BASE_URL alone', 'src={`${BASE_URL}/frontx-mark.svg`}', '${BASE_URL}/frontx-mark.svg'],
+  ])('takes a template string of %s, a slash and a name, a protocol-relative address at runtime, as outside the app', (what, srcAttr, shown) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx from ${shown}, outside the app: drawn as the accent square`);
+  });
+
+  it('reads an absolute src as the file in public/', () => {
+    const result = survey.survey(headerApp('src="/frontx-mark.svg"'));
+    expect([result.brandMark.kind, result.brandMark.file, result.chrome.mark]).toEqual(['svg', 'public/frontx-mark.svg', 'svg']);
+    expect(result.brandMark.why).toContain('the image in src-app/app/layout/Header.tsx');
+  });
+
+  it.each([
+    ['a template literal with dynamic parts after the base URL', 'src={`${BASE_URL}img/${name}.svg`}', '(${BASE_URL}img/${name}.svg)'],
+    ['a template literal of another variable than the base URL', 'src={`${CDN_URL}/logo.png`}', '(${CDN_URL}/logo.png)'],
+  ])('draws the accent square, never crashing, for %s', (what, srcAttr, shown) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx the survey cannot read ${shown}: drawn as the accent square`);
+  });
+
+  it('names the missing public file for a template string src, drawing the accent square, not crashing', () => {
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}', { publicMark: false }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (${import.meta.env.BASE_URL}frontx-mark.svg): the app\'s public/ folder holds no frontx-mark.svg: drawn as the accent square');
+  });
+
+  it('names the missing public file for an absolute src the same way', () => {
+    const result = survey.survey(headerApp('src="/frontx-mark.svg"', { publicMark: false }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (/frontx-mark.svg): drawn as the accent square');
+  });
+
+  it('refuses a public SVG whose cleaned output is over the byte cap: a long non-ASCII id counts in bytes, not characters', () => {
+    // 40000 'é' are 40000 characters but 80000 UTF-8 bytes: a cap measured on the string's length
+    // would pass this mark, the byte cap on the cleaned output refuses it.
+    const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30"><path id="${'é'.repeat(40000)}" d="M0 0h30v30h-30z" fill="#0641AD"/></svg>\n`;
+    const result = survey.survey(headerApp('src={`${import.meta.env.BASE_URL}frontx-mark.svg`}', { mark }));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toMatch(
+      /^the logo public\/frontx-mark\.svg \(the image in src-app\/app\/layout\/Header\.tsx\) cannot be inlined \(the cleaned SVG is (\d+) bytes, over the 65536 byte cap\): drawn as the accent square$/,
+    );
+    expect(Number(/the cleaned SVG is (\d+) bytes/.exec(result.brandMark.why)[1])).toBeGreaterThan(65536);
+  });
+
+  it.each([
+    ['the base URL plus a quoted name', "src={import.meta.env.BASE_URL + 'frontx-mark.svg'}"],
+    ['BASE_URL alone plus a double-quoted name', 'src={BASE_URL + "frontx-mark.svg"}'],
+  ])('reads %s as the file in public/, like the template form', (what, srcAttr) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+    expect(result.brandMark.why).toBe('the logo public/frontx-mark.svg (the image in src-app/app/layout/Header.tsx), its SVG inlined without <title>');
+  });
+
+  it('takes the base URL plus a name with a leading slash, a protocol-relative address at runtime, as outside the app', () => {
+    const result = survey.survey(headerApp("src={import.meta.env.BASE_URL + '/frontx-mark.svg'}"));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe("an image in src-app/app/layout/Header.tsx from import.meta.env.BASE_URL + '/frontx-mark.svg', outside the app: drawn as the accent square");
+  });
+
+  it('cannot read the reverse concatenation, which does not load at runtime, and draws the accent square', () => {
+    const result = survey.survey(headerApp("src={'frontx-mark.svg' + import.meta.env.BASE_URL}"));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe("an image in src-app/app/layout/Header.tsx the survey cannot read ('frontx-mark.svg' + import.meta.env.BASE_URL): drawn as the accent square");
+  });
+
+  it('reads the concatenated img as the logo, never the next img in the file', () => {
+    const root = headerApp("src={import.meta.env.BASE_URL + 'frontx-mark.svg'}");
+    const header = path.join(root, 'src-app/app/layout/Header.tsx');
+    writeFileSync(header, readFileSync(header, 'utf8').replace('<span className="name">', '<img src="/other.svg" alt="" /><span className="name">'));
+    writeFileSync(path.join(root, 'public/other.svg'), MARK);
+    expect(survey.survey(root).brandMark.file).toBe('public/frontx-mark.svg');
+  });
+
+  // The first <img> is the logo whatever form its src has: one the survey cannot read gives the accent square, never
+  // the later <img> the file also holds.
+  it.each([
+    ['a single-quoted src', "src='/frontx-mark.svg'"],
+    ['a quoted name in braces', "src={'/frontx-mark.svg'}"],
+    ['a conditional', "src={dark ? '/frontx-mark.svg' : '/frontx-mark-light.svg'}"],
+    ['a helper call', "src={asset('frontx-mark.svg')}"],
+    ['an onError arrow before src', 'onError={() => setBroken(true)} src="/frontx-mark.svg"'],
+  ])('draws the accent square for %s in the first img, never the later img', (what, srcAttr) => {
+    const root = headerApp(srcAttr);
+    const header = path.join(root, 'src-app/app/layout/Header.tsx');
+    writeFileSync(header, readFileSync(header, 'utf8').replace('<span className="name">', '<img src="/other.svg" alt="" /><span className="name">'));
+    writeFileSync(path.join(root, 'public/other.svg'), MARK);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file ?? null]).toEqual(['logo', null]);
+    expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
+  });
+
+  it('reads an inline SVG logo next to an avatar img whose src the survey cannot read', () => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/layout/Header.tsx'), `export const Header = ({ user }) => (\n  <header className="header">\n    <svg className="logo" viewBox="0 0 30 30" aria-label="brand"><rect width="30" height="30" /></svg>\n    <img className="avatar" src={user.avatarUrl} alt="" />\n  </header>\n);\n`);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'src-app/app/layout/Header.tsx']);
+    expect(result.brandMark.why).toBe('the inline logo in src-app/app/layout/Header.tsx, its SVG inlined without class');
+  });
+
+  // The look-behind for a brand word stops at the end of an <img> before the <svg>: the img's own logo class does not make
+  // an icon svg after it the logo.
+  it('draws the accent square for an unreadable logo img before an icon svg, never the icon', () => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/layout/Header.tsx'), `export const Header = () => (\n  <header className="header">\n    <img className="logo" src={logoUrl()} alt="" />\n    <button><svg viewBox="0 0 10 10"><path d="M2 4l3 3 3-3" /></svg></button>\n  </header>\n);\n`);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file ?? null]).toEqual(['logo', null]);
+    expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
+  });
+
+  // The first image of the first file that holds one is the logo: one whose src the survey cannot read gives the accent
+  // square, though the stock Menu, a later file, draws the FrontX logo component.
+  it('draws the accent square for an earlier file\'s first image it cannot read, never the logo of a later file', () => {
+    const result = survey.survey(headerApp('src={user.avatarUrl}'));
+    expect([result.brandMark.kind, result.brandMark.file ?? null]).toEqual(['logo', null]);
+    expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
+  });
+
+  it.each([
+    ['an absolute src', 'src="/frontx-mark.svg?v=2"'],
+    ['a template string src', 'src={`${import.meta.env.BASE_URL}frontx-mark.svg?v=2`}'],
+  ])('strips a query string before resolving %s', (what, srcAttr) => {
+    const result = survey.survey(headerApp(srcAttr));
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'public/frontx-mark.svg']);
+  });
+
+  it('reads a protocol-relative src as an image outside the app, never as a comment', () => {
+    const result = survey.survey(headerApp('src="//cdn.example/frontx-mark.svg"'));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx from //cdn.example/frontx-mark.svg, outside the app: drawn as the accent square');
+  });
+
+  it('refuses an absolute src that climbs out of public/', () => {
+    const root = headerApp('src="/../secret.svg"');
+    writeFileSync(path.join(root, 'secret.svg'), MARK);
+    const result = survey.survey(root);
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx the survey cannot find (/../secret.svg): drawn as the accent square');
+  });
+
+  it.each([
+    ['an absolute src', 'src="/img/../../secret.svg"', 'the survey cannot find (/img/../../secret.svg)'],
+    ['a template string src', 'src={`${BASE_URL}img/../../secret.svg`}', 'the survey cannot read (${BASE_URL}img/../../secret.svg)'],
+  ])('refuses %s whose segments climb out of public/', (what, srcAttr, said) => {
+    const root = headerApp(srcAttr);
+    writeFileSync(path.join(root, 'secret.svg'), MARK);
+    const result = survey.survey(root);
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe(`an image in src-app/app/layout/Header.tsx ${said}: drawn as the accent square`);
+  });
+
+  it.each([
+    ['an absolute src to a file whose own name starts with ..', 'src="/..frontx-mark.svg"', 'public/..frontx-mark.svg'],
+    ['a template string src whose .. segment stays inside public/', 'src={`${BASE_URL}img/../..frontx-mark.svg`}', 'public/..frontx-mark.svg'],
+  ])('reads %s', (what, srcAttr, file) => {
+    const root = headerApp(srcAttr);
+    writeFileSync(path.join(root, 'public/..frontx-mark.svg'), MARK);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', file]);
+  });
+
+  it('keeps a second // inside a quoted src, never reading it as a comment', () => {
+    const result = survey.survey(headerApp('src="//cdn.example/a//frontx-mark.svg"'));
+    expect(result.brandMark.kind).toBe('logo');
+    expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx from //cdn.example/a//frontx-mark.svg, outside the app: drawn as the accent square');
   });
 });
