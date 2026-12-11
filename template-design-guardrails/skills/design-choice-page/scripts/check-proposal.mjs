@@ -278,9 +278,7 @@
  * listOf), the command prints at most FINDINGS_SHOWN findings in BYTES_SHOWN bytes, and control
  * characters are escaped before they reach the terminal.
  *
- * The look file beside the page (look.json; survey.json only when the folder
- * holds no look.json, for records made before the look file) that is not an
- * object, or whose look,
+ * The look file beside the page (look.json) that is not an object, or whose look,
  * variants, brandDefs or brandMark has the wrong shape, or whose look names a
  * property the drawing kit does not define or holds a value that does not fit
  * the property's kind (a legacy "unresolved" stands until the page fills it),
@@ -313,15 +311,14 @@ export { frameLookPlan };
 const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>
 
   <proposal.html>   A proposal page
-  <revision-dir>    The record folder's <page-id>/<revision>/ with proposal.html, look.json (or an older survey.json) and CHOICE.md
+  <revision-dir>    The record folder's <page-id>/<revision>/ with proposal.html, look.json and CHOICE.md
   <page-dir>        The record folder's <page-id>/: checks its highest revision and ends with "state: <name>",
                     the row of references/record.md, "Entering again", that applies; a page id with no folder
                     yet is "state: no-record", and a folder with neither a revision nor declined.md is no page-dir
   <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
                     <page-dir>/declined.md or <page-dir>/.declined.md.tmp: checks the refusal before any revision
   --frame-look <revision-dir>
-                    Print only the frame-look block the revision folder's look.json (or an older survey.json)
-                    generates, with its real newlines, to copy into the page as it stands; exit 2 when the look
+                    Print only the frame-look block the revision folder's look.json generates, with its real newlines, to copy into the page as it stands; exit 2 when the look
                     record is missing or invalid
   --help            Print this message
 
@@ -1218,7 +1215,7 @@ function checkAgainstSurvey({ look, declared, drawings, survey, spaceless, add }
   }
 }
 
-/** Findings for the text of a proposal page; survey is the parsed look file (look.json, or an older survey.json) the page was drawn from, when known. */
+/** Findings for the text of a proposal page; survey is the parsed look file (look.json) the page was drawn from, when known. */
 /**
  * folder: { pageId, revision } of the revision folder the page lies in (a folder check), or null; the page facts
  * and the answer's subject then name that folder's page id and revision exactly.
@@ -3057,7 +3054,7 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
 }
 
 /** The largest file the check reads: a proposal page, its look file, its CHOICE.md. */
-const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024, 'declined.md': 256 * 1024 };
+const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'look.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024, 'declined.md': 256 * 1024 };
 /**
  * A record file is published whole: written to ".<name>.tmp" in the same folder, checked, then renamed over <name>
  * (references/record.md, "Entering again"). A folder check and the entry state ignore these files; the agent removes them.
@@ -3072,7 +3069,7 @@ const TEMPLATE_REVISION = '<r1, r2, ...>';
 let choiceTemplateBytes = null;
 const choiceTemplate = () => (choiceTemplateBytes ??= readFileSync(path.join(here, '../templates/CHOICE.md')));
 
-/** What is wrong with the shape of a parsed look file (look.json, or an older survey.json) where the check reads it; an empty list when nothing is. */
+/** What is wrong with the shape of a parsed look file (look.json) where the check reads it; an empty list when nothing is. */
 function surveyShape(survey) {
   if (!survey || typeof survey !== 'object' || Array.isArray(survey)) return ['not a JSON object'];
   const wrong = [];
@@ -3619,7 +3616,7 @@ function linkRefusalText(name, { why, at, spelled }, target) {
  * CHOICE.md, its temporary file (.CHOICE.md.tmp) when a record is checked before it is published.
  *
  * The returned array also carries `fileStatus`, a non-enumerable property (so callers and tests that compare the list of
- * findings see only the findings): an object mapping each file the check reads (the page, `look.json` or `survey.json`,
+ * findings see only the findings): an object mapping each file the check reads (the page, `look.json`,
  * `CHOICE.md`, the page of the revision a record replaces) to `read`, `unreadable` (not a regular file, a symbolic link,
  * over its cap, a read error) or `missing`; the CHOICE.md key holds the temporary file when that is the one read.
  * Whether a file could be read is taken from it, never from the text of a finding. A second non-enumerable property,
@@ -3674,9 +3671,7 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   // same refusal when the folder is checked; the record beside it is still checked.
   const pageLinked = isDir && Boolean(lstatOrNull(page)?.isSymbolicLink());
   if (pageLinked) unreadable(pageName, LINK_REFUSAL);
-  // The look file beside the page is the record it was drawn from. Only when the folder holds no
-  // look.json does the check read survey.json, the name records made before the look file existed.
-  // A look.json that is there but cannot be read is an error, never a fallback to survey.json.
+  // The look file beside the page is the record it was drawn from.
   const dir = path.dirname(page);
   const recordOf = (name) => {
     const file = path.join(dir, name);
@@ -3696,7 +3691,6 @@ export function checkTarget(given, { choice: choiceName = 'CHOICE.md' } = {}) {
   const lookStat = lstatOrNull(path.join(dir, 'look.json'));
   if (lookStat?.isSymbolicLink()) unreadable('look.json', LINK_REFUSAL);
   else if (lookStat) survey = recordOf('look.json');
-  else if (lstatOrNull(path.join(dir, 'survey.json'))) survey = recordOf('survey.json');
   else {
     fileStatus['look.json'] = 'missing';
     // A revision folder keeps the look its page was drawn from; with neither file the folder is not complete.
@@ -3800,9 +3794,8 @@ function isRecordFolder(dir) {
 }
 
 /**
- * The --frame-look mode: the frame-look block the revision folder's look record generates (look.json, or survey.json
- * when the folder holds no look.json, as the check reads it), built by frameLookPlan only after the check's own shape
- * check passes. The output is that CSS alone (computed #rrggbb values and a color-scheme line, never record text), so
+ * The --frame-look mode: the frame-look block the revision folder's look record (look.json) generates, built by
+ * frameLookPlan only after the check's own shape check passes. The output is that CSS alone (computed #rrggbb values and a color-scheme line, never record text), so
  * it prints with its real newlines. A record that is missing, a link, over the cap, unreadable, not JSON or of the wrong
  * shape, or one that generates no block, is an input error.
  */
@@ -3813,7 +3806,7 @@ function frameLookOutput(raw) {
   if (refusal) return fail(linkRefusalText(path.basename(dir), refusal, dir));
   const dirStat = lstatOrNull(dir);
   if (!dirStat?.isDirectory()) return fail('a revision folder holding look.json expected');
-  const name = lstatOrNull(path.join(dir, 'look.json')) || !lstatOrNull(path.join(dir, 'survey.json')) ? 'look.json' : 'survey.json';
+  const name = 'look.json';
   const file = path.join(dir, name);
   if (!lstatOrNull(file)) return fail(`${name} is missing`);
   const read = readCapped(file, CAPS[name]);

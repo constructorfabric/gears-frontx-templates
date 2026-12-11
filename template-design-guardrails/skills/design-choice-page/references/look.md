@@ -1,6 +1,6 @@
 # The look file
 
-`look.json` lies beside `proposal.html` in the revision folder and holds what the page was drawn from: the app's own values, the drawing kit classes its parts carry, and the app's logo. `scripts/check-proposal.mjs` reads it on every check and fails a page that disagrees with it; when the folder holds none, the check reads `survey.json`, the name records made before the look file kept. The project's own survey tool writes the look file when the project has one; when there is none, fill it by hand as "Filling it by hand" below shows. Without any look file the frame and the drawing kit draw in the browser's system colours (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`), so the page still reads; the frame-look and app-look blocks below fill in the app's own values when the look file gives them.
+`look.json` lies beside `proposal.html` in the revision folder and holds what the page was drawn from: the app's own values, the drawing kit classes its parts carry, and the app's logo. `scripts/check-proposal.mjs` reads it on every check and fails a page that disagrees with it. The project's own survey tool writes the look file when the project has one; when there is none, fill it by hand as "Filling it by hand" below shows. Without any look file the frame and the drawing kit draw in the browser's system colours (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`), so the page still reads; the frame-look and app-look blocks below fill in the app's own values when the look file gives them.
 
 ## The keys
 

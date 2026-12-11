@@ -5,8 +5,8 @@
  * - every worked example under assets/proposals checks clean, and the page
  *   skeleton with its placeholders filled minimally passes the frame
  *   comparison;
- * - the look file loader: look.json first, survey.json only for records made
- *   before the look file, no fallback over a broken look.json, no link read;
+ * - the look file loader: look.json only (a survey.json beside it is not read),
+ *   no link read;
  * - the skeleton's runtime helpers (stripFit, answerText) at their edge
  *   cases, lifted out of the skeleton's own script blocks;
  * - the restored page styles, read from this skill alone: the skeleton's
@@ -168,9 +168,10 @@ describe('the look file loader of checkTarget', () => {
     expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
   });
 
-  it('uses survey.json when only it lies beside the page (older records)', () => {
-    const findings = check.checkTarget(make({ 'survey.json': LOOK }));
-    expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
+  it('reads no survey.json: a folder holding only it is a folder with no look file', () => {
+    const findings = check.checkTarget(make({ 'survey.json': LOOK })).join('\n');
+    expect(findings).not.toContain('#123456');
+    expect(findings).toContain('look.json');
   });
 
   it('reads no look file from outside the revision folder', () => {
@@ -180,40 +181,26 @@ describe('the look file loader of checkTarget', () => {
     expect(findings.join('\n')).not.toContain('#123456');
   });
 
-  it('lets look.json win over survey.json when both lie beside the page', () => {
-    const findings = check.checkTarget(make({
-      'look.json': LOOK,
-      'survey.json': LOOK.replace('#123456', '#654321'),
-    }));
-    expect(findings.join('\n')).toContain('--d-line is "#0a0a0a" but the look file gives #123456');
-    expect(findings.join('\n')).not.toContain('#654321');
-  });
-
-  it('errors on a broken look.json instead of falling back to survey.json', () => {
-    const findings = check.checkTarget(make({ 'look.json': '{not json', 'survey.json': LOOK }));
+  it('errors on a broken look.json', () => {
+    const findings = check.checkTarget(make({ 'look.json': '{not json' }));
     expect(findings.join('\n')).toContain('look.json: [record] not valid JSON');
-    expect(findings.join('\n')).not.toContain('#123456');
   });
 
-  it('refuses a look.json that is a symbolic link, with no fallback to survey.json', () => {
+  it('refuses a look.json that is a symbolic link, without reading through it', () => {
     const outside = path.join(tmp, `dcp-look-src-${Math.random().toString(36).slice(2)}.json`);
     writeFileSync(outside, LOOK);
-    const dir = make({ 'survey.json': LOOK.replace('#123456', '#654321') }, { link: { name: 'look.json', target: outside } });
+    const dir = make({}, { link: { name: 'look.json', target: outside } });
     const text = check.checkTarget(dir).join('\n');
     expect(text).toContain('look.json: [record] a symbolic link');
     expect(text).not.toContain('#123456');
-    expect(text).not.toContain('#654321');
     rmSync(outside);
   });
 
-  it('refuses a survey.json that is a symbolic link', () => {
-    const outside = path.join(tmp, `dcp-survey-src-${Math.random().toString(36).slice(2)}.json`);
-    writeFileSync(outside, LOOK);
-    const dir = make({}, { link: { name: 'survey.json', target: outside } });
-    const text = check.checkTarget(dir).join('\n');
-    expect(text).toContain('survey.json: [record] a symbolic link');
-    expect(text).not.toContain('#123456');
-    rmSync(outside);
+  it('--frame-look reads no survey.json', () => {
+    const dir = make({ 'survey.json': LOOK });
+    const lines = [];
+    expect(check.main(['--frame-look', dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) })).toBe(2);
+    expect(lines).toEqual(['--frame-look: look.json is missing']);
   });
 
   it('refuses a look.json over its byte cap', () => {
@@ -1499,7 +1486,7 @@ describe('the generated frame-look block', () => {
 
   it('refuses an alpha past the range that is parsed in look.json, on the page beside it and for --frame-look', () => {
     // This skill's own record name: the record finding, the page finding and the --frame-look refusal of one revision
-    // folder that holds look.json. The other values past the range are the shared test's, read through survey.json.
+    // folder that holds look.json. The other values past the range are the shared test's below.
     const value = 'rgb(0 0 0 / 1e999)';
     const why = 'its alpha number is outside the range of numbers that is parsed';
     const dir = path.join(tmp, `dcp-unread-alpha-${Math.random().toString(36).slice(2)}`);
@@ -1777,13 +1764,13 @@ describe('the generated frame-look block', () => {
           expect(appLook('bg', value), value).toEqual([`[app-look] --d-bg is not a colour: ${why}`]);
           const dir = path.join(root, String(cases.findIndex((c) => c[0] === value)), 'notes', 'r1');
           mkdirSync(dir, { recursive: true });
-          writeFileSync(path.join(dir, 'survey.json'), JSON.stringify({ look: { bg: '#ffffff', text: value } }));
+          writeFileSync(path.join(dir, 'look.json'), JSON.stringify({ look: { bg: '#ffffff', text: value } }));
           const lines = [];
           check.main([dir], { log: (s) => lines.push(s), error: (s) => lines.push(s) });
-          expect(lines.join('\n'), value).toContain(`survey.json: [record] look.text is not a colour: ${why};`);
+          expect(lines.join('\n'), value).toContain(`look.json: [record] look.text is not a colour: ${why};`);
           const frame = [];
           expect(check.main(['--frame-look', dir], { log: (s) => frame.push(s), error: (s) => frame.push(s) }), value).toBe(2);
-          expect(frame, value).toEqual(['--frame-look: survey.json is not a valid look record; check the revision folder for its findings']);
+          expect(frame, value).toEqual(['--frame-look: look.json is not a valid look record; check the revision folder for its findings']);
           expect(check.frameLookPlan({ look: { bg: '#ffffff', text: value } }), value).toMatchObject({ css: '', included: [], fallback: [] });
           expect([lookValueFits('text', value), lookValueWhy('text', value)], value).toEqual([false, why]);
         }
@@ -3241,10 +3228,9 @@ describe('the publication of a record, a refusal, and a record folder the check 
     expect(check.entryState(page)).toBe('damaged');
   });
 
-  it('reads a survey.json finding as a look file finding, and repairs any CHOICE.md finding first', () => {
+  it('reads a look.json finding as a look file finding, and repairs any CHOICE.md finding first', () => {
     const page = copyOf();
-    rmSync(path.join(page, 'r2/look.json'));
-    writeFileSync(path.join(page, 'r2/survey.json'), '{');
+    writeFileSync(path.join(page, 'r2/look.json'), '{');
     expect(check.entryState(page)).toBe('page-findings');
     writeFileSync(choice(page, 'r2'), set(readText(choice(page, 'r2')), 'Purpose', ''));
     expect(check.entryState(page)).toBe('record-findings');
@@ -4786,16 +4772,7 @@ describe('the page checks both design skills share', () => {
   // (security review 2 of design-choice-page, below the bar 2). The logo definition paints its own colours, so a paint
   // server in it would give an svg outside the logo a colour of its own; the definition is the record's brandDefs as
   // a whole, or with no record only symbol#brand-mark; outside a logo and a drawing nothing embeds an image or a document.
-  const recordOf = (rel) => {
-    for (const name of ['look.json', 'survey.json']) {
-      try {
-        return JSON.parse(readFileSync(path.join(skill, 'assets/proposals', rel, name), 'utf8'));
-      } catch {
-        // The other skill names its look record the other way.
-      }
-    }
-    throw new Error(`no look record in ${rel}`);
-  };
+  const recordOf = (rel) => JSON.parse(readFileSync(path.join(skill, 'assets/proposals', rel, 'look.json'), 'utf8'));
   const PAINT = (tag, k, v) => `[colour] <${tag}> paints ${k}=${JSON.stringify(v)}; outside the logos the checks read an svg paints only with none, currentColor, url(#id) of an element of this page outside the logos the checks read, or var() of a frame colour (var(--text))`;
   const EMBEDS = (tag) => `[external] <${tag}> embeds an image or another document outside a logo (.d-logo) and a drawing; the page draws its pictures, the app's own logo goes in .d-logo`;
   const RED = '<linearGradient id="g"><stop offset="0" stop-color="#ff0000"/></linearGradient>';
