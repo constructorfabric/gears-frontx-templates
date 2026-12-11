@@ -165,3 +165,25 @@ describe('a record whose Status is missing, unknown or mixed: the answer goes in
     expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
   });
 });
+
+describe('a refusal scoped to its request: the Request line of declined.md', () => {
+  const DECLINED = '# Declined\n\n- Date: 2026-12-08\n- Person\'s words: "Forget it."\n';
+  const page = '.frontx/proposals/tasks';
+  const lay = (text) => {
+    const root = project();
+    mkdirSync(path.join(root, page));
+    writeFileSync(path.join(root, page, 'declined.md'), text);
+    return root;
+  };
+
+  it('reads a declined.md with its Request, and an older one without it, as declined', () => {
+    for (const text of [`${DECLINED}- Request: "Add a Tasks page."\n`, DECLINED]) {
+      expect(check(lay(text), page)).toEqual({ code: 0, lines: ['state: declined', 'clean: 0 findings'] });
+    }
+  });
+
+  it('names a Request that is not quoted, or given twice, and the page folder damaged', () => {
+    expect(check(lay(`${DECLINED}- Request: Add a Tasks page.\n`), page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Request:" is not quoted word for word, in double quotes', 'state: damaged', '1 finding(s)'] });
+    expect(check(lay(`${DECLINED}- Request: "Add a Tasks page."\n- Request: "Add a Docs page."\n`), page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Request:" stands on more than one line; write it once', 'state: damaged', '1 finding(s)'] });
+  });
+});

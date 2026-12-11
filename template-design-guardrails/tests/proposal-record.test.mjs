@@ -444,7 +444,11 @@ describe('the table of references/record.md, "Entering again"', () => {
         'the person already gave the design, or the change is small': 'Publish `skipped.md`',
         'anything else': 'publish `offered.md` into each page folder the offer line covers and end the turn; build nothing.',
       },
-      declined: { 'the person asks to see the page drawn': 'Start `r1`: `references/propose.md`.', 'anything else': 'Hand the build back with no choice and no new offer' },
+      declined: {
+        'the person asks to see the page drawn': 'Start `r1`: `references/propose.md`.',
+        'a request other than the one the Request of `declined.md` quotes': 'judged afresh by `references/offer.md`, as row 1, with no mark published',
+        'anything else': 'Hand the build back with no choice and no new offer',
+      },
       skipped: {
         'the pending request `skipped.md` records': 'Hand the build back with no choice and no new offer',
         'the person asks to see the page drawn': 'Start `r1`: `references/propose.md`.',
@@ -459,7 +463,11 @@ describe('the table of references/record.md, "Entering again"', () => {
         'a reply that answers the framing questions': 'Keep the folder and do not run the survey again',
         'anything else, or none': 'Draw nothing on a guess',
       },
-      'revision-declined': { 'a request to see a design again': NEW_FIRST, 'anything else': 'Hand back no chosen design, with the revision folder and the recorded refusal' },
+      'revision-declined': {
+        'a request to see a design again': NEW_FIRST,
+        "a request other than the one the revision's Request quotes": 'judged afresh by `references/offer.md`, "After a choice", with no mark published',
+        'anything else': 'Hand back no chosen design, with the revision folder and the recorded refusal',
+      },
       'page-findings': {
         'Status selected: none, or the same pending build': 'Hand that revision folder back to the build (`references/build.md`, "Hand-off") and name the findings; ask nothing.',
         'Status selected: anything else': 'As row 14.',
@@ -473,6 +481,7 @@ describe('the table of references/record.md, "Entering again"', () => {
       selected: {
         'the same pending build, on any later entry, also right after the hand-off': 'hand that revision folder back at once',
         'the build was started on the choice and stopped before it finished': 'no new proposal, no redraw',
+        'the request the latest `skipped.md` records': 'The skip stands: no new suggestion to draw it',
         'a small change to the page already built (a fix, one more field, a text change)': 'publish `skipped.md` for that request',
         'a substantial new design request': NEW_FIRST,
       },

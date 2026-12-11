@@ -3063,11 +3063,13 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
 export const CAPS = { 'proposal.html': 2 * 1024 * 1024, 'survey.json': 2 * 1024 * 1024, 'CHOICE.md': 256 * 1024, 'offered.md': 256 * 1024, 'declined.md': 256 * 1024, 'skipped.md': 256 * 1024 };
 /**
  * The marks of a page folder with no revision yet (references/record.md, "Marks"): each one's heading and its lines,
- * a date or a quoted value. A mark counts only when it is whole.
+ * a date or a quoted value, and the lines that may be left out (`optional`), checked when given. A mark counts only when
+ * it is whole. The Request of declined.md scopes the refusal to that request; an older one without it refuses every
+ * request.
  */
 const MARKS = {
   'offered.md': { heading: '# Offered', lines: [['Date', 'date'], ['Offer', 'quoted'], ['Request', 'quoted']] },
-  'declined.md': { heading: '# Declined', lines: [['Date', 'date'], ["Person's words", 'quoted']] },
+  'declined.md': { heading: '# Declined', lines: [['Date', 'date'], ["Person's words", 'quoted']], optional: [['Request', 'quoted']] },
   'skipped.md': { heading: '# Skipped', lines: [['Date', 'date'], ['Request', 'quoted'], ['Reason', 'quoted']] },
 };
 /**
@@ -3284,12 +3286,13 @@ const unreadFindings = (found) => found.filter((f) => found.fileStatus[fileOf(f)
 
 /** What is wrong with a mark (references/record.md, "Marks"): its heading, its date and its quoted lines. */
 function markTextFindings(kind, text) {
-  const { heading, lines } = MARKS[kind];
+  const { heading, lines, optional = [] } = MARKS[kind];
   const out = [];
   const first = text.split('\n').find((l) => l.trim() !== '');
   if (first?.trim() !== heading) out.push(`[record] does not start with the heading "${heading}"`);
   const field = (label) => new RegExp(`^- ${label}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim();
-  for (const label of [...lines.map(([l]) => l), ...(kind === 'skipped.md' ? ["Person's words"] : [])]) if (labelLines(text, label) > 1) out.push(`[record] ${TWICE(label)}`);
+  for (const label of [...lines.map(([l]) => l), ...optional.map(([l]) => l), ...(kind === 'skipped.md' ? ["Person's words"] : [])]) if (labelLines(text, label) > 1) out.push(`[record] ${TWICE(label)}`);
+  for (const [label] of optional) if (labelLines(text, label) && !isQuoted(field(label))) out.push(`[record] "- ${label}:" is not quoted word for word, in double quotes`);
   for (const [label, shape] of lines) {
     const value = field(label);
     if (shape === 'date' && !isDate(value)) out.push(`[record] "- ${label}: <YYYY-MM-DD>" is missing or not a date`);
