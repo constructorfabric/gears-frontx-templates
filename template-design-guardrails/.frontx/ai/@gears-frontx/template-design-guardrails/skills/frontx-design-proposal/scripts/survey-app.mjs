@@ -4,7 +4,7 @@
  * (references/propose.md, step 1). Reads files only; no model, no build, no
  * browser, no network.
  *
- *   node survey-app.mjs [--project <root>] [--json] [--out <file>]
+ *   node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]
  *
  * It reports the app as it renders, not as the kit would draw it:
  * - screens: the screen extensions the app registers and shows. A package
@@ -138,11 +138,12 @@ export { LOOK_KINDS, asciiTrim, LOOK_VALUE_CAPS, fontFamilyList, lookValueFits, 
   FRAME_DERIVED_VARS, FRAME_LOOK_GROUPS, frameLookPlan, RASTER_CAP, SVG_ELEMENTS, svgName, SVG_ATTRIBUTES,
   safeSvgValue, withoutBlocks, BRAND_USE, visible } from './page-values.mjs';
 
-const USAGE = `usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]
+const USAGE = `usage: node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]
 
   --project <root>   The FrontX project root (default: the current folder)
   --json             Print only the JSON
   --out <file>       Write the JSON to <file> (for example the revision's survey.json)
+  --request <text>   The request the survey is made for, word for word, kept as "request" in the JSON
   --help             Print this message
 
 Exit 0 everything resolved, 1 something unresolved, 2 input error.`;
@@ -2503,13 +2504,13 @@ export function readable(result) {
 }
 
 function parseArgs(argv) {
-  const opts = { project: '.', json: false, out: null, help: false };
+  const opts = { project: '.', json: false, out: null, request: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--json') opts.json = true;
-    else if (arg === '--project' || arg === '--out') {
-      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${arg === '--out' ? 'file' : 'folder'}`);
+    else if (arg === '--project' || arg === '--out' || arg === '--request') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${{ '--out': 'file', '--project': 'folder', '--request': 'text' }[arg]}`);
       opts[arg.slice(2)] = argv[(i += 1)];
     } else throw new Error(`unknown argument: ${arg}`);
   }
@@ -2596,7 +2597,9 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   try { result = survey(root); } catch (err) { error(`the survey could not read the project: ${visible(err.message)}`); return 2; }
   // JSON escapes the control characters below 0x20 and its own lines break only between values; visible() escapes the
   // rest of its list line by line, as a JSON escape, so the printed and the saved JSON carry none raw.
-  const json = JSON.stringify({ ...result, project: '.' }, null, 2).split('\n').map(visible).join('\n');
+  // The request is kept beside the survey: when the step stops after the framing questions, the next entry reads it
+  // from here (references/record.md, "Entering again", surveyed).
+  const json = JSON.stringify({ ...result, project: '.', ...(opts.request === null ? {} : { request: opts.request }) }, null, 2).split('\n').map(visible).join('\n');
   if (opts.out) {
     const problem = writeOut(opts.out, `${json}\n`, root);
     if (problem) { error(`cannot write ${visible(opts.out)}: ${visible(problem)}`); return 2; }

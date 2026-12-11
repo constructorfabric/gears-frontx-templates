@@ -32,15 +32,17 @@ ls .frontx/proposals/ 2>/dev/null
 node "$S/scripts/check-proposal.mjs" ".frontx/proposals/<page-id>"
 ```
 
-Every entry checks the page's folder first and acts on the row its `state:` line names in the table of `references/record.md`, "Entering again"; it decides before anything here. The `r1` commands below are only for the rows that start `r1`: a page with no revision yet, its folder empty or holding only an offer, decline or skip mark (an offer mark's Request is the request to draw, and a skip mark's Request is the pending work the step skipped for). Never start a second page id for the same page without the person's word.
+Every entry checks the page's folder first and acts on the row its `state:` line names in the table of `references/record.md`, "Entering again"; it decides before anything here. The `r1` commands below are only for the rows that start `r1`: a page with no revision yet, its folder empty or holding only an offer, decline or skip mark (an offer mark's Request is the request to draw, and a skip mark's Request is the pending work the step skipped for). A `surveyed` page (its `r1` holding `survey.json` alone) skips step 1 and continues at step 2. Never start a second page id for the same page without the person's word.
 
 ## 1. Survey the app
 
 One command surveys the app and saves `survey.json` in the revision folder. Pick the page id first (`team-tasks`): lower-case letters and digits in words joined by single hyphens, nothing else, so it is safe in a path and a shell line, and never shaped like a revision (`r1`, `r12`), which would read as a revision folder (checked); step 2 refers back to it:
 
 ```bash
-node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/r1/survey.json"
+node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/r1/survey.json" --request '<the request, word for word>'
 ```
+
+`--request` keeps the request to draw, word for word, as `request` in `survey.json`, so an entry after the framing questions finds it (`references/record.md`, "Entering again", `surveyed`). Write it in single quotes, each `'` in it as `'\''`, so the shell reads none of it.
 
 It prints a short list (`--json` prints only the JSON instead); `--out` follows the link rule of `references/record.md` ("Entering again"): a symbolic link at any level of its path, the file included, is refused with the link named, so give the real path; the only exception is the working folder and its parents. It writes only into a page folder with no revision yet (no record, or only an offer, decline or skip mark) or into its unfinished highest revision; in any other entry state it writes nothing and names the state, since a written revision's `survey.json` is part of its record. Its target is only a file named `survey.json` in a revision folder of a page folder that sits directly in `.frontx/proposals` of the project it surveys (`--project`), the two compared on their real paths; any other path, another project's proposals folder included, is refused with the rule it breaks. The list holds:
 
@@ -61,7 +63,7 @@ The survey reads CSS approximately: it does not track quotes inside declaration 
 
 ## 2. Frame the request
 
-Before any design decision, read the project's recorded patterns (`../frontx-design/references/design-md.md`, "Patterns in use"): `DESIGN-PATTERNS.md` at the project root, which the survey lists among the design files when the project has one. Apply "Kit in use" and "Pattern choice" in `../frontx-design/references/components.md` to every page solution before drawing it, including the page frame, headers, card families, lists, controls and state presentations. Choose the solution before choosing the drawing block that represents it. Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire.
+Before any design decision, read the project's recorded patterns (`../frontx-design/references/design-md.md`, "Patterns in use"): `DESIGN-PATTERNS.md` at the project root, which the survey lists among the design files when the project has one. Apply "Kit in use" and "Pattern choice" in `../frontx-design/references/components.md` to every page solution before drawing it, including the page frame, headers, card families, lists, controls and state presentations. Choose the solution before choosing the drawing block that represents it. Restate the request to the person in one or two sentences. Then ask at most three questions, and only those whose answers change the drawing: who uses it, the one thing they do there, what must be on the screen. When the request already answers them, or nobody can answer (a run without a person), ask nothing: draw, and list the assumptions on the page. Never a questionnaire. Asking them ends the turn with the revision folder holding `survey.json` alone: the page folder is then `surveyed` (`references/record.md`, "Entering again", row 6), which is kept, and the next entry continues here with the recorded `survey.json`, never running the survey again. The person's reply is the answer to the questions only when it answers them; otherwise ask them again from the request, and draw nothing on a guess.
 
 Write down, in the person's words where possible:
 

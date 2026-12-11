@@ -17,12 +17,15 @@ The old page is not changed: it records what was shown.
 
 ## 2. Copy and edit by sections
 
+The survey comes first, only when it must be run again: `r<n>`'s `survey.json` is missing or invalid, or the app changed. Then make the folder and survey into it before anything is copied: `mkdir ".frontx/proposals/<page-id>/r<n+1>"`, then `node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/r<n+1>/survey.json" --request '<the request this revision answers, word for word>'` (quoted as `references/propose.md`, step 1, says). When the new request needs the framing questions of `references/propose.md`, step 2, ask them now: the turn ends with `r<n+1>` holding `survey.json` alone, `surveyed` (`references/record.md`, "Entering again", row 6), and the next entry continues here, after the survey, with the copy below; the survey is not run again. Otherwise go on with the copy at once.
+
 ```bash
-mkdir ".frontx/proposals/<page-id>/r<n+1>" &&
-(for f in ".frontx/proposals/<page-id>/r<n>"/*; do [ "${f##*/}" = CHOICE.md ] || cp -R "$f" ".frontx/proposals/<page-id>/r<n+1>/" || exit 1; done)
+d=".frontx/proposals/<page-id>/r<n+1>"
+{ mkdir "$d" || [ "$(ls -A "$d")" = survey.json ]; } &&
+(for f in ".frontx/proposals/<page-id>/r<n>"/*; do n="${f##*/}"; [ "$n" = CHOICE.md ] || { [ "$n" = survey.json ] && [ -e "$d/survey.json" ]; } || cp -R "$f" "$d/" || exit 1; done)
 ```
 
-Every file of `r<n>` but its CHOICE.md is copied: the page, `survey.json` and anything else beside them; a hidden temporary file is not. `mkdir` stops when `r<n+1>` exists already, and the loop stops at the first file that fails to copy and returns nonzero (the subshell keeps `exit` from closing the shell it runs in). CHOICE.md is never copied, so a copy stopped at any point leaves no record in `r<n+1>`, never half of one: the folder is unfinished (`references/record.md`, "Entering again", invariant 3) until step 3 publishes its own.
+Every file of `r<n>` but its CHOICE.md is copied: the page, `survey.json` and anything else beside them; a hidden temporary file is not, and neither is `survey.json` when the survey above already wrote one into `r<n+1>`. The copy stops when `r<n+1>` exists already holding anything but that `survey.json` alone, and the loop stops at the first file that fails to copy and returns nonzero (the subshell keeps `exit` from closing the shell it runs in). CHOICE.md is never copied, so a copy stopped at any point leaves no record in `r<n+1>`, never half of one: the folder is unfinished (`references/record.md`, "Entering again", invariant 3) until step 3 publishes its own.
 
 Edit `r<n+1>/proposal.html` by whole sections, never by restyling: add, move, replace or delete sections and drawings. Typical moves:
 

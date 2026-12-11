@@ -1132,10 +1132,13 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(path.dirname(file), { recursive: true });
     linkSync(target, file);
+    // A page beside it keeps the revision unfinished (uncommitted), so --out may write there again; survey.json alone
+    // would be a surveyed revision, whose survey is not run again.
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
     for (let run = 0; run < 2; run += 1) {
       expect(fromTemp(['--project', root, '--out', file], silent().io)).toBe(0);
       expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');
-      expect(readdirSync(path.dirname(file))).toEqual(['survey.json']);
+      expect(readdirSync(path.dirname(file)).sort()).toEqual(['proposal.html', 'survey.json']);
     }
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
   });
@@ -1181,6 +1184,8 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     const file = path.join(root, PROPOSAL_OUT);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, '{}\n');
+    // A page beside it keeps the revision unfinished (uncommitted), not surveyed, so --out writes over the file.
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
     chmodSync(file, 0o2644);
     // A system that does not let the owner set the setgid bit here has nothing to copy.
     if ((statSync(file).mode & 0o7777) !== 0o2644) ctx.skip();
@@ -1235,6 +1240,9 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(survey.main(['--project', root, '--out', file], refused.io)).toBe(2);
     expect(refused.out).toEqual([linkRefusal(file, link)]);
     expect(existsSync(path.join(root, '.frontx'))).toBe(false);
+    // A page beside it keeps the revision unfinished (uncommitted), so the second run writes again, not surveyed.
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(path.join(path.dirname(file), 'proposal.html'), '');
     for (const given of [file, path.relative(tmpdir(), file)]) {
       expect(fromTemp(['--project', root, '--out', given], silent().io)).toBe(0);
       expect(JSON.parse(readFileSync(file, 'utf8')).project).toBe('.');

@@ -750,7 +750,7 @@ describe('the generated frame-look block', () => {
       .replace('<div class="topbar">', `<div class="topbar" style="--note: #ffffff${forged.join('')}">`);
     writeFileSync(path.join(revision, 'proposal.html'), html);
     writeFileSync(path.join(revision, 'survey.json'), `${JSON.stringify({ look: FULL }, null, 2)}\n`);
-    // A record naming its revision, so the page folder's check reaches the page (row 10, with the page's findings).
+    // A record naming its revision, so the page folder's check reaches the page (row 11, with the page's findings).
     writeFileSync(path.join(revision, 'CHOICE.md'), '- Revision: r1\n');
     for (const target of [revision, path.join(revision, 'proposal.html'), page]) {
       const lines = [];

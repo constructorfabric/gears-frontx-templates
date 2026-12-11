@@ -158,18 +158,19 @@ describe('the entry state of a page folder, over every state of its marks and it
       if (present.includes('declined.md')) return 'declined';
       return present.includes('skipped.md') ? 'skipped' : 'offered';
     }
-    // Row 5: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 6.
+    // Rows 5 and 6: no CHOICE.md, or a bare copy of the template, over a revision that is written or absent; else row 7.
+    // With survey.json alone (no CHOICE.md, no page) it is row 6, kept; otherwise row 5, removed.
     const WRITTEN = ['replaced', 'selected', 'declined', 'selected-invalid', 'declined-invalid', 'awaiting', 'missing'];
-    if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : 'uncommitted';
-    // Row 6: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
+    if (['absent', 'template'].includes(c.d4)) return c.top >= 2 && !WRITTEN.includes(c.prev) ? 'damaged' : c.d4 === 'absent' && !c.page ? 'surveyed' : 'uncommitted';
+    // Row 7: a CHOICE.md that cannot be read, or whose Revision names another revision or keeps the placeholder.
     if (c.d4 !== 'names-it') return 'damaged';
-    // Row 6: the pair of row 8 (the successor names it under Replaces) with a finding in the revision before.
+    // Row 7: the pair of row 9 (the successor names it under Replaces) with a finding in the revision before.
     const pair = c.top === 2 && c.rep === 'r1' && ANSWERED.includes(c.prev) && c.d7 === 'awaiting';
     if (pair && c.prev.endsWith('-invalid')) return 'damaged';
-    // Row 6: the revision before the highest is damaged.
+    // Row 7: the revision before the highest is damaged.
     if (c.top === 2 && ['not-a-file', 'over-cap', 'malformed', 'names-another'].includes(c.prev)) return 'damaged';
     if (!c.page) return 'page-missing';
-    // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 10), not a broken lineage.
+    // Replaces "none" or no revision name in r2 is a finding of its own CHOICE.md (row 11), not a broken lineage.
     const recordFinding = ['record', 'both'].includes(c.d8) || ['mixed', 'unknown'].includes(c.d7) || (c.top === 2 && ['none', 'R1'].includes(c.rep));
     if (pair) return recordFinding ? 'record-findings' : 'replace-pending';
     if ((c.top === 2 && (c.rep === 'r3' || c.prev !== 'replaced')) || ['replaced-from-selected', 'replaced-from-declined'].includes(c.d7)) return 'lineage-broken';
@@ -451,14 +452,18 @@ describe('the table of references/record.md, "Entering again"', () => {
         'a refusal, or a wish to build at once (a reply that continues the pending build request declines the offer by omission)': 'Publish `declined.md` into each page folder the offer line covered',
         'silence, or an unrelated request': 'build nothing, offer nothing again',
       },
+      surveyed: {
+        'a reply that answers the framing questions': 'Keep the folder and do not run the survey again',
+        'anything else, or none': 'Draw nothing on a guess',
+      },
       'revision-declined': { 'a request to see a design again': NEW_FIRST, 'anything else': 'Hand back no chosen design, with the revision folder and the recorded refusal' },
       'page-findings': {
         'Status selected: none, or the same pending build': 'Hand that revision folder back to the build (`references/build.md`, "Hand-off") and name the findings; ask nothing.',
-        'Status selected: anything else': 'As row 13.',
-        'Status replaced: any': 'As row 15, and name the findings.',
+        'Status selected: anything else': 'As row 14.',
+        'Status replaced: any': 'As row 16, and name the findings.',
         'a reply that carries a choice': ANSWER,
         'an explicit refusal': `${REFUSE}; check again.`,
-        'keep this page': 'Ask the one short question that settles the choice, as row 14 does.',
+        'keep this page': 'Ask the one short question that settles the choice, as row 15 does.',
         'a request to see changes before choosing': FEEDBACK_FIRST,
         'a reply that is not a choice, or none': 'keep this page and choose, or draw the next revision',
       },
@@ -693,7 +698,7 @@ describe('the publication of a record and a mark, and a record folder the check 
     cpSync(path.join(example, 'r2/survey.json'), path.join(page, 'r9999999999999999/survey.json'));
     const out = run(page);
     // The written r10000000000000000 is the highest: its record stands, and the unwritten r9999999999999999
-    // beside it breaks the lineage (row 9), naming no folder for removal.
+    // beside it breaks the lineage (row 10), naming no folder for removal.
     expect(out.lines).not.toContain('state: uncommitted');
     expect(out.lines.some((l) => l.includes('removed before the record is read again'))).toBe(false);
     expect(out.lines).toContain('state: lineage-broken');
@@ -789,8 +794,8 @@ describe('the publication of a record and a mark, and a record folder the check 
       [recordIn(1, 'selected'), recordIn(2, 'declined'), 'lineage-broken'],
       [readText(path.join(example, 'r1/CHOICE.md')), recordIn(2, 'declined'), 'revision-declined'],
       [readText(path.join(example, 'r1/CHOICE.md')), recordIn(2, 'replaced-from-declined'), 'lineage-broken'],
-      // Row 6 takes the pair only when r2 names r1 under Replaces: r1 with a finding beside an r2 that names another
-      // revision is no pair, so row 9 applies, the lineage broken.
+      // Row 7 takes the pair only when r2 names r1 under Replaces: r1 with a finding beside an r2 that names another
+      // revision is no pair, so row 10 applies, the lineage broken.
       [set(recordIn(1, 'selected'), 'Purpose', ''), set(awaiting, 'Replaces', 'r3'), 'lineage-broken'],
     ]) {
       writeFileSync(r1, first);

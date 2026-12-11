@@ -3127,6 +3127,7 @@ function surveyShape(survey) {
     }
   }
   if (survey.brandDefs !== undefined && survey.brandDefs !== null && typeof survey.brandDefs !== 'string') wrong.push('brandDefs is neither text nor null');
+  if (survey.request !== undefined && typeof survey.request !== 'string') wrong.push('request is not text');
   const mark = survey.brandMark;
   if (mark !== undefined && mark !== null) {
     // The mark shapes are the ones this skill's references document for brandMark; an unknown kind is refused
@@ -3366,6 +3367,14 @@ function entryOf(at) {
     if (below && below.kind !== 'written') return damaged([`${clip(top)}: [record] ${rec.why}, an unfinished revision, above ${clip(prevName)}, which is not written either; both are kept and reported, never removed`, ...badMarks]);
     // A mark that is not valid beside it is damage first (the documented order): the folder is kept and reported.
     if (badMarks.length) return damaged(badMarks);
+    // The survey written and the framing questions asked, nothing drawn yet: survey.json, a regular file, is the only
+    // entry but a temporary record file, which is never part of the record. No page was shown, so the folder is kept
+    // and the next entry continues after the survey.
+    const inside = readdirSync(path.join(at, top)).filter((n) => !Object.values(TEMP_OF).includes(n));
+    if (inside.length === 1 && inside[0] === 'survey.json' && lstatOrNull(path.join(at, top, 'survey.json')).isFile()) {
+      const resume = below ? `references/revise.md, step 2, after the survey; Replaces names ${clip(prevName)}` : 'references/propose.md, step 2';
+      return { state: 'surveyed', top, findings: [`${clip(top)}: [record] survey.json alone: the framing questions were asked; kept, the next entry continues at ${resume}, the survey not run again`] };
+    }
     return { state: 'uncommitted', top, findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
@@ -3383,7 +3392,7 @@ function entryOf(at) {
   const pair = n > 1n && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
   if (pair) {
     const old = checkTarget(path.join(at, before));
-    // A missing page of the revision before is lost history, as row 7 is for the highest one: the pair is damaged, with
+    // A missing page of the revision before is lost history, as row 8 is for the highest one: the pair is damaged, with
     // the findings of its record, which is checked without the page.
     const lost = (f) => old.fileStatus[fileOf(f)] === 'unreadable' || fileOf(f) === 'CHOICE.md' || (fileOf(f) === 'proposal.html' && old.fileStatus['proposal.html'] === 'missing');
     const bad = old.filter(lost).map((f) => `${before}/${f}`);
@@ -3405,7 +3414,7 @@ function entryOf(at) {
     return { state: 'replace-pending', findings: [`${clip(before)}/CHOICE.md: [record] still ${prev.fields.get('Status')} while ${clip(top)} replaces it; its Status becomes replaced`] };
   }
   // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
-  // of CHOICE.md itself (row 10), the same as on r1.
+  // of CHOICE.md itself (row 11), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
   if (n > 1n && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
     const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
@@ -3499,6 +3508,7 @@ const INSTEAD = {
   'no-record': 'a drawing starts r1 (references/propose.md); a refusal before it is a whole declined.md ("Record a refusal")',
   declined: 'a request to see the page drawn starts r1 (references/propose.md); the refusal is never rewritten',
   uncommitted: 'only the record of the unfinished highest revision, Status awaiting selection, is published, into that revision',
+  surveyed: 'only the record of the surveyed highest revision, Status awaiting selection, is published, into that revision once its page is drawn',
   'replace-pending': 'finish the replacement first: the revision the highest one replaces gets Status replaced, its Status alone',
   'record-findings': 'publish the highest revision\'s record again with every filled decision field as it is; a value only the person gives is asked again',
   'revision-declined': 'a request to see a design again starts the next revision (references/revise.md); the declined revision is never reopened',
@@ -3517,6 +3527,7 @@ const INSTEAD = {
 const PUBLISH_CELLS = {
   declined: { 'mark-declined': { create: true, as: ['declined'] } },
   uncommitted: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
+  surveyed: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
   'replace-pending': { awaiting: { same: true }, 'replaced-st': { statusOnly: true, as: ['awaiting'] } },
   'record-findings': {
     awaiting: { H: true, as: ['awaiting', 'record-findings'] },

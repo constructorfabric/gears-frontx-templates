@@ -356,7 +356,7 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     const root = project();
     expect(documented('SKILL.md', '`scripts/survey-app.mjs` -')).toContain('`--help` prints the flags');
     let r = sh(root, 'SKILL.md', 'node "$S/scripts/survey-app.mjs" --help');
-    expect([r.status, r.first, r.stderr]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]', '']);
+    expect([r.status, r.first, r.stderr]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]', '']);
     expect(readFileSync(path.join(skill, 'scripts/check-proposal.mjs'), 'utf8')).toContain('  --help            Print this message');
     r = sh(root, 'SKILL.md', 'node "$S/scripts/check-proposal.mjs" --help');
     expect([r.status, r.first, r.stderr]).toEqual([0, 'usage: node check-proposal.mjs <proposal.html | revision-dir | page-dir | record file>', '']);

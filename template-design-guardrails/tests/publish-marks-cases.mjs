@@ -1,6 +1,7 @@
 /**
- * The cells of the publish table (references/record.md, "Publishing") that only this bundle has: the rows `skipped` and
- * `offered` and the columns of offered.md and skipped.md, the marks of its offer flow (references/offer.md). Data only,
+ * The cells of the publish table (references/record.md, "Publishing") that only this bundle has: the rows `skipped`,
+ * `offered` and `surveyed` and the columns of offered.md and skipped.md, the marks of its offer flow (references/offer.md)
+ * and the survey kept across the framing questions (references/propose.md, step 2). Data only,
  * read by publish.test.mjs beside publish-cases.mjs, in the same shapes.
  */
 
@@ -16,6 +17,8 @@ export const MARK_LAYOUTS = {
   skipped: { steps: [['rm', 'r1'], ['rm', 'r2'], ['text', 'skipped.md', SKIPPED]] },
   'skipped-offered': { state: 'skipped', steps: [['rm', 'r1'], ['rm', 'r2'], ['text', 'skipped.md', SKIPPED], ['text', 'offered.md', OFFERED]] },
   offered: { steps: [['rm', 'r1'], ['rm', 'r2'], ['text', 'offered.md', OFFERED]] },
+  // r2 holding survey.json alone over the written r1.
+  surveyed: { steps: [['rm', 'r2/CHOICE.md'], ['rm', 'r2/proposal.html']], H: 'r2', L: 'r1' },
 };
 
 const NO_REVISION = { awaiting: 'no-revision', selected: 'no-revision', 'declined-rec': 'no-revision', 'replaced-fb': 'no-revision', 'replaced-st': 'no-revision' };
@@ -31,6 +34,9 @@ export const MARK_TABLE = {
   'skipped-offered': { 'mark-declined': 'allowed:declined', 'mark-offered': 'create-exists' },
   offered: { ...NO_REVISION, 'mark-declined': 'allowed:declined', 'mark-offered': 'create-exists', 'mark-skipped': 'refused' },
   uncommitted: REFUSED,
+  // The cells of uncommitted. The record cell is allowed by the table, and refused here only by the state it would
+  // leave: no page is drawn in r2 yet.
+  surveyed: { awaiting: 'refused', selected: 'refused', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused', ...REFUSED },
   damaged: DAMAGED_GROUP,
   'page-missing': DAMAGED_GROUP,
   'replace-pending': REFUSED,

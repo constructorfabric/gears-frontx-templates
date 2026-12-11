@@ -159,7 +159,7 @@ describe('check-proposal.mjs on the worked examples', () => {
     const checked = run('check-proposal.mjs', [path.join(example, 'r1')]);
     expect([checked.status, checked.stdout.trim().split('\n').at(-1)]).toEqual([0, 'clean: 0 findings']);
     const help = run('survey-app.mjs', ['--help']);
-    expect([help.status, help.stdout.split('\n')[0]]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>]']);
+    expect([help.status, help.stdout.split('\n')[0]]).toEqual([0, 'usage: node survey-app.mjs [--project <root>] [--json] [--out <file>] [--request <text>]']);
   });
 
   it('exits 0 clean, 1 with findings, 2 on bad input', () => {
