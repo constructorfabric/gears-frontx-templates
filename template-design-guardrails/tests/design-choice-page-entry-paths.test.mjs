@@ -256,6 +256,11 @@ describe('a first run, before the record folder is made', () => {
     expect(check(root, 'docs/proposals/team-tasks')).toEqual({ code: 2, lines: ['no such file or folder: docs/proposals/team-tasks'] });
     expect(check(root, 'records/team-tasks')).toEqual({ code: 2, lines: ['no such file or folder: records/team-tasks'] });
     expect(check(root, 'proposals/team-tasks/r1')).toEqual({ code: 2, lines: ['no such file or folder: proposals/team-tasks/r1'] });
+    mkdirSync(path.join(root, 'docs'));
+    expect(check(root, 'docs/proposals/team-tasks')).toEqual({ code: 2, lines: ['no such file or folder: docs/proposals/team-tasks'] });
+    mkdirSync(path.join(root, 'proposals', 'foo'), { recursive: true });
+    expect(check(root, 'proposals/foo/proposals/bar')).toEqual({ code: 2, lines: ['no such file or folder: proposals/foo/proposals/bar'] });
+    rmSync(path.join(root, 'proposals'), { recursive: true });
     writeFileSync(path.join(root, 'proposals'), '');
     expect(check(root, 'proposals/team-tasks').code).not.toBe(0);
   });
