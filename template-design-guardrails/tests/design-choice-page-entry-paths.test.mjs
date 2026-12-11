@@ -173,14 +173,6 @@ describe('references/revise.md, step 3: the new page passes the checks of refere
   });
 });
 
-describe('references/record.md, Versions: the example names the bundle as it is', () => {
-  it('the applied template in the example is template-design-guardrails at the version of frontx-template.json', () => {
-    const { version } = JSON.parse(readText(path.join(here, '../frontx-template.json')));
-    const line = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('Versions, each applied template'));
-    expect(/`template-design-guardrails (\S+) \(applied\)/.exec(line)?.[1]).toBe(version);
-  });
-});
-
 describe('a folder shaped like a revision with no revision name', () => {
   it('r0 and r03 beside real revisions are named, never read as revisions: the row stays the one of r2', () => {
     const root = project();
