@@ -1020,6 +1020,12 @@
   box-sizing: border-box;
 }
 
+/* The holder of a group's face, header and tiles: it names the group to assistive technology and takes no box,
+   so each of them keeps its place in the treemap box. */
+.treemapGroup {
+  display: contents;
+}
+
 .treemapGroupFace {
   border-radius: var(--radius-sm);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile) 45%, transparent);

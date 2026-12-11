@@ -1818,7 +1818,7 @@ describe('treemap_chart', () => {
     expect(tiles(container).map((tile) => tile.style.getPropertyValue('--tile'))).toEqual([seriesColor(0), seriesColor(1), seriesColor(2)]);
   });
 
-  it('names a tile in a tooltip on hover and on keyboard focus: its group, its label and its value, in that order', async () => {
+  it('names a tile in a tooltip on hover and on keyboard focus: its group with its total, its label and its value, in that order', async () => {
     const user = userEvent.setup();
     const { container } = draw(
       [
@@ -1837,7 +1837,7 @@ describe('treemap_chart', () => {
 
     await user.hover(small);
     await waitFor(() => expect(tooltip()).not.toBeNull());
-    expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]);
+    expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]);
     await user.unhover(small);
     await waitFor(() => expect(tooltip()).toBeNull());
 
@@ -1845,7 +1845,7 @@ describe('treemap_chart', () => {
     await user.tab();
     await user.tab();
     expect(document.activeElement).toBe(small);
-    await waitFor(() => expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]));
+    await waitFor(() => expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]));
   });
 
   it('formats the values with value_format, in the tiles and the text alternative', () => {
@@ -1994,6 +1994,35 @@ describe('treemap_chart', () => {
     expect(heads(container).map((head) => head.textContent)).toEqual(['Web']);
     expect(faces(container)).toHaveLength(2);
     expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('a: 1, A group with a long name');
+  });
+
+  it('names a group too small for its header by its name and total, in its tiles tooltips and to a screen reader', async () => {
+    sized(300, 120);
+    const user = userEvent.setup();
+    const { container } = draw([
+      { label: 'web-console', value: 120, group: 'Web' },
+      { label: 'payments', value: 90, group: 'Web' },
+      { label: 'mobile', value: 60, group: 'Web' },
+      { label: 'warehouse', value: 110, group: 'Data' },
+      { label: 'etl', value: 70, group: 'Data' },
+      { label: 'reports', value: 50, group: 'Data' },
+      { label: 'api', value: 16, group: 'Platform' },
+      { label: 'cron', value: 6, group: 'Platform' },
+      { label: 'docs', value: 9, group: 'Platform' },
+      { label: 'ml', value: 12, group: 'Platform' },
+    ]);
+    // The small group draws no header, so no visible text names it.
+    expect(heads(container).map((head) => head.textContent)).toEqual(['Web, 270', 'Data, 230']);
+    // A screen reader meets its tiles inside a group named by the group's name and total, as every group is.
+    const platform = screen.getByRole('group', { name: 'Platform: 43' });
+    expect(within(platform).getAllByRole('img').map((tile) => tile.getAttribute('aria-label'))).toEqual(['api: 16, Platform', 'cron: 6, Platform', 'docs: 9, Platform', 'ml: 12, Platform']);
+    expect(screen.getByRole('group', { name: 'Web: 270' })).toBeTruthy();
+    // A tile's tooltip starts with its group's name and total.
+    const tooltip = () => document.body.querySelector<HTMLElement>('[class*="treemapTooltip"]');
+    await user.hover(within(platform).getAllByRole('img')[0]);
+    await waitFor(() => expect(tooltip()).not.toBeNull());
+    expect([...tooltip()!.querySelectorAll('[data-part]')].slice(0, 2).map((part) => [part.getAttribute('data-part'), part.textContent])).toEqual([['group', 'Platform'], ['group-total', '43']]);
+    expect(tooltip()!.firstElementChild?.textContent).toBe('Platform, 43');
   });
 
   it('writes the label and value of a tile where they fit by value_labels, and hides what does not', () => {
@@ -2210,6 +2239,32 @@ describe('treemap_chart', () => {
     const ring = rules.filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes('.treemapTile:focus-visible'));
     expect(ring, 'a focus-visible rule for the tile alone').toHaveLength(1);
     expect(ring[0]!.body).toContain('var(--ring)');
+  });
+
+  it('keeps the tile absolutely placed in its shared rule and the group holder a rule of its own', async () => {
+    // jsdom applies no stylesheet, so the test reads widgets.module.css as text: a rule for the group once went
+    // into the middle of the tile's selector list, which left the tiles without `position: absolute`, and in a
+    // grouped treemap they stacked at the top left and most were not drawn. A file URL from a variable: Vite
+    // rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const rules = css
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .map((block) => {
+        const at = block.indexOf('{');
+        return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
+      })
+      .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '');
+    const tileRules = rules.filter((rule) => rule.selector.includes('.treemapTile'));
+    const placed = tileRules.filter((rule) => rule.body.includes('position: absolute'));
+    expect(placed, 'one rule places the tile').toHaveLength(1);
+    expect(placed[0]!.selector, `the tile keeps its place beside the group's face and header: ${placed[0]?.selector}`).toContain('.treemapGroupFace');
+    for (const rule of tileRules) expect(rule.body, rule.selector).not.toContain('display: contents');
+    const group = rules.find((rule) => rule.selector === '.treemapGroup');
+    expect(group, '.treemapGroup is a rule of its own').toBeTruthy();
+    expect(group!.body).toContain('display: contents');
   });
 });
 
