@@ -51,6 +51,8 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
+Before the publication, run the rest of `references/propose.md`, step 6, on the new page, as a new page runs it before its record (step 7): the text check does not see the page drawn, so render it at 1280 and at 390 px wide, evaluate `checkProposalLayout()` until it returns `ok: true`, and look at a screenshot of each section the revision adds or changes; and when the page has several screens, or the revision adds, moves or merges a section, give it to one fresh reader as step 6 says. Fix what they find before the publication. When the session has no browser, or the host cannot start a fresh reader, skip that part and say so when you hand the page over; the text check stays the gate.
+
 Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a selected or declined page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. `survey.json` stays as step 2 left it: the survey runs again only there, before this publication, never after it.
 
 When `r<n>` was selected or declined, `r<n>/CHOICE.md` now gets Status `replaced`, its Status alone, published the same way; its Selection and "Build hand-off" fields stay as they are.
@@ -62,4 +64,4 @@ S=.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-propo
 node "$S/scripts/check-proposal.mjs" ".frontx/proposals/<page-id>/r<n+1>"
 ```
 
-The last line must read `clean: 0 findings`. Then open the new page and ask as `references/propose.md`, step 8, says. Both revisions stay in the record.
+The last line must read `clean: 0 findings`; the rendered check and the fresh reader ran in step 3, before the publication. Then open the new page and ask as `references/propose.md`, step 8, says. Both revisions stay in the record.
