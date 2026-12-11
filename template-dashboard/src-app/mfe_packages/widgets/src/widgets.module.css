@@ -1050,6 +1050,14 @@
   outline-offset: -2px;
 }
 
+/* A tile without drill-down is a focusable image, not a button, and shows its tooltip on keyboard focus: it takes the
+   same ring, inside its own face. A rule of its own, out of the shared placement rule of the tile, the group's face
+   and header. */
+.treemapTile:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 /* The text a tile writes, with the component's PAD around it and its LINE_GAP between label and value, as the box
    sets them; the tile clips what does not fit (value_labels always). */
 .treemapText {
@@ -1079,6 +1087,25 @@
    falls below 4.5:1 in the dark theme. */
 .treemapShare {
   color: var(--foreground);
+}
+
+/* A tile's tooltip, in the look of the chart tooltips. The kit tooltip paints itself and its arrow in --foreground with
+   --background text, so the two take the popover colours here; the doubled class outranks the kit's own class. */
+.treemapTooltip.treemapTooltip {
+  --foreground: var(--popover);
+  --background: var(--popover-foreground);
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-1);
+  min-inline-size: 8rem;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--popover-border);
+  box-shadow: var(--popover-shadow);
+  font-weight: normal;
+}
+
+.treemapTooltipGroup {
+  font-weight: var(--text-label-weight);
 }
 
 /* A waterfall: the bars the chart library draws, one per step of the running sum, and the thin lines the
