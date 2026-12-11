@@ -5,7 +5,7 @@
  * entry does with the person's answer (a choice, a refusal, a wish to build now) or with no answer yet.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,5 +292,16 @@ describe('references/record.md, row 8: a filled Chosen that names no option', ()
     const row = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('| 8 | `record-findings` | the check finds'));
     expect(row).toContain('a value only the person can give (Person\'s words, Chosen) is asked again when it is empty');
     expect(row).toContain('a filled one that is invalid (`Chosen: d` where the page has no option d) is never published over, since a filled decision field never changes ("Publishing"): it ends as damage to report');
+  });
+});
+
+describe('README.md counts the worked examples', () => {
+  it('names as many examples and revisions as assets/proposals holds', () => {
+    const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+    const root = path.join(skill, 'assets/proposals');
+    const examples = readdirSync(root);
+    const revisions = examples.flatMap((e) => readdirSync(path.join(root, e)).filter((n) => /^r\d+$/.test(n)));
+    const line = readText(path.join(skill, 'README.md')).split('\n').find((l) => l.startsWith('- `assets/`'));
+    expect(line).toContain(`${words[examples.length]} worked examples in ${words[revisions.length]} revisions`);
   });
 });
