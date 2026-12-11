@@ -661,7 +661,7 @@ describe('the active tab text', () => {
     const css = readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8');
     expect(css).toMatch(/\.d-tab--active \{ color: var\(--d-tab-active\);/);
     // The tab colour is a dependent of the kit base pair, never a system colour or a literal of its own.
-    expect(css).toMatch(/--d-tab-active: var\(--d-text\);/);
+    expect(css).toMatch(/--d-tab-active: var\(--d-base-text\);/);
   });
 });
 
