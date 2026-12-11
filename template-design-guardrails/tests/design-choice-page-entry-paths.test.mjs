@@ -172,4 +172,24 @@ describe('a folder shaped like a revision with no revision name', () => {
     rmSync(path.join(root, page, 'r03'), { recursive: true });
     expect(check(root, page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
   });
+
+  it('record.md keeps the row the state line names; a selected folder with r0 is acted on as row selected', () => {
+    const doc = readText(path.join(skill, 'references/record.md'));
+    expect(doc).toContain('Such a finding (a misnamed revision) concerns that entry only: the row the `state:` line names still applies, and the entry is reported to the person to remove or rename by hand.');
+    for (const row of ['| 11 | `selected` | clean but for misnamed revisions,', '| 12 | `awaiting` | clean but for misnamed revisions,', '| 13 | `replaced` | clean but for misnamed revisions,']) expect(doc).toContain(row);
+    const root = project();
+    writeFileSync(path.join(root, page, 'r2/CHOICE.md'), readText(path.join(example, 'CHOICE.selected.md')));
+    mkdirSync(path.join(root, page, 'r0'));
+    const misnamed = 'r0: [record] shaped like a revision but no revision name (r1, r2, ..., no leading zero, never r0): it is not read as a revision, and nothing in it is checked';
+    expect(check(root, page)).toEqual({ code: 1, lines: [misnamed, 'state: selected', '1 finding(s)'] });
+  });
+
+  it('a folder holding only r0 is no page folder and prints no state', () => {
+    const root = project();
+    mkdirSync(path.join(root, 'proposals/only-r0/r0'), { recursive: true });
+    const { code, lines } = check(root, 'proposals/only-r0');
+    expect(code).toBe(1);
+    expect(lines[0]).toContain('only-r0: [record] not a page folder');
+    expect(lines.some((l) => l.startsWith('state: '))).toBe(false);
+  });
 });
