@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CartesianData, CartesianRender, CartesianSeriesOption } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
+import { VALUE_LABEL_OFFSET } from './labelBox';
 import { seriesColor } from './legend';
 
 /*
@@ -1086,5 +1087,240 @@ describe('cartesian_chart series tones', () => {
     const data: CartesianData = { series: ['toString', 'constructor', null].map((name) => ({ name, points: [{ x: 'Web', y: 1 }] })) };
     const { container } = render(<CartesianChart payload={{ render: { series_tones: { other: 'danger' } }, data }} label="Names" />);
     expect([0, 1, 2].map((index) => colourOf(container, `s${index}`))).toEqual([seriesColor(0), seriesColor(1), seriesColor(2)]);
+  });
+});
+
+describe('cartesian_chart point_labels', () => {
+  afterEach(cleanup);
+  /** The written point labels, in the order they are drawn, with where each stands. */
+  const labelsOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('text.valueLabel')].map((text) => ({ text: text.textContent ?? '', x: Number(text.getAttribute('x')), y: Number(text.getAttribute('y')) }));
+  /** The pixel a value stands at on the value axis, by the two end ticks the axis writes. */
+  const valueYOf = (container: HTMLElement) => {
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => ({ value: Number(tick.textContent), y: Number(tick.getAttribute('y')) }));
+    const first = ticks[0]!;
+    const last = ticks.at(-1)!;
+    return (value: number) => first.y + ((last.y - first.y) * (value - first.value)) / (last.value - first.value);
+  };
+
+  it.each(['line', 'area'] as const)('writes one label per point of a %s under always', (type) => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: ['Mon', 'Tue', 'Wed', 'Thu'].map((x, index) => ({ x, y: 100 + index * 10 })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'deploys', type }], point_labels: 'always' }, data }} />);
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['100', '110', '120', '130']);
+    // Each label stands over its own point, so a later point's label is not left of an earlier one's.
+    const xs = labelsOf(container).map((label) => label.x);
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  });
+
+  it('writes no point label under none, without point_labels, or on a bar series, which keeps value_labels', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 110 }] }] };
+    for (const asked of [
+      { series: [{ name: 'deploys', type: 'line' as const }] },
+      { series: [{ name: 'deploys', type: 'line' as const }], point_labels: 'none' as const },
+      { series: [{ name: 'deploys', type: 'bar' as const }], point_labels: 'always' as const },
+    ]) {
+      const { container, unmount } = render(<CartesianChart payload={{ render: asked, data }} />);
+      expect(labelsOf(container)).toEqual([]);
+      unmount();
+    }
+  });
+
+  it('auto skips the labels of a second series that would cross the ones the first series wrote', () => {
+    const points = [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 20 }, { x: 'Wed', y: 30 }];
+    const data: CartesianData = { series: [{ name: 'a', points }, { name: 'b', points }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'a', type: 'line' }, { name: 'b', type: 'line' }], point_labels: 'auto' }, data }} />,
+    );
+    // The first and the last point stand on the plot's edges, where a label would cross it, so only the middle
+    // point of the first series writes one, and the second series' label there crosses it and is skipped.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['20']);
+  });
+
+  it('auto writes the labels of two series whose points stand far apart, series by series', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'a', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 20 }, { x: 'Wed', y: 30 }] },
+        { name: 'b', points: [{ x: 'Mon', y: 1_000 }, { x: 'Tue', y: 2_000 }, { x: 'Wed', y: 3_000 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'a', type: 'line' }, { name: 'b', type: 'line' }], point_labels: 'auto' }, data }} />,
+    );
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['20', '2,000']);
+  });
+
+  it('auto writes the first and the last label of a line whose points have a band of room, as beside bars', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 }] },
+        { name: 'target', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 10 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'orders', type: 'bar' }, { name: 'target', type: 'line' }], point_labels: 'auto' }, data }} />,
+    );
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['10', '10']);
+  });
+
+  it('auto skips labels that would leave the plot or cross a written one on a dense line', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: Array.from({ length: 30 }, (_, index) => ({ x: `d${index}`, y: 1_000 + index })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'deploys', type: 'line' }], point_labels: 'auto' }, data }} />);
+    const labels = labelsOf(container);
+    expect(labels.length).toBeGreaterThan(1);
+    expect(labels.length).toBeLessThan(30);
+    // The first point stands on the plot's left edge, where its label would cross it: the first written one is the second point's.
+    expect(labels[0].text).toBe('1,001');
+    // No written label crosses the next one: each starts right of the room the one before it covers.
+    for (const [index, label] of labels.slice(1).entries()) {
+      const before = labels[index];
+      const beforeEnd = before.x + (before.text.length * 6) / 2;
+      expect(label.x - label.text.length * 3, `labels ${index} and ${index + 1} cross`).toBeGreaterThanOrEqual(beforeEnd);
+    }
+  });
+
+  it('always writes every label of a dense line, even where they overlap', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: Array.from({ length: 30 }, (_, index) => ({ x: `d${index}`, y: 1_000 + index })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'deploys', type: 'line' }], point_labels: 'always' }, data }} />);
+    expect(labelsOf(container).map((label) => label.text)).toEqual(Array.from({ length: 30 }, (_, index) => (1_000 + index).toLocaleString('en')));
+  });
+
+  it('leaves the point of an end label and of a max or min mark without a point label, so neither is pushed out', () => {
+    const data: CartesianData = { series: [{ name: 'goal', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 50 }, { x: 'Wed', y: 20 }, { x: 'Thu', y: 30 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'goal', type: 'line', label: 'Goal', mark_extremes: 'max' }], point_labels: 'always' }, data }} />,
+    );
+    // The end label is at the last point and the max mark at the highest one: the other two points write theirs.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['10', '20']);
+    expect(container.querySelector('text[data-extreme="max"]')?.textContent).toBe('50');
+    expect([...container.querySelectorAll('text')].some((text) => text.textContent === 'Goal')).toBe(true);
+  });
+
+  it('writes the point labels of a mixed chart and leaves the bar values to value_labels', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 }] },
+        { name: 'target', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 10 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'orders', type: 'bar' }, { name: 'target', type: 'line' }], value_labels: 'always', point_labels: 'always' }, data }} />,
+    );
+    // The point labels draw in a layer of their own over the series, so the line's come before the bar's.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['10', '10', '12', '7']);
+  });
+
+  it('writes the labels of a horizontal chart right of their points', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 200 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'deploys', type: 'line' }], point_labels: 'always' }, data }} />,
+    );
+    const labels = labelsOf(container);
+    expect(labels.map((label) => label.text)).toEqual(['100', '200']);
+    // A larger value stands further right, and the first category is the top row.
+    expect(labels[0].x).toBeLessThan(labels[1].x);
+    expect(labels[0].y).toBeLessThan(labels[1].y);
+  });
+
+  it('labels a stacked area at its drawn edge, the running total of its group, not at its own value', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'a', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 10 }] },
+        { name: 'b', points: [{ x: 'Mon', y: 5 }, { x: 'Tue', y: 5 }] },
+        { name: 'edge', points: [{ x: 'Mon', y: 15 }, { x: 'Tue', y: 15 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'a', type: 'area', stack_group: 'all' }, { name: 'b', type: 'area', stack_group: 'all' }, { name: 'edge', type: 'line' }],
+            point_labels: 'always',
+          },
+          data,
+        }}
+      />,
+    );
+    // Area b draws from 10 up to 15, so its label stands where a plain line of 15 stands, not at its own 5.
+    const at = (text: string) => labelsOf(container).filter((label) => label.text === text).map((label) => label.y);
+    expect(at('5')).toEqual(at('15'));
+  });
+
+  it('labels a stacked area above a bar of its group at the stack edge, not at its own value', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'bar', points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 100 }] },
+        { name: 'area', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 10 }] },
+        { name: 'edge', points: [{ x: 'Mon', y: 110 }, { x: 'Tue', y: 110 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'bar', type: 'bar', stack_group: 'g' }, { name: 'area', type: 'area', stack_group: 'g' }, { name: 'edge', type: 'line' }],
+            point_labels: 'always',
+          },
+          data,
+        }}
+      />,
+    );
+    // Recharts stacks the bar and the area of one group together: the area draws from 100 up to 110, so its label
+    // stands where a plain line of 110 stands, not at its own 10 inside the bar.
+    const at = (text: string) => labelsOf(container).filter((label) => label.text === text).map((label) => label.y);
+    expect(at('10')).toEqual(at('110'));
+  });
+
+  it('writes the point labels of a line whose category x repeats, at the rows its points draw at', () => {
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 10 }, { x: 'Mon', y: 20 }, { x: 'Tue', y: 30 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'a', type: 'line' }], point_labels: 'always' }, data }} />);
+    // A repeated category x switches the axis to row indexes, so the two Mon points draw on their own rows: each
+    // label stands at the x of its own point, not at the one place the axis maps the x value to, and 4px over the
+    // pixel its value maps to on the value axis, like every point label.
+    const labels = labelsOf(container);
+    expect(labels.map((label) => label.text)).toEqual(['10', '20', '30']);
+    expect(labels[1]!.x, 'the two Mon points draw on their own rows').not.toBe(labels[0]!.x);
+    expect(labels[2]!.x, 'the rows run left to right').toBeGreaterThan(labels[1]!.x);
+    const yOf = valueYOf(container);
+    labels.forEach((label, index) => {
+      expect(label.y, `label ${index} stands over its own point`).toBeCloseTo(yOf(10 + 10 * index) - VALUE_LABEL_OFFSET, 6);
+    });
+  });
+
+  it('writes the point labels of a line whose numeric category x repeats, each over its own drawn point', () => {
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 1, y: 10 }, { x: 2, y: 20 }, { x: 2, y: 30 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'a', type: 'line' }], point_labels: 'always' }, data }} />);
+    // A repeated numeric category x switches the axis to row indexes as well: the two points of x 2 draw on their own
+    // rows, so their labels stand apart, not both at the place the axis maps the value 2 to, and 4px over the pixel
+    // each value maps to, like every point label.
+    const labels = labelsOf(container);
+    expect(labels.map((label) => label.text)).toEqual(['10', '20', '30']);
+    expect(labels[2]!.x, 'the two points of x 2 draw on their own rows').not.toBe(labels[1]!.x);
+    expect(labels[1]!.x, 'the rows run left to right').toBeGreaterThan(labels[0]!.x);
+    const yOf = valueYOf(container);
+    labels.forEach((label, index) => {
+      expect(label.y, `label ${index} stands over its own point`).toBeCloseTo(yOf(10 + 10 * index) - VALUE_LABEL_OFFSET, 6);
+    });
+  });
+
+  it('keeps room over the plot for the point labels of an upright chart', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 5 }] }] };
+    const without = render(<CartesianChart payload={{ render: { series: [{ name: 'deploys', type: 'line' }] }, data }} />);
+    const base = plotOf(without.container).top;
+    without.unmount();
+    // The margin over the plot grows from 8 to the 20 that holds a point label over the highest point.
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'deploys', type: 'line' }], point_labels: 'always' }, data }} />);
+    expect(plotOf(container).top).toBe(base + 12);
+    // The label at the top of the domain stands inside the chart, no longer cut by the old margin.
+    expect(Math.min(...labelsOf(container).map((label) => label.y))).toBeGreaterThanOrEqual(12);
+  });
+
+  it('keeps room right of the plot for the point labels of a horizontal chart', () => {
+    const data: CartesianData = { series: [{ name: 'deploys', points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 200 }] }] };
+    const without = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'deploys', type: 'line' }] }, data }} />);
+    const base = plotOf(without.container).right;
+    without.unmount();
+    // The margin right of the plot grows from 16 to the 48 that holds a point label right of the largest value.
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'deploys', type: 'line' }], point_labels: 'always' }, data }} />);
+    expect(plotOf(container).right).toBe(base - 32);
   });
 });

@@ -58,6 +58,8 @@ export interface CartesianRender {
   value_labels?: 'auto' | 'always' | 'never';
   /** What a value label of a stacked bar shows: `segments` (the default) each segment's value, `total` one sum per stack at its end. */
   stack_labels?: 'segments' | 'total';
+  /** Values written over the points of the line and area series: `always` every one, even where labels overlap; `auto` only the ones that keep clear of the labels written before them, of any series, and of the plot's edge; `none` the default. A point where the series writes an end label or a max or min mark writes none. */
+  point_labels?: 'none' | 'always' | 'auto';
   /** The largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. */
   max_bar_width?: number;
   /** Marks open the data view with the picked row expanded, and a button opens the whole data view. */

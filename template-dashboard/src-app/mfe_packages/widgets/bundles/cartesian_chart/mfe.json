@@ -380,6 +380,15 @@
               "default": "segments",
               "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the drawn end of the stack, the bar whose end Recharts stacks the stack out to. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
             },
+            "point_labels": {
+              "enum": [
+                "none",
+                "always",
+                "auto"
+              ],
+              "default": "none",
+              "description": "Values written over the points of the line and area series, formatted by value_format: always, every one even where labels overlap; auto, the ones that keep clear of the labels written before them, of any series, and of the plot's edge, read left to right, series by series in render order; none. A point where the series writes an end label or a max or min mark writes no point label. Bars keep value_labels. Without it, none."
+            },
             "max_bar_width": {
               "type": "integer",
               "minimum": 1,
