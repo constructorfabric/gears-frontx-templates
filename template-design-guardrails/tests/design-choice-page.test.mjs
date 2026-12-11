@@ -783,6 +783,32 @@ describe('the look keys and values of the drawing kit', () => {
     expect(pair({ line: '#dfe3ea' })).not.toContain('look holds');
   });
 
+  it('takes the appLookCss example of references/look.md clean, as a look record beside a worked example page', () => {
+    // The document's own example cannot disagree with the check again: its look and its appLookCss, taken from the
+    // text, become the look record of a copy of invite-teammate r1, whose app-look block carries that rule and whose
+    // frame-look block is the one the check generates from the record.
+    const doc = readText(path.join(skill, 'references/look.md'));
+    const m = /Example: with `"look": (\{[^`]*\})`, `"appLookCss": "([^"`]*)"`/.exec(doc);
+    expect(m, 'the appLookCss example in references/look.md').not.toBeNull();
+    const [look, appLookCss] = [JSON.parse(m[1]), m[2]];
+    const dir = path.join(tmp, `dcp-lookdoc-${Math.random().toString(36).slice(2)}`);
+    made.push(dir);
+    const folder = path.join(dir, 'invite-teammate/r1');
+    cpSync(path.join(skill, 'assets/proposals/invite-teammate/r1'), folder, { recursive: true });
+    const record = JSON.parse(readText(path.join(folder, 'look.json')));
+    writeFileSync(path.join(folder, 'look.json'), JSON.stringify({ ...record, look, lookFrom: {}, appLookCss }, null, 2));
+    expect(check.checkTarget(folder).filter((f) => f.startsWith('look.json: ')), 'the look record').toEqual([]);
+    const printed = [];
+    expect(check.main(['--frame-look', folder], { log: (l) => printed.push(l), error: (l) => printed.push(l) })).toBe(0);
+    const page = readText(path.join(folder, 'proposal.html'));
+    const withBlocks = page
+      .replace(/<style id="frame-look">\n[\s\S]*?\n<\/style>/, () => `<style id="frame-look">\n${printed.join('\n')}\n</style>`)
+      .replace(/<style id="app-look">\n[\s\S]*?\n<\/style>/, () => `<style id="app-look">\n${appLookCss}\n</style>`);
+    expect(withBlocks).toContain(appLookCss);
+    writeFileSync(path.join(folder, 'proposal.html'), withBlocks);
+    expect(check.checkTarget(folder)).toEqual([]);
+  });
+
   it('names an app-look key the drawing kit does not define, with no look file', () => {
     const dir = make('.d-app { --d-heading-size: 30px; }');
     const text = check.checkTarget(dir).join('\n');
