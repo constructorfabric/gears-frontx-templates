@@ -1879,7 +1879,10 @@ function readBrandMark(root, files) {
     }
     const svgAt = code.search(/<svg\b/);
     const svgEnd = svgAt === -1 ? -1 : code.indexOf('</svg>', svgAt);
-    if (svgEnd !== -1 && /brand|logo|mark/i.test(code.slice(Math.max(0, svgAt - 300), svgAt + 200))) {
+    // The look-behind for a brand word never reaches back past the end of an <img> tag before the <svg>: that img's own
+    // words (className="logo") do not make an icon after it the logo.
+    const from = firstImg !== -1 && firstImg < svgAt ? Math.max(svgAt - 300, code.indexOf('>', firstImg) + 1) : Math.max(0, svgAt - 300);
+    if (svgEnd !== -1 && /brand|logo|mark/i.test(code.slice(from, svgAt + 200))) {
       const clean = sanitizeSvg(code.slice(svgAt, svgEnd + 6));
       if (clean.error) return { kind: 'logo', why: `an inline logo in ${rel(root, file)} cannot be inlined (${clean.error}): drawn as the accent square` };
       return { kind: 'svg', file: rel(root, file), svg: clean.svg, removed: clean.removed, why: `the inline logo in ${rel(root, file)}, its SVG inlined${clean.removed.length ? ` without ${clean.removed.join(', ')}` : ''}` };
