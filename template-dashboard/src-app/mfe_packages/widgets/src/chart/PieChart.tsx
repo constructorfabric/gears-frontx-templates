@@ -1,5 +1,5 @@
 import { Label, Pie, PieChart as RechartsPieChart } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
+import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
@@ -7,6 +7,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { PieData, PieRender } from '../types';
 import { legendOf, seriesColor } from './legend';
 import { ChartShell } from './ChartShell';
+import { PlotTooltip } from './tooltip';
 import { FILL } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
@@ -133,7 +134,7 @@ export function PieChart({
           <ChartContainer config={config} style={FILL}>
             <RechartsPieChart>
               {/* The config label already carries the slice's formatted value, so the tooltip shows the label alone. */}
-              <ChartTooltip content={<ChartTooltipContent nameKey="key" hideLabel formatter={(_value, key) => <span>{String(config[String(key)]?.label ?? '')}</span>} />} />
+              <PlotTooltip content={<ChartTooltipContent nameKey="key" hideLabel formatter={(_value, key) => <span>{String(config[String(key)]?.label ?? '')}</span>} />} />
               <Pie data={rows} dataKey="value" nameKey="key" innerRadius={inner} outerRadius={outer} isAnimationActive={false} onClick={onPick ? (_entry: unknown, index: number) => onPick(index) : undefined}>
                 {total === null ? null : (
                   <Label

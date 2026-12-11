@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
 import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, useOffset, usePlotArea, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
+import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { compoundDurationUnitOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
@@ -11,6 +11,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { CartesianData, CartesianRender, CartesianSeriesData, CartesianSeriesOption, ReferenceLineOption } from '../types';
 import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
+import { PlotTooltip } from './tooltip';
 import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
 import { durationZeroTick } from './ticks';
@@ -939,7 +940,7 @@ export function CartesianChart({
                     tickFormatter={valueTickText('secondary')}
                   />
                 ) : null}
-                <ChartTooltip
+                <PlotTooltip
                   content={(props) => {
                     // A labelled point names itself over its values; an empty one is no label, as in the Label column.
                     const pointLabel = (props.payload?.[0]?.payload as { label?: unknown } | undefined)?.label;
@@ -1350,7 +1351,7 @@ export function CartesianChart({
               {sizedSeries.map((index) => (
                 <ZAxis key={`z${index}`} zAxisId={`z${index}`} type="number" dataKey={`z${index}`} name={sizeLabel} domain={[0, bubbles.largest]} range={[0, bubbles.largest]} />
               ))}
-              <ChartTooltip
+              <PlotTooltip
                 content={(props) => (
                   <ChartTooltipContent
                     {...props}

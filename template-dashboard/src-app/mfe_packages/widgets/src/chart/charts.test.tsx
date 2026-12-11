@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { PolarAngleAxis, PolarRadiusAxis, Radar, RadarChart as RechartsRadarChart, PieChart as RechartsPieChart, Pie } from 'recharts';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +14,7 @@ import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
 import { TreemapChart } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
+import { PlotTooltip } from './tooltip';
 import { seriesColor } from './palette';
 
 const DATA: CartesianData = {
@@ -2767,5 +2770,114 @@ describe('legend order', () => {
     };
     const { container } = render(<CartesianChart payload={payload} label="Mixed" />);
     expect(legendItems(container)).toEqual(names);
+  });
+});
+
+// The tooltip of a chart stays inside the chart: the kit's tooltip content has no upper width, so a long category name
+// once ran the tooltip past the chart's edge, where the card cut it and the cell body scrolled.
+describe('chart tooltips', () => {
+  const LONG = 'search returns results for a query with diacritics in the title of the page';
+  // The plot spans the chart less its margins and axes: a horizontal grid line runs across it.
+  const plotWidthOf = (container: HTMLElement) => {
+    const line = container.querySelector('.recharts-cartesian-grid-horizontal line');
+    return line ? Number(line.getAttribute('x2')) - Number(line.getAttribute('x1')) : 640;
+  };
+  // A scatter point takes the pointer itself; a band takes it at a place on the chart: 150 px is in the first band
+  // of a 640 px chart.
+  const hover = (container: HTMLElement) => {
+    const mark = container.querySelector('.recharts-scatter-symbol');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 150, clientY: 100, pageX: 150, pageY: 100 });
+  };
+  const charts: [string, () => ReturnType<typeof render>][] = [
+    ['bar chart', () => render(<CartesianChart payload={{ render: { series: [{ name: 'Failures', type: 'bar' }] }, data: { series: [{ name: 'Failures', points: [{ x: LONG, y: 3 }, { x: 'login', y: 1 }] }] } }} />)],
+    ['scatter chart', () => render(<CartesianChart payload={{ render: { x_axis: { type: 'value' }, series: [{ name: LONG, type: 'scatter' }] }, data: { series: [{ name: LONG, points: [{ x: 1, y: 2, label: LONG }] }] } }} />)],
+    ['waterfall chart', () => render(<WaterfallChart payload={{ render: {}, data: { steps: [{ label: LONG, value: 4 }, { label: 'Total', value: 4, kind: 'total' }] } }} />)],
+  ];
+
+  it.each(charts)('keeps the tooltip of a %s no wider than its plot', async (_name, draw) => {
+    const { container } = draw();
+    hover(container);
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBeGreaterThan(0);
+    expect(widest).toBeLessThanOrEqual(plotWidthOf(container));
+  });
+
+  // A pie and a radar draw no cartesian grid line, so no test can read their plot width off the drawn chart: their
+  // bound is the plot width `PlotTooltip` reads, which these charts of a known plot check directly.
+  const plot = { top: 20, right: 40, bottom: 30, left: 50 };
+  const knownCharts: [string, ReactElement][] = [
+    [
+      'pie',
+      <RechartsPieChart width={640} height={320} margin={plot}>
+        <Pie data={[{ name: LONG, value: 3 }, { name: 'login', value: 1 }]} dataKey="value" isAnimationActive={false} />
+        <PlotTooltip content={<div>{LONG}</div>} cursor />
+      </RechartsPieChart>,
+    ],
+    [
+      'radar',
+      <RechartsRadarChart width={640} height={320} margin={plot} data={[{ axis: LONG, value: 3 }]}>
+        <PolarAngleAxis dataKey="axis" />
+        <PolarRadiusAxis domain={[0, 3]} tick={false} axisLine={false} />
+        <Radar dataKey="value" isAnimationActive={false} />
+        <PlotTooltip content={<div>{LONG}</div>} cursor />
+      </RechartsRadarChart>,
+    ],
+  ];
+
+  it.each(knownCharts)('keeps the tooltip of a %s no wider than the plot its chart lays out', async (_name, element) => {
+    const { container } = render(element);
+    const mark = container.querySelector('.recharts-pie-sector path, .recharts-polygon');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 320, clientY: 100, pageX: 320, pageY: 100 });
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBe(640 - plot.left - plot.right);
+  });
+
+  // The real widgets draw no cartesian grid line either, and pass their chart no margin, so the chart library lays
+  // their plot out of the 640 px the test setup gives the chart: the bound is checked as a bound here, and the exact
+  // plot width equality the known charts above prove, which declare their margins.
+  const widgetCharts: [string, () => ReturnType<typeof render>][] = [
+    ['pie chart', () => render(<PieChart payload={{ render: {}, data: { slices: [{ label: LONG, value: 3 }, { label: 'login', value: 1 }] } }} label="Share" />)],
+    [
+      'radar chart',
+      () =>
+        render(
+          <RadarChart
+            payload={{ render: {}, data: { points: [{ axis: LONG, series: null, value: 3 }, { axis: 'login', series: null, value: 2 }, { axis: 'signup', series: null, value: 1 }] } }}
+            label="Radar"
+          />,
+        ),
+    ],
+  ];
+
+  it.each(widgetCharts)('keeps the tooltip of the real %s no wider than its plot', async (_name, draw) => {
+    const { container } = draw();
+    // The pie's slice takes the pointer itself; the radar's polygon carries no pointer events of its own (the widget
+    // draws it as a custom shape), so the radar takes the pointer at a place on its circle, on its first axis.
+    const mark = container.querySelector('.recharts-pie-sector path');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 320, clientY: 100, pageX: 320, pageY: 100 });
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBeGreaterThan(0);
+    expect(widest).toBeLessThanOrEqual(640);
   });
 });
