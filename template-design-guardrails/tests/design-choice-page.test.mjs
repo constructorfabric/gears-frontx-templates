@@ -2184,12 +2184,14 @@ describe('the independence of the skill', () => {
     ]);
   });
 
-  it('loads, in this test file, only node: builtins and the declared test runner', () => {
+  it('loads, in this test file, only node: builtins, the declared test runner and the shared scaling check', () => {
     const root = JSON.parse(readText(path.join(here, '../../package.json')));
     const declared = Object.keys({ ...root.dependencies, ...root.devDependencies });
-    const bare = loadsOf(readText(fileURLToPath(import.meta.url))).filter((spec) => spec !== null && !spec.startsWith('node:'));
+    const loads = loadsOf(readText(fileURLToPath(import.meta.url))).filter((spec) => spec !== null && !spec.startsWith('node:'));
+    const bare = loads.filter((spec) => !spec.startsWith('./'));
     for (const spec of bare) expect(declared, `this file imports ${spec}, which package.json does not declare`).toContain(spec);
     expect(bare).toEqual(['vitest']);
+    expect(loads.filter((spec) => spec.startsWith('./'))).toEqual(['./linear-time.mjs']);
   });
 
   it('imports no script outside the skill', () => {
