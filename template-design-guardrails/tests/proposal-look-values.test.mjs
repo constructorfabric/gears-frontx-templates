@@ -84,6 +84,24 @@ describe('the typed look-value check on survey.json', () => {
     expect(text).not.toContain('unexpected error');
   });
 
+  it('names a look that holds one of bg and text without the other: the drawing would mix the app\'s colour with the system one', () => {
+    // A look of { bg: #000000 } alone paints the drawing's background black under the system CanvasText, black on
+    // black where the system text is black; the same for text alone over the system Canvas.
+    const pair = (look) => {
+      const dir = tempDir('pair');
+      copyFileSync(path.join(example, 'proposal.html'), path.join(dir, 'proposal.html'));
+      writeFileSync(path.join(dir, 'survey.json'), JSON.stringify({ ...saved, look }));
+      return check.checkTarget(dir).filter((x) => x.includes('look holds'));
+    };
+    const { bg, text, ...rest } = saved.look;
+    const FINDING = (which) => `survey.json: [record] look holds ${which}; the drawing would paint the app's colour beside the system's, black on black at worst: record both, or neither`;
+    const only = (list) => list.map((x) => x.slice(0, -SURVEY_TAIL.length));
+    expect(only(pair({ ...rest, bg: '#000000' }))).toEqual([FINDING('bg without text')]);
+    expect(only(pair({ ...rest, text: '#ffffff' }))).toEqual([FINDING('text without bg')]);
+    expect(pair({ ...rest, bg, text })).toEqual([]);
+    expect(pair(rest)).toEqual([]);
+  });
+
   it('leaves the legacy unresolved value to the page, and refuses a misspelt one', () => {
     expect(recordFindings({ ...saved.look, bg: 'unresolved' })).toEqual([]);
     expect(recordFindings({ ...saved.look, bg: 'unresolved ' })).toContain('survey.json: [record] look.bg is not a colour');

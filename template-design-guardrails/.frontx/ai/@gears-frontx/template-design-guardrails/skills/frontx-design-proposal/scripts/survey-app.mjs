@@ -55,7 +55,8 @@
  * strict allow-list for its kind (LOOK_KINDS: a colour, a length, a font
  * family list, a weight, a keyword), under the kind's length cap
  * (LOOK_VALUE_CAPS) read before its shape; a value that does not fit is never
- * written and is listed under dropped with the reason. A colour is a hex
+ * written and is listed under dropped with the reason; a dropped look.bg or
+ * look.text stays in the look as unresolved, so the base pair comes whole. A colour is a hex
  * colour, a CSS named colour (NAMED_COLOURS, not any word) or a colour
  * function whose arguments are read token by token as colour syntax only. A logo is embedded
  * only from a regular file whose real path lies inside the project, under
@@ -2020,8 +2021,12 @@ function readLook(root, screens, chromeOf) {
     if (value !== UNRESOLVED && !lookValueFits(key, value)) {
       // A kit value that does not fit is never written, not even here: a kit style file may be a hard link to any file.
       const shown = source.startsWith('kit ') ? KIT_HIDDEN : String(value).slice(0, 120);
-      dropped.push({ key: `look.${key}`, value: shown, source, why: `not a ${LOOK_KINDS[key] ?? 'value'} the drawing can take` });
+      const why = `not a ${LOOK_KINDS[key] ?? 'value'} the drawing can take`;
+      dropped.push({ key: `look.${key}`, value: shown, source, why });
       unresolved.push(`look.${key}`);
+      // The base pair comes whole (the check refuses one of bg and text alone): a dropped half stays in the look as
+      // unresolved, with its reason, so the page fills it with a "why" comment as any other unresolved value.
+      if (key === 'bg' || key === 'text') { look[key] = UNRESOLVED; sources[key] = `${source}: ${why}`; }
       return;
     }
     look[key] = value;

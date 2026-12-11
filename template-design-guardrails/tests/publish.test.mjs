@@ -4,7 +4,9 @@
  * worked example, then published with mv -f when it is allowed; and the cases the guarantee names: the physical
  * destination decides, whatever spelling or link reached it.
  *
- * The body below the header is the same in both skills; the header names the skill.
+ * The body below the header is the same in both skills, the header naming the skill; it holds the check's exit code
+ * before it publishes: 0 and clean, or 1 with findings of the shown page alone for a CHOICE.md; and exit 0 for the r5
+ * comparison.
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -124,6 +126,14 @@ function publish({ layout: name, steps, state: givenState, H: givenH, file, into
   if (kind === 'allowed') {
     // The content check that follows may name the shown page; no line names the file published.
     expect(out.lines.filter((l) => l.startsWith(`${file}: `) || l.startsWith(`.${file}.tmp: `)), out.lines.join('\n')).toEqual([]);
+    // The check allowed it: clean, or, for a CHOICE.md only (references/record.md, "Entering again"), findings of the
+    // shown page and its look record alone. An input error (exit 2) or any other line is no permission to publish.
+    if (out.code === 0) expect(out.lines.at(-1), out.lines.join('\n')).toBe('clean: 0 findings');
+    else {
+      const findings = out.lines.slice(0, -1);
+      expect([file, out.code, out.lines.at(-1)], out.lines.join('\n')).toEqual(['CHOICE.md', 1, `${findings.length} finding(s)`]);
+      for (const line of findings) expect(line, out.lines.join('\n')).toMatch(new RegExp(`^(?:proposal\\.html|${esc(LOOK)}): \\[`));
+    }
     execFileSync('mv', ['-f', tmp, target]);
     expect(stateOf(page), 'the state once published').toBe(after);
     return;
@@ -235,6 +245,7 @@ describe.skipIf(!canLink)('the physical destination decides, whatever spelling r
     writeFileSync(path.join(page, 'r5/.CHOICE.md.tmp'), record({ from: 'selected' }, 'r5'));
     const fromR2 = mainIn(path.join(page, 'r2'), ['../r5/.CHOICE.md.tmp']);
     expect(fromR2).toEqual(run(path.join(page, 'r5/.CHOICE.md.tmp')));
+    expect(fromR2.code, fromR2.lines.join('\n')).toBe(0);
     expect(fromR2.lines.filter((l) => l.startsWith('CHOICE.md: ')), fromR2.lines.join('\n')).toEqual([]);
     execFileSync('mv', ['-f', path.join(page, 'r5/.CHOICE.md.tmp'), path.join(page, 'r5/CHOICE.md')]);
     expect(stateOf(page)).toBe('selected');

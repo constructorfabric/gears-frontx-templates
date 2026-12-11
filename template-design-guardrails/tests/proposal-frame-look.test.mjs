@@ -106,7 +106,8 @@ describe('the survey writes only values the typed check accepts', () => {
     const result = surveyOf(writeProposalApp, {
       'node_modules/@gears-frontx/ui-kit/dist/theme.css': (t) => t.replaceOrFail('--background: #f1f5f9;', '--background: hwb(210 20% 90%);'),
     });
-    expect(result.look.bg).toBeUndefined();
+    // Never written as a value; as one half of the base pair it stays in the look as unresolved.
+    expect(result.look.bg).toBe('unresolved');
     expect(result.unresolved).toContain('look.bg');
     expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.bg', why: 'not a colour the drawing can take' }));
   });
@@ -182,10 +183,16 @@ describe('the restored page styles', () => {
   // The frame pin moved when the frame took the design-choice-page skill's text: the declaration order of
   // .ans-out pre and the place of the surfaces-edge comment (329880166480..., from 0b95251cf148...). It moved again
   // when the line defaults changed: --line the 45% mix of the text into the background, --line-strong the 70% one
-  // (02ddebc0cf52..., from 329880166480...).
-  const FRAME_PIN = '02ddebc0cf522b64cef88d742d5c83b08ebd6fb49bb941341ceeef9142e07f46';
+  // (02ddebc0cf52..., from 329880166480...). It moved again when the top bar's height became --bar-h, which the bar,
+  // the sticky cue and the jump offsets read, summed on a phone from the parts the bar's rules read, the mark's
+  // height included (4474d96edf5c..., from 02ddebc0cf52...). It moved again when the room between the bar and a
+  // jumped-to target became --jump-gap, which every jump offset and the page script's position cue read
+  // (616fbbd898af..., from 4474d96edf5c...). It moved again when the title took the rest of the mark's row on a phone,
+  // so a long title ends in an ellipsis instead of wrapping to a row of its own (3b27a14b26ae..., from 616fbbd898af...).
+  const FRAME_PIN = '3b27a14b26ae1044ebd6bfab99e6c600e905c1ac50e3b61722f5951f6de94796';
   // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c175c0..., from 67ff31bb2921...).
-  const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
+  // It moved again when the base pair came whole from the look or whole from the defaults (dfbf07a5efbc..., from 62c508c175c0...).
+  const DRAW_CSS_PIN = 'dfbf07a5efbc829d96c9808ce267799d60fe2bb597fc53d0b15af7cf9af81842';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -244,6 +251,38 @@ describe('the restored page styles', () => {
     return bad;
   };
 
+  it('reads the top bar\'s height from --bar-h wherever a jump offset or the sticky cue depends on it', () => {
+    // A jumped-to target lands under the sticky bar when its offset is a number of its own: on a phone the bar wraps
+    // to two rows and grows past any fixed offset. The bar is drawn at --bar-h, and on a phone --bar-h is the sum of
+    // the variables the bar's own padding, gaps and line heights read, so a change to one of them moves the offsets too.
+    const css = blockCss(page, 'frame', 'the skeleton').replace(/\s+/g, ' ');
+    expect(css).toContain('.topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }');
+    expect(css).toMatch(/\.topbar-in \{[^}]*min-height: calc\(var\(--bar-h\) - 1px\);/);
+    expect(css).toMatch(/\.cue \{ position: sticky; top: var\(--bar-h\);/);
+    // One jump offset, the bar's height plus --jump-gap; the gap is 15px, and 75px under a sticky cue, which sits in it.
+    const offsets = [...css.matchAll(/scroll-margin-top: ([^;}]+)/g)].map((m) => m[1].trim());
+    expect(offsets).toEqual(['calc(var(--bar-h) + var(--jump-gap))']);
+    expect(css).toMatch(/:root \{ --bar-h: 57px;[^}]* --jump-gap: 15px; \}/);
+    expect(css).toContain('main:has(> .cue) { --jump-gap: 75px; }');
+    expect(css).toContain('main:has(> .cue) { --jump-gap: 15px; } }');
+    // The position cue marks the section a jump lands on: its edge is the bar's real bottom plus the same --jump-gap,
+    // not a number of its own (a fixed 72 + 24 left the previous section marked after a jump on a phone).
+    const script = /<script id="frame-js">([\s\S]*?)<\/script>/.exec(page)[1];
+    expect(script).toContain("const edge = (bar ? bar.getBoundingClientRect().bottom : 0) + (parseFloat(getComputedStyle(cue).getPropertyValue('--jump-gap')) || 0) + 1;");
+    expect(script).toContain("const bar = document.querySelector('.topbar');");
+    const phone = css.match(/@media \(max-width: 760px\) \{ :root \{ ([^}]*)\} (\.topbar-in \{[^}]*\}) (\.topbar-meta \{[^}]*\}) (\.topbar-meta > span \{[^}]*\}) (\.topbar-title \{[^}]*\}) \}/);
+    expect(phone, 'the phone rules of the top bar').toBeTruthy();
+    expect(phone[1]).toContain('--bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px);');
+    expect(phone[2]).toContain('padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px;');
+    expect(phone[3]).toContain('line-height: var(--bar-line);');
+    expect(phone[4]).toContain('white-space: nowrap;');
+    // The title shares its row with the mark: it takes the rest of the row and ends in an ellipsis, so a long title
+    // never wraps to a row of its own (at 320 px a 45-character title grew the bar 30 px past --bar-h).
+    expect(phone[5]).toBe('.topbar-title { flex: 1 1 0; }');
+    expect(css).toMatch(/\.topbar-title \{[^}]*line-height: var\(--bar-row\);/);
+    expect(css).toMatch(/\.topbar-meta \{[^}]*gap: var\(--bar-gap\);/);
+  });
+
   it('carries no colour literal in the frame rules or the drawing kit defaults', () => {
     expect([
       ...colourLiterals(blockCss(page, 'frame', 'the skeleton frame block'), 'the skeleton frame block'),
@@ -287,6 +326,32 @@ describe('the restored page styles', () => {
     expect(variable('--line-strong')).toBe('color-mix(in srgb, var(--text) 70%, var(--bg))');
   });
 
+  it('takes the drawing\'s base pair whole from the look or whole from the defaults, in draw.css', () => {
+    // An app-look that set one half of the base pair alone painted it beside the other half's system colour
+    // (a black background with CanvasText, 1:1). Each gate reads both halves, so it is valid only when the look
+    // sets both; the system colours sit only in the var() fallbacks, and the inputs carry no default.
+    const css = withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8'));
+    const root = css.match(/\.d-app \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variable = (name) => {
+      const m = new RegExp(`(?:^|;)\\s*\\${name}: ([^;]+);`).exec(root);
+      expect(m, `${name} in draw.css`).not.toBeNull();
+      return m[1].trim();
+    };
+    expect(variable('--d-pair-bg')).toBe('color-mix(in srgb, var(--d-bg) 100%, var(--d-text))');
+    expect(variable('--d-pair-text')).toBe('color-mix(in srgb, var(--d-text) 100%, var(--d-bg))');
+    expect(variable('--d-base-bg')).toBe('var(--d-pair-bg, Canvas)');
+    expect(variable('--d-base-text')).toBe('var(--d-pair-text, CanvasText)');
+    // An explicit surface counts only when the pair is the look's (the gate reads the resolved text's gate),
+    // else it follows the resolved background.
+    expect(variable('--d-pair-surface')).toBe('color-mix(in srgb, var(--d-surface) 100%, var(--d-pair-text))');
+    expect(variable('--d-base-surface')).toBe('var(--d-pair-surface, var(--d-base-bg))');
+    expect(css, 'a default on an input of the base pair').not.toMatch(/--d-(?:bg|text|surface):/);
+    expect([...css.matchAll(/\bCanvas(?:Text)?\b/g)].length, 'Canvas or CanvasText outside the two fallbacks').toBe(2);
+    // Every other reader takes the resolved pair: the inputs appear only inside the three gates.
+    const inputs = [...css.matchAll(/var\(--d-(?:bg|text|surface)\)/g)].length;
+    expect(inputs).toBe(5);
+  });
+
   it('derives the drawing kit dependents from the kit base pair, in draw.css', () => {
     // --d-line is a fill too (the off switch, the loading line): raw CanvasText drew them solid black,
     // stronger than the states beside them. A dependent of the base pair, never a system colour of its own.
@@ -298,14 +363,15 @@ describe('the restored page styles', () => {
       return m[1].trim();
     };
     // The card surface follows the kit background, so a dark look that gives only the base pair never draws white
-    // cards on a light system.
-    expect(variable('--d-surface')).toBe('var(--d-bg)');
-    expect(variable('--d-muted')).toBe('var(--d-text)');
-    expect(variable('--d-subtle')).toBe('color-mix(in srgb, var(--d-text) 8%, var(--d-surface))');
-    expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-text) 20%, var(--d-surface))');
-    for (const status of ['--d-ok', '--d-warn', '--d-danger', '--d-info']) expect(variable(status), status).toBe('var(--d-text)');
-    for (const soft of ['--d-ok-soft', '--d-warn-soft', '--d-danger-soft', '--d-info-soft']) expect(variable(soft), soft).toBe('var(--d-bg)');
-    for (const [name, want] of [['--d-nav-bg', 'var(--d-bg)'], ['--d-nav-text', 'var(--d-text)'], ['--d-toplink', 'var(--d-text)'], ['--d-toplink-active', 'var(--d-text)'], ['--d-tab-active', 'var(--d-text)'],
+    // cards on a light system. The dependents read the resolved pair (--d-base-*), which comes whole from the look
+    // or whole from the defaults.
+    expect(variable('--d-base-surface')).toBe('var(--d-pair-surface, var(--d-base-bg))');
+    expect(variable('--d-muted')).toBe('var(--d-base-text)');
+    expect(variable('--d-subtle')).toBe('color-mix(in srgb, var(--d-base-text) 8%, var(--d-base-surface))');
+    expect(variable('--d-line')).toBe('color-mix(in srgb, var(--d-base-text) 20%, var(--d-base-surface))');
+    for (const status of ['--d-ok', '--d-warn', '--d-danger', '--d-info']) expect(variable(status), status).toBe('var(--d-base-text)');
+    for (const soft of ['--d-ok-soft', '--d-warn-soft', '--d-danger-soft', '--d-info-soft']) expect(variable(soft), soft).toBe('var(--d-base-bg)');
+    for (const [name, want] of [['--d-nav-bg', 'var(--d-base-bg)'], ['--d-nav-text', 'var(--d-base-text)'], ['--d-toplink', 'var(--d-base-text)'], ['--d-toplink-active', 'var(--d-base-text)'], ['--d-tab-active', 'var(--d-base-text)'],
       // The active nav mark follows the accent pair, never a system colour of its own: a look that sets
       // only the accent must not find its active link mixed with the browser's Highlight.
       ['--d-nav-active', 'var(--d-accent)'], ['--d-nav-active-text', 'var(--d-accent-text)']]) {

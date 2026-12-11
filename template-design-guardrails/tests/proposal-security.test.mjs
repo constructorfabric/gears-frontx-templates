@@ -87,7 +87,8 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
   it('drops a page value that would close the style block, and says so', () => {
     const root = edit(writeTopApp(tempDir()), HOME_CSS, (t) => t.replaceOrFail('background-color: #ffffff;', 'background-color: </style><script>alert(document.domain)</script>;'));
     const result = survey.survey(root);
-    expect(result.look).not.toHaveProperty('bg');
+    // Never written as a value; as one half of the base pair it stays in the look as unresolved.
+    expect(result.look.bg).toBe('unresolved');
     expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.bg', why: 'not a colour the drawing can take' }));
     expect(result.appLookCss).not.toMatch(/[<>]/);
     expect(result.unresolved).toContain('look.bg');
@@ -164,9 +165,10 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
 
   it('writes colorScheme only when the look holds a value the frame reads', () => {
     // A colorScheme beside no frame key is a record the checker's own shape check refuses, so the
-    // survey leaves the key out: a project whose every colour value fits no kind writes a look without
-    // one frame key, and its record carries no colorScheme. The checker refuses the shape the old survey
-    // wrote. With the frame keys present (every fixture app carries them) the mode is written.
+    // survey leaves the key out when the look holds none. The base pair is always written (a value, or
+    // unresolved when it fits no kind), so a project whose every colour value fits no kind writes bg and
+    // text as unresolved and no other frame key, the mode beside them, and the checker takes that shape.
+    // With the frame keys present (every fixture app carries them) the mode is written.
     const stripColours = (root) => {
       const walk = (dir) => {
         for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -183,8 +185,14 @@ describe('survey-app.mjs copies only values that fit their kind', { timeout: SUR
     };
     const frameKeys = survey.FRAME_LOOK_GROUPS.flatMap((g) => g.keys);
     const empty = survey.survey(stripColours(writeProposalApp(tempDir())));
-    expect(frameKeys.some((k) => empty.look[k] !== undefined)).toBe(false);
-    expect(empty.colorScheme).toBeUndefined();
+    expect(frameKeys.filter((k) => empty.look[k] !== undefined).sort()).toEqual(['bg', 'text']);
+    expect([empty.look.bg, empty.look.text]).toEqual(['unresolved', 'unresolved']);
+    expect(empty.colorScheme).toBe('light');
+    const dir = tempDir();
+    const example = path.join(skill, 'assets/proposals/account-settings/r1');
+    cpSync(path.join(example, 'proposal.html'), path.join(dir, 'proposal.html'));
+    writeFileSync(path.join(dir, 'survey.json'), JSON.stringify(empty));
+    expect(check.checkTarget(dir).filter((f) => f.startsWith('survey.json: [record]'))).toEqual([]);
     const kept = survey.survey(writeProposalApp(tempDir()));
     expect(frameKeys.some((k) => kept.look[k] !== undefined)).toBe(true);
     expect(kept.colorScheme).toBe('light');

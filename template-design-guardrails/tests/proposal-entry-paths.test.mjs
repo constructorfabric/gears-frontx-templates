@@ -355,3 +355,24 @@ describe('a refusal scoped to its request: the Request line of declined.md', () 
     expect(check(lay(`${DECLINED}- Request: "Add a Tasks page."\n- Request: "Add a Docs page."\n`), page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Request:" stands on more than one line; write it once', 'state: damaged', '1 finding(s)'] });
   });
 });
+
+describe('references/revise.md, step 3: the new page passes the checks of references/propose.md, step 6, before the publication', () => {
+  it('runs the rendered check at 1280 and 390 px and the fresh reader before r<n+1>/CHOICE.md is published, as propose.md orders step 6 before step 7, and keeps the fallback without them', () => {
+    const revise = readText(path.join(skill, 'references/revise.md'));
+    const step = revise.split('\n## 3. ')[1].split('\n## ')[0];
+    const publish = step.indexOf('Publish `r<n+1>/CHOICE.md`');
+    expect(publish).toBeGreaterThan(-1);
+    for (const part of ['`references/propose.md`, step 6', 'at 1280 and at 390 px', '`checkProposalLayout()`', 'fresh reader']) {
+      expect(step.indexOf(part), part).toBeGreaterThan(-1);
+      expect(step.indexOf(part), part).toBeLessThan(publish);
+    }
+    expect(step).toContain('When the session has no browser, or the host cannot start a fresh reader, skip that part and say so when you hand the page over');
+    // Nothing of the rendered check is left after the publication, where a session stopped between the steps would never run it.
+    const after = revise.split('\n## 4. ')[1];
+    for (const part of ['at 1280 and at 390 px', '`checkProposalLayout()`', 'one fresh reader']) expect(after, part).not.toContain(part);
+    const propose = readText(path.join(skill, 'references/propose.md'));
+    expect(propose.indexOf('\n## 6. Check')).toBeLessThan(propose.indexOf('\n## 7. Record'));
+    // Step 6 itself asks for the fresh reader on a revision that adds, moves or merges a section.
+    expect(propose).toContain('on a revision that adds, moves or merges a section');
+  });
+});
