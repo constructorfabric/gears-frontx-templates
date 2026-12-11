@@ -922,8 +922,20 @@ function* walk(node) {
     else if (typeof child !== 'string') { yield child; stack.push([child, 0]); }
   }
 }
-const classes = (node) => (node.attrs.class ?? '').split(/\s+/).filter(Boolean);
-const hasClass = (node, name) => classes(node).includes(name);
+// The class attribute is split once per element, at its first lookup: the parse has filled it then, and nothing writes
+// it after, so every later lookup reads the same list.
+const classCache = new WeakMap();
+const classSplit = (node) => {
+  let split = classCache.get(node);
+  if (!split) {
+    const list = (node.attrs.class ?? '').split(/\s+/).filter(Boolean);
+    split = { list, set: new Set(list) };
+    classCache.set(node, split);
+  }
+  return split;
+};
+const classes = (node) => classSplit(node).list;
+const hasClass = (node, name) => classSplit(node).set.has(name);
 const textOf = (node) => node.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('');
 const find = (root, pred) => [...walk(root)].filter(pred);
 /** Nodes by a key, the first in document order winning as a find(...)[0] would: one lookup instead of a walk per use. */
