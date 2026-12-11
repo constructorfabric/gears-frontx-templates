@@ -3520,7 +3520,7 @@ const INSTEAD = {
   'no-record': 'a drawing starts r1 (references/propose.md); a refusal before it is a whole declined.md ("Record a refusal")',
   declined: 'a request to see the page drawn starts r1 (references/propose.md); the refusal is never rewritten',
   uncommitted: 'only the record of the unfinished highest revision, Status awaiting selection, is published, into that revision',
-  surveyed: 'only the record of the surveyed highest revision, Status awaiting selection, is published, into that revision once its page is drawn',
+  surveyed: 'its page is not drawn yet: draw proposal.html into that revision first; the folder then reads uncommitted, and its record, Status awaiting selection, is published from there',
   'replace-pending': 'finish the replacement first: the revision the highest one replaces gets Status replaced, its Status alone',
   'record-findings': 'publish the highest revision\'s record again with every filled decision field as it is; a value only the person gives is asked again',
   'revision-declined': 'a request to see a design again starts the next revision (references/revise.md); the declined revision is never reopened',
@@ -3539,7 +3539,6 @@ const INSTEAD = {
 const PUBLISH_CELLS = {
   declined: { 'mark-declined': { create: true, as: ['declined'] } },
   uncommitted: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
-  surveyed: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
   'replace-pending': { awaiting: { same: true }, 'replaced-st': { statusOnly: true, as: ['awaiting'] } },
   'record-findings': {
     awaiting: { H: true, as: ['awaiting', 'record-findings'] },

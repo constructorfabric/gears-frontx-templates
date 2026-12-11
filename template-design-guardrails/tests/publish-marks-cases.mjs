@@ -21,6 +21,7 @@ export const MARK_LAYOUTS = {
   surveyed: { steps: [['rm', 'r2/CHOICE.md'], ['rm', 'r2/proposal.html']], H: 'r2', L: 'r1' },
 };
 
+const DRAW_FIRST = 'is not published there: its page is not drawn yet: draw proposal.html into that revision first; the folder then reads uncommitted, and its record, Status awaiting selection, is published from there';
 const NO_REVISION = { awaiting: 'no-revision', selected: 'no-revision', 'declined-rec': 'no-revision', 'replaced-fb': 'no-revision', 'replaced-st': 'no-revision' };
 const REFUSED = { 'mark-offered': 'refused', 'mark-skipped': 'refused' };
 const DAMAGED_GROUP = { 'mark-offered': 'damaged-group', 'mark-skipped': 'damaged-group' };
@@ -34,9 +35,9 @@ export const MARK_TABLE = {
   'skipped-offered': { 'mark-declined': 'allowed:declined', 'mark-offered': 'create-exists' },
   offered: { ...NO_REVISION, 'mark-declined': 'allowed:declined', 'mark-offered': 'create-exists', 'mark-skipped': 'refused' },
   uncommitted: REFUSED,
-  // The cells of uncommitted. The record cell is allowed by the table, and refused here only by the state it would
-  // leave: no page is drawn in r2 yet.
-  surveyed: { awaiting: 'refused', selected: 'refused', 'declined-rec': 'refused', 'replaced-fb': 'refused', 'replaced-st': 'L', 'mark-declined': 'refused', ...REFUSED },
+  // No page is drawn in r2 yet: every publication is refused, naming the way on (the page drawn first, the record
+  // published from uncommitted); the revision below takes none either, by its position.
+  surveyed: { ...Object.fromEntries(['awaiting', 'selected', 'declined-rec', 'replaced-fb', 'mark-declined', 'mark-offered', 'mark-skipped'].map((c) => [c, { want: 'refused', says: DRAW_FIRST }])), 'replaced-st': 'L' },
   damaged: DAMAGED_GROUP,
   'page-missing': DAMAGED_GROUP,
   'replace-pending': REFUSED,

@@ -70,6 +70,29 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
     expect(JSON.parse(readText(path.join(root, page, 'r1/survey.json'))).request).toBe('Add a Tasks page.');
   });
 
+  it('a refusal while surveyed: the folder removed, offered decides, and declined.md keeps the Request', () => {
+    const root = project();
+    const page = '.frontx/proposals/tasks';
+    mkdirSync(path.join(root, page));
+    writeFileSync(path.join(root, page, 'offered.md'), OFFERED);
+    const survey = node(root, SURVEY, ['--project', '.', '--out', `${page}/r1/survey.json`, '--request', 'Add a Tasks page.']);
+    expect(survey.status, survey.stderr).not.toBe(2);
+    expect(stateOf(root, page)).toBe('surveyed');
+    const row = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('| | | | an explicit refusal, or an explicit wish to build now |'));
+    expect(row).toContain('Remove the folder');
+    expect(readText(path.join(skill, 'references/propose.md'))).toContain('An explicit refusal, or an explicit wish to build now, ends the step instead: remove the revision folder');
+    // The reply refuses: the folder goes, its page never drawn, and the check names what remains.
+    rmSync(path.join(root, page, 'r1'), { recursive: true });
+    expect(stateOf(root, page)).toBe('offered');
+    // Row 4: declined.md, published whole (written to its temporary file, checked, renamed), quoting the offer's Request.
+    const declined = '# Declined\n\n- Date: 2026-12-09\n- Person\'s words: "No, just build it."\n- Request: "Add a Tasks page."\n';
+    writeFileSync(path.join(root, page, '.declined.md.tmp'), declined);
+    expect(check(root, `${page}/.declined.md.tmp`)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    execFileSync('mv', ['-f', path.join(root, page, '.declined.md.tmp'), path.join(root, page, 'declined.md')]);
+    expect(check(root, page)).toEqual({ code: 0, lines: ['state: declined', 'clean: 0 findings'] });
+    expect(readText(path.join(root, page, 'declined.md'))).toContain('- Request: "Add a Tasks page."');
+  });
+
   it('keeps a request that starts with -- word for word, and refuses an empty one', () => {
     const root = project();
     const page = '.frontx/proposals/tasks';
@@ -96,6 +119,12 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
     rmSync(r1, { recursive: true });
     mkdirSync(path.join(r1, 'survey.json'), { recursive: true });
     expect(stateOf(root, page)).toBe('uncommitted');
+    rmSync(r1, { recursive: true });
+    mkdirSync(r1);
+    expect(stateOf(root, page)).toBe('uncommitted');
+    // Row 5 names each of them: anything other than a folder holding a regular survey.json alone.
+    const row = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('| 5 | `uncommitted` |'));
+    expect(row).toContain('it is anything other than a folder holding a regular `survey.json` alone (row 6), an empty folder and a `survey.json` that is a link or a folder included');
     if (!canLink) return;
     rmSync(r1, { recursive: true });
     mkdirSync(r1);
@@ -112,9 +141,14 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
     // r2 selected, then a substantial new request: references/revise.md, step 2, the survey first.
     cpSync(path.join(example, 'CHOICE.selected.md'), path.join(root, page, 'r2/CHOICE.md'));
     expect(stateOf(root, page)).toBe('selected');
-    mkdirSync(path.join(root, page, 'r3'));
-    const survey = node(root, SURVEY, ['--project', '.', '--out', `${page}/r3/survey.json`, '--request', 'Show the list as cards.']);
-    expect(survey.status, survey.stderr).not.toBe(2);
+    // The survey makes r3 whenever the framing questions are asked, so the pause is surveyed and the request on disk:
+    // the commands of revise.md, step 2, as given there.
+    const text = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+    expect(text).toContain('The survey comes first whenever the framing questions of `references/propose.md`, step 2, are asked');
+    const [, mkdir, run] = /`(mkdir [^`]+)`, then `(node "\$S\/scripts\/survey-app\.mjs" [^`]+)`/.exec(text);
+    const fill = (cmd) => cmd.replaceAll('r<n+1>', 'r3').replaceAll('<page-id>', 'team-tasks').replace("'<the request this revision answers, word for word>'", "'Show the list as cards.'");
+    const surveyRun = spawnSync('sh', ['-c', `${fill(mkdir)} && ${fill(run)}`], { cwd: root, encoding: 'utf8', env: { ...process.env, S: skill } });
+    expect(surveyRun.status, surveyRun.stderr).not.toBe(2);
     expect(check(root, page)).toEqual({ code: 1, lines: ['r3: [record] survey.json alone: the framing questions were asked; kept, the next entry continues at references/revise.md, step 2, after the survey; Replaces names r2, the survey not run again', 'state: surveyed', '1 finding(s)'] });
     // The next entry: the copy of revise.md, step 2, keeps the survey written into r3.
     const step = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];

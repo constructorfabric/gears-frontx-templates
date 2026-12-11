@@ -156,9 +156,9 @@ describe('the publish table, cell by cell', () => {
   const cells = rows.flatMap((row) => Object.keys(ALL_COLUMNS).flatMap((column) => {
     const given = tables.map((t) => t[row]?.[column]).find((w) => w !== undefined);
     if (given === undefined) return [];
-    const { want, record: own } = wantOf(given);
+    const { want, record: own, says } = wantOf(given);
     const spec = ALL_COLUMNS[column];
-    return [[`${row} x ${column}: ${want}`, { layout: row, ...spec, into: spec.file === 'CHOICE.md' && !ALL_LAYOUTS[row].H ? 'page' : spec.into, record: own ?? spec.record, want }]];
+    return [[`${row} x ${column}: ${want}`, { layout: row, ...spec, into: spec.file === 'CHOICE.md' && !ALL_LAYOUTS[row].H ? 'page' : spec.into, record: own ?? spec.record, want, says }]];
   }));
 
   it('covers every shared cell: each row of the table against each shared column', () => {

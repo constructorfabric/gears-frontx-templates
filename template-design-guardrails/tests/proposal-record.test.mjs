@@ -388,8 +388,9 @@ describe('the table of references/record.md, "Entering again"', () => {
     expect([d, e, f].map((n) => rows[n - 1].name)).toEqual(['page-findings', 'selected', 'awaiting']);
   });
 
-  it('removes a folder only in the uncommitted row, and never changes a page in any row', () => {
-    expect(removingRows()).toEqual(['uncommitted']);
+  // surveyed removes its folder only on an explicit refusal or wish to build now: no page was drawn in it.
+  it('removes a folder only in the uncommitted and surveyed rows, and never changes a page in any row', () => {
+    expect(removingRows()).toEqual(['uncommitted', 'surveyed']);
     for (const { name, pairs } of tableRows()) {
       for (const [, action] of pairs) expect(doesOf(action), name).not.toMatch(/\b(?:redraw|draw it again|edit (?:the|its|this) page|change (?:the|its|this) page)\b/i);
     }
@@ -461,6 +462,7 @@ describe('the table of references/record.md, "Entering again"', () => {
       },
       surveyed: {
         'a reply that answers the framing questions': 'Keep the folder and do not run the survey again',
+        'an explicit refusal, or an explicit wish to build now': 'Remove the folder (its page was never drawn or shown, so nothing is lost) and check again',
         'anything else, or none': 'Draw nothing on a guess',
       },
       'revision-declined': {
