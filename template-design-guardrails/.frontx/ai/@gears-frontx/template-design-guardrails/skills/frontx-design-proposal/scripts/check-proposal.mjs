@@ -3456,6 +3456,16 @@ export function entry(pageFolder) {
     let stray = false;
     try { stray = lstatOrNull(path.join(at, 'proposal.html')) !== null; } catch { /* a folder entryOf could not read */ }
     if (stray) found.findings = [...found.findings, `proposal.html: ${STRAY_PAGE}`];
+    let names = [];
+    try { names = lstatOrNull(at)?.isDirectory() ? readdirSync(at) : []; } catch { /* a folder entryOf could not read */ }
+    // A name shaped like a revision that is none (r0, r03) is never read as one: named, so it is not passed over unseen.
+    const misnamed = names.filter((n) => /^r\d+$/.test(n) && !REVISION.test(n)).sort();
+    found.findings = [...found.findings, ...misnamed.map((n) => `${clip(n)}: ${MISNAMED_REVISION}`)];
+    // A folder that holds nothing, or only hidden entries, has no record yet, but nothing in it was checked either: it is
+    // never called clean.
+    if (found.state === 'no-record' && lstatOrNull(at)?.isDirectory() && names.every((n) => n.startsWith('.'))) {
+      found.findings = [...found.findings, `${clip(path.basename(at))}: ${EMPTY_PAGE_FOLDER}`];
+    }
     return found;
   } catch (err) {
     return damaged([`${clip(path.basename(path.resolve(pageFolder)))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
@@ -3669,6 +3679,8 @@ export const onDisk = (file) => {
 };
 
 const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
+const MISNAMED_REVISION = '[record] shaped like a revision but no revision name (r1, r2, ..., no leading zero, never r0): it is not read as a revision, and nothing in it is checked';
+const EMPTY_PAGE_FOLDER = '[record] holds no entry but hidden ones (no revision folder, no mark): no record yet, and nothing in it was checked';
 const LINK_REFUSAL = '[record] a symbolic link, which the check does not follow; keep the file itself in the revision folder';
 // The folder every page folder sits in: .frontx/proposals.
 export const isProposalsPath = (dir) => path.basename(dir) === 'proposals' && path.basename(path.dirname(dir)) === '.frontx';

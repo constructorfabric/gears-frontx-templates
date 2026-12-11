@@ -743,15 +743,18 @@ describe('the publication of a record and a mark, and a record folder the check 
   it.skipIf(!canLink)('reads only an rN folder as a revision: r01 is ignored, a file or a link named r3 is damaged', () => {
     const page = copyOf();
     // r10 after r9, never the text order, is proven in proposal-scripts.test.mjs through the lookup of build.md.
-    // r01 is no revision name: ignored.
+    // r01 and r0 are no revision names: never read as revisions, so the row stays the one of r2, but each is named.
+    const misnamed = (n) => `${n}: [record] shaped like a revision but no revision name (r1, r2, ..., no leading zero, never r0): it is not read as a revision, and nothing in it is checked`;
     mkdirSync(path.join(page, 'r01'));
-    expect(stateOf(page)).toBe('awaiting');
+    mkdirSync(path.join(page, 'r0'));
+    expect(run(page)).toEqual({ code: 1, lines: [misnamed('r0'), misnamed('r01'), 'state: awaiting', '2 finding(s)'] });
+    rmSync(path.join(page, 'r0'), { recursive: true });
     // A file r3 is damaged, never removed; so is a link r3 to a revision folder.
     writeFileSync(path.join(page, 'r3'), 'x');
-    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a file, not a revision folder', misnamed('r01'), 'state: damaged', '2 finding(s)']);
     rmSync(path.join(page, 'r3'));
     symlinkSync(path.join(page, 'r2'), path.join(page, 'r3'));
-    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', 'state: damaged', '1 finding(s)']);
+    expect(run(page).lines).toEqual(['r3: [record] a symbolic link, not a revision folder', misnamed('r01'), 'state: damaged', '2 finding(s)']);
   });
 
   it('removes no unfinished revision above another unwritten one: r1 written, r2 and r3 without CHOICE.md are damaged and kept', () => {
@@ -1091,7 +1094,15 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(path.join(root, 'Team_Tasks'))).toEqual({ code: 1, lines: notPage('Team_Tasks', 'its name is no page id (lower-case letters, digits and single hyphens)') });
     mkdirSync(path.join(root, 'new-page'));
     writeFileSync(path.join(root, 'new-page/.DS_Store'), '');
-    expect(run(path.join(root, 'new-page'))).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    // A page id folder holding nothing, or hidden entries only, has no record yet, but it is never called clean: nothing
+    // in it was checked. The same outside .frontx/proposals.
+    const empty = (n) => ({ code: 1, lines: [`${n}: [record] holds no entry but hidden ones (no revision folder, no mark): no record yet, and nothing in it was checked`, 'state: no-record', '1 finding(s)'] });
+    expect(run(path.join(root, 'new-page'))).toEqual(empty('new-page'));
+    mkdirSync(path.join(root, 'bare-page'));
+    expect(run(path.join(root, 'bare-page'))).toEqual(empty('bare-page'));
+    const outside = path.join(path.dirname(path.dirname(root)), 'home-page');
+    mkdirSync(outside);
+    expect(run(outside)).toEqual(empty('home-page'));
     for (const m of MARK_FILES) {
       mkdirSync(path.join(root, `mark-${m.split('.')[0]}`));
       writeFileSync(path.join(root, `mark-${m.split('.')[0]}`, m), MARK[m]);
