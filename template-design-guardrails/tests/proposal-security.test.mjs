@@ -1286,6 +1286,35 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
     expect(JSON.parse(readFileSync(path.join(page, 'r3/survey.json'), 'utf8')).project).toBe('.');
   });
 
+  // The revision surveyed is the next one by number: r1 first, then one above the highest revision folder.
+  it('refuses --out into a revision that is not the next one, with exit 2, and writes nothing', () => {
+    const root = writeTopApp(tempDir());
+    const page = path.join(root, '.frontx/proposals/team-tasks');
+    const NEXT = '--out writes survey.json only into the next revision of the page folder';
+    const refused = (rev, next) => {
+      const file = path.join(page, rev, 'survey.json');
+      const before = existsSync(root) ? readdirSync(root, { recursive: true }).sort() : [];
+      const out = silent();
+      expect(fromTemp(['--project', root, '--out', file], out.io), rev).toBe(2);
+      expect(out.out).toEqual([`cannot write ${file}: its revision folder ${rev} is not the next revision, ${next}; ${NEXT}`]);
+      expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+    };
+    // No record: r99 is refused and not made; r1 is taken.
+    refused('r99', 'r1');
+    expect(existsSync(path.join(page, 'r99'))).toBe(false);
+    refused('r2', 'r1');
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r1/survey.json')], silent().io)).not.toBe(2);
+    // A written r1 and r2: an unfinished r5 above them is refused; r3 is taken.
+    rmSync(page, { recursive: true });
+    cpSync(path.join(skill, 'assets/proposals/team-tasks'), page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    mkdirSync(path.join(page, 'r5'));
+    refused('r5', 'r3');
+    rmSync(path.join(page, 'r5'), { recursive: true });
+    mkdirSync(path.join(page, 'r3'));
+    expect(fromTemp(['--project', root, '--out', path.join(page, 'r3/survey.json')], silent().io)).not.toBe(2);
+  });
+
   // --out writes only survey.json in a revision folder of a page folder directly in .frontx/proposals: any other target
   // (a mark, a file outside any record) is refused before a byte is written, by the rule that failed.
   const TARGET_ONLY = '--out writes only a file named survey.json in a revision folder (r1, r2, ...) of a page folder that sits directly in .frontx/proposals';

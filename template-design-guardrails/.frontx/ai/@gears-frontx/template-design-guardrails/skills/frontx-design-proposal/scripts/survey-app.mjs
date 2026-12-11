@@ -113,7 +113,8 @@
  * Output: a short readable list, then the JSON; with --json only the JSON;
  * with --out <file> the JSON is written to that file and the list is printed.
  * The --out file is only survey.json in a revision folder (r1, r2, ...) of a page
- * folder that sits directly in .frontx/proposals; any other target is refused.
+ * folder that sits directly in .frontx/proposals, and that revision is the next
+ * by number (r1 first); any other target is refused.
  * The --out path follows the link rule of every record script (link-guard.mjs):
  * a symbolic link at any level of it, the file included, is refused and named,
  * so the real path is given instead; the only exception is the working folder
@@ -2582,6 +2583,12 @@ function writeOut(given, text, root) {
     if (!OUT_STATES.has(now.state) && !(now.state === 'uncommitted' && now.top === path.basename(rev))) {
       return `the page folder's entry state is ${now.state}${now.state === 'uncommitted' ? `, and ${path.basename(rev)} is not its unfinished highest revision ${now.top}` : ''}; --out writes survey.json only into a page folder with no revision yet or into its unfinished highest revision`;
     }
+    // The revision surveyed is the next by number: r1 when the page folder has no revision folder, else one above the
+    // highest other revision folder, so no gap is opened (r99 as the first revision).
+    let others = [];
+    try { others = readdirSync(page).filter((n) => REVISION.test(n) && n !== path.basename(rev)); } catch { /* no page folder yet */ }
+    const next = `r${others.reduce((max, n) => (BigInt(n.slice(1)) > max ? BigInt(n.slice(1)) : max), 0n) + 1n}`;
+    if (path.basename(rev) !== next) return `its revision folder ${path.basename(rev)} is not the next revision, ${next}; --out writes survey.json only into the next revision of the page folder`;
     mkdirSync(path.dirname(real), { recursive: true });
     const temp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}-${Date.now()}.tmp`);
     // Only the permission bits: no setuid, setgid or sticky bit is ever copied.
