@@ -624,6 +624,26 @@ describe('the rules a stylesheet yields', () => {
       expect(result.lookFrom.max, value).toBe(`${HOME_CSS} .column max-width: a value the survey cannot resolve`);
     }
   });
+
+  // A browser drops a calc() whose kinds do not fit: a length times a length, a length plus a bare number, a division
+  // by a length, or a result that is a bare number. Such a value is unknown; a calc() of fitting kinds reads as its length.
+  it.each([
+    ['calc(2rem * 2rem)', null], ['calc(1rem + 2)', null], ['calc(2 + 1px)', null], ['calc(10px / 2px)', null],
+    ['calc(10 / 1px)', null], ['calc(2 * 3)', null], ['calc((1px + 1px) * (2px))', null],
+    ['calc(40rem * 2)', '1280px'], ['calc(2 * 40rem)', '1280px'], ['calc(75rem + 80px)', '1280px'], ['calc(5120px / 4)', '1280px'],
+    ['calc((1 + 1) * 640px)', '1280px'], ['calc(calc(430px * 3) - 10px)', '1280px'],
+  ])('reads the kinds of %s as a browser does', (value, same) => {
+    const at = (v) => survey.survey(topApp({ [HOME_CSS]: (t) => t.replaceOrFail('.column { max-width: 1240px;', `.column { max-width: ${v};`) }));
+    const result = at(value);
+    if (same === null) {
+      expect(result.look.max).toBe('unresolved');
+      expect(result.lookFrom.max).toBe(`${HOME_CSS} .column max-width: a value the survey cannot resolve`);
+    } else {
+      const plain = at(same);
+      expect([result.look.max, result.lookReal.max]).toEqual([plain.look.max, plain.lookReal.max]);
+      expect(plain.look.max).not.toBe('unresolved');
+    }
+  });
 });
 
 describe('the active tab text', () => {

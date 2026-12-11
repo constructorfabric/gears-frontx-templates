@@ -879,8 +879,8 @@ const KIT_NAME_CAP = 64;
 export const KIT_HIDDEN = '[a kit value that fits no look kind]';
 /**
  * Whether a kit value may stand as it is: the value as written is within the cap of a look kind (LOOK_VALUE_CAPS) and,
- * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and a length toPx reads (a calc of
- * lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
+ * with each var(--name) read as 0, fits that kind, or it is within KIT_CALC_CAP and, with each var(--name) read as the
+ * length 0px, a length toPx reads (a calc of lengths). A var() counts only with a custom property name of the property shape, at most KIT_NAME_CAP long, and no
  * fallback. Anything else, text, markup, a path or an address, is replaced by KIT_HIDDEN.
  */
 const KIT_CALC_CAP = 200;
@@ -896,7 +896,7 @@ export const kitValueFits = (value) => {
   const tripled = value.replace(KIT_VAR, '0 0 0');
   return Object.entries(FITS).some(([kind, fits]) => value.length <= LOOK_VALUE_CAPS[kind]
     && (fits(bare) || (kind === 'colour' && (fits(tinted) || fits(tripled)))))
-    || (value.length <= KIT_CALC_CAP && toPx(bare) !== null);
+    || (value.length <= KIT_CALC_CAP && toPx(value.replace(KIT_VAR, '0px')) !== null);
 };
 /**
  * The rules of a project or kit CSS file read through read(); kitStyle only for the kit's own style files. In a kit rule
@@ -1314,9 +1314,11 @@ function toPx(value) {
   const calc = /^calc\((.*)\)$/.exec(v);
   if (!calc) return null;
   // A number is read from its first digit only (the look-behind), so a long run of digits is scanned once, not once per digit.
-  const expr = calc[1].replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => String(Number(n) * 16)).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1');
-  if (!/^[\d.+\-*/()\s]+$/.test(expr)) return null;
-  return calcValue(expr);
+  // A length keeps its kind as an L after its px value, so the parser can refuse what a browser drops.
+  const expr = calc[1].replace(/calc\(/g, '(').replace(/(?<![\d.])(-?[\d.]+)rem\b/g, (_, n) => `${Number(n) * 16}L`).replace(/(?<![\d.])(-?[\d.]+)px\b/g, '$1L');
+  if (!/^[\d.+\-*/()\sL]+$/.test(expr)) return null;
+  const typed = calcTyped(expr);
+  return typed?.length ? typed.v : null;
 }
 
 /** The deepest nesting of parentheses a calc() body may hold (a nested calc( counts as one); deeper is unknown. */
@@ -1326,8 +1328,8 @@ const CALC_NUMBER = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/y;
 const CALC_REFUSED = Symbol('calc refused');
 
 /**
- * The value of a calc() body after toPx's unit pass (digits, ".", "+ - * /", parentheses, white space), or
- * null. It reads only the CSS calc() grammar (CSS Values 4) over numbers: a number is digits with an optional
+ * The value of a calc() body after toPx's unit pass (digits, ".", "+ - * /", parentheses, white space, and an L
+ * right after a number that was a length), or null. It reads only the CSS calc() grammar (CSS Values 4) over numbers: a number is digits with an optional
  * fraction or a fraction alone (".5"; "1." is not one; leading zeros are allowed, "08" is 8, as in CSS), with
  * an optional sign only as part of the number ("-2", "1 - -2"); * and / between values, white space around
  * them optional; + and - between values with white space required on both sides, as CSS requires; parentheses
@@ -1337,10 +1339,17 @@ const CALC_REFUSED = Symbol('calc refused');
  * place, which CSS reads as no white space too. Anything else is null: a sign apart from its number ("- 1",
  * "-(1)", "+-1"), "**", "1.", JavaScript comments, a body that closes and reopens its parentheses ("1)+(2"),
  * "1+2" or "1 -2" (no white space around the operator), empty parentheses, parentheses deeper than
- * CALC_DEPTH_CAP, and a result that is not finite (a division by zero). One pass over the text: the only
- * recursion is the parentheses, held by that cap.
+ * CALC_DEPTH_CAP, and a result that is not finite (a division by zero). The kinds follow CSS: + and - join two
+ * lengths or two numbers, * takes a number on at least one side, / a number on its right; a length times a length,
+ * a length plus a number, or a division by a length is null, as a browser drops such a declaration. One pass over
+ * the text: the only recursion is the parentheses, held by that cap.
  */
 export function calcValue(body) {
+  return calcTyped(body)?.v ?? null;
+}
+
+/** calcValue with the kind of its result: { v, length } (length false for a number), or null. */
+function calcTyped(body) {
   const s = String(body);
   let i = 0;
   let depth = 0;
@@ -1354,13 +1363,19 @@ export function calcValue(body) {
     if (i >= s.length) { cur = { t: 'end', ws }; return; }
     CALC_NUMBER.lastIndex = i;
     const num = CALC_NUMBER.exec(s);
-    if (num) { i = CALC_NUMBER.lastIndex; cur = { t: 'num', v: Number(num[0]), ws }; return; }
+    if (num) {
+      i = CALC_NUMBER.lastIndex;
+      const length = s[i] === 'L';
+      if (length) i += 1;
+      cur = { t: 'num', v: Number(num[0]), length, ws };
+      return;
+    }
     if (!'+-*/()'.includes(s[i])) refuse(); // a "." that starts no number
     cur = { t: s[i], ws };
     i += 1;
   };
   const value = () => {
-    if (cur.t === 'num') { const v = cur.v; advance(); return v; }
+    if (cur.t === 'num') { const v = { v: cur.v, length: cur.length }; advance(); return v; }
     if (cur.t !== '(') refuse();
     depth += 1;
     if (depth > CALC_DEPTH_CAP) refuse();
@@ -1377,7 +1392,8 @@ export function calcValue(body) {
       const op = cur.t;
       advance();
       const r = value();
-      v = op === '*' ? v * r : v / r;
+      if (op === '*' ? v.length && r.length : r.length) refuse();
+      v = { v: op === '*' ? v.v * r.v : v.v / r.v, length: v.length || r.length };
     }
     return v;
   };
@@ -1389,14 +1405,15 @@ export function calcValue(body) {
       advance();
       if (!cur.ws) refuse(); // CSS needs white space on both sides of + and -
       const r = product();
-      v = op === '+' ? v + r : v - r;
+      if (v.length !== r.length) refuse();
+      v = { v: op === '+' ? v.v + r.v : v.v - r.v, length: v.length };
     }
     return v;
   }
   try {
     advance();
     const v = sum();
-    return cur.t === 'end' && Number.isFinite(v) ? v : null;
+    return cur.t === 'end' && Number.isFinite(v.v) ? v : null;
   } catch (e) {
     if (e === CALC_REFUSED) return null;
     throw e;
