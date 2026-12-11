@@ -141,3 +141,13 @@ describe('a record whose Status is missing, unknown or mixed: the answer goes in
     expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
   });
 });
+
+describe('references/revise.md, step 3: the look file is settled before the record is published', () => {
+  it('the look file is filled again before r<n+1>/CHOICE.md is published, as record.md asks the page and the look file clean first', () => {
+    const step = readText(path.join(skill, 'references/revise.md')).split('\n## 3. ')[1].split('\n## ')[0];
+    const refill = step.indexOf('fill the look file again');
+    expect(refill).toBeGreaterThan(-1);
+    expect(refill).toBeLessThan(step.indexOf('Publish `r<n+1>/CHOICE.md`'));
+    expect(readText(path.join(skill, 'references/record.md'))).toContain('so the page and the look file are clean before the revision exists');
+  });
+});

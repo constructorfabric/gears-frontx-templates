@@ -47,7 +47,9 @@ Quote the feedback in "What you asked for", under the request, with an `accepted
 
 ## 3. The record of the new revision
 
-Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a selected or declined page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`. Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`).
+Keep `look.json` unless the app changed; then fill the look file again, with the project's own survey tool or by hand (`references/look.md`), before the record is published: the page and the look file are clean before the revision exists (`references/record.md`, "Fill CHOICE.md before showing").
+
+Publish `r<n+1>/CHOICE.md` whole as `references/record.md`, "Entering again", invariant 1, says (written to `.CHOICE.md.tmp`, checked, renamed), never field by field: Revision `r<n+1>`, Replaces `r<n>`, Status `awaiting selection`, set together; until the rename the folder is no revision. Its content: Request quotes the request this revision answers, the original one after feedback on a page not yet chosen (the feedback is in `r<n>`'s Person's words), the new request when a selected or declined page is replaced; Design, options, Recommended, Open questions and Ready answers as the new page shows them; every "Selection" and "Build hand-off" field `none yet`.
 
 When `r<n>` was selected or declined, `r<n>/CHOICE.md` now gets Status `replaced`, its Status alone, published the same way; its Selection and "Build hand-off" fields stay as they are.
 
