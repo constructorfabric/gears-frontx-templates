@@ -85,7 +85,7 @@ describe('the host-set empty text', () => {
       pie: { total: 'x' },
       funnel: { conversion: 'x', ofPrevious: 'x' },
       radar: { axis: 'x' },
-      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: 'x' },
+      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: 'x', belowZeroOne: () => 'x', belowZeroMany: () => 'x' },
       waterfall: { change: 'x', running: 'x', increase: 'x', decrease: 'x', total: 'x' },
       feed: { name: 'x', showMore: 'x', tone: { neutral: 'x', success: 'x', warning: 'x', danger: 'x', info: 'x' } },
       link: { newTab: 'x' },

@@ -366,7 +366,8 @@ export interface TreemapData {
   /**
    * One to 60 items in the delivered order. When any item names a group, the items are nested one level by group
    * in first-seen order, and a null group goes under the widget's "Other" group. A null or 0 value draws no tile
-   * and stays in the data view.
+   * and stays in the data view, and a value below 0 draws no tile and stays in the data view too, with the count
+   * of those items noted under the treemap.
    */
   items: { label: string; value: number | null; group: string | null }[];
 }

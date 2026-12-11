@@ -52,12 +52,6 @@ const TEXT_ROOM = { '--treemap-pad': `${PAD}px`, '--treemap-gap': `${LINE_GAP}px
 // What a group header writes between the group name and its total, and what the fit of the total counts.
 const GROUP_SEPARATOR = ', ';
 
-/** The treemap's own check of its data: the first item with a negative value, by its position, or null. */
-export function checkTreemap(data: TreemapData): string | null {
-  const index = data.items.findIndex((item) => item.value !== null && item.value < 0);
-  return index < 0 ? null : `treemap_chart: data.items[${index}].value is below 0`;
-}
-
 /**
  * The squarified layout of Bruls, Huizing and van Wijk: the values laid out largest first, each a rectangle of the
  * box's area its value has over their total, a row of rectangles across the shorter side of the room that is left
@@ -187,16 +181,31 @@ export function TreemapChart({
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
-  const problem = checkTreemap(data);
-  if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
 
   const { items } = data;
   const valueOf = (value: number | null) => formatValue(value, value_format, locale);
+  // The items below 0 draw no tile, as a 0 and a null do not, and the widget notes them under the treemap.
+  const belowZero = items.filter((item) => item.value !== null && item.value < 0).length;
+  const countText = formatValue(belowZero, undefined, locale);
+  const noteText = belowZero === 0 ? null : belowZero === 1 ? texts.treemap.belowZeroOne(countText) : texts.treemap.belowZeroMany(countText);
+  const note = noteText !== null ? (
+    <Text typography="meta" tone="muted" render={<p />}>
+      {noteText}
+    </Text>
+  ) : null;
   // The shares and the areas go over the largest value, so a total beyond the largest number (two 1.5e308 items)
-  // divides by finite numbers only.
+  // divides by finite numbers only. Both go over the items above 0 only: a negative item draws no tile and holds no
+  // share of the box.
   const most = items.reduce((largest, item) => Math.max(largest, item.value ?? 0), 0);
-  if (!(most > 0)) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
-  const unitTotal = items.reduce((sum, item) => sum + (item.value ?? 0) / most, 0);
+  if (!(most > 0)) {
+    return (
+      <>
+        <WidgetEmpty texts={texts} text={payload.empty_text} />
+        {note}
+      </>
+    );
+  }
+  const unitTotal = items.reduce((sum, item) => ((item.value ?? 0) > 0 ? sum + (item.value as number) / most : sum), 0);
   const shareOf = (value: number) => value / most / unitTotal;
   const percentOf = (share: number | null) => formatValue(share, { value_type: 'percent' }, locale);
   const shareTextOf = (value: number) => percentOf(shareOf(value));
@@ -284,8 +293,9 @@ export function TreemapChart({
   const table: ValuesTable = {
     columns,
     rows: items.map((item) => {
-      // A null value has no share either, and the share is worked out only when the share column is shown.
-      const share = showShare && item.value !== null ? shareOf(item.value) : null;
+      // A value at or below 0 draws no tile and holds no share of the sum of the values above 0, so its share cell is
+      // empty, as the pie writes no share on a slice at or below 0; the share is worked out only when the column shows.
+      const share = showShare && item.value !== null && item.value > 0 ? shareOf(item.value) : null;
       return [item.label, ...(grouped ? [item.group] : []), item.value, ...(showShare ? [share] : [])];
     }),
   };
@@ -407,8 +417,10 @@ export function TreemapChart({
           </div>
         )}
       />
-      {/* A text alternative of the delivered values, in delivered order. */}
-      <ValuesText caption={label} columns={table.columns} rows={table.rows.map((row) => row.map((value, column) => format(value, column)))} />
+      {/* The note on the items below 0, under the treemap. */}
+      {note}
+      {/* A text alternative of the delivered values, in delivered order, with the note on the items below 0. */}
+      <ValuesText note={noteText ?? undefined} caption={label} columns={table.columns} rows={table.rows.map((row) => row.map((value, column) => format(value, column)))} />
     </div>
   );
 }

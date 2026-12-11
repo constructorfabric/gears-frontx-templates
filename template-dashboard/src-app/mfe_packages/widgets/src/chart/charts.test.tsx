@@ -10,7 +10,7 @@ import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
-import { TreemapChart, checkTreemap } from './TreemapChart';
+import { TreemapChart } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
 import { seriesColor } from './palette';
 
@@ -1850,17 +1850,67 @@ describe('treemap_chart', () => {
     ]);
   });
 
-  it('fails the cell on a negative value, naming its position and never its value', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    draw([
+  it('draws no tile for a negative item, notes it under the treemap, and keeps it in the data view and the text alternative', () => {
+    const items: TreemapData['items'] = [
+      { label: 'api', value: 16, group: null },
+      { label: 'web', value: 14, group: null },
+      { label: 'db', value: 12, group: null },
+      { label: 'cron', value: 10, group: null },
+      { label: 'auth', value: 9, group: null },
+      { label: 'docs', value: 8, group: null },
+      { label: 'ml', value: 7, group: null },
+      { label: 'queue', value: 6, group: null },
+      { label: 'cache', value: 5, group: null },
+      { label: 'credit', value: -5, group: null },
+    ];
+    const { container } = draw(items);
+    expect(tiles(container)).toHaveLength(9);
+    // The note shows under the treemap and stands in the hidden text alternative, beside its table.
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toContainEqual(['credit', '-5']);
+  });
+
+  it('notes several negative items in the plural, and shares the total of the positive items only', () => {
+    const items: TreemapData['items'] = [
       { label: 'a', value: 3, group: null },
-      { label: 'b', value: -1, group: null },
+      { label: 'b', value: 1, group: null },
+      { label: 'c', value: -2, group: null },
+      { label: 'd', value: -4, group: null },
+      { label: 'e', value: -6, group: null },
+    ];
+    const { container } = draw(items, { show_share: true });
+    expect(tiles(container)).toHaveLength(2);
+    // The shares go over the sum of the values above 0, so a 3 beside a 1 is 75% and 25%, not shares of 3 of -8.
+    expect(tiles(container).map((tile) => tile.getAttribute('data-share'))).toEqual(['75', '25']);
+    expect(screen.getAllByText('3 items below 0 are not shown')).toHaveLength(2);
+  });
+
+  it('writes a share on the items above 0 only, and leaves the share cell of an item at or below 0 empty', () => {
+    draw(
+      [
+        { label: 'a', value: 3, group: null },
+        { label: 'b', value: 1, group: null },
+        { label: 'c', value: -2, group: null },
+        { label: 'd', value: 0, group: null },
+      ],
+      { show_share: true },
+    );
+    // An item below 0 holds no share of the positive sum, as a 0 holds none: its cell is empty, not a negative share.
+    expect(rowsOf().slice(1)).toEqual([
+      ['a', '3', '75%'],
+      ['b', '1', '25%'],
+      ['c', '-2', ''],
+      ['d', '0', ''],
     ]);
-    expect(screen.getByText('This widget cannot be shown')).toBeTruthy();
-    expect(error).toHaveBeenCalledWith('[widget] treemap_chart: data.items[1].value is below 0');
-    expect(String(error.mock.calls[0][0])).not.toContain('1 is');
-    expect(checkTreemap({ items: [{ label: 'a', value: 0, group: null }, { label: 'b', value: null, group: null }] })).toBeNull();
-    expect(checkTreemap({ items: [{ label: 'a', value: 2, group: null }] })).toBeNull();
+  });
+
+  it('shows the empty state with its note when no item is above 0', () => {
+    draw([
+      { label: 'a', value: -1, group: null },
+      { label: 'b', value: -2, group: null },
+    ]);
+    expect(screen.getByText('No data to show')).toBeTruthy();
+    expect(screen.getByText('2 items below 0 are not shown')).toBeTruthy();
   });
 
   it.each([
@@ -2097,7 +2147,7 @@ describe('treemap_chart', () => {
   });
 
   it('takes the group heading, the Other group and the share words from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit' } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit', belowZeroOne: (count) => `${count} Wert unter 0 wird nicht gezeigt`, belowZeroMany: (count) => `${count} Werte unter 0 werden nicht gezeigt` } };
     const { container } = render(
       <TreemapChart
         payload={{
