@@ -41,22 +41,22 @@ const documented = (doc, needle) => {
 /** The command written in backticks inside a prose line of `doc` that holds `needle`. */
 const inline = (doc, needle) => documented(doc, needle).match(/`(node "\$S\/scripts\/[^`]+)`/)[1];
 /** The document's own S= and R= lines (propose.md's where it sets none), the placeholders filled in. */
-const setSR = (doc) => {
+const setSR = (doc, record = RECORD) => {
   const own = docText(doc).filter((l) => l.startsWith('S=') || l.startsWith('R='));
   const lines = own.length ? own : [documented('references/propose.md', `S=${S_PLACEHOLDER}`), documented('references/propose.md', `R=${R_PLACEHOLDER}`)];
   for (const l of lines) expect(l.includes(S_PLACEHOLDER) || l.includes(R_PLACEHOLDER), `${doc}: ${l}`).toBe(true);
-  return lines.map((l) => l.replaceAll(S_PLACEHOLDER, `'${SKILL_IN_PROJECT}'`).replaceAll(R_PLACEHOLDER, RECORD)).join('\n');
+  return lines.map((l) => l.replaceAll(S_PLACEHOLDER, `'${SKILL_IN_PROJECT}'`).replaceAll(R_PLACEHOLDER, /\s/.test(record) ? `'${record}'` : record)).join('\n');
 };
 const fill = (command, { page = 'tasks', revision = 'r1', next = 'r2' } = {}) => command.replaceAll('<page-id>', page).replaceAll('<revision>', revision).replaceAll('r<n+1>', next);
-/** Runs the document's S and R lines, then `command`, with /bin/sh in `root`. */
-const sh = (root, doc, command) => {
-  const r = spawnSync('/bin/sh', ['-c', `${setSR(doc)}\n${command}`], { cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PWD: root, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` } });
+/** Runs the document's S and R lines (R set to `record`), then `command`, with /bin/sh in `root`. */
+const sh = (root, doc, command, record = RECORD) => {
+  const r = spawnSync('/bin/sh', ['-c', `${setSR(doc, record)}\n${command}`], { cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PWD: root, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` } });
   expect(r.signal, command).toBe(null);
   return { status: r.status, first: r.stdout.split('\n')[0], last: r.stdout.trimEnd().split('\n').at(-1), stdout: r.stdout, stderr: r.stderr };
 };
 /** A worked example copied into the record folder, without the selected record kept beside it. */
-const copyExample = (root, name) => {
-  const page = path.join(root, RECORD, name);
+const copyExample = (root, name, record = RECORD) => {
+  const page = path.join(root, record, name);
   cpSync(path.join(skill, 'assets/proposals', name), page, { recursive: true });
   rmSync(path.join(page, 'CHOICE.selected.md'), { force: true });
   return page;
@@ -181,22 +181,25 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
   it('templates/CHOICE.md and every worked record: the checks of the record before and after the rename', () => {
     const root = project();
     const doc = 'templates/CHOICE.md';
-    const sentence = documented(doc, 'Check it with `node "$S/scripts/check-proposal.mjs"').match(/Check it with .*? set by the `S=` line in references\/propose\.md\./)[0];
+    const sentence = documented(doc, 'Check it with `node "$S/scripts/check-proposal.mjs"').match(/Check it with .*? name the record's page and revision\./)?.[0];
+    expect(sentence, 'the check sentence of the record').toBeTruthy();
     const records = ['team-tasks/CHOICE.selected.md', ...readdirSync(path.join(skill, 'assets/proposals')).flatMap((p) => readdirSync(path.join(skill, 'assets/proposals', p)).filter((n) => /^r\d+$/.test(n)).map((n) => `${p}/${n}/CHOICE.md`))];
     for (const rec of records) expect(readFileSync(path.join(skill, 'assets/proposals', rec), 'utf8'), rec).toContain(sentence);
     const [before, after] = [...sentence.matchAll(/`(node "\$S\/scripts\/check-proposal\.mjs" [^`]+)`/g)].map((m) => m[1]);
-    expect([before, after]).toEqual(['node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp', 'node "$S/scripts/check-proposal.mjs" <revision-dir>']);
-    const page = copyExample(root, 'invite-teammate');
+    expect([before, after]).toEqual(['node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>/.CHOICE.md.tmp"', 'node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>"']);
+    // Each command runs exactly as the record writes it, its placeholders filled and no quotes added, in a record
+    // folder whose name holds a space, as the skill's own folder does.
+    const spaced = 'my proposals';
+    const page = copyExample(root, 'invite-teammate', spaced);
     const record = readFileSync(path.join(page, 'r1/CHOICE.md'));
     rmSync(path.join(page, 'r1/CHOICE.md'));
     writeFileSync(path.join(page, 'r1/.CHOICE.md.tmp'), record);
-    const dir = `"${RECORD}/invite-teammate/r1"`;
-    let r = sh(root, doc, before.replace('<revision-dir>', dir));
+    let r = sh(root, doc, fill(before, { page: 'invite-teammate' }), spaced);
     expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
     expect(existsSync(path.join(page, 'r1/CHOICE.md'))).toBe(false);
     writeFileSync(path.join(page, 'r1/CHOICE.md'), record);
     rmSync(path.join(page, 'r1/.CHOICE.md.tmp'));
-    r = sh(root, doc, after.replace('<revision-dir>', dir));
+    r = sh(root, doc, fill(after, { page: 'invite-teammate' }), spaced);
     expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
   });
 

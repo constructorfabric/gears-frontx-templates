@@ -3862,8 +3862,8 @@ describe('the target of a page folder check, the Revision marker, the mixed find
     for (const text of [record, revise]) expect(text).toContain('the new request when a selected or declined page is replaced');
     expect(record).toContain('only the highest revision folder is removed this way');
     expect(record).toContain('a lower revision is never removed');
-    // The check line runs from the project root, as every command of references/propose.md does, with S set there.
-    const line = '`node "$S/scripts/check-proposal.mjs" <revision-dir>/.CHOICE.md.tmp` before the rename and `node "$S/scripts/check-proposal.mjs" <revision-dir>` after it; `S` is the skill\'s folder, set by the `S=` line in references/propose.md.';
+    // The check line runs from the project root, as every command of references/propose.md does, with S and R set there.
+    const line = '`node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>/.CHOICE.md.tmp"` before the rename and `node "$S/scripts/check-proposal.mjs" "$R/<page-id>/<revision>"` after it; `S` is the skill\'s folder and `R` the record folder, set by the `S=` and `R=` lines in references/propose.md, and `<page-id>` and `<revision>` name the record\'s page and revision.';
     for (const rec of ['templates/CHOICE.md', 'assets/proposals/team-tasks/CHOICE.selected.md', ...examples().map((rev) => path.relative(skill, path.join(rev, 'CHOICE.md')))]) expect(readText(path.join(skill, rec)), rec).toContain(line);
     expect(readText(path.join(skill, 'references/propose.md'))).toMatch(/^S=/m);
     // SKILL.md points at the list of hand-backs instead of restating it.
