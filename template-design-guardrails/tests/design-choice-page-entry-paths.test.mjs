@@ -278,3 +278,19 @@ describe('references/look.md counts the keys the check reads', () => {
     expect(readText(path.join(skill, 'SKILL.md'))).toContain('the six keys the check reads');
   });
 });
+
+describe('references/record.md, row 8: a filled Chosen that names no option', () => {
+  it('is refused on every publication, and the row ends it as damage to report', () => {
+    const root = project();
+    const selected = readText(path.join(example, 'CHOICE.selected.md'));
+    writeFileSync(path.join(root, page, 'r2/CHOICE.md'), selected.replace(/^- Chosen: .*$/m, '- Chosen: d'));
+    expect(check(root, page)).toEqual({ code: 1, lines: ['r2/CHOICE.md: [choice] Chosen "d" is not one of design', 'state: record-findings', '1 finding(s)'] });
+    writeFileSync(path.join(root, page, 'r2/.CHOICE.md.tmp'), selected);
+    const { code, lines } = check(root, `${page}/r2/.CHOICE.md.tmp`);
+    expect(code).toBe(1);
+    expect(lines[0]).toContain('Chosen is "d" there and would change: a filled decision field never changes');
+    const row = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('| 8 | `record-findings` | the check finds'));
+    expect(row).toContain('a value only the person can give (Person\'s words, Chosen) is asked again when it is empty');
+    expect(row).toContain('a filled one that is invalid (`Chosen: d` where the page has no option d) is never published over, since a filled decision field never changes ("Publishing"): it ends as damage to report');
+  });
+});
