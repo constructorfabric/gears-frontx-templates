@@ -40,7 +40,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 ## Map
 
 - `references/propose.md` - the fast path with commands and the budget: an existing proposal, the look, frame, draw, annotate, assemble, check (text, rendered, a fresh reader), open, ask.
-- `references/look.md` - the look file (`look.json`): the four keys the check reads, the two optional helpers the page is assembled from, and how to fill it by hand or with the project's own survey tool.
+- `references/look.md` - the look file (`look.json`): the six keys the check reads, the two optional helpers the page is assembled from, and how to fill it by hand or with the project's own survey tool.
 - `references/page-parts.md` - the rules of each part: top bar, section takeaways, the problem, phone and desktop, map, thumbnails, zooms, data lines, tips, chips, disclosures, mapping, paths, addresses, glossary, answer block, the optional parts (flow, storyboard, guarantees, position cue) with when each applies, the page's language, words on the page, wide parts and the rendered check, "Changed since", and why the page is shaped this way.
 - `references/revise.md` - the next revision after feedback, edited by sections.
 - `references/drawing-kit.md` - every block, the host UI kit component it stands for, the custom properties.

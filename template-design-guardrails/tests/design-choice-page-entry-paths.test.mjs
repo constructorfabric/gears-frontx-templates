@@ -266,3 +266,15 @@ describe('a first run, before the record folder is made', () => {
     expect(doc).toContain('when the folder is named as the page id and the record folder exists, or is the default `proposals/` at the project root, not made yet (a first run)');
   });
 });
+
+describe('references/look.md counts the keys the check reads', () => {
+  it('colorScheme and frameFallback, which the check reads too, are counted with the four the page is drawn from', () => {
+    const look = readText(path.join(skill, 'references/look.md'));
+    const check = readText(path.join(skill, 'scripts/check-proposal.mjs'));
+    for (const key of ['colorScheme', 'frameFallback']) expect(check).toContain(`survey.${key}`);
+    const line = look.split('\n').find((l) => l.includes('keys the check reads'));
+    expect(line).toMatch(/^Six keys the check reads/);
+    for (const key of ['colorScheme', 'frameFallback']) expect(line).toContain(`\`${key}\``);
+    expect(readText(path.join(skill, 'SKILL.md'))).toContain('the six keys the check reads');
+  });
+});

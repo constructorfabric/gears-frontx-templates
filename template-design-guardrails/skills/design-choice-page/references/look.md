@@ -4,7 +4,7 @@
 
 ## The keys
 
-Four keys the check reads:
+Six keys the check reads: the four below, which the page is drawn from, and `colorScheme` and `frameFallback`, under "The frame colours" below.
 
 - `look`: the drawing kit's `--d-*` values by property name without the leading dashes, as the look file records them: `"bg": "#f1f5f9"` stands for `--d-bg: #f1f5f9;`, `"nav-bg"` for `--d-nav-bg`. Which properties exist and what each draws is in `references/drawing-kit.md`; the frame of the page reads a subset of the same values into its own block ("The frame colours" below). `bg` and `text` come as a pair, both or neither: the drawing's defaults for them are the system colours, so one alone would set the app's colour against the system's, black on black at worst, and the check names a look that holds one without the other.
 - `variants`: the classes the page's app window (`window`), its navigation (`nav`), its phone header (`phone`) and its brand (`brand`) carry, as `templates/draw/blocks.html` defines them.
