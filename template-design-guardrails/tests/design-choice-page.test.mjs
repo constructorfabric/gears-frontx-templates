@@ -28,29 +28,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-
-/**
- * The scaling check of tests/linear-time.mjs, carried here because this file loads nothing but node: builtins and
- * vitest: run(n) grows about linearly from n to 8 * n when the fastest CPU time at 8 * n of five pairs stays under 24
- * times the fastest at n plus 40 ms; a run over the bound is measured once more before it fails.
- */
-function expectLinear(run, n, what = '') {
-  const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
-  const time = (size) => { const start = cpu(); run(size); return cpu() - start; };
-  const measure = () => {
-    const small = [];
-    const big = [];
-    for (let i = 0; i < 5; i += 1) { small.push(time(n)); big.push(time(8 * n)); }
-    return { fast: Math.min(...small), slow: Math.min(...big), small, big };
-  };
-  run(n);
-  const first = measure();
-  console.log(`linear-time ${what}: fastest ${first.fast.toFixed(1)} ms of CPU time at ${n}, ${first.slow.toFixed(1)} ms at ${8 * n}, bound ${(24 * first.fast + 40).toFixed(1)}`);
-  if (first.slow < 24 * first.fast + 40) return;
-  const second = measure();
-  const ms = (m) => `at ${n}: ${m.small.map((x) => x.toFixed(1)).join(', ')} ms; at ${8 * n}: ${m.big.map((x) => x.toFixed(1)).join(', ')} ms`;
-  expect(second.slow, `${what}: first measurement ${ms(first)}; second ${ms(second)}`).toBeLessThan(24 * second.fast + 40);
-}
+import { expectLinear } from './linear-time.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../skills/design-choice-page');
