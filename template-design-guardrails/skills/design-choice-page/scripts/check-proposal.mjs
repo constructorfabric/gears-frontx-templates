@@ -3401,6 +3401,11 @@ function entry(pageFolder) {
     let stray = false;
     try { stray = lstatOrNull(path.join(at, 'proposal.html')) !== null; } catch { /* a folder entryOf could not read */ }
     if (stray) found.findings = [...found.findings, `proposal.html: ${STRAY_PAGE}`];
+    let names = [];
+    try { names = lstatOrNull(at)?.isDirectory() ? readdirSync(at) : []; } catch { /* a folder entryOf could not read */ }
+    // A name shaped like a revision that is none (r0, r03) is never read as one: named, so it is not passed over unseen.
+    const misnamed = names.filter((n) => /^r\d+$/.test(n) && !REVISION.test(n)).sort();
+    found.findings = [...found.findings, ...misnamed.map((n) => `${clip(n)}: ${MISNAMED_REVISION}`)];
     return found;
   } catch (err) {
     return damaged([`${clip(path.basename(path.resolve(pageFolder)))}: [external] the check stopped on an unexpected error (${String(err?.message ?? err).slice(0, 200)}); the folder is not clean`]);
@@ -3592,6 +3597,7 @@ export const onDisk = (file) => {
   }
 };
 
+const MISNAMED_REVISION = '[record] shaped like a revision but no revision name (r1, r2, ..., no leading zero, never r0): it is not read as a revision, and nothing in it is checked';
 const STRAY_PAGE = '[record] a page in the page folder itself, outside any revision folder; a page lies only in its revision folder (r1, r2, ...)';
 
 /** The row of references/record.md, "Entering again", that applies to a page folder (one of ENTRY_STATES). */

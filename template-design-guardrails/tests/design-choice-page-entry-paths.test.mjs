@@ -159,3 +159,17 @@ describe('references/record.md, Versions: the example names the bundle as it is'
     expect(/`template-design-guardrails (\S+) \(applied\)/.exec(line)?.[1]).toBe(version);
   });
 });
+
+describe('a folder shaped like a revision with no revision name', () => {
+  it('r0 and r03 beside real revisions are named, never read as revisions: the row stays the one of r2', () => {
+    const root = project();
+    mkdirSync(path.join(root, page, 'r0'));
+    mkdirSync(path.join(root, page, 'r03'));
+    mkdirSync(path.join(root, page, 'r3x'));
+    const misnamed = (n) => `${n}: [record] shaped like a revision but no revision name (r1, r2, ..., no leading zero, never r0): it is not read as a revision, and nothing in it is checked`;
+    expect(check(root, page)).toEqual({ code: 1, lines: [misnamed('r0'), misnamed('r03'), 'state: awaiting', '2 finding(s)'] });
+    rmSync(path.join(root, page, 'r0'), { recursive: true });
+    rmSync(path.join(root, page, 'r03'), { recursive: true });
+    expect(check(root, page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+  });
+});
