@@ -45,7 +45,8 @@ interface HomeScreenProps {
  */
 export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: DEFAULT_THEME_ID });
+  const sharedTheme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: DEFAULT_THEME_ID });
+  const theme = typeof sharedTheme === 'string' ? sharedTheme : DEFAULT_THEME_ID;
   const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
   useHostDirection(containerRef, language);
 
