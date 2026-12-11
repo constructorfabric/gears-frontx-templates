@@ -285,6 +285,35 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     expect(JSON.stringify(result)).not.toContain('data:image');
   });
 
+  // A relative or @/ path that leaves the project is never looked up: the survey says the same whether a file is there or
+  // not, and names nothing of it beyond "outside the project".
+  it.each([
+    ['an image, relative', (name) => `../../../../${name}.png`, 'image'],
+    ['an image, from @/', (name) => `@/../../${name}.png`, 'image'],
+    ['a logo component, relative', (name) => `../../../../${name}`, 'component'],
+  ])('writes nothing about %s outside the project, there or not', (_, specOf, form) => {
+    const results = [true, false].map((present) => {
+      const root = writeTopApp(tempDir());
+      const name = `${path.basename(root)}-secret`;
+      const spec = specOf(name);
+      if (present) {
+        writeFileSync(path.join(path.dirname(root), `${name}.png`), PNG);
+        writeFileSync(path.join(path.dirname(root), `${name}.tsx`), 'export const AppLogoIcon = () => <svg viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>;');
+      }
+      if (form === 'image') withLogo(root, spec);
+      else edit(root, HEADER, (t) => t.replaceOrFail("from '@/app/icons/AppLogoIcon'", `from '${spec}'`));
+      const json = JSON.stringify(survey.survey(root));
+      expect(json).not.toContain(name);
+      return json.replaceAll(path.basename(root), 'ROOT');
+    });
+    expect(results[0]).toBe(results[1]);
+    const mark = JSON.parse(results[0]).brandMark;
+    expect(mark.kind).toBe('logo');
+    expect(mark.why).toBe(form === 'image'
+      ? 'an image in src-app/app/layout/Header.tsx from outside the project: drawn as the accent square'
+      : 'a logo in src-app/app/layout/Header.tsx (AppLogoIcon) from outside the project: drawn as the accent square');
+  });
+
   it.skipIf(process.platform === 'win32')('refuses a logo with more than one hard link, and embeds none of it', () => {
     const outside = path.join(tempDir(), 'secret.png');
     writeFileSync(outside, Buffer.concat([PNG, Buffer.from('TOP SECRET token=abc123')]));
@@ -519,6 +548,18 @@ describe('survey-app.mjs embeds a logo only from inside the project', { timeout:
     const coded = survey.sanitizeSvg('<svg viewBox="0 0 1 1"><path d="M0 0" className={styles.mark} style={{ fill: color }} onClick={go}/></svg>');
     expect(coded.svg).toBe('<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>');
     expect([...coded.removed].sort()).toEqual(['class', 'onclick', 'style']);
+  });
+
+  // Each attribute appears once: the root's own aria-hidden gives way to the one the cleaning writes, and a second copy
+  // of any other attribute is dropped, the first kept as an HTML parser keeps it.
+  it.each([
+    ['aria-hidden="false" first', '<svg aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['aria-hidden twice', '<svg aria-hidden="true" aria-hidden="false" viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['aria-hidden from code', '<svg aria-hidden={"false"} viewBox="0 0 1 1"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['viewBox in two spellings', '<svg viewBox="0 0 1 1" viewbox="0 0 9 9"><path d="M0 0"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0"/></svg>'],
+    ['fill twice on a shape', '<svg viewBox="0 0 1 1"><path d="M0 0" fill="red" fill="blue"/></svg>', '<svg viewBox="0 0 1 1" aria-hidden="true"><path d="M0 0" fill="red"/></svg>'],
+  ])('writes each attribute once: %s', (_, source, svg) => {
+    expect(survey.sanitizeSvg(source).svg).toBe(svg);
   });
 
   // A copy of the script beside a changed skeleton: an id that starts with a filled part, or one whose family takes

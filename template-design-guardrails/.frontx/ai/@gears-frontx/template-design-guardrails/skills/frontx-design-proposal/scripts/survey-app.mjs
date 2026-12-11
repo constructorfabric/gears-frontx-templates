@@ -475,7 +475,8 @@ export function sanitizeSvg(source) {
       if (!SVG_ATTRIBUTES.has(attr)) { removed.add(attr); continue; }
       if (!safeSvgValue(attr, value)) { removed.add(`${attr}="${value}"`); continue; }
       const outName = { viewbox: 'viewBox', gradientunits: 'gradientUnits', gradienttransform: 'gradientTransform', clippathunits: 'clipPathUnits', maskunits: 'maskUnits', preserveaspectratio: 'preserveAspectRatio' }[attr] ?? attr;
-      attrs.push([outName, value]);
+      // Each attribute once, the first kept, as an HTML parser keeps it: a second copy is dropped.
+      if (!attrs.some(([n]) => n === outName)) attrs.push([outName, value]);
     }
     const outTag = svgName(name);
     if (name === 'svg' && !open.length) {
@@ -484,7 +485,10 @@ export function sanitizeSvg(source) {
         if (!w || !h) return { error: 'the SVG has no viewBox and no width and height to make one' };
         attrs.unshift(['viewBox', `0 0 ${w} ${h}`]);
       }
-      if (!attrs.some(([n, v]) => n === 'aria-hidden' && decodeEntities(v) === 'true')) attrs.push(['aria-hidden', 'true']);
+      // The root is hidden from assistive technology: its own aria-hidden is dropped, so the one written here is the only one.
+      const own = attrs.findIndex(([n]) => n === 'aria-hidden');
+      if (own !== -1) attrs.splice(own, 1);
+      attrs.push(['aria-hidden', 'true']);
     }
     // A use is counted below, once the ids the logo defines are known.
     if (SVG_SHAPES.has(name) && name !== 'use') shapes += 1;
@@ -1688,12 +1692,25 @@ function menuOwnRules(root, layoutDir, shellCss) {
 const RASTER = { __proto__: null, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const CODE_EXT = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
 
-/** A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package. */
-function resolveImport(root, from, spec) {
-  let base;
+/** The path a relative or "@/" specifier names, before anything is looked up; null for any other specifier. */
+function importPath(root, from, spec) {
   const file = spec.replace(/\?.*$/, ''); // a query (?react, ?v=2) names no file
-  if (file.startsWith('.')) base = path.resolve(path.dirname(from), file);
-  else if (file.startsWith('@/')) base = path.join(root, 'src-app', file.slice(2));
+  if (file.startsWith('.')) return path.resolve(path.dirname(from), file);
+  if (file.startsWith('@/')) return path.join(root, 'src-app', file.slice(2));
+  return null;
+}
+
+/** Whether a relative or "@/" specifier names a path outside the project: such a path is never looked up. */
+const importLeaves = (root, from, spec) => { const p = importPath(root, from, spec); return p !== null && !within(p, root); };
+
+/**
+ * A module specifier as a file: relative to the importing file, "@/" from src-app, "/" from public; null for a package,
+ * and null for a path outside the project, which is never looked up, so nothing about it (whether it is there) is known.
+ */
+function resolveImport(root, from, spec) {
+  let base = importPath(root, from, spec);
+  const file = spec.replace(/\?.*$/, '');
+  if (base !== null) { if (!within(base, root)) return null; }
   else if (file.startsWith('/')) {
     const pub = path.join(root, 'public');
     base = path.join(pub, file.slice(1));
@@ -1832,6 +1849,7 @@ function readBrandMark(root, files) {
     if (name) {
       const target = importOf(root, file, code, name);
       if (!target) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) whose import the survey cannot find: drawn as the accent square` };
+      if (importLeaves(root, file, target.spec)) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from outside the project: drawn as the accent square` };
       if (!target.file) return { kind: 'logo', why: `a logo in ${rel(root, file)} (${name}) from ${target.spec}, outside the app: drawn as the accent square` };
       return markFromFile(root, target.file, `${name}, imported by ${rel(root, file)}`);
     }
@@ -1876,6 +1894,7 @@ function readBrandMark(root, files) {
       }
       if (img[2] && /^(?:[a-z][\w+.-]*:|\/\/)/i.test(img[2])) return { kind: 'logo', why: `an image in ${rel(root, file)} from ${img[2]}, outside the app: drawn as the accent square` };
       const target = img[1] ? importOf(root, file, code, img[1]) : { spec: img[2], file: resolveImport(root, file, img[2]) };
+      if (target && importLeaves(root, file, target.spec)) return { kind: 'logo', why: `an image in ${rel(root, file)} from outside the project: drawn as the accent square` };
       if (!target?.file) return { kind: 'logo', why: `an image in ${rel(root, file)} the survey cannot find (${img[1] ?? img[2]}): drawn as the accent square` };
       return markFromFile(root, target.file, `the image in ${rel(root, file)}`);
     }
