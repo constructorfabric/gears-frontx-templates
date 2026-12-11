@@ -60,4 +60,4 @@ S=<path to this skill's folder>; R=<the project's record folder for proposals; i
 node "$S/scripts/check-proposal.mjs" "$R/<page-id>/r<n+1>"
 ```
 
-The last line must read `clean: 0 findings`. Then open the new page and ask as `references/propose.md`, step 8, says. Both revisions stay in the record.
+The last line must read `clean: 0 findings`. The text check does not see the page drawn, so before the page opens, run the rest of `references/propose.md`, step 6, on the new page: render it at 1280 and at 390 px wide, evaluate `checkProposalLayout()` until it returns `ok: true`, and look at a screenshot of each section the revision adds or changes; and when the page has several screens, or the revision adds, moves or merges a section, give it to one fresh reader as step 6 says. When the session has no browser, or the host cannot start a fresh reader, skip that part and say so when you hand the page over; the text check stays the gate. Then open the new page and ask as `references/propose.md`, step 8, says. Both revisions stay in the record.

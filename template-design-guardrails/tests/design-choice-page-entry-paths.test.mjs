@@ -152,6 +152,21 @@ describe('references/revise.md, step 3: the look file is settled before the reco
   });
 });
 
+describe('references/revise.md, step 4: the new page passes the checks of references/propose.md, step 6, before it opens', () => {
+  it('runs the rendered check at 1280 and 390 px and the fresh reader before the page opens, and keeps the fallback without them', () => {
+    const step = readText(path.join(skill, 'references/revise.md')).split('\n## 4. ')[1].split('\n## ')[0];
+    const open = step.indexOf('open the new page');
+    expect(open).toBeGreaterThan(-1);
+    for (const part of ['`references/propose.md`, step 6', 'at 1280 and at 390 px', '`checkProposalLayout()`', 'fresh reader']) {
+      expect(step.indexOf(part), part).toBeGreaterThan(-1);
+      expect(step.indexOf(part), part).toBeLessThan(open);
+    }
+    expect(step).toContain('When the session has no browser, or the host cannot start a fresh reader, skip that part and say so when you hand the page over');
+    // Step 6 itself asks for the fresh reader on a revision that adds, moves or merges a section.
+    expect(readText(path.join(skill, 'references/propose.md'))).toContain('on a revision that adds, moves or merges a section');
+  });
+});
+
 describe('references/record.md, Versions: the example names the bundle as it is', () => {
   it('the applied template in the example is template-design-guardrails at the version of frontx-template.json', () => {
     const { version } = JSON.parse(readText(path.join(here, '../frontx-template.json')));
