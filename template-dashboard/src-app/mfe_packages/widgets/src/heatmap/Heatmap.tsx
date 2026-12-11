@@ -420,8 +420,15 @@ export function Heatmap({
       </div>
     ) : null;
 
+  // A calendar sits in a frame that measures the cell for its tiles and sets the calendar, its x title and the scale in
+  // the middle of the cell; the frame counts the rows under the calendar, whose room the tiles leave.
+  const framed = (className: string) =>
+    calendar
+      ? { className: `${className} ${styles.heatCalendarFrame}`, style: { '--heat-under': (render.x_axis_label !== undefined ? 1 : 0) + (legend ? 1 : 0) } as CSSProperties }
+      : { className };
+
   return (
-    <div className={styles.heat} role="figure" aria-label={label}>
+    <div {...(render.drill_down === true ? { className: styles.heat } : framed(styles.heat))} role="figure" aria-label={label}>
       {render.drill_down === true ? (
         <ChartShell
           drillDown
@@ -432,7 +439,7 @@ export function Heatmap({
           locale={locale}
           container={container}
           draw={(onPick) => (
-            <div className={styles.heatBody}>
+            <div {...framed(styles.heatBody)}>
               {draw(onPick)}
               {legend}
             </div>

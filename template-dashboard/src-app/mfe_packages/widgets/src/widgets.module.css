@@ -608,18 +608,29 @@
   outline-offset: 1px;
 }
 
-/* Calendar mode. The box takes the room the cell leaves and measures it: a tile is the largest square
-   that lets every week fit the box's width and the month row and seven weekdays fit its height, at
-   least 4px and at most 1.25rem (2rem with the values in the tiles, so a value has room when the box
-   has it). The weekday labels take a fixed column so the arithmetic holds. When even 4px tiles are
-   too wide, the box scrolls sideways inside the cell; it never scrolls up and down, so a wheel over it
-   still scrolls the page. It is never lower than the month row and seven 4px tiles with their gaps, so a
-   low cell keeps the whole calendar in view and scrolls the cell instead of cutting it. */
-.heatCalendarBox {
-  flex: 1;
-  min-block-size: calc(1rem + 7 * (4px + 2px));
-  min-inline-size: 0;
+/* Calendar mode. The frame (the heatmap, or its body with drill-down) takes the room of the cell and
+   measures it: a tile is the largest square that lets every week fit the frame's width and the month
+   row, seven weekdays and the rows under the calendar (`--heat-under` of them: the x title and the
+   scale, each a meta line and a gap) fit its height, at least 4px and at most 1.25rem (2rem with the
+   values in the tiles, so a value has room when the cell has it). The frame is one column as wide as
+   the calendar, at most the cell, and sets that column in its middle both ways, so a calendar smaller
+   than its cell sits in the middle with its scale right under it. The weekday labels take a fixed
+   column so the arithmetic holds. When even 4px tiles are too wide, the box scrolls sideways inside
+   the cell; it never scrolls up and down, so a wheel over it still scrolls the page. The frame is never
+   lower than the month row, seven 4px tiles with their gaps and the rows under them, so a low cell
+   keeps the whole calendar in view and scrolls the cell instead of cutting it. */
+.heatCalendarFrame {
+  --heat-under-room: calc(var(--heat-under, 0) * (var(--text-meta-line-height) + var(--space-2)));
+  display: grid;
+  grid-template-columns: fit-content(100%);
+  align-content: safe center;
+  justify-content: safe center;
+  min-block-size: calc(1rem + 7 * (4px + 2px) + var(--heat-under-room));
   container-type: size;
+}
+
+.heatCalendarBox {
+  min-inline-size: 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -634,7 +645,7 @@
   --heat-tile-max: 1.25rem;
   --heat-tile: clamp(
     4px,
-    min((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px, (100cqb - 1rem) / 7 - 2px),
+    min((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px, (100cqb - 1rem - var(--heat-under-room)) / 7 - 2px),
     var(--heat-tile-max)
   );
   grid-template-rows: 1rem repeat(7, var(--heat-tile));

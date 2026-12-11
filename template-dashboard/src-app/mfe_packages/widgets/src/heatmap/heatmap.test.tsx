@@ -385,6 +385,41 @@ describe('heatmap in calendar mode', () => {
     expect(placesOf(short)['Nov 3, 2026']).toBe('7/3');
   });
 
+  // jsdom lays nothing out, so the test reads the frame the styles centre: the element that holds the calendar box, the
+  // x title and the scale takes the calendar frame class, with the count of the rows under the calendar that the tiles
+  // leave room for, and the rule itself carries the centring, which no layout here can show.
+  it('sets the calendar, its x title and its scale in a frame that centres them in the cell, with drill-down on or off', async () => {
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    // The frame is one column as wide as the calendar, set in the middle of the cell both ways, and never lower than
+    // the month row, the seven tiles and the rows under the calendar: without the safe centring a calendar smaller
+    // than its cell sits top left, without the room the tiles shrink to nothing in a low cell.
+    const frame = /\.heatCalendarFrame\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(frame, 'the calendar frame rule exists').toBeTruthy();
+    expect(frame).toContain('align-content: safe center');
+    expect(frame).toContain('justify-content: safe center');
+    expect(frame, `the frame keeps the room of the rows under the calendar: ${frame}`).toMatch(/min-block-size:[^;]*--heat-under-room/);
+    const user = userEvent.setup();
+    const { container, unmount } = render(<Heatmap payload={{ render: { mode: 'calendar', x_axis_label: 'Day' }, data: DAYS }} label="Daily" />);
+    const frameOf = (root: HTMLElement) => root.querySelector<HTMLElement>('.heatCalendarBox')!.parentElement!;
+    expect(frameOf(container).classList.contains('heatCalendarFrame')).toBe(true);
+    expect(frameOf(container).style.getPropertyValue('--heat-under')).toBe('2');
+    // The text alternative after them is visually hidden, out of the frame's flow.
+    expect([...frameOf(container).children].map((child) => child.className.split(' ').find((name) => name.startsWith('heat'))).slice(0, 3)).toEqual(['heatCalendarBox', 'heatTitle', 'heatLegend']);
+    unmount();
+    const drilled = render(<Heatmap payload={{ render: { mode: 'calendar', drill_down: true }, data: DAYS }} label="Daily" />);
+    expect(frameOf(drilled.container).classList.contains('heatCalendarFrame')).toBe(true);
+    expect(frameOf(drilled.container).style.getPropertyValue('--heat-under')).toBe('1');
+    await user.click(screen.getByRole('button', { name: 'Oct 14, 2026: 8' }));
+    await user.click(await screen.findByRole('button', { name: 'Show chart' }));
+    expect(frameOf(drilled.container).classList.contains('heatCalendarFrame')).toBe(true);
+    drilled.unmount();
+    // A matrix lays its own grid out and takes no calendar frame.
+    const { container: matrix } = render(<Heatmap payload={{ render: {}, data: { rows: [{ x: 'a', y: 'b', value: 1 }] } }} label="Matrix" />);
+    expect(matrix.querySelector('.heatCalendarFrame')).toBeNull();
+  });
+
   it('fails its own check for two far dates without building their weeks', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const started = performance.now();
