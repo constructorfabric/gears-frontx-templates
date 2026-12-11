@@ -239,3 +239,30 @@ describe("a framework's files are named only where the project has them", () => 
     }
   });
 });
+
+describe('a first run, before the record folder is made', () => {
+  const fresh = () => { const root = mkdtempSync(path.join(tmpRoot, 'design-choice-first-')); made.push(root); return root; };
+
+  it('a page folder in the default record folder, proposals/, not made yet, has no record: state no-record, exit 0', () => {
+    const root = fresh();
+    expect(check(root, 'proposals/team-tasks')).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+    expect(existsSync(path.join(root, 'proposals'))).toBe(false);
+    mkdirSync(path.join(root, 'proposals'));
+    expect(check(root, 'proposals/team-tasks')).toEqual({ code: 0, lines: ['state: no-record', 'clean: 0 findings'] });
+  });
+
+  it('a missing path anywhere else stays an input error', () => {
+    const root = fresh();
+    expect(check(root, 'docs/proposals/team-tasks')).toEqual({ code: 2, lines: ['no such file or folder: docs/proposals/team-tasks'] });
+    expect(check(root, 'records/team-tasks')).toEqual({ code: 2, lines: ['no such file or folder: records/team-tasks'] });
+    expect(check(root, 'proposals/team-tasks/r1')).toEqual({ code: 2, lines: ['no such file or folder: proposals/team-tasks/r1'] });
+    writeFileSync(path.join(root, 'proposals'), '');
+    expect(check(root, 'proposals/team-tasks').code).not.toBe(0);
+  });
+
+  it('record.md, row 1 and "Entering again", say the same', () => {
+    const doc = readText(path.join(skill, 'references/record.md'));
+    expect(doc).toContain('| 1 | `no-record` | no page folder (also when the default record folder, `proposals/`, is not made yet),');
+    expect(doc).toContain('when the folder is named as the page id and the record folder exists, or is the default `proposals/` at the project root, not made yet (a first run)');
+  });
+});

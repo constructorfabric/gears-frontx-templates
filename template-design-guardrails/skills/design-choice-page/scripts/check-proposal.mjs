@@ -3792,12 +3792,14 @@ function folderKind(target) {
 
 /**
  * Whether the parent of a missing page folder is a record folder: a folder not named as a revision that holds no
- * revision entry, no declined.md and no proposal.html (a page folder or a revision folder is no record folder). A link
+ * revision entry, no declined.md and no proposal.html (a page folder or a revision folder is no record folder), or the
+ * default record folder, proposals/, not made yet in a folder that exists (a first run, before any proposal). A link
  * counts, so that main refuses it; a folder that cannot be read does not.
  */
 function isRecordFolder(dir) {
   let stat = null;
   try { stat = lstatOrNull(dir); } catch { return false; }
+  if (!stat && path.basename(dir) === 'proposals') { try { return !!lstatOrNull(path.dirname(dir))?.isDirectory(); } catch { return false; } }
   if (stat?.isSymbolicLink()) return true;
   if (!stat?.isDirectory() || REVISION.test(path.basename(dir))) return false;
   try { return !readdirSync(dir).some((n) => REVISION.test(n) || n === 'declined.md' || n === 'proposal.html'); } catch { return false; }
