@@ -3417,7 +3417,6 @@ function entry(pageFolder) {
 }
 
 // The one mark of this skill, a refusal before any revision (references/record.md, row 1): its cells of the publish table.
-const MARK_INSTEAD = {};
 const MARK_CELLS = { 'no-record': { 'mark-declined': { create: true, as: ['declined'] } } };
 
 /**
@@ -3451,10 +3450,7 @@ const COLUMN_WORDS = {
   'replaced-fb': 'a record replaced after feedback',
   'replaced-st': 'a record replaced by its Status alone',
   'mark-declined': 'declined.md',
-  'mark-offered': 'offered.md',
-  'mark-skipped': 'skipped.md',
 };
-const MARK_COLUMN = { 'declined.md': 'mark-declined', 'offered.md': 'mark-offered', 'skipped.md': 'mark-skipped' };
 // What to do instead of a refused publication, by the state of the page folder now.
 const INSTEAD = {
   'no-record': 'a drawing starts r1 (references/propose.md); a refusal before it is a whole declined.md ("Record a refusal")',
@@ -3466,14 +3462,13 @@ const INSTEAD = {
   selected: 'a new request makes a new revision (references/revise.md); the chosen revision keeps its record',
   awaiting: 'the answer, a refusal or the feedback is published into the highest revision\'s record',
   replaced: 'make the next revision first (references/revise.md)',
-  ...MARK_INSTEAD,
 };
 /**
  * The publish table (references/record.md, "Publishing"): per state of the page folder now, the publications it allows.
  * A column not named is refused. `H`: only into the highest revision; `as`: the state the page folder must be in once the
  * file lies in its place (page-findings counts as the row of its Status); `same`: only the same bytes; `create`: only when
- * the file is not there yet, else the same bytes only; `beside`: only with that mark in the page folder; `statusOnly`:
- * the revision the highest one replaces, its Status alone changed to replaced; `refuse`: what to do instead.
+ * the file is not there yet, else the same bytes only; `statusOnly`: the revision the highest one replaces, its Status
+ * alone changed to replaced.
  */
 const PUBLISH_CELLS = {
   declined: { 'mark-declined': { create: true, as: ['declined'] } },
@@ -3544,7 +3539,7 @@ function publishFindings(folder, name) {
   const highest = rev === top;
   const fields = isChoice ? readFields(fresh.text) : null;
   const status = fields?.get('Status');
-  const column = !isChoice ? MARK_COLUMN[label] : { __proto__: null, 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
+  const column = !isChoice ? 'mark-declined' : { __proto__: null, 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
   if (!column) return refuse(`its Status ${snippet(status ?? '')} names no publication (awaiting selection, selected, declined or replaced)`);
   const said = `the record is ${now.state}`;
   const row = now.state === 'page-findings' ? ROW_OF_STATUS[recordAt(pageFolder, top).fields?.get('Status')] ?? now.state : now.state;
@@ -3567,11 +3562,10 @@ function publishFindings(folder, name) {
       if (moved) return refuse(`${said}; ${moved} is ${snippet(shownValue(old.text, moved))} there and would change with no finding in it: a field of the shown revision changes only to repair a finding the check names in it`);
     }
   }
-  if (!cell || cell.refuse) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${cell?.refuse ?? instead}`);
+  if (!cell) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${instead}`);
   if (cell.same) return refuse(`${said}; only the same bytes are published over it: ${instead}`);
   if (cell.H && !highest) return refuse(`${said}; ${COLUMN_WORDS[column]} is published only into the highest revision ${clip(top)}`);
   if (cell.create && old) return refuse(`${said}; ${label} is there already and is never rewritten: only the same bytes are published over it`);
-  if (cell.beside && !lstatOrNull(path.join(pageFolder, cell.beside))) return refuse(`${said}; ${label} is published here only beside ${cell.beside}: ${instead}`);
   if (cell.statusOnly) {
     if (recordAt(pageFolder, top).fields?.get('Replaces') !== rev) return refuse(`${said}; ${clip(rev)} is not the revision ${clip(top)} replaces`);
     const want = old?.text === undefined ? null : old.text.replace(/^- Status:.*$/m, '- Status: replaced');
