@@ -151,3 +151,11 @@ describe('references/revise.md, step 3: the look file is settled before the reco
     expect(readText(path.join(skill, 'references/record.md'))).toContain('so the page and the look file are clean before the revision exists');
   });
 });
+
+describe('references/record.md, Versions: the example names the bundle as it is', () => {
+  it('the applied template in the example is template-design-guardrails at the version of frontx-template.json', () => {
+    const { version } = JSON.parse(readText(path.join(here, '../frontx-template.json')));
+    const line = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('Versions, each applied template'));
+    expect(/`template-design-guardrails (\S+) \(applied\)/.exec(line)?.[1]).toBe(version);
+  });
+});
