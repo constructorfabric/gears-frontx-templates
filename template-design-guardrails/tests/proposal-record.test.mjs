@@ -442,6 +442,7 @@ describe('the table of references/record.md, "Entering again"', () => {
       'no-record': {
         'the person asked to see the page, or options for it, before it is built': 'Take the step at once ("Asked for", `references/offer.md`): `references/propose.md`, `r1`.',
         'a page an applied template writes while it is applied': 'No step and no offer',
+        'an explicit refusal, or an explicit wish to build now, after the framing questions of an `r1` taken at once, whose folder row 6 removed': 'Hand the build back with no choice and no mark',
         'the person already gave the design, or the change is small': 'Publish `skipped.md`',
         'anything else': 'publish `offered.md` into each page folder the offer line covers and end the turn; build nothing.',
       },
@@ -1882,7 +1883,7 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
     mkdirSync(page, { recursive: true });
     const words = refused('No drawing, thanks.');
     expect(publishAs(path.join(page, 'skipped.md'), words)).toEqual([
-      'skipped.md: [record] team-tasks: the record is no-record; published, it would leave the record damaged: a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md)',
+      'skipped.md: [record] team-tasks: the record is no-record; published, it would leave the record damaged: a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md); a refusal of an r1 taken at once hands the build back with no mark',
       `.skipped.md.tmp: ${REFUSED_BEFORE_R1}`,
     ]);
     expect(existsSync(path.join(page, 'skipped.md'))).toBe(false);

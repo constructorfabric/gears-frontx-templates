@@ -3382,7 +3382,7 @@ function entryOf(at) {
     const inside = readdirSync(path.join(at, top)).filter((n) => !Object.values(TEMP_OF).includes(n));
     if (inside.length === 1 && inside[0] === 'survey.json' && lstatOrNull(path.join(at, top, 'survey.json')).isFile()) {
       const resume = below ? `references/revise.md, step 2, after the survey; Replaces names ${clip(prevName)}` : 'references/propose.md, step 2';
-      return { state: 'surveyed', top, findings: [`${clip(top)}: [record] survey.json alone: the framing questions were asked; kept, the next entry continues at ${resume}, the survey not run again`] };
+      return { state: 'surveyed', top, below: prevName, findings: [`${clip(top)}: [record] survey.json alone: the framing questions were asked; kept, the next entry continues at ${resume}, the survey not run again`] };
     }
     return { state: 'uncommitted', top, findings: [`${clip(top)}: [record] ${rec.why}: an unfinished revision, removed before the record is read again`] };
   }
@@ -3465,7 +3465,7 @@ export function entry(pageFolder) {
 // The marks of this bundle's offer flow (references/offer.md, references/record.md, "Marks"): their cells of the publish
 // table, and what to do instead in their rows.
 const MARK_INSTEAD = {
-  'no-record': 'a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md)',
+  'no-record': 'a drawing starts r1 (references/propose.md); a refusal before r1 comes only after an offer, so offered.md is published first (references/offer.md); a refusal of an r1 taken at once hands the build back with no mark',
   skipped: 'a request to see the page drawn starts r1 (references/propose.md); a distinct request is judged by references/offer.md again',
   offered: 'a reply that accepts starts r1 (references/propose.md); a refusal publishes declined.md',
 };
@@ -3537,6 +3537,9 @@ const INSTEAD = {
  * the revision the highest one replaces, its Status alone changed to replaced; `refuse`: what to do instead.
  */
 const PUBLISH_CELLS = {
+  // The feedback on a revision awaiting selection is recorded once the framing questions are answered, before the copy
+  // (references/revise.md, step 1): into the written revision under the surveyed folder, never into that folder.
+  surveyed: { 'replaced-fb': { below: true, as: ['surveyed'] } },
   declined: { 'mark-declined': { create: true, as: ['declined'] } },
   uncommitted: { awaiting: { H: true, as: ['awaiting', 'replace-pending'] } },
   'replace-pending': { awaiting: { same: true }, 'replaced-st': { statusOnly: true, as: ['awaiting'] } },
@@ -3606,13 +3609,15 @@ function publishFindings(folder, name) {
   const highest = rev === top;
   const fields = isChoice ? readFields(fresh.text) : null;
   const status = fields?.get('Status');
-  const column = !isChoice ? MARK_COLUMN[label] : { __proto__: null, 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest ? 'replaced-fb' : 'replaced-st' }[status];
+  // The revision under a surveyed folder, still awaiting selection, takes the feedback record as the highest one would.
+  const feedbackBelow = now.state === 'surveyed' && rev === now.below && recordAt(pageFolder, rev).fields?.get('Status') === 'awaiting selection';
+  const column = !isChoice ? MARK_COLUMN[label] : { __proto__: null, 'awaiting selection': 'awaiting', selected: 'selected', declined: 'declined-rec', replaced: highest || feedbackBelow ? 'replaced-fb' : 'replaced-st' }[status];
   if (!column) return refuse(`its Status ${snippet(status ?? '')} names no publication (awaiting selection, selected, declined or replaced)`);
   const said = `the record is ${now.state}`;
   const row = now.state === 'page-findings' ? ROW_OF_STATUS[recordAt(pageFolder, top).fields?.get('Status')] ?? now.state : now.state;
   const cell = cellOf(row, column);
   const instead = INSTEAD[row] ?? INSTEAD[now.state];
-  if (isChoice && !highest && !cell?.statusOnly) return refuse(`${said}; ${clip(rev)} is below the highest revision ${clip(top)}, which takes no publication but its Status alone when the highest one replaces it (replace-pending)`);
+  if (isChoice && !highest && !cell?.statusOnly && !(cell?.below && feedbackBelow)) return refuse(`${said}; ${clip(rev)} is below the highest revision ${clip(top)}, which takes no publication but its Status alone when the highest one replaces it (replace-pending)`);
   // The repair rule: a record whose Status is unknown, missing or mixed takes no publication but the same-bytes retry
   // above; a filled decision field never changes, and a field of the shown revision changes only where it has a finding.
   // The Status-only replacement is compared by bytes instead, below.
@@ -3629,7 +3634,7 @@ function publishFindings(folder, name) {
       if (moved) return refuse(`${said}; ${moved} is ${snippet(shownValue(old.text, moved))} there and would change with no finding in it: a field of the shown revision changes only to repair a finding the check names in it`);
     }
   }
-  if (!cell || cell.refuse) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${cell?.refuse ?? instead}`);
+  if (!cell || cell.refuse || (cell.below && !feedbackBelow)) return refuse(`${said}; ${COLUMN_WORDS[column]} is not published there: ${cell?.refuse ?? instead}`);
   if (cell.same) return refuse(`${said}; only the same bytes are published over it: ${instead}`);
   if (cell.H && !highest) return refuse(`${said}; ${COLUMN_WORDS[column]} is published only into the highest revision ${clip(top)}`);
   if (cell.create && old) return refuse(`${said}; ${label} is there already and is never rewritten: only the same bytes are published over it`);

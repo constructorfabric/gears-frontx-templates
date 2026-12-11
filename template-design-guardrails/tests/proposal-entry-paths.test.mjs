@@ -161,6 +161,114 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
   });
 });
 
+describe('the way out of surveyed: a refusal or a wish to build now ends in a row that does what was asked', () => {
+  const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
+  /** Publishes `text` as `file` the way record.md, invariant 1, says: the temporary file, its check, mv -f. */
+  const publish = (root, file, text) => {
+    const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp`);
+    writeFileSync(path.join(root, tmp), text);
+    const checked = check(root, tmp);
+    if (checked.code === 0) execFileSync('mv', ['-f', tmp, file], { cwd: root });
+    return checked;
+  };
+  /** r2 awaiting selection, then feedback whose new request needs the framing questions: revise.md, step 2, the survey into r3. */
+  const surveyedAfterAwaiting = () => {
+    const root = project();
+    const page = '.frontx/proposals/team-tasks';
+    cpSync(example, path.join(root, page), { recursive: true });
+    rmSync(path.join(root, page, 'CHOICE.selected.md'));
+    expect(stateOf(root, page)).toBe('awaiting');
+    const text = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+    const [, mkdir, run] = /`(mkdir [^`]+)`, then `(node "\$S\/scripts\/survey-app\.mjs" [^`]+)`/.exec(text);
+    const fill = (cmd) => cmd.replaceAll('r<n+1>', 'r3').replaceAll('<page-id>', 'team-tasks').replace("'<the request this revision answers, word for word>'", "'Add a Tasks page.'");
+    const surveyRun = spawnSync('sh', ['-c', `${fill(mkdir)} && ${fill(run)}`], { cwd: root, encoding: 'utf8', env: { ...process.env, S: skill } });
+    expect(surveyRun.status, surveyRun.stderr).not.toBe(2);
+    expect(stateOf(root, page)).toBe('surveyed');
+    // Step 1 records the feedback only after the answers: r2 is still awaiting selection.
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toContain('- Status: awaiting selection');
+    return { root, page };
+  };
+
+  it('revise.md records the feedback on an awaiting revision only after the framing questions are answered', () => {
+    const revise = readText(path.join(skill, 'references/revise.md'));
+    expect(revise).toContain('the feedback is recorded before the copy of step 2, after its survey when it runs one and after the answers when it asks the framing questions');
+    expect(revise).toContain('so its row 15 takes the refusal, or the request to build');
+  });
+
+  it('after an awaiting revision, a wish to build now leaves it awaiting (row 15), the same on every entry', () => {
+    const { root, page } = surveyedAfterAwaiting();
+    const request = JSON.parse(readText(path.join(root, page, 'r3/survey.json'))).request;
+    rmSync(path.join(root, page, 'r3'), { recursive: true });
+    expect(request).toBe('Add a Tasks page.');
+    expect(check(root, page)).toEqual({ code: 0, lines: ['state: awaiting', 'clean: 0 findings'] });
+    // Row 15 takes a request to build with no answer: one short question that settles the choice, nothing redrawn.
+    const row = readText(path.join(skill, 'references/record.md')).split('\n').find((l) => l.startsWith('| | | | a reply that is not a choice, a request to build with no answer, or none |'));
+    expect(row).toContain('ask one short question that settles the choice');
+    expect(stateOf(root, page)).toBe('awaiting');
+  });
+
+  it('after an awaiting revision, a refusal is recorded there and the record reads revision-declined', () => {
+    const { root, page } = surveyedAfterAwaiting();
+    rmSync(path.join(root, page, 'r3'), { recursive: true });
+    const awaiting = readText(path.join(root, page, 'r2/CHOICE.md'));
+    const declined = set(set(set(awaiting, 'Status', 'declined'), "Person's words", '"No, forget the redesign."'), 'Selected on', '2026-12-11');
+    expect(publish(root, `${page}/r2/CHOICE.md`, declined)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(check(root, page)).toEqual({ code: 0, lines: ['state: revision-declined', 'clean: 0 findings'] });
+  });
+
+  it('after an awaiting revision, the answers record the feedback while surveyed, and the copy follows', () => {
+    const { root, page } = surveyedAfterAwaiting();
+    const awaiting = readText(path.join(root, page, 'r2/CHOICE.md'));
+    const replaced = set(set(awaiting, 'Status', 'replaced'), "Person's words", '"Show me the cards too."');
+    // Into the surveyed r3 itself no record goes.
+    expect(publish(root, `${page}/r3/CHOICE.md`, replaced).code).toBe(1);
+    rmSync(path.join(root, page, 'r3/.CHOICE.md.tmp'));
+    expect(publish(root, `${page}/r2/CHOICE.md`, replaced)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(stateOf(root, page)).toBe('surveyed');
+    const step = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+    const block = /```bash\n([\s\S]*?)```/.exec(step)[1].replaceAll('r<n+1>', 'r3').replaceAll('r<n>', 'r2').replaceAll('<page-id>', 'team-tasks');
+    execFileSync('sh', ['-c', block], { cwd: root, stdio: 'pipe' });
+    expect(stateOf(root, page)).toBe('uncommitted');
+  });
+
+  /** r1 taken at once with no offer mark (row 1), or beside a skip alone (row 3): the survey into r1, the questions asked. */
+  const surveyedWithoutOffer = (marks) => {
+    const root = project();
+    const page = '.frontx/proposals/tasks';
+    mkdirSync(path.join(root, page));
+    for (const [name, text] of Object.entries(marks)) writeFileSync(path.join(root, page, name), text);
+    const survey = node(root, SURVEY, ['--project', '.', '--out', `${page}/r1/survey.json`, '--request', 'Add a Tasks page.']);
+    expect(survey.status, survey.stderr).not.toBe(2);
+    expect(stateOf(root, page)).toBe('surveyed');
+    return { root, page };
+  };
+  const SKIPPED = '# Skipped\n\n- Date: 2026-12-08\n- Request: "Rename the Docs button."\n- Reason: "the change is small"\n';
+
+  it.each([
+    ['no mark', {}, 'no-record', 'a refusal of an r1 taken at once hands the build back with no mark'],
+    ['a skip alone', { 'skipped.md': SKIPPED }, 'skipped', 'declined.md is published here only beside offered.md'],
+  ])('with %s, a refusal or a wish to build now hands the build back with no choice and no mark', (_, marks, after, says) => {
+    for (const answer of ['refusal', 'build now']) {
+      const { root, page } = surveyedWithoutOffer(marks);
+      const request = JSON.parse(readText(path.join(root, page, 'r1/survey.json'))).request;
+      rmSync(path.join(root, page, 'r1'), { recursive: true });
+      expect([answer, request]).toEqual([answer, 'Add a Tasks page.']);
+      const before = readdirSync(path.join(root, page)).sort();
+      // No mark records the refusal: declined.md comes only after an offer, and the check refuses it here.
+      const declined = publish(root, `${page}/declined.md`, '# Declined\n\n- Date: 2026-12-11\n- Person\'s words: "No drawing, thanks."\n- Request: "Add a Tasks page."\n');
+      expect(declined.code).toBe(1);
+      expect(declined.lines[0]).toContain(says);
+      rmSync(path.join(root, page, '.declined.md.tmp'));
+      expect(readdirSync(path.join(root, page)).sort()).toEqual(before);
+      expect(stateOf(root, page)).toBe(after);
+    }
+    const record = readText(path.join(skill, 'references/record.md')).split('\n');
+    const row = record.find((l) => l.startsWith('| | | | an explicit refusal, or an explicit wish to build now, after the framing questions of an `r1` taken at once'));
+    expect(row).toContain('Hand the build back with no choice and no mark');
+    expect(readText(path.join(skill, 'references/propose.md'))).toContain('with no `offered.md` (`no-record`, or `skipped`), either answer hands the build back with no choice and no mark');
+  });
+});
+
 describe('a record whose Status is missing, unknown or mixed: the answer goes into the next revision', () => {
   const page = '.frontx/proposals/team-tasks';
   const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
