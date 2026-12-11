@@ -7,7 +7,7 @@
  * system link, which the rule must let pass while it is a parent of the working folder.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,6 +40,33 @@ function lay(row) {
     symlinkSync(path.join(T, fill(to)), path.join(T, fill(where)));
   }
   return T;
+}
+/**
+ * For a permitted temporary file, a page folder the documented publication accepts, with the file a valid record of
+ * it: a refusal mark alone in its page folder, or the worked example's r2 record as r2's temporary file, CHOICE.md
+ * taken out so the rename puts it back, in a copy of the example named for the row's page folder.
+ */
+function validRecord(target) {
+  const name = path.basename(target);
+  if (name === '.declined.md.tmp') {
+    const page = path.dirname(target);
+    for (const entry of readdirSync(page)) if (entry !== name) rmSync(path.join(page, entry), { recursive: true, force: true });
+    writeFileSync(target, DECLINED);
+    return;
+  }
+  const rev = path.dirname(target);
+  const page = path.dirname(rev);
+  const id = path.basename(page);
+  expect([name, path.basename(rev)]).toEqual(['.CHOICE.md.tmp', 'r2']);
+  rmSync(page, { recursive: true, force: true });
+  cpSync(example, page, { recursive: true });
+  rmSync(path.join(page, 'CHOICE.selected.md'));
+  for (const rel of readdirSync(page, { recursive: true })) {
+    const p = path.join(page, rel);
+    if (/\.(html|md|json)$/.test(rel)) writeFileSync(p, readFileSync(p, 'utf8').replaceAll('team-tasks', id));
+  }
+  writeFileSync(target, readFileSync(path.join(rev, 'CHOICE.md')));
+  rmSync(path.join(rev, 'CHOICE.md'));
 }
 /** The argument as the row spells it: never joined, so a ".." and a trailing slash stay. */
 const argOf = (T, row) => (row.absolute ? `${T}${path.sep}${fill(row.target)}` : fill(row.target));
@@ -108,6 +135,9 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
     const T = lay(row);
     const arg = argOf(T, row);
     const name = path.basename(path.resolve(T, row.cwd, arg));
+    const target = path.resolve(T, row.cwd, arg);
+    if (row.file && !row.refused) validRecord(target);
+    const bytes = row.file && !row.refused ? readFileSync(target) : null;
     const before = snapshot(T);
     const { code, lines } = mainIn(path.join(T, row.cwd), [arg]);
     // The documented publication: mv -f only after the check passes.
@@ -115,6 +145,13 @@ describe.skipIf(!canLink)('the link rule through check-proposal.mjs main, with t
     if (published) execFileSync('mv', ['-f', arg, path.join(path.dirname(arg), name.slice(1, -'.tmp'.length))], { cwd: path.join(T, row.cwd) });
     if (!row.refused) {
       expect(lines.filter((l) => /symbolic link|goes up \(\.\.\)|so it is not published/.test(l))).toEqual([]);
+      if (row.file) {
+        // A permitted temporary file is published: the check passes it clean, and mv -f puts its bytes under its name.
+        expect([code, lines.at(-1)], lines.join('\n')).toEqual([0, 'clean: 0 findings']);
+        expect(published).toBe(true);
+        expect(existsSync(target)).toBe(false);
+        expect(readFileSync(path.join(path.dirname(target), name.slice(1, -'.tmp'.length)))).toEqual(bytes);
+      }
       return;
     }
     expect(code).toBe(1);
