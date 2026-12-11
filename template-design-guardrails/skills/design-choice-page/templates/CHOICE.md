@@ -40,7 +40,7 @@ Delete the Option lines with one design. With no open questions, write `- Open q
 
 - UI library version: <the version of the UI library the host app uses, or none>
 - Versions: <the skill's own version and any templates the project applies: each applied template and its version, then "design-choice-page skill" and the version in this skill's front matter>
-- Survey: <app name, navigation, screens with routes, services, theme id; from the look file>
+- Survey: <app name, navigation, screens with routes, services, theme id, design files present; what step 1 of references/propose.md read>
 
 ## Selection
 

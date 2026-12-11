@@ -40,7 +40,7 @@ This file is the selected record of the `r2` folder beside it, kept apart so `r2
 
 - UI library version: none
 - Versions: design-choice-page skill 0.1.0
-- Survey: Team Hub, side menu; screens Home /home and Docs /docs; services AccountsApiService and DocsApiService, no tasks service; theme default, light; DESIGN.md present; full output in look.json
+- Survey: Team Hub, side menu; screens Home /home and Docs /docs; services AccountsApiService and DocsApiService, no tasks service; theme default, light; DESIGN.md present
 
 ## Selection
 

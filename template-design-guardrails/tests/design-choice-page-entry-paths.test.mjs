@@ -214,3 +214,26 @@ describe('a folder shaped like a revision with no revision name', () => {
     expect(lines.some((l) => l.startsWith('state: '))).toBe(false);
   });
 });
+
+describe('the look file holds only what references/look.md defines', () => {
+  const docs = ['SKILL.md', 'README.md', 'references/propose.md', 'references/drawing-kit.md', 'references/page-parts.md', 'references/record.md', 'references/revise.md', 'templates/CHOICE.md'];
+  const revisions = ['account-settings/r1', 'docs-redesign/r1', 'invite-teammate/r1', 'team-tasks/r1', 'team-tasks/r2'];
+  const keys = ['look', 'lookFrom', 'colorScheme', 'frameFallback', 'variants', 'brandDefs', 'brandMark', 'appLookCss', 'brandHtml'];
+
+  it('look.md names every key the worked examples carry, and the examples carry no other', () => {
+    const look = readText(path.join(skill, 'references/look.md'));
+    for (const key of keys) expect(look, key).toContain(`\`${key}\``);
+    for (const name of revisions) {
+      const extra = Object.keys(JSON.parse(readText(path.join(skill, 'assets/proposals', name, 'look.json')))).filter((k) => !keys.includes(k));
+      expect(extra, name).toEqual([]);
+    }
+  });
+
+  it('no document gives the look file screens, addresses, design files or a printed Brand line', () => {
+    const promises = ['screenLooks', 'the look file lists', 'the addresses the look file listed', "the look file's links", 'the values the look file keeps for that screen', "the look file's values for that screen", 'prints it on the Brand line', 'full output in look.json', 'Survey, a one-line summary of `look.json`', '; from the look file>'];
+    const texts = [...docs.map((d) => [d, readText(path.join(skill, d))]),
+      ...revisions.map((n) => [n, readText(path.join(skill, 'assets/proposals', n, 'CHOICE.md'))]),
+      ['CHOICE.selected.md', readText(path.join(example, 'CHOICE.selected.md'))]];
+    for (const [name, text] of texts) for (const p of promises) expect(text, `${name}: ${p}`).not.toContain(p);
+  });
+});
