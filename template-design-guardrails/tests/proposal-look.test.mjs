@@ -141,6 +141,22 @@ describe('the brand mark', () => {
     expect(survey.sanitizeSvg('<p>no drawing</p>').error).toBe('no <svg> element');
   });
 
+  // A browser gives a percentage, an em size or a malformed size no user units: only a plain number (px allowed)
+  // makes the viewBox; any other size makes none, and the SVG with no viewBox is refused as one with no size.
+  it.each([
+    ['24px', '16', '0 0 24 16'],
+    [' 1.5 ', '.5PX', '0 0 1.5 .5'],
+    ['100%', '100%', null],
+    ['2em', '2em', null],
+    ['1.2.3', '4', null],
+    ['4x', '4', null],
+    ['', '4', null],
+  ])('builds a viewBox from width %j and height %j only when both are plain numbers', (w, h, box) => {
+    const out = survey.sanitizeSvg(`<svg width="${w}" height="${h}"><path d="M0 0"/></svg>`);
+    if (box) expect(out.svg).toBe(`<svg viewBox="${box}" aria-hidden="true"><path d="M0 0"/></svg>`);
+    else expect(out.error).toBe('the SVG has no viewBox and no width and height to make one');
+  });
+
   it('draws the accent square for a logo whose only drawing is a use of an address outside the page', () => {
     const hostile = survey.survey(topApp({ [ICON]: 'export const AppLogoIcon = () => (<svg viewBox="0 0 10 10"><a href="https://example.org"><rect onload="x()" width="1" height="1"/></a><use href="https://example.org/y"/></svg>);\n' }));
     expect(hostile.brandMark.kind).toBe('logo');

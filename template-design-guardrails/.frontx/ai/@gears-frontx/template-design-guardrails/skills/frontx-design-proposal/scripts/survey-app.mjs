@@ -469,7 +469,8 @@ export function sanitizeSvg(source) {
         }
         value = literal[1] ?? literal[2] ?? literal[3];
       }
-      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*([\d.]+)/.exec(decodeEntities(value))?.[1]; continue; }
+      // A size makes a viewBox only as a plain number, with or without px: 100%, 2em or 1.2.3 make none.
+      if (name === 'svg' && (attr === 'width' || attr === 'height')) { size[attr] ??= /^\s*(\d+(?:\.\d+)?|\.\d+)\s*(?:px)?\s*$/i.exec(decodeEntities(value))?.[1]; continue; }
       if (DROPPED.test(attr)) { if (NAMED_DROP.test(attr)) removed.add(attr); continue; }
       if (!SVG_ATTRIBUTES.has(attr)) { removed.add(attr); continue; }
       if (!safeSvgValue(attr, value)) { removed.add(`${attr}="${value}"`); continue; }
