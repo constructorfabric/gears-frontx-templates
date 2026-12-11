@@ -12,7 +12,7 @@ One self-contained local HTML page explains a new or changed page before anythin
 ## When to use
 
 - The person asks for options, or for a choice page, for a new or changed page.
-- First look for a project's own pre-build design step, if it declares one. One way a project declares it is a `before-build` stage in an `extension.json`: run `grep -rl --include=extension.json --exclude-dir=node_modules --exclude-dir=.git 'before-build' . 2>/dev/null` from the project root (it searches hidden folders too), open each file it lists and confirm the stage entry, and look for another skill in the project that draws a page before it is built. If one exists and the person did not name this skill, stop and follow that step instead; this skill then draws, records and writes nothing.
+- First look for a project's own pre-build design step, if it declares one: another skill in the project that draws a page before it is built, or, when the project has `extension.json` files (one framework's way to declare a stage), a `before-build` stage in one of them, found with `grep -rl --include=extension.json --exclude-dir=node_modules --exclude-dir=.git 'before-build' . 2>/dev/null` from the project root (it searches hidden folders too); open each file it lists and confirm the stage entry. If one exists and the person did not name this skill, stop and follow that step instead; this skill then draws, records and writes nothing.
 - The person's own design, or a small change, needs no choice page.
 
 ## Hard rules

@@ -31,7 +31,7 @@ The hand-off between the proposal and the project's own build (references/record
 - Ready answers:
   - q-<n>: <its ready answers word for word and in order as the answer block shows them, the suggested one marked "(suggested)"; separate them with ", "; one line per question>
 - Decisions: <each choice the page draws, with its source and state: "<choice> (<the request | the look file | your feedback | our proposal>): <accepted | proposed | open q-n>"; separate with "; ">
-- Reuses: <each reused solution with its entry in DESIGN-PATTERNS.md, or its kit components or composition and the screen that uses it when no entry exists, checked against the installed component docs. Then "New:" and each proposed solution with its kit components or composition, or a recorded kit gap. Include or link the choice record for choices with plausible alternatives, and any conflicts.>
+- Reuses: <each reused solution with its entry in DESIGN-PATTERNS.md when the project has one, or its kit components or composition and the screen that uses it when no entry exists, checked against the installed component docs. Then "New:" and each proposed solution with its kit components or composition, or a recorded kit gap. Include or link the choice record for choices with plausible alternatives, and any conflicts.>
 - Optional parts: <for each of flow, storyboard, guarantees and position cue: "added" or "not added", then why, from its rule in references/page-parts.md; separated by semicolons>
 
 Delete the Option lines with one design. With no open questions, write `- Open questions: none` and `- Ready answers: none` and delete the lines under them.

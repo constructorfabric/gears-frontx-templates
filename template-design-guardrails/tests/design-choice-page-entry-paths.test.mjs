@@ -237,3 +237,13 @@ describe('the look file holds only what references/look.md defines', () => {
     for (const [name, text] of texts) for (const p of promises) expect(text, `${name}: ${p}`).not.toContain(p);
   });
 });
+
+describe("a framework's files are named only where the project has them", () => {
+  it('every sentence of the skill that names DESIGN-PATTERNS.md or extension.json makes it conditional on the project having one', () => {
+    const files = ['SKILL.md', 'README.md', 'references/look.md', 'references/propose.md', 'references/drawing-kit.md', 'references/page-parts.md', 'references/record.md', 'references/revise.md', 'templates/CHOICE.md'];
+    for (const file of files) {
+      const sentences = readText(path.join(skill, file)).split(/(?<=[.:])\s+(?=[A-Z`])|\n/);
+      for (const s of sentences.filter((x) => /DESIGN-PATTERNS\.md|extension\.json/.test(x))) expect(s, file).toMatch(/when the project has (one|`extension\.json` files)/i);
+    }
+  });
+});
