@@ -186,8 +186,9 @@ describe('the restored page styles', () => {
   // the sticky cue and the jump offsets read, summed on a phone from the parts the bar's rules read, the mark's
   // height included (4474d96edf5c..., from 02ddebc0cf52...). It moved again when the room between the bar and a
   // jumped-to target became --jump-gap, which every jump offset and the page script's position cue read
-  // (616fbbd898af..., from 4474d96edf5c...).
-  const FRAME_PIN = '616fbbd898af856ba00650c9633d801e40ab38215c8678ac460028d5a94054d1';
+  // (616fbbd898af..., from 4474d96edf5c...). It moved again when the title took the rest of the mark's row on a phone,
+  // so a long title ends in an ellipsis instead of wrapping to a row of its own (3b27a14b26ae..., from 616fbbd898af...).
+  const FRAME_PIN = '3b27a14b26ae1044ebd6bfab99e6c600e905c1ac50e3b61722f5951f6de94796';
   // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c175c0..., from 67ff31bb2921...).
   const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
 
@@ -267,12 +268,15 @@ describe('the restored page styles', () => {
     const script = /<script id="frame-js">([\s\S]*?)<\/script>/.exec(page)[1];
     expect(script).toContain("const edge = (bar ? bar.getBoundingClientRect().bottom : 0) + (parseFloat(getComputedStyle(cue).getPropertyValue('--jump-gap')) || 0) + 1;");
     expect(script).toContain("const bar = document.querySelector('.topbar');");
-    const phone = css.match(/@media \(max-width: 760px\) \{ :root \{ ([^}]*)\} (\.topbar-in \{[^}]*\}) (\.topbar-meta \{[^}]*\}) (\.topbar-meta > span \{[^}]*\}) \}/);
+    const phone = css.match(/@media \(max-width: 760px\) \{ :root \{ ([^}]*)\} (\.topbar-in \{[^}]*\}) (\.topbar-meta \{[^}]*\}) (\.topbar-meta > span \{[^}]*\}) (\.topbar-title \{[^}]*\}) \}/);
     expect(phone, 'the phone rules of the top bar').toBeTruthy();
     expect(phone[1]).toContain('--bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px);');
     expect(phone[2]).toContain('padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px;');
     expect(phone[3]).toContain('line-height: var(--bar-line);');
     expect(phone[4]).toContain('white-space: nowrap;');
+    // The title shares its row with the mark: it takes the rest of the row and ends in an ellipsis, so a long title
+    // never wraps to a row of its own (at 320 px a 45-character title grew the bar 30 px past --bar-h).
+    expect(phone[5]).toBe('.topbar-title { flex: 1 1 0; }');
     expect(css).toMatch(/\.topbar-title \{[^}]*line-height: var\(--bar-row\);/);
     expect(css).toMatch(/\.topbar-meta \{[^}]*gap: var\(--bar-gap\);/);
   });

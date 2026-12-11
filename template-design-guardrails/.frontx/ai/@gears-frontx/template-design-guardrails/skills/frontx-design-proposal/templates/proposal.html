@@ -280,12 +280,12 @@ main:has(> .cue) { --jump-gap: 75px; }
 .topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar-in { max-width: 1240px; margin: 0 auto; padding: 0 24px; min-height: calc(var(--bar-h) - 1px); display: flex; align-items: center; gap: 16px; }
 .topbar-logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 1rem; color: var(--text); flex: none; }
-/* The mark is taller than the title's line, so the title row takes the mark's height */
+/* The mark is taller than the title's line, so the title row takes the mark's height; on a phone the title takes the rest of that row and ends in an ellipsis, so a long title never wraps to a row of its own past --bar-h */
 :root { --bar-mark: 24px; --bar-row: max(1.5rem, var(--bar-mark)); }
 .topbar-logo svg { width: var(--bar-mark); height: var(--bar-mark); }
 .topbar-title { font-size: 1rem; line-height: var(--bar-row); font-weight: 600; letter-spacing: 0; margin: 0; padding-left: 16px; border-left: 1px solid var(--line); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-meta { margin: 0 0 0 auto; max-width: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--bar-gap); color: var(--muted); font-size: 0.75rem; line-height: 1rem; text-align: right; flex: none; }
-@media (max-width: 760px) { :root { --bar-pad: 8px; --bar-row-gap: 6px; --bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px); } .topbar-in { flex-wrap: wrap; padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px; } .topbar-meta { margin-left: 0; align-items: flex-start; text-align: left; flex: 1 1 100%; line-height: var(--bar-line); } .topbar-meta > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+@media (max-width: 760px) { :root { --bar-pad: 8px; --bar-row-gap: 6px; --bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px); } .topbar-in { flex-wrap: wrap; padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px; } .topbar-meta { margin-left: 0; align-items: flex-start; text-align: left; flex: 1 1 100%; line-height: var(--bar-line); } .topbar-meta > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .topbar-title { flex: 1 1 0; } }
 [id] { scroll-margin-top: calc(var(--bar-h) + var(--jump-gap)); }
 main { padding-top: 28px; }
 /* The answer block: pick an option and the open questions, copy the text into the chat */
