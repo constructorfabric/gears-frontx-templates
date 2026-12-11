@@ -106,7 +106,8 @@ describe('the survey writes only values the typed check accepts', () => {
     const result = surveyOf(writeProposalApp, {
       'node_modules/@gears-frontx/ui-kit/dist/theme.css': (t) => t.replaceOrFail('--background: #f1f5f9;', '--background: hwb(210 20% 90%);'),
     });
-    expect(result.look.bg).toBeUndefined();
+    // Never written as a value; as one half of the base pair it stays in the look as unresolved.
+    expect(result.look.bg).toBe('unresolved');
     expect(result.unresolved).toContain('look.bg');
     expect(result.dropped).toContainEqual(expect.objectContaining({ key: 'look.bg', why: 'not a colour the drawing can take' }));
   });

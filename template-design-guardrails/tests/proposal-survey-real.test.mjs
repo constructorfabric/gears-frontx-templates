@@ -6,7 +6,8 @@
  * (SHELL_FILES); the kit is the fixture's cut-down theme.css, as the kit is
  * not installed in the repository.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -772,5 +773,94 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     const result = survey.survey(headerApp('src="//cdn.example/a//frontx-mark.svg"'));
     expect(result.brandMark.kind).toBe('logo');
     expect(result.brandMark.why).toBe('an image in src-app/app/layout/Header.tsx from //cdn.example/a//frontx-mark.svg, outside the app: drawn as the accent square');
+  });
+});
+
+/**
+ * The base pair comes whole (the check refuses a survey.json look with one of bg and text alone), so a value of the
+ * pair the drawing cannot take is kept in the look as unresolved with its reason, never left out: each form below
+ * made the survey drop exactly one half and write a survey.json its own check refused.
+ */
+describe('survey-app.mjs keeps a dropped half of the base pair as unresolved', () => {
+  const THEME = 'node_modules/@gears-frontx/ui-kit/dist/theme.css';
+  const SCREEN_ROOT = '.screen,\n.screen[data-theme] {\n';
+  const DROPPED = [
+    ['light-dark()', 'light-dark(#ffffff, #111111)'],
+    ['a system colour', 'Canvas'],
+    ['another system colour', 'Field'],
+    ['a deprecated system colour', 'Window'],
+    ['inherit', 'inherit'],
+    ['initial', 'initial'],
+    ['unset', 'unset'],
+    ['revert', 'revert'],
+    ['a relative colour', 'rgb(from #ffffff r g b)'],
+    ['a value with !important', '#ffffff !important'],
+    ['env()', 'env(--x, #ffffff)'],
+    ['attr()', 'attr(data-bg type(<color>), #ffffff)'],
+  ];
+  const expectPair = (result, half, other, value) => {
+    expect(result.look[half]).toBe('unresolved');
+    expect(result.look[other]).toBe(value);
+    expect(result.unresolved).toContain(`look.${half}`);
+    expect(result.dropped.map((d) => d.key)).toContain(`look.${half}`);
+    expect(result.lookFrom[half]).toMatch(/: not a colour the drawing can take$/);
+    expect(result.appLookCss).toContain(`/* --d-${half}: unresolved, read the file lookFrom names in survey.json */`);
+  };
+
+  it.each(DROPPED)('keeps bg as unresolved when the screen root paints %s', (what, value) => {
+    expectPair(survey.survey(edit(realApp(), SCREEN_CSS, SHELL_BG, `  background-color: ${value};\n`)), 'bg', 'text', '#0f172a');
+  });
+
+  it.each([
+    ['a gradient', 'background: linear-gradient(#ffffff, #eeeeee);'],
+    ['a colour beside an image', 'background: #ffffff url(x.png);'],
+  ])('keeps bg as unresolved when the screen root paints %s through the background shorthand', (what, declaration) => {
+    expectPair(survey.survey(edit(realApp(), SCREEN_CSS, SHELL_BG, `  ${declaration}\n`)), 'bg', 'text', '#0f172a');
+  });
+
+  it.each([...DROPPED.map(([what, value]) => [what, value === 'Canvas' ? 'CanvasText' : value]), ['a var() with a fallback', 'var(--nope, #ffffff)']])(
+    'keeps text as unresolved when the kit gives --foreground as %s',
+    (what, value) => {
+      expectPair(survey.survey(edit(realApp(), THEME, '--foreground: #0f172a;', `--foreground: ${value};`)), 'text', 'bg', '#ffffff');
+    },
+  );
+
+  it.each(DROPPED.map(([what, value]) => [what, value === 'Canvas' ? 'CanvasText' : value]))(
+    'keeps text as unresolved when the screen root re-declares --foreground as %s',
+    (what, value) => {
+      expectPair(survey.survey(edit(realApp(), SCREEN_CSS, SCREEN_ROOT, `${SCREEN_ROOT}  --foreground: ${value};\n`)), 'text', 'bg', '#ffffff');
+    },
+  );
+
+  it('writes a survey.json the check passes once the page fills the dropped half as references/propose.md says', () => {
+    // Child processes, as the documents run them: the survey writes the record, the check reads the folder.
+    const root = realpathSync(edit(realApp(), SCREEN_CSS, SHELL_BG, '  background-color: light-dark(#ffffff, #111111);\n'));
+    const folder = path.join(root, '.frontx/proposals/pair/r1');
+    const run = (script, args) => {
+      try {
+        return { code: 0, out: execFileSync(process.execPath, [path.join(skill, 'scripts', script), ...args], { encoding: 'utf8' }) };
+      } catch (e) {
+        return { code: e.status, out: `${e.stdout}${e.stderr}` };
+      }
+    };
+    const surveyed = run('survey-app.mjs', ['--project', root, '--json', '--out', path.join(folder, 'survey.json')]);
+    expect(surveyed.code).toBe(1);
+    const written = JSON.parse(readFileSync(path.join(folder, 'survey.json'), 'utf8'));
+    expect([written.look.bg, written.look.text]).toEqual(['unresolved', '#0f172a']);
+    // The worked example's page with the survey's own app-look block: the unresolved half is left as printed first,
+    // then filled with the value read from the file lookFrom names and a reason comment beside it.
+    const example = readFileSync(path.join(skill, 'assets/proposals/account-settings/r1/proposal.html'), 'utf8');
+    const withBlock = (css) => example.replace(/<style id="app-look">\n[\s\S]*?\n<\/style>/, () => `<style id="app-look">\n${css}\n</style>`);
+    const recordFindings = (css) => {
+      writeFileSync(path.join(folder, 'proposal.html'), withBlock(css));
+      return run('check-proposal.mjs', [folder]).out.split('\n').filter((line) => /survey\.json: |\[app-look\]/.test(line));
+    };
+    const pending = written.appLookCss;
+    expect(recordFindings(pending)).toEqual([expect.stringContaining('survey.json left --d-bg unresolved; fill it from the files the survey names')]);
+    const filled = pending.replaceOrFail(
+      '  /* --d-bg: unresolved, read the file lookFrom names in survey.json */',
+      '  --d-bg: #ffffff; /* why: HomeScreen.module.css .screen background-color is light-dark(#ffffff, #111111), the light side */',
+    );
+    expect(recordFindings(filled)).toEqual([]);
   });
 });
