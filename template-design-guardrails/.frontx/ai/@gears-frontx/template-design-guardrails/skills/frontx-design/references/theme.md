@@ -42,7 +42,8 @@ kit value and flag it.
 ## Value format
 
 These rules apply to the template's own shipped colour themes (the Dracula
-palettes); a project theme has no colour token for them to check. Each
+palettes); a project theme has no colour token for them to check, besides the
+`--left-menu*` mappings of kit tokens the exception above keeps. Each
 failure below renders as "the kit looks broken", never as an error:
 
 1. **Every colour token is a full CSS colour**: `hsl(240 10% 3.9%)`, a hex

@@ -1082,7 +1082,8 @@ describe('the bounds of the output and the target of a page folder check', () =>
     expect(run(root)).toEqual({ code: 1, lines: notPage(path.basename(root), other) });
     mkdirSync(path.join(root, 'notes'));
     writeFileSync(path.join(root, 'notes/todo.txt'), 'x');
-    expect(run(path.join(root, 'notes'))).toEqual({ code: 1, lines: notPage('notes', other) });
+    // A page id folder in .frontx/proposals with only other entries has no record yet: row 1, its entries named.
+    expect(run(path.join(root, 'notes'))).toEqual({ code: 1, lines: ['notes: [record] holds no revision folder (r1, r2, ...) and no mark, only other entries, which the record does not read: no record yet', 'state: no-record', '1 finding(s)'] });
     mkdirSync(path.join(root, 'Team_Tasks/r1'), { recursive: true });
     expect(run(path.join(root, 'Team_Tasks'))).toEqual({ code: 1, lines: notPage('Team_Tasks', 'its name is no page id (lower-case letters, digits and single hyphens)') });
     mkdirSync(path.join(root, 'new-page'));

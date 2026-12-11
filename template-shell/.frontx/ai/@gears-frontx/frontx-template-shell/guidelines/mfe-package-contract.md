@@ -296,9 +296,10 @@ is closed, the gate paints its content out and takes the pointer away, but it
 does not make the content `inert`. In plain words, while a fragment's
 stylesheets are still travelling:
 
-- Its content is hidden but still focusable. A visitor can reach the hidden
-  controls with Tab, a focused control takes input, and assistive technology
-  sees the content.
+- Its content is hidden but still focusable. In the screen slot a visitor can
+  reach the hidden controls with Tab, a focused control takes input, and
+  assistive technology sees the content. In the modal slot the shell routes
+  Tab over the visible controls only, so Tab does not reach the hidden ones.
 - A click on the hidden content does nothing: the shell marks every fragment
   host it discovers and sets `pointer-events: none` on those hosts and on the
   plain light-DOM content of the slot, and its own sheet inside each shadow

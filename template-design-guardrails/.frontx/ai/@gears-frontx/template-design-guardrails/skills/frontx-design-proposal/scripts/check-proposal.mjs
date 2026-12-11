@@ -314,7 +314,7 @@ const USAGE = `usage: node check-proposal.mjs <proposal.html | revision-dir | pa
   <revision-dir>    .frontx/proposals/<page-id>/<revision>/ with proposal.html, survey.json and CHOICE.md
   <page-dir>        .frontx/proposals/<page-id>/: checks its marks or its highest revision and ends with "state: <name>",
                     the row of references/record.md, "Entering again", that applies; a page id with no folder
-                    yet is "state: no-record", and a folder with neither a revision nor a mark is no page-dir
+                    yet is "state: no-record", as is one there holding only other entries; elsewhere such a folder is no page-dir
   <record file>     <revision-dir>/.CHOICE.md.tmp, a record not yet published: checks the folder with it as CHOICE.md;
                     <page-dir>/offered.md, declined.md or skipped.md, or its .<name>.tmp: checks the mark
   --frame-look <revision-dir>
@@ -3932,7 +3932,11 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   try {
     if (failed) throw failed;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
-    else if (kind === 'other') findings = [`${clip(path.basename(real))}: [record] not a page folder: ${PAGE_ID.test(path.basename(real)) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
+    else if (kind === 'other' && PAGE_ID.test(path.basename(real)) && isProposalsPath(path.dirname(real))) {
+      // A page id folder in .frontx/proposals holding only entries the record does not read has no record yet (row 1).
+      findings = [`${clip(path.basename(real))}: [record] holds no revision folder (r1, r2, ...) and no mark, only other entries, which the record does not read: no record yet`];
+      state = 'no-record';
+    } else if (kind === 'other') findings = [`${clip(path.basename(real))}: [record] not a page folder: ${PAGE_ID.test(path.basename(real)) ? 'it holds no revision folder (r1, r2, ...) and no mark, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder (.frontx/proposals/<page-id>), a revision folder or a page`];
     else if (pageFolder) ({ state, findings, notes = [] } = entry(real));
     else if (published) {
       // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
