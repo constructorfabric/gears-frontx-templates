@@ -3350,7 +3350,7 @@ function entryOf(at) {
   const top = revisions.at(-1);
   const rec = recordAt(at, top);
   // Once a revision exists a mark decides nothing, but one that is a symbolic link or no regular file is still damage:
-  // the next publication of that mark (mv -f onto it) would write where the link leads. Read before every damaged
+  // the next publication of that mark (mv -f onto it) would replace the link itself, not the file it leads to. Read before every damaged
   // return, the unfinished highest revision's included, so a damaged record never hides a linked mark beside it.
   const badMarks = MARK_NAMES.flatMap((m) => {
     const s = lstatOrNull(path.join(at, m));
@@ -3370,7 +3370,7 @@ function entryOf(at) {
   }
   // A record the check cannot read (a link, no regular file, over the cap, a read or lookup error, a revision entry
   // that is no real folder) is damaged like a wrong Revision: kept and reported, never published again, since a
-  // publication (mv -f) onto a linked entry would write into the record it leads to.
+  // publication (mv -f) onto a link to a file replaces the link itself, so the name would stop being the record it was.
   if (rec.kind === 'damaged') return damaged([rec.why, ...badMarks]);
   if (badMarks.length) return damaged(badMarks);
   const { fields } = rec;
@@ -3597,7 +3597,7 @@ function publishFindings(folder, name) {
   const written = isChoice ? recordAt(pageFolder, rev) : null;
   if (written?.kind === 'written') {
     const kind = recordState(written.fields);
-    if (kind === 'unknown' || kind === 'mixed') return refuse(`its record's Status is ${written.fields.has('Status') ? (kind === 'mixed' ? 'mixed with its decision fields' : 'unknown') : 'missing'}; nothing is published over it: ask the person`);
+    if (kind === 'unknown' || kind === 'mixed') return refuse(`its record's Status is ${written.fields.has('Status') ? (kind === 'mixed' ? 'mixed with its decision fields' : 'unknown') : 'missing'}; nothing is published over it: ask the person${kind === 'mixed' ? '; the answer goes into a new revision' : ''}`);
     if (column !== 'replaced-st') {
       const changed = DECISION_FIELDS.find((l) => !isOpenField(l, written.fields.get(l)) && fields.get(l) !== written.fields.get(l));
       if (changed) return refuse(`${said}; ${changed} is ${snippet(written.fields.get(changed))} there and would change: a filled decision field never changes; ask the person`);
