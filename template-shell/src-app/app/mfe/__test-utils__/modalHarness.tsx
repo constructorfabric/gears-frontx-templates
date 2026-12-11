@@ -221,7 +221,7 @@ export async function buildApp(options?: {
     .use(
       mfe.microfrontends({
         typeSystem: gtsPlugin,
-        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)],
+        mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { errorsHandlingStrategy: new mfe.TransientRetryErrorsHandlingStrategy() })],
       }),
     )
     .build();

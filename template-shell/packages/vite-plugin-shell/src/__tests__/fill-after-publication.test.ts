@@ -7,7 +7,7 @@
  * that published first would have set the default budget instead.
  */
 
-import { MfeHandlerMF } from '@gears-frontx/mfes';
+import { MfeHandlerMF, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/mfes';
 import { SharedUnitFetcher } from '@gears-frontx/mfes/unit-loader';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ describe('ShellCacheFill after the realm cache is published', () => {
     const BASE = 'https://host.test/';
 
     // The handler publishes first, with a budget below the text's size.
-    new MfeHandlerMF('gts.test.handler.v1~', 'gts.test.manifest.v1~', { sharedDepTextCacheMaxBytes: 16 });
+    new MfeHandlerMF('gts.test.handler.v1~', 'gts.test.manifest.v1~', { errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy(), sharedDepTextCacheMaxBytes: 16 });
 
     const report = await ShellCacheFill.run(
       {

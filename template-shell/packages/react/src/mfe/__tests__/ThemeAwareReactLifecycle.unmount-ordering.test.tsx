@@ -49,6 +49,7 @@ const fakeTypeSystem: TypeSystemPlugin = {
   isTypeOf: () => false,
   validateInstance: () => ({ valid: true, errors: [] }),
   resolveLoadExtActionId: () => 'load_ext',
+  resolveFetchExtActionId: () => 'fetch_ext',
   resolveMountExtActionId: () => 'mount_ext',
   resolveUnmountExtActionId: () => 'unmount_ext',
   resolveLifecycleStageInitId: () => 'init',

@@ -17,6 +17,7 @@ import { FrontXProvider, createFrontX, presets } from '@gears-frontx/react';
 import {
   microfrontends,
   MfeHandlerMF,
+  TransientRetryErrorsHandlingStrategy,
   type ChildMfeBridge,
   type MfeEntryLifecycle,
   type MfeEntryMF,
@@ -110,7 +111,7 @@ describe('a deep link through the real router', () => {
     window.history.replaceState(null, '', '/?screen=orders');
     const app = createFrontX()
       .useAll(presets.full())
-      .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)] }))
+      .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new InlineMfeHandler(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() })] }))
       .build();
 
     const { container } = render(

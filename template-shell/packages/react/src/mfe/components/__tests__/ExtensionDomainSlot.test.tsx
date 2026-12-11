@@ -47,6 +47,7 @@ class FakeRegistry extends MfeRegistry {
     // Not exercised by ExtensionDomainSlot (it only calls registry.getMounter),
     // but required by the TypeSystemPlugin contract.
     resolveLoadExtActionId: () => 'load_ext',
+    resolveFetchExtActionId: () => 'fetch_ext',
     resolveMountExtActionId: () => 'mount_ext',
     resolveUnmountExtActionId: () => 'unmount_ext',
     resolveLifecycleStageInitId: () => 'init',

@@ -1,5 +1,5 @@
 import { createFrontX, presets, type FrontXApp } from '@gears-frontx/react';
-import { MfeHandlerMF, microfrontends, type MfeRegistry } from '@gears-frontx/react/mfe';
+import { MfeHandlerMF, TransientRetryErrorsHandlingStrategy, microfrontends, type MfeRegistry } from '@gears-frontx/react/mfe';
 import { FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF } from '../../src/index';
 import { gtsPlugin } from '@gears-frontx/gts-plugin';
 
@@ -22,7 +22,7 @@ export function createHostApp(): HostApp {
   if (built !== undefined) return built;
   const app = createFrontX()
     .useAll(presets.full())
-    .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF)] }))
+    .use(microfrontends({ typeSystem: gtsPlugin, mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() })] }))
     .build();
   const registry = app.mfeRegistry;
   if (!registry) throw new Error('the microfrontends plugin built no registry');

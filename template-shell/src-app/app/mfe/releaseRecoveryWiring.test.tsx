@@ -49,7 +49,7 @@ async function buildApp(provideManifest: (entryId: string) => Promise<never>) {
   gtsPlugin.registerSchema(languageCodeSchema);
   gtsPlugin.registerSchema(languageSchema);
   gtsPlugin.registerSchema(screenLabelsSchema);
-  const handler = new mfe.MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest });
+  const handler = new mfe.MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest, errorsHandlingStrategy: new mfe.TransientRetryErrorsHandlingStrategy() });
   const app = react
     .createFrontX()
     .useAll(react.presets.full())

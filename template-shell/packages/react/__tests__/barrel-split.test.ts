@@ -285,6 +285,8 @@ const MFE_SYMBOLS = [
   'ChildMfeBridge',
   'ParentMfeBridge',
   'MfeHandlerMF',
+  'ErrorsHandlingStrategy',
+  'TransientRetryErrorsHandlingStrategy',
   'mfeRegistryFactory',
   'ActionHandler',
   'MfeRegistry',

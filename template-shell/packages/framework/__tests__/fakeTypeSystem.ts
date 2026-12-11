@@ -12,6 +12,7 @@
 import type { TypeSystemPlugin } from '@gears-frontx/mfes';
 
 export const FAKE_LOAD_EXT = 'test.action.load_ext';
+export const FAKE_FETCH_EXT = 'test.action.fetch_ext';
 export const FAKE_MOUNT_EXT = 'test.action.mount_ext';
 export const FAKE_UNMOUNT_EXT = 'test.action.unmount_ext';
 
@@ -36,6 +37,7 @@ export function createFakeTypeSystem(): TypeSystemPlugin {
     },
     isTypeOf: (typeId, baseTypeId) => typeId.startsWith(baseTypeId),
     resolveLoadExtActionId: () => FAKE_LOAD_EXT,
+    resolveFetchExtActionId: () => FAKE_FETCH_EXT,
     resolveMountExtActionId: () => FAKE_MOUNT_EXT,
     resolveUnmountExtActionId: () => FAKE_UNMOUNT_EXT,
     resolveLifecycleStageInitId: () => 'test.stage.init',

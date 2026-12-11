@@ -2,7 +2,7 @@
 import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FrontXProvider, apiRegistry, createFrontX, presets } from '@gears-frontx/react';
-import { microfrontends, MfeHandlerMF } from '@gears-frontx/react/mfe';
+import { microfrontends, MfeHandlerMF, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/react/mfe';
 import { gtsPlugin } from '@gears-frontx/gts-plugin';
 import {
   themeSchema,
@@ -99,7 +99,7 @@ const app = createFrontX()
   .use(devAuthPlugins())
   .use(microfrontends({
     typeSystem: gtsPlugin,
-    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest })],
+    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest, errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() })],
   }))
   .build();
 

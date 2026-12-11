@@ -84,6 +84,7 @@ export interface MicrofrontendsConfig {
  * ```typescript
  * import { createFrontX } from '@gears-frontx/framework';
  * import { microfrontends, MfeHandlerMF } from '@gears-frontx/framework/mfe';
+ * import { TransientRetryErrorsHandlingStrategy } from '@gears-frontx/mfes';
  *
  * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`,
  * // `MY_MANIFEST_TYPE` and `sidebarDomain` are the host's own entry type ID,
@@ -92,7 +93,7 @@ export interface MicrofrontendsConfig {
  * const app = createFrontX()
  *   .use(microfrontends({
  *     typeSystem: myTypeSystem,
- *     mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE, MY_MANIFEST_TYPE, { provideManifest })],
+ *     mfeHandlers: [new MfeHandlerMF(MY_ENTRY_TYPE, MY_MANIFEST_TYPE, { provideManifest, errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() })],
  *   }))
  *   .build();
  *

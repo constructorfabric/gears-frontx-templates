@@ -274,6 +274,8 @@ const DIST_EXTENSIONS = ['.js'] as const;
 /** Symbols on `/mfe`: the MFE runtime re-exports and the MFE host plugin. */
 const MFE_SYMBOLS = [
   'MfeHandlerMF',
+  'ErrorsHandlingStrategy',
+  'TransientRetryErrorsHandlingStrategy',
   'mfeRegistryFactory',
   'ChildMfeBridge',
   'MfeRegistry',

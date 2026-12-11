@@ -66,7 +66,7 @@ import {
   FRONTX_ACTION_UNMOUNT_EXT,
   type JSONSchema,
 } from '@gears-frontx/gts-plugin';
-import { MfeHandlerMF } from '@gears-frontx/mfes';
+import { MfeHandlerMF, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/mfes';
 import {
   themeSchema,
   languageCodeSchema,
@@ -222,7 +222,7 @@ export const widgetsHostApp = createFrontX()
   .use(effects())
   .use(microfrontends({
     typeSystem: gtsPlugin,
-    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest })],
+    mfeHandlers: [new MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest, errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() })],
   }))
   .use(queryCacheShared())
   .use(mock())

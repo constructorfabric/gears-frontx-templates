@@ -90,7 +90,7 @@ describe('the shell serves manifests on demand', () => {
     const { FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF } = await import('../../../src/index');
     const bootstrap = await import('./bootstrap');
     const provider = vi.fn(bootstrap.provideManifest);
-    const handler = new mfe.MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest: provider });
+    const handler = new mfe.MfeHandlerMF(FRONTX_MFE_ENTRY_MF, FRONTX_MFE_MANIFEST_MF, { provideManifest: provider, errorsHandlingStrategy: new mfe.TransientRetryErrorsHandlingStrategy() });
     const app = react
       .createFrontX()
       .useAll(react.presets.full())

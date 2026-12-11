@@ -5,6 +5,7 @@ import {
   ExtensionDomainImplementationFactory,
   MfeHandler,
   MfeHandlerMF,
+  TransientRetryErrorsHandlingStrategy,
   createMfeRegistryFactory,
   type ActionPayload,
   type DomainContext,
@@ -46,7 +47,7 @@ export type WidgetEntries = Readonly<Record<string, () => MfeEntryLifecycle>>;
  * left in the page rather than in the widget's shadow root.
  */
 export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
-  private readonly mf = new MfeHandlerMF(ENTRY_MF_TYPE_ID, MANIFEST_TYPE_ID);
+  private readonly mf = new MfeHandlerMF(ENTRY_MF_TYPE_ID, MANIFEST_TYPE_ID, { errorsHandlingStrategy: new TransientRetryErrorsHandlingStrategy() });
   /**
    * The FrontX MF handler keeps loads in a page-wide cache keyed by the id it is given, for the page's life.
    * Generated extension ids are the same in every root that shows a widget, so the key carries this handler's own

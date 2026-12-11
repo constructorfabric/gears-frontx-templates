@@ -84,7 +84,7 @@ export {
 } from '@gears-frontx/framework/mfe';
 
 // MFE Concrete implementations
-export { MfeHandlerMF } from '@gears-frontx/framework/mfe';
+export { MfeHandlerMF, ErrorsHandlingStrategy, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/framework/mfe';
 
 // MFE Utilities
 export {
