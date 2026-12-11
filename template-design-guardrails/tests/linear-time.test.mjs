@@ -5,10 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import { expectLinear } from './linear-time.mjs';
 
-// Work proportional to n * n, and to n: a loop the engine cannot drop, since its sum is kept.
-let kept = 0;
-const quadratic = (n) => { let x = 0; for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) x += i ^ j; kept += x; };
-const linear = (n) => { let x = 0; for (let i = 0; i < 64 * n; i += 1) x += i ^ (i >> 3); kept += x; };
+// Work proportional to n * n, and to n: a loop the engine cannot drop, since its sum is kept, each in a sink of its own.
+let keptQuadratic = 0;
+let keptLinear = 0;
+const quadratic = (n) => { let x = 0; for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) x += i ^ j; keptQuadratic += x; };
+const linear = (n) => { let x = 0; for (let i = 0; i < 64 * n; i += 1) x += i ^ (i >> 3); keptLinear += x; };
 
 describe('the linear-time bound', () => {
   it('fails quadratic work whose small size takes well under a millisecond', () => {
@@ -19,6 +20,6 @@ describe('the linear-time bound', () => {
 
   it('passes linear work of the same speed', () => {
     expect(() => expectLinear(linear, 300, 'a linear loop')).not.toThrow();
-    expect(kept).not.toBe(0);
+    expect(keptLinear).not.toBe(0);
   });
 });
