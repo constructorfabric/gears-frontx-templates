@@ -13,6 +13,7 @@ import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
 import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
+import { durationZeroTick } from './ticks';
 import { isCompact, isLaidOut, useElementSize } from './size';
 
 const PRIMARY_AXIS_WIDTH = 44;
@@ -638,8 +639,9 @@ export function CartesianChart({
   const tickText = (value: string | number | null) => {
     if (typeof value !== 'number' || axis === 'category') return textOf(value, undefined, locale);
     // The x ticks of a value axis are plain numbers without a value format, and compact with one, as the y ticks are;
-    // a whole-tick format writes them in standard notation, as the primary y axis writes its whole ticks.
-    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, xFormat && !xWholeTicks ? 'compact' : undefined);
+    // a whole-tick format writes them in standard notation, as the primary y axis writes its whole ticks. A duration
+    // value of 0 is a bare 0, as on the y axis.
+    return axis === 'time' ? tickDates(value) : (durationZeroTick(value, xFormat, locale) ?? formatValue(value, xFormat, locale, xFormat && !xWholeTicks ? 'compact' : undefined));
   };
   const xLabel = render.x_axis?.label ?? texts.columns.x;
   const sizeLabel = render.size_label ?? texts.columns.size;
@@ -676,7 +678,7 @@ export function CartesianChart({
   const primaryWhole = () => wholeTicks && !percentAxis('primary') && render.y_axis?.type !== 'log';
   const valueTickText = (side: 'primary' | 'secondary') => (value: number) =>
     side === 'primary'
-      ? formatValue(value, value_format, locale, primaryWhole() ? undefined : 'compact')
+      ? (durationZeroTick(value, value_format, locale) ?? formatValue(value, value_format, locale, primaryWhole() ? undefined : 'compact'))
       : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
   const valueAxisWidth = (side: 'primary' | 'secondary') => {
     const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;

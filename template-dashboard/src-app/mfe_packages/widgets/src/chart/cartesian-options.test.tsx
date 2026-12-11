@@ -1001,7 +1001,7 @@ describe('cartesian_chart value x axis', () => {
 
   it.each<[string, CartesianRender['x_axis'], number[], string[], string]>([
     ['a percent', { type: 'value', label: 'Coverage', value_format: { value_type: 'percent' } }, [0.05, 0.21, 0.38, 0.62], ['0%', '20%', '40%', '60%', '80%'], '21%'],
-    ['a duration', { type: 'value', label: 'Wait', value_format: { value_type: 'duration', unit: 'h' } }, [2, 9, 17, 31], ['0 hr', '8 hr', '16 hr', '24 hr', '32 hr'], '9 hr'],
+    ['a duration', { type: 'value', label: 'Wait', value_format: { value_type: 'duration', unit: 'h' } }, [2, 9, 17, 31], ['0', '8 hr', '16 hr', '24 hr', '32 hr'], '9 hr'],
   ])('writes %s x by x_axis.value_format in the ticks, the tooltip, the data view and the text alternative', async (_case, x_axis, xs, ticks, second) => {
     const user = userEvent.setup();
     const data: CartesianData = { series: [{ name: 'Review', points: xs.map((x, index) => ({ x, y: index + 1 })) }] };
@@ -1034,6 +1034,33 @@ describe('cartesian_chart value x axis', () => {
     unmount();
     const { container: formatted } = render(<CartesianChart payload={{ render: { ...chart, x_axis: { ...chart.x_axis, value_format: { value_type: 'percent' } } }, data }} label="Formatted" />);
     expect({ ticks: xTicksOf(formatted), xs: xsOf('Formatted') }).toEqual(before);
+  });
+});
+
+describe('duration axes', () => {
+  afterEach(cleanup);
+  const yTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+  const xTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+
+  // A zero has no unit: written in the axis unit it adds nothing, and a smaller part of a compound duration (0m on an
+  // hours axis) would read as the unit of the axis. The helper behind it has its own unit test in ticks.test.ts; the
+  // render-level proof here carries the y axis wiring.
+  it('writes the zero tick of a duration y axis as a bare 0, and the other ticks with their unit', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'time', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'h' }, data: { series: [{ name: 'time', points: [{ x: 'Mon', y: 20 }, { x: 'Tue', y: 40 }] }] } }} />);
+    const ticks = yTicks(container);
+    expect(ticks).toEqual(['0', '10 hr', '20 hr', '30 hr', '40 hr']);
+  });
+
+  it('writes the zero tick of a duration x axis of a scatter chart as a bare 0, and keeps the unit in a tooltip for a zero value', async () => {
+    const payload = {
+      render: { x_axis: { type: 'value' as const, value_format: { value_type: 'duration', unit: 'ms', compound: true } as const }, series: [{ name: 'p', type: 'scatter' as const }] },
+      data: { series: [{ name: 'p', points: [{ x: 0, y: 1 }, { x: 900, y: 2 }] }] },
+    };
+    const { container } = render(<CartesianChart payload={payload} />);
+    expect(xTicks(container)[0]).toBe('0');
+    fireEvent.mouseEnter(container.querySelectorAll('.recharts-scatter-symbol')[0]);
+    fireEvent.mouseMove(container.querySelectorAll('.recharts-scatter-symbol')[0]);
+    await waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain('0ms'));
   });
 });
 

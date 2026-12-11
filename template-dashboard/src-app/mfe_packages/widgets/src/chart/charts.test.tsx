@@ -615,7 +615,7 @@ describe('cartesian_chart', () => {
     const rows = within(alternative('Lead time')).getAllByRole('row', { hidden: true });
     expect(rows.slice(1).map((row) => row.textContent)).toEqual(['Mon2d 4h', 'Tue3h 30m']);
     const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
-    expect(ticks).toEqual(['0h', '15h', '1d 6h', '1d 21h', '2d 12h']);
+    expect(ticks).toEqual(['0', '15h', '1d 6h', '1d 21h', '2d 12h']);
   });
 
   // A compound duration rounds every part to a whole unit, so a fractional tick repeats a neighbour's label
@@ -625,7 +625,8 @@ describe('cartesian_chart', () => {
   // span is wide against the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s
   // all read 1d).
   const secondsOf = (label: string) =>
-    label
+    // The zero tick of a duration axis is a bare 0 (a zero has no unit), which names a whole second.
+    label === '0' ? 0 : label
       .split(' ')
       .reduce((seconds, part) => seconds + Number(part.slice(0, -1)) * ({ d: 86_400, h: 3_600, m: 60, s: 1 })[part.slice(-1) as 'd' | 'h' | 'm' | 's'], 0);
   /** A compound duration label in its milliseconds: below a second the formatter writes whole milliseconds. */
@@ -710,8 +711,9 @@ describe('cartesian_chart', () => {
     const places = tickPlacesOf(container, axisName);
     // A compound duration in ms writes anything from 1 s up in whole seconds, the coarsest part it shows: whole
     // milliseconds step two ticks onto one label (0..2000 ms read 0ms 500ms 1s 2s 2s). Below a second the ticks stay
-    // whole milliseconds, so this holds on every span here, and each of them reaches a second.
-    for (const place of places) expect(place.text === '0ms' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
+    // whole milliseconds, so this holds on every span here, and each of them reaches a second. The zero tick is a
+    // bare 0, as on every duration axis.
+    for (const place of places) expect(place.text === '0' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
   });
 
   // A span a little over a second that sits on no whole second, such as 1200 to 2300 ms, holds one whole-second tick
@@ -1376,6 +1378,17 @@ describe('radar_chart', () => {
     expect(ticks.filter((tick) => tick?.includes('commits'))).toEqual([]);
     // The text alternative, which the data view shares its cells with, writes each delivered value with its unit.
     expect(rowsOf().slice(1).map((row) => row[1])).toEqual(['80\u00a0commits', '41\u00a0commits', '8\u00a0commits']);
+  });
+
+  it('writes the zero tick of a duration radius as a bare 0, the other ticks with their unit', () => {
+    const { container } = draw(
+      [{ axis: 'Mon', series: null, value: 80 }, { axis: 'Tue', series: null, value: 41 }, { axis: 'Wed', series: null, value: 8 }],
+      {},
+      { value_format: { value_type: 'duration', unit: 'h' } },
+    );
+    const ticks = radiusTicks(container);
+    expect(ticks[0]).toBe('0');
+    expect(ticks.slice(1).every((tick) => tick !== '0' && /\D$/.test(tick ?? ''))).toBe(true);
   });
 
   it('takes scale_max as the top of the value axis, a larger value extending it, and rounds the largest value up without it', () => {
@@ -2233,6 +2246,14 @@ describe('waterfall_chart', () => {
   const tooltipRows = (container: HTMLElement) => [...container.querySelectorAll('.recharts-tooltip-wrapper [class*="tooltipRow"]')].map((row) => row.textContent);
 
   const sized = stubSizedObserver();
+
+  it('writes the zero tick of a duration axis as a bare 0, the other ticks with their unit', () => {
+    const { container } = draw(STEPS, {}, { value_format: { value_type: 'duration', unit: 'h' } });
+    // The total bar draws from zero, so the axis holds a 0 tick, which keeps no unit on any duration axis.
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks[0]).toBe('0');
+    expect(ticks.slice(1).every((tick) => tick !== '0' && /\D$/.test(tick ?? ''))).toBe(true);
+  });
 
   it('draws one bar per step that draws, the deltas stacked from the running sum and the total from zero', () => {
     const { container } = draw(STEPS);
