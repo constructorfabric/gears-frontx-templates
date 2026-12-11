@@ -15,8 +15,6 @@ import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
 
-// A bar gets its value written above it from this width up, in `auto` mode.
-const MIN_LABELLED_BAR = 28;
 const PRIMARY_AXIS_WIDTH = 44;
 const SECONDARY_AXIS_WIDTH = 44;
 // WORKAROUND: Recharts measures tick text at the page's font size, larger than the kit's tick size, and wraps it at the
@@ -29,6 +27,8 @@ export const VALUE_TICK_GAP = 8;
 const VALUE_LABEL_HEIGHT = 12;
 const END_LABEL_HEIGHT = 12;
 const VALUE_LABEL_OFFSET = 4;
+// The least room between two value labels side by side, so neither touches the other.
+const VALUE_LABEL_GAP = 4;
 // The room an axis title takes beside its ticks: one micro text line with a gap.
 const AXIS_TITLE = 16;
 const DAY = 86_400_000;
@@ -1118,7 +1118,7 @@ export function CartesianChart({
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
-  const showValues = barSlots > 0 && (labels === 'always' || (labels === 'auto' && barWidth >= (horizontal ? VALUE_LABEL_HEIGHT + 2 : MIN_LABELLED_BAR)));
+  const showValues = barSlots > 0 && labels !== 'never';
 
   // Category tick labels: each category is labelled, its label cut with an ellipsis to the room its tick has (the slot's
   // width on an upright chart, the category axis on a horizontal one, a third of the height when turned), with the full
@@ -1130,6 +1130,51 @@ export function CartesianChart({
   const categoryTick = (base: typeof TICK) => (props: TextProps & { payload?: { value?: string | number } }) => {
     const full = tickText(props.payload?.value ?? null);
     return <CategoryTick {...props} {...base} full={full} shown={cutLabel(full, labelChars)} />;
+  };
+  // Value labels thin out as the ticks do: where a label would touch the next one, only every 2nd, 3rd... category
+  // from the first writes its value, judged by the longest value a bar writes. Bars side by side keep their values
+  // only while a value fits its bar, as no thinning of the categories parts the bars of one category. `always`
+  // writes every label whatever it fits, as before.
+  const valueKeyOf = (index: number) => (stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`);
+  const longestValue = rows.reduce(
+    (most, row) =>
+      data.series.reduce((longer, series, index) => {
+        const value = row[valueKeyOf(index)];
+        return typeOf(series.name) === 'bar' && typeof value === 'number' ? Math.max(longer, formatSeries(index)(value).length) : longer;
+      }, most),
+    0,
+  );
+  const valueRoom = (horizontal ? VALUE_LABEL_HEIGHT : longestValue * LABEL_CHAR_WIDTH) + VALUE_LABEL_GAP;
+  const valuesFit = barSlots <= 1 || valueRoom <= barWidth;
+  const valueStep = barSlots <= 1 && slot > 0 ? Math.max(1, Math.ceil(valueRoom / slot)) : 1;
+  const writesValue = (row: number) => (labels === 'always' ? showValues : showValues && valuesFit && row % valueStep === 0);
+  // Under auto, a stacked segment's value label stands just past the segment's drawn end, above it when the segment
+  // grows up and below it when it grows down, which is where the stack draws the next segment over it. There the dark
+  // label text reads against the fill of the other series, and the kit pairs no text colour with its chart fills that
+  // holds in both themes, so auto writes no label at such a place; a label past the outer end of its stack, where the
+  // top segment writes, stands clear of every fill and stays. `always` writes every label as before.
+  const labelOverFill = (rowIndex: number, index: number) => {
+    if (labels === 'always') return false;
+    const stack = stackOf(index);
+    const value = rows[rowIndex]?.[`s${index}`];
+    if (stack === undefined || typeof value !== 'number' || value === 0) return false;
+    // The band each member of the stack draws in this row, from the running total before it to the one after, the way
+    // Recharts stacks the bars of one group; a member with no value draws nothing and shifts no total.
+    const bands: { index: number; low: number; high: number }[] = [];
+    let total = 0;
+    data.series.forEach((_, at) => {
+      if (stackOf(at) !== stack) return;
+      const member = rows[rowIndex]?.[`s${at}`];
+      if (typeof member !== 'number' || member === 0) return;
+      const end = total + member;
+      bands.push({ index: at, low: Math.min(total, end), high: Math.max(total, end) });
+      total = end;
+    });
+    const own = bands.find((band) => band.index === index);
+    if (!own) return false;
+    return bands.some((band) =>
+      band.index !== index && (value > 0 ? band.low <= own.high && band.high > own.high : band.high >= own.low && band.low < own.low),
+    );
   };
   // The row of a series' last drawn point, where its name goes; not the last row, which may hold only other series.
   const lastDrawn = (index: number) => rows.reduce((last, row, at) => (typeof row[`v${index}`] === 'number' ? at : last), -1);
@@ -1153,7 +1198,7 @@ export function CartesianChart({
   // The tops of the value labels at a row, where an end label there must not be drawn: a stacked bar's label sits at its stack's running total.
   // The drawn value counts: under a percent stack, a bar stands at its share.
   const labelledTops = (rowIndex: number): LabelledTop[] => {
-    if (!showValues) return [];
+    if (!writesValue(rowIndex)) return [];
     const row = rows[rowIndex];
     const totals = new Map<string, number>();
     return data.series.flatMap((series, index) => {
@@ -1166,6 +1211,8 @@ export function CartesianChart({
       const top = stack === undefined ? value : (totals.get(stack) ?? 0) + value;
       if (stack !== undefined) totals.set(stack, top);
       if (stackTotals && stack !== undefined && typeof row[`t${index}`] !== 'number') return [];
+      // A label auto drops stands nowhere, so an end label keeps no box clear of it.
+      if (labelOverFill(rowIndex, index)) return [];
       return [{ axis, value: top, below: value < 0 } as LabelledTop];
     });
   };
@@ -1386,7 +1433,7 @@ export function CartesianChart({
                         {/* The label shows the delivered value, also where the bar stands at its share of a percent stack. */}
                         {showValues ? (
                           <LabelList
-                            dataKey={stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`}
+                            valueAccessor={(entry: { payload?: Row }, row: number) => (writesValue(row) && !labelOverFill(row, index) ? entry.payload?.[valueKeyOf(index)] : undefined)}
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}

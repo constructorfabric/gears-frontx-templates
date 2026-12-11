@@ -85,9 +85,9 @@ describe('cartesian_chart orientation', () => {
   });
 
   it.each([
-    // Real plot height 320 - 30 - 46 - 8 = 236: 14 bars are 13.5px thick, too thin for a value; a guess of two 30px axes made them 14.4px.
+    // Real plot height 320 - 30 - 46 - 8 = 236: 14 bars are 13.5px thick, 13 bars 14.5px; a guess of two 30px axes would make them 14.4px and 15.5px.
     ['on the secondary axis', 14, { y_axis_secondary: { label: 'Rate' } }],
-    // Real plot height 236 again: 13 bars are 14.5px thick, room for a value; a guess of two 46px axes made them 13.5px.
+    // Real plot height 236 again: 13 bars are 14.5px thick.
     ['on the primary axis', 13, { y_axis: { label: 'Open' } }],
   ] as const)('sizes the bars by each value axis with its own title, with a title only %s', (_name, count, axes) => {
     const categories = Array.from({ length: count }, (_, index) => `c${index}`);
@@ -101,9 +101,8 @@ describe('cartesian_chart orientation', () => {
       <CartesianChart payload={{ render: { ...axes, orientation: 'horizontal', value_labels: 'auto', legend_position: 'none', series: [{ name: 'Open', type: 'bar' }, { name: 'Rate', type: 'line', y_axis: 'secondary' }] }, data }} />,
     );
     const thickness = bars(container)[0][0].height;
-    // The value labels show exactly when the drawn bars have the height of a value's line.
-    expect(container.querySelectorAll('.valueLabel').length > 0).toBe(thickness >= 14);
-    expect(container.querySelectorAll('.valueLabel').length).toBe(thickness >= 14 ? count : 0);
+    // The bars take 80% of the plot the real axes leave, the title of one axis included.
+    expect(thickness).toBeCloseTo(236 * 0.8 / count, 0);
   });
 
   it('fails its own check for a horizontal chart whose x axis is not a category axis', () => {
@@ -873,6 +872,76 @@ describe('cartesian_chart stack totals', () => {
     const { container } = render(<CartesianChart payload={{ render: { series: stacked(), value_labels: 'never', stack_labels: 'total' }, data: RUNS }} />);
     expect(labelsOf(container)).toEqual([]);
   });
+
+  // About the width of one character of a value label, at the micro text size.
+  const CHARACTER = 6;
+
+  it('thins the totals of 45 narrow stacks under auto to every 2nd, 3rd... stack, so no two labels touch', () => {
+    const days = Array.from({ length: 45 }, (_, index) => `d${index}`);
+    const data: CartesianData = {
+      series: [
+        { name: 'passed', points: days.map((x, index) => ({ x, y: 1000 + index * 20 })) },
+        { name: 'failed', points: days.map((x) => ({ x, y: 800 })) },
+      ],
+    };
+    const series = data.series.map((one) => ({ name: one.name!, type: 'bar' as const, stack_group: 'runs' }));
+    const { container } = render(<CartesianChart payload={{ render: { series, value_labels: 'auto', stack_labels: 'total', max_bar_width: 40 }, data }} />);
+    const labels = labelsOf(container).sort((a, b) => a.x - b.x);
+    expect(labels.length).toBeGreaterThan(1);
+    expect(labels.length).toBeLessThan(45);
+    // The first stack keeps its label, as the first tick does, and the labels stand at one regular step.
+    expect(labels[0].text).toBe('1,800');
+    const steps = labels.slice(1).map((label, index) => label.x - labels[index].x);
+    for (const step of steps) expect(step).toBeCloseTo(steps[0], 0);
+    for (const [index, step] of steps.entries()) {
+      const room = ((labels[index].text?.length ?? 0) + (labels[index + 1].text?.length ?? 0)) * (CHARACTER / 2);
+      expect(step, `labels ${index} and ${index + 1} touch`).toBeGreaterThan(room);
+    }
+  });
+
+  it('writes the total of every stack under always, even where two touch', () => {
+    const days = Array.from({ length: 45 }, (_, index) => `d${index}`);
+    const data: CartesianData = {
+      series: [
+        { name: 'passed', points: days.map((x, index) => ({ x, y: 1000 + index * 20 })) },
+        { name: 'failed', points: days.map((x) => ({ x, y: 800 })) },
+      ],
+    };
+    const series = data.series.map((one) => ({ name: one.name!, type: 'bar' as const, stack_group: 'runs' }));
+    const { container } = render(<CartesianChart payload={{ render: { series, value_labels: 'always', stack_labels: 'total', max_bar_width: 40 }, data }} />);
+    const labels = labelsOf(container).sort((a, b) => a.x - b.x);
+    expect(labels).toHaveLength(45);
+    expect(labels[0].text).toBe('1,800');
+    expect(labels[44].text).toBe('2,680');
+  });
+});
+
+describe('cartesian_chart value labels over a stacked segment', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const IO: CartesianData = {
+    series: [
+      { name: 'Read', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 9 }, { x: 'Wed', y: 7 }] },
+      { name: 'Write', points: [{ x: 'Mon', y: 3 }, { x: 'Tue', y: 2 }, { x: 'Wed', y: 0 }] },
+    ],
+  };
+  const pair = (): CartesianSeriesOption[] => [
+    { name: 'Read', type: 'bar', stack_group: 'io' },
+    { name: 'Write', type: 'bar', stack_group: 'io' },
+  ];
+  const textsOf = (container: HTMLElement) => [...container.querySelectorAll('text.valueLabel')].filter((text) => text.textContent).map((text) => text.textContent);
+
+  it('writes no segment label under auto where the stack draws the segment of another series over its place, and keeps the top one', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: pair(), value_labels: 'auto' }, data: IO }} />);
+    // Read's label at Mon and Tue stands inside Write's segment drawn above it, so auto writes none there; Write's
+    // own labels stand over the top of the stack and stay, and Read keeps Wed, where Write draws nothing above it.
+    expect(textsOf(container).sort()).toEqual(['2', '3', '7']);
+  });
+
+  it('writes every segment label under always, Read included, as before', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: pair(), value_labels: 'always' }, data: IO }} />);
+    expect(textsOf(container).sort()).toEqual(['12', '2', '3', '7', '9']);
+  });
 });
 
 describe('cartesian_chart max_bar_width', () => {
@@ -907,9 +976,9 @@ describe('cartesian_chart max_bar_width', () => {
     for (const size of widths(free, 'width')) expect(size).toBeGreaterThan(80);
   });
 
-  it('judges value_labels auto by the drawn width: no value on bars capped below the room a value needs', () => {
+  it('writes the values of bars capped below the room a value needs while the categories part the labels, and all of a wide chart, under auto', () => {
     const { container, unmount } = render(<CartesianChart payload={{ render: { series: BAR, value_labels: 'auto', max_bar_width: 20 }, data: AUTHORS }} />);
-    expect(container.querySelectorAll('text.valueLabel')).toHaveLength(0);
+    expect([...container.querySelectorAll('text.valueLabel')].map((text) => text.textContent)).toEqual(['176', '104', '76', '58']);
     unmount();
     const { container: wide } = render(<CartesianChart payload={{ render: { series: BAR, value_labels: 'auto', max_bar_width: 40 }, data: AUTHORS }} />);
     expect([...wide.querySelectorAll('text.valueLabel')].map((text) => text.textContent)).toEqual(['176', '104', '76', '58']);
