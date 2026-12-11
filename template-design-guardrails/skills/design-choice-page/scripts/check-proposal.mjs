@@ -3085,6 +3085,10 @@ function surveyShape(survey) {
       if (!Object.hasOwn(LOOK_KINDS, key)) wrong.push(`look.${clip(key)} is not a property the drawing kit defines`);
       else if (value !== 'unresolved' && !lookValueFits(key, value)) wrong.push(`look.${clip(key)} is not a ${kindText(LOOK_KINDS[key])}${whyNot(key, value)}`);
     }
+    // The drawing's base pair comes whole: one key alone sets the app's colour against the system's default for the
+    // other (draw.css: Canvas, CanvasText), black on black where the system draws black.
+    const [hasBg, hasText] = ['bg', 'text'].map((k) => Object.hasOwn(survey.look, k));
+    if (hasBg !== hasText) wrong.push(`look holds ${hasBg ? 'bg without text' : 'text without bg'}; the drawing would paint the app's colour beside the system's, black on black at worst: record both, or neither`);
   }
   if (survey.variants !== undefined && survey.variants !== null && !textMap(survey.variants)) wrong.push('variants is not an object of text values');
   // The theme mode of the captured look (palette design, section 2): one value, and one the frame's frame-look

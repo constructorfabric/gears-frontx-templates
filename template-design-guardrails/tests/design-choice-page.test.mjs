@@ -141,7 +141,7 @@ describe('the runtime helpers of the skeleton', () => {
 describe('the look file loader of checkTarget', () => {
   const page = fillSkeleton('.d-app { --d-line: #0a0a0a; }');
   const LOOK = JSON.stringify({
-    look: { line: '#123456', bg: '#010101' },
+    look: { line: '#123456', bg: '#010101', text: '#fefefe' },
     variants: { window: 'd-app', nav: 'd-side', phone: 'd-top--rows', brand: 'd-brand' },
     brandDefs: null,
     brandMark: null,
@@ -761,6 +761,16 @@ describe('the look keys and values of the drawing kit', () => {
   it('names a look.json key the drawing kit does not define', () => {
     const dir = make('.d-app { --d-line: #123456; }', JSON.stringify({ look: { line: '#123456', 'heading-size': '30px' } }));
     expect(check.checkTarget(dir).join('\n')).toContain('look.json: [record] look.heading-size is not a property the drawing kit defines');
+  });
+
+  it('names a look that holds one of bg and text without the other: the drawing would mix the app\'s colour with the system one', () => {
+    // A look of { bg: #000000 } alone paints the drawing's background black under the system CanvasText, black on
+    // black where the system text is black; the same for text alone over the system Canvas.
+    const pair = (look) => check.checkTarget(make(`.d-app { ${Object.entries(look).map(([k, v]) => `--d-${k}: ${v};`).join(' ')} }`, JSON.stringify({ look, colorScheme: 'light' }))).join('\n');
+    expect(pair({ bg: '#000000' })).toContain('look.json: [record] look holds bg without text; the drawing would paint the app\'s colour beside the system\'s, black on black at worst: record both, or neither');
+    expect(pair({ text: '#ffffff', line: '#dfe3ea' })).toContain('look.json: [record] look holds text without bg; the drawing would paint the app\'s colour beside the system\'s, black on black at worst: record both, or neither');
+    expect(pair({ bg: '#ffffff', text: '#1d2433' })).not.toContain('look holds');
+    expect(pair({ line: '#dfe3ea' })).not.toContain('look holds');
   });
 
   it('names an app-look key the drawing kit does not define, with no look file', () => {
