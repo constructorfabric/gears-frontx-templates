@@ -812,12 +812,13 @@
 }
 
 /* A toned markdown card: a soft surface in its tone (the tokens of the grid row meanings) around a leading icon in the
-   tone colour (the feed marks' classes) and the body. The tone sets only the surface and the icon, never the body's
-   colour or a heading's look, so it combines with heading_style and text_width whatever the rule order. The body
-   scrolls inside the surface as an untoned card scrolls inside the cell. */
+   tone colour (the feed marks' classes) and the body. The surface is as tall as its content and stands at the top of
+   the cell, so a short body does not stretch over the cell; a body taller than the cell shrinks it back to the cell.
+   The tone sets only the surface and the icon, never the body's colour or a heading's look, so it combines with
+   heading_style and text_width whatever the rule order. The body scrolls inside the surface as an untoned card
+   scrolls inside the cell. */
 .markdownTone {
   display: flex;
-  flex: 1;
   gap: var(--space-2);
   align-items: flex-start;
   min-block-size: 0;

@@ -108,6 +108,24 @@ describe('markdown_card', () => {
     expect(container.querySelector('.markdownTone-info svg[aria-hidden="true"]')).not.toBeNull();
   });
 
+  it('draws the surface of a toned card as tall as its content, not as tall as the cell', async () => {
+    // jsdom lays nothing out, so the test reads the rule of the surface class the card carries: it must hold no
+    // stretching rule, and keep the floor that lets a body taller than the cell shrink the surface and scroll inside.
+    // A file URL from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+    const here = import.meta.url;
+    const { container } = render(<MarkdownCard payload={{ render: { body: 'A paragraph.', tone: 'warning' } }} />);
+    const surface = container.firstElementChild as HTMLElement;
+    expect(surface.classList.contains('markdownTone')).toBe(true);
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const rule = /\.markdownTone\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(rule, 'the toned surface rule exists').toBeTruthy();
+    // Any flex sizing spell stretches the surface over the cell, not only the `flex: 1` the fix removed.
+    expect(rule, `the surface must not stretch: ${rule}`).not.toMatch(/flex(-grow|-basis|-shrink)?\s*:/);
+    expect(rule, `the surface must not stretch: ${rule}`).not.toMatch(/align-self:\s*stretch/);
+    expect(rule).toContain('min-block-size: 0');
+  });
+
   it('shows embedded HTML as text and creates no element from it', () => {
     const root = card('Hello <script>alert(1)</script> and <b>bold</b> text');
     expect(root.html()).not.toContain('<script>');
