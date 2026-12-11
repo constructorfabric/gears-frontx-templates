@@ -1,0 +1,143 @@
+/**
+ * The way out of a record whose Status is missing, unknown or mixed (references/record.md, "Entering again", row 8),
+ * run end to end with check-proposal.mjs as a child process, as the documents give the steps: the refusal over the
+ * record, the copy of references/revise.md, step 2, the new revision's record checked and renamed, and what the next
+ * entry does with the person's answer (a choice, a refusal, a wish to build now) or with no answer yet.
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const skill = path.join(here, '../skills/design-choice-page');
+const CHECK = path.join(skill, 'scripts/check-proposal.mjs');
+const example = path.join(skill, 'assets/proposals/team-tasks');
+const readText = (p) => readFileSync(p, 'utf8');
+// The real temp folder: a path through a system link (macOS /var) is refused by the check.
+const tmpRoot = realpathSync(os.tmpdir());
+const made = [];
+afterAll(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); }, 60_000);
+
+const page = 'proposals/team-tasks';
+/** A project whose record folder holds the worked example, r2 awaiting selection, without the selected record beside it. */
+function project() {
+  const root = mkdtempSync(path.join(tmpRoot, 'design-choice-paths-'));
+  made.push(root);
+  mkdirSync(path.join(root, 'proposals'));
+  cpSync(example, path.join(root, page), { recursive: true });
+  rmSync(path.join(root, page, 'CHOICE.selected.md'));
+  return root;
+}
+/** The check run from the project root: exit code and output lines. */
+const check = (root, target) => {
+  const r = spawnSync(process.execPath, [CHECK, target], { cwd: root, encoding: 'utf8' });
+  return { code: r.status, lines: `${r.stdout}${r.stderr}`.trimEnd().split('\n') };
+};
+const stateOf = (root) => {
+  const line = check(root, page).lines.find((l) => l.startsWith('state: ')) ?? '';
+  return line.slice('state: '.length);
+};
+const set = (text, label, value) => text.replace(new RegExp(`^- ${label}:.*$`, 'm'), `- ${label}: ${value}`);
+const KINDS = {
+  missing: (t) => t.replace(/^- Status:.*\n/m, ''),
+  unknown: (t) => set(t, 'Status', 'pending'),
+  mixed: (t) => set(t, 'Chosen', 'a'),
+};
+const WORDS = { missing: 'missing', unknown: 'unknown', mixed: 'mixed with its decision fields' };
+/** Publishes `text` as `rev`'s CHOICE.md as record.md, invariant 1, says: the temporary file, its check, mv -f. */
+const publish = (root, rev, text) => {
+  const tmp = `${page}/${rev}/.CHOICE.md.tmp`;
+  writeFileSync(path.join(root, tmp), text);
+  const checked = check(root, tmp);
+  if (checked.code === 0) execFileSync('mv', ['-f', tmp, `${page}/${rev}/CHOICE.md`], { cwd: root });
+  else rmSync(path.join(root, tmp));
+  return checked;
+};
+const awaiting = readText(path.join(example, 'r2/CHOICE.md'));
+const r3Awaiting = set(set(awaiting, 'Revision', 'r3'), 'Replaces', 'r2');
+/** A refusal recorded after the page was shown (references/record.md, "Record a refusal"), in r3. */
+const refusal = (words) => set(set(set(r3Awaiting, 'Status', 'declined'), "Person's words", `"${words}"`), 'Selected on', '2026-12-11');
+
+/** r2's record made undecided, the publication over it refused, then the copy of references/revise.md, step 2. */
+function stuck(kind) {
+  const root = project();
+  const damaged = KINDS[kind](awaiting);
+  writeFileSync(path.join(root, page, 'r2/CHOICE.md'), damaged);
+  return { root, damaged };
+}
+function copyStep(root) {
+  const step = readText(path.join(skill, 'references/revise.md')).split('\n## 2. ')[1].split('\n## ')[0];
+  const block = /```bash\n([\s\S]*?)```/.exec(step)[1].replaceAll('r<n+1>', 'r3').replaceAll('r<n>', 'r2').replaceAll('<page-id>', 'team-tasks');
+  execFileSync('sh', ['-c', `R=proposals\n${block}`], { cwd: root, stdio: 'pipe' });
+  // The page names its own folder (references/revise.md, step 2).
+  const html = path.join(root, page, 'r3/proposal.html');
+  writeFileSync(html, readText(html).replaceAll('<code>r2</code>', '<code>r3</code>').replaceAll('revision r2)', 'revision r3)').replace('Changed since r1:', 'Changed since r2:'));
+}
+const history = (kind) => `r2/CHOICE.md: [history] its Status is ${WORDS[kind]}; kept as it is, damaged history that r3 replaces`;
+
+describe('a record whose Status is missing, unknown or mixed: the answer goes into the next revision', () => {
+  it.each(Object.keys(KINDS))('Status %s: r3 replaces r2, which stays as it is; the next choice is recorded in r3', (kind) => {
+    const { root, damaged } = stuck(kind);
+    expect(stateOf(root)).toBe('record-findings');
+    // Publishing over r2 is refused, naming the way out.
+    const over = publish(root, 'r2', awaiting);
+    expect(over.code).toBe(1);
+    expect(over.lines[0]).toContain('nothing is published over it: ask the person; the answer goes into a new revision r3 with Replaces r2');
+    copyStep(root);
+    expect(stateOf(root)).toBe('uncommitted');
+    expect(publish(root, 'r3', r3Awaiting)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(check(root, page)).toEqual({ code: 0, lines: [history(kind), 'state: awaiting', 'clean: 0 findings'] });
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
+    // r2 takes the same bytes only: never a refusal by the state, its own findings still reported by the content check.
+    expect(publish(root, 'r2', awaiting).lines[0]).toContain('r2 is below the highest revision r3');
+    const same = publish(root, 'r2', damaged);
+    expect(same.lines.filter((l) => l.startsWith('CHOICE.md: [record] team-tasks/r2: '))).toEqual([]);
+    expect(same.code).toBe(1);
+    // A second entry: the person chooses, recorded in r3.
+    const chosen = set(set(readText(path.join(example, 'CHOICE.selected.md')), 'Revision', 'r3'), 'Replaces', 'r2');
+    expect(publish(root, 'r3', chosen)).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(check(root, page)).toEqual({ code: 0, lines: [history(kind), 'state: selected', 'clean: 0 findings'] });
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
+  });
+
+  // The neighbouring answers: each ends in a state whose row does what the person asked, never back in row 8.
+  /** Row n of the table with its sub-rows, the lines up to the next numbered row. */
+  const row = (n) => {
+    const lines = readText(path.join(skill, 'references/record.md')).split('\n');
+    const at = lines.findIndex((l) => l.startsWith(`| ${n} |`));
+    const end = lines.findIndex((l, i) => i > at && !l.startsWith('| |'));
+    return lines.slice(at, end).join('\n');
+  };
+  it.each(Object.keys(KINDS).flatMap((kind) => [[kind, 'none of these'], [kind, 'none of these, just build it']]))('Status %s, the person answers "%s": r3 records the refusal, revision-declined, nothing chosen', (kind, words) => {
+    const { root, damaged } = stuck(kind);
+    copyStep(root);
+    expect(publish(root, 'r3', r3Awaiting).code).toBe(0);
+    expect(publish(root, 'r3', refusal(words))).toEqual({ code: 0, lines: ['clean: 0 findings'] });
+    expect(check(root, page)).toEqual({ code: 0, lines: [history(kind), 'state: revision-declined', 'clean: 0 findings'] });
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
+    // Row 9 hands back no chosen design with the words; "just build it" goes back to the project's build flow, and
+    // this skill builds nothing ("Record a refusal").
+    expect(row(9)).toContain('Hand back no chosen design, the revision folder and the recorded refusal');
+    expect(readText(path.join(skill, 'references/record.md'))).toContain('"None of these, just build it" goes back to the project\'s build flow');
+    // The refusal is final: nothing more is published into r3 but the same bytes.
+    expect(publish(root, 'r3', r3Awaiting).code).toBe(1);
+  });
+
+  it.each(Object.keys(KINDS))('Status %s, no answer yet: nothing is published, the next entry asks again; a copy left unfinished is removed', (kind) => {
+    const { root, damaged } = stuck(kind);
+    expect(row(8)).toContain('With no answer yet, nothing is published: the task ends with the question.');
+    const first = check(root, page);
+    expect(first.code).toBe(1);
+    expect(first.lines.at(-2)).toBe('state: record-findings');
+    // The way out stopped after the copy: row 3 removes r3, and row 8 asks again.
+    copyStep(root);
+    expect(stateOf(root)).toBe('uncommitted');
+    rmSync(path.join(root, page, 'r3'), { recursive: true });
+    expect(existsSync(path.join(root, page, 'r3'))).toBe(false);
+    expect(stateOf(root)).toBe('record-findings');
+    expect(readText(path.join(root, page, 'r2/CHOICE.md'))).toBe(damaged);
+  });
+});

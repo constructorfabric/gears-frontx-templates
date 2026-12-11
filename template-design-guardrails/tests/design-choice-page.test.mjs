@@ -2546,8 +2546,13 @@ describe('the checks of the target, the record against its page, and the transfo
     const r1 = path.join(page, 'r1/CHOICE.md');
     const record = readText(r1);
     const say = (what) => [`CHOICE.md: [record] r1 beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`];
-    writeFileSync(r1, setField(record, 'Status', 'awaiting selection'));
+    // r1 awaiting selection, its decision fields empty: not replaced.
+    writeFileSync(r1, setField(setField(readText(path.join(page, 'r2/CHOICE.md')), 'Revision', 'r1'), 'Replaces', 'none'));
     expect(check.checkTarget(path.join(page, 'r2'))).toEqual(say('"awaiting selection"'));
+    // r1 awaiting selection with its feedback still filled, a Status mixed with its decision fields: r2 naming it is
+    // the way out of row 8, r1 kept as damaged history.
+    writeFileSync(r1, setField(record, 'Status', 'awaiting selection'));
+    expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
     writeFileSync(r1, setField(record, 'Status', 'selected'));
     expect(check.checkTarget(path.join(page, 'r2'))).toEqual([]);
     rmSync(r1);
@@ -3250,9 +3255,10 @@ describe('the publication of a record, a refusal, and a record folder the check 
     for (const [first, second, want] of [
       [recordOf(1, 'selected'), awaiting, 'replace-pending'],
       [recordOf(1, 'declined'), awaiting, 'replace-pending'],
-      // The revision before it is damaged: reported, never changed.
-      [set(recordOf(1, 'selected'), 'Route', NONE), awaiting, 'damaged'],
-      [set(recordOf(1, 'declined'), 'Chosen', 'a'), awaiting, 'damaged'],
+      // A selected or declined r1 mixed with its decision fields is no pair: r2 naming it is the way out of row 8, r1
+      // kept as damaged history, r2 deciding.
+      [set(recordOf(1, 'selected'), 'Route', NONE), awaiting, 'awaiting'],
+      [set(recordOf(1, 'declined'), 'Chosen', 'a'), awaiting, 'awaiting'],
       // Two selected in a row, a declined one before a selected one, a selected one before a declined one.
       [recordOf(1, 'selected'), recordOf(2, 'selected'), 'lineage-broken'],
       [recordOf(1, 'declined'), recordOf(2, 'selected'), 'lineage-broken'],

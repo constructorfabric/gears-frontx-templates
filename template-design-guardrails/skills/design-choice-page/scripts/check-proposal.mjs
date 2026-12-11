@@ -3225,6 +3225,12 @@ const writtenRecord = (pageFolder, revision) => {
 const ANSWERED = ['selected', 'declined'];
 // A replaced revision whose choice or refusal is kept: it needs the revision that replaces it.
 const REPLACED_ANSWER = { 'replaced-from-selected': 'a selected revision', 'replaced-from-declined': 'a declined revision' };
+// A record whose Status is missing, unknown or mixed takes no publication but the same bytes: the person's answer goes
+// into the next revision, which names it under Replaces, and it stays as it is, damaged history (references/record.md,
+// "Publishing").
+const UNDECIDED = ['unknown', 'mixed'];
+const undecidedWords = (fields) => (!fields.has('Status') ? 'missing' : recordState(fields) === 'mixed' ? 'mixed with its decision fields' : 'unknown');
+const undecidedBefore = (prev, fields, before) => prev?.kind === 'written' && UNDECIDED.includes(recordState(prev.fields)) && fields.get('Replaces') === before;
 
 /**
  * The record against the revisions beside it: the one before it is replaced (or still selected or declined while this
@@ -3238,7 +3244,7 @@ function lineageFindings(pageFolder, revision, fields) {
   if (n > 1n && lstatOrNull(path.join(pageFolder, before))) {
     const prev = recordAt(pageFolder, before);
     const status = prev.fields?.get('Status');
-    const pending = ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection';
+    const pending = (ANSWERED.includes(status) && fields.get('Status') === 'awaiting selection') || undecidedBefore(prev, fields, before);
     const what = prev.kind === 'written' ? `${snippet(status)}` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
     if (status !== 'replaced' && !pending) out.push(`[record] ${clip(before)} beside it is ${what}, not replaced: a revision replaces the one before it (references/record.md, "Entering again")`);
   }
@@ -3337,7 +3343,7 @@ function entryOf(at) {
   const prev = n > 1n ? recordAt(at, before) : null;
   // The pair a stopped revise leaves: this revision written and awaiting selection, naming the one before it, which is
   // still selected or declined. Only a pair whose two records check clean is finished automatically.
-  const pair = n > 1n && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(prev.fields.get('Status')) && fields.get('Status') === 'awaiting selection';
+  const pair = n > 1n && fields.get('Replaces') === before && prev.kind === 'written' && ANSWERED.includes(recordState(prev.fields)) && fields.get('Status') === 'awaiting selection';
   if (pair) {
     const old = checkTarget(path.join(at, before));
     // A missing page of the revision before is lost history, as row 5 is for the highest one: the pair is damaged, with
@@ -3364,19 +3370,22 @@ function entryOf(at) {
   // Only a Replaces naming another revision breaks the lineage; "none", a missing or a malformed value is a finding
   // of CHOICE.md itself (row 8), the same as on r1.
   const names = REVISION.test(fields.get('Replaces') ?? '');
-  if (n > 1n && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
+  const history = n > 1n && undecidedBefore(prev, fields, before);
+  if (n > 1n && !history && ((names && fields.get('Replaces') !== before) || prev.kind !== 'written' || !String(recordState(prev.fields)).startsWith('replaced-'))) {
     const what = prev.kind === 'written' ? `${snippet(prev.fields.get('Status'))} (${recordState(prev.fields)})` : prev.kind === 'damaged' ? 'a damaged record' : 'no written revision';
     return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] Replaces ${snippet(fields.get('Replaces') ?? '')}, and ${clip(before)} beside it is ${what}: ${clip(top)} does not follow from ${clip(before)}`] };
   }
-  if (REPLACED_ANSWER[state]) return { state: 'lineage-broken', findings: [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`] };
+  // The undecided record below is named beside the state of this one, never as a finding: this revision decides.
+  const row = (name, findings) => (history ? { state: name, findings, notes: [`${clip(before)}/CHOICE.md: [history] its Status is ${undecidedWords(prev.fields)}; kept as it is, damaged history that ${clip(top)} replaces`] } : { state: name, findings });
+  if (REPLACED_ANSWER[state]) return row('lineage-broken', [`${clip(top)}/CHOICE.md: [record] ${REPLACED_ANSWER[state]} replaced by a later request, with no revision after it`]);
   // Any finding in CHOICE.md is repaired first, whatever the page or the look file show beside it.
-  if (now.some(isRecord)) return { state: 'record-findings', findings: now };
+  if (now.some(isRecord)) return row('record-findings', now);
   // A valid refusal is the answer, whatever the frozen page shows: its findings are reported with it.
-  if (state === 'declined') return { state: 'revision-declined', findings: now };
-  if (now.length) return { state: 'page-findings', findings: now };
+  if (state === 'declined') return row('revision-declined', now);
+  if (now.length) return row('page-findings', now);
   const clean = { selected: 'selected', awaiting: 'awaiting', 'replaced-from-feedback': 'replaced' }[state];
   if (!clean) throw new Error(`no row of "Entering again" matches ${top} in record state ${state}`);
-  return { state: clean, findings: now };
+  return row(clean, now);
 }
 
 /**
@@ -3539,7 +3548,7 @@ function publishFindings(folder, name) {
   const written = isChoice ? recordAt(pageFolder, rev) : null;
   if (written?.kind === 'written') {
     const kind = recordState(written.fields);
-    if (kind === 'unknown' || kind === 'mixed') return refuse(`its record's Status is ${written.fields.has('Status') ? (kind === 'mixed' ? 'mixed with its decision fields' : 'unknown') : 'missing'}; nothing is published over it: ask the person`);
+    if (UNDECIDED.includes(kind)) return refuse(`its record's Status is ${undecidedWords(written.fields)}; nothing is published over it: ask the person; the answer goes into a new revision r${revisionNumber(rev) + 1n} with Replaces ${clip(rev)} (references/record.md, "Publishing")`);
     if (column !== 'replaced-st') {
       const changed = DECISION_FIELDS.find((l) => !isOpenField(l, written.fields.get(l)) && fields.get(l) !== written.fields.get(l));
       if (changed) return refuse(`${said}; ${changed} is ${snippet(written.fields.get(changed))} there and would change: a filled decision field never changes; ask the person`);
@@ -3863,11 +3872,13 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   if (!refused && !failed && kind === null && !existsSync(real)) { error(`no such file or folder: ${clipEnds(visible(argv[0]))}`); return 2; }
   let findings;
   let state = null;
+  // Lines that name a revision kept as history below the highest one: printed before the state, never counted.
+  let notes = [];
   try {
     if (failed) throw failed;
     if (refused) { findings = [refused]; if (pageFolder) state = 'damaged'; }
     else if (kind === 'other') findings = [`${clip(path.basename(real))}: [record] not a page folder: ${PAGE_ID.test(path.basename(real)) ? 'it holds no revision folder (r1, r2, ...) and no declined.md, but other entries' : 'its name is no page id (lower-case letters, digits and single hyphens)'}; give the check a page folder ($R/<page-id>), a revision folder or a page`];
-    else if (pageFolder) ({ state, findings } = entry(real));
+    else if (pageFolder) ({ state, findings, notes = [] } = entry(real));
     else if (published) {
       // The destination by its physical path (references/record.md, "Publishing"): its revision, its page folder and
       // every message come from the real folder, whatever spelling reached it; the state rule first, then the content.
@@ -3896,6 +3907,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
     bytes += size;
   }
   if (findings.length > shown) log(`... and ${findings.length - shown} more finding(s), not shown; fix these and check again`);
+  for (const note of notes) log(visible(note));
   if (state) log(`state: ${state}`);
   log(findings.length ? `${findings.length} finding(s)` : 'clean: 0 findings');
   return findings.length ? 1 : 0;
