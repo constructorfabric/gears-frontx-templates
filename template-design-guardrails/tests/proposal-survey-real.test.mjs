@@ -681,6 +681,24 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     expect(survey.survey(root).brandMark.file).toBe('public/frontx-mark.svg');
   });
 
+  // The first <img> is the logo whatever form its src has: one the survey cannot read gives the accent square, never
+  // the later <img> the file also holds.
+  it.each([
+    ['a single-quoted src', "src='/frontx-mark.svg'"],
+    ['a quoted name in braces', "src={'/frontx-mark.svg'}"],
+    ['a conditional', "src={dark ? '/frontx-mark.svg' : '/frontx-mark-light.svg'}"],
+    ['a helper call', "src={asset('frontx-mark.svg')}"],
+    ['an onError arrow before src', 'onError={() => setBroken(true)} src="/frontx-mark.svg"'],
+  ])('draws the accent square for %s in the first img, never the later img', (what, srcAttr) => {
+    const root = headerApp(srcAttr);
+    const header = path.join(root, 'src-app/app/layout/Header.tsx');
+    writeFileSync(header, readFileSync(header, 'utf8').replace('<span className="name">', '<img src="/other.svg" alt="" /><span className="name">'));
+    writeFileSync(path.join(root, 'public/other.svg'), MARK);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file ?? null]).toEqual(['logo', null]);
+    expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
+  });
+
   it.each([
     ['an absolute src', 'src="/frontx-mark.svg?v=2"'],
     ['a template string src', 'src={`${import.meta.env.BASE_URL}frontx-mark.svg?v=2`}'],

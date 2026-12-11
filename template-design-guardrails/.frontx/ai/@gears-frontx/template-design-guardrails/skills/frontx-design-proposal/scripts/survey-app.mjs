@@ -1770,8 +1770,11 @@ function startsWithSvg(text) {
   return at(SVG_OPEN, i);
 }
 
-/** An <img> src the brand mark reads: {name}, "file", {`template`}, or {...} holding the word BASE_URL. */
-const IMG_SRC = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{(?=[^{}]*\})([^{}]*\bBASE_URL\b[^{}]*)\})/;
+/**
+ * An <img> src the brand mark reads: {name}, "file", {`template`}, or {...} holding the word BASE_URL. It is tried on
+ * the first <img> tag only (sticky, at that tag), never on a later one.
+ */
+const IMG_SRC = /<img\b[^<>]*\bsrc=(?:\{(\w+)\}|"([^"]+)"|\{`([^`]*)`\}|\{(?=[^{}]*\})([^{}]*\bBASE_URL\b[^{}]*)\})/y;
 
 /** The most files one logo is followed through: the first file and the imports after it. */
 const LOGO_HOPS = 8;
@@ -1832,7 +1835,12 @@ function readBrandMark(root, files) {
     }
     // The BASE_URL form is read only up to its closing brace, found first by the lookahead: the word is then looked
     // for in that bounded run alone, so a src={ with many BASE_URL words and no closing brace costs linear time.
-    const img = IMG_SRC.exec(code);
+    // Only the first <img> is the logo: a src it holds in another form (single quotes, an expression, a helper call, an
+    // attribute with > before it) cannot be read, and gives the accent square, never a later image.
+    const firstImg = code.search(/<img\b/);
+    IMG_SRC.lastIndex = Math.max(firstImg, 0);
+    const img = firstImg === -1 ? null : IMG_SRC.exec(code);
+    if (firstImg !== -1 && !img) return { kind: 'logo', why: `the first image in ${rel(root, file)} has a src the survey cannot read: drawn as the accent square` };
     if (img) {
       // The base URL followed by a quoted file name with + (import.meta.env.BASE_URL + 'frontx-mark.svg'):
       // read as the template form below. The reverse order does not load at runtime: it cannot be read.
