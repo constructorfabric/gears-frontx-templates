@@ -230,6 +230,18 @@ describe('a refusal scoped to its request: the Request line of declined.md', () 
     }
   });
 
+  // The texts that hand the build back after a refusal say the same as rows 2 and 12: only for the request it records.
+  it('build.md, SKILL.md and the marks of record.md scope a refusal to its request, each row to its own Request', () => {
+    const doc = (name) => readText(path.join(skill, name));
+    expect(doc('references/build.md')).toContain('`declined` and `revision-declined` for the request they record (an older `declined.md` without Request: any request)');
+    expect(doc('references/build.md')).toContain('a different request after a refusal is judged afresh, as rows 2 and 12 of `references/record.md`');
+    expect(doc('SKILL.md')).toContain('a decline mark and a refusal recorded in a shown revision for the request they record (an older `declined.md` without Request: any request)');
+    expect(doc('SKILL.md')).toContain('a different request after a refusal is judged afresh (rows 2 and 12)');
+    const marks = doc('references/record.md');
+    expect(marks).toContain('row 2 compares a later request with it, and a different request is judged afresh; row 12 compares a later request with the Request of the declined revision\'s own CHOICE.md instead.');
+    expect(marks).not.toContain('rows 2 and 12 compare a later request with it');
+  });
+
   it('names a Request that is not quoted, or given twice, and the page folder damaged', () => {
     expect(check(lay(`${DECLINED}- Request: Add a Tasks page.\n`), page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Request:" is not quoted word for word, in double quotes', 'state: damaged', '1 finding(s)'] });
     expect(check(lay(`${DECLINED}- Request: "Add a Tasks page."\n- Request: "Add a Docs page."\n`), page)).toEqual({ code: 1, lines: ['declined.md: [record] "- Request:" stands on more than one line; write it once', 'state: damaged', '1 finding(s)'] });
