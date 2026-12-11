@@ -182,8 +182,10 @@ describe('the restored page styles', () => {
   // The frame pin moved when the frame took the design-choice-page skill's text: the declaration order of
   // .ans-out pre and the place of the surfaces-edge comment (329880166480..., from 0b95251cf148...). It moved again
   // when the line defaults changed: --line the 45% mix of the text into the background, --line-strong the 70% one
-  // (02ddebc0cf52..., from 329880166480...).
-  const FRAME_PIN = '02ddebc0cf522b64cef88d742d5c83b08ebd6fb49bb941341ceeef9142e07f46';
+  // (02ddebc0cf52..., from 329880166480...). It moved again when the top bar's height became --bar-h, which the bar,
+  // the sticky cue and the jump offsets read, summed on a phone from the parts the bar's rules read, the mark's
+  // height included (4474d96edf5c..., from 02ddebc0cf52...).
+  const FRAME_PIN = '4474d96edf5cb5230a320984ff1649b66d27c4a1eeda5e4e7e53029659ff16d9';
   // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c175c0..., from 67ff31bb2921...).
   const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
 
@@ -243,6 +245,27 @@ describe('the restored page styles', () => {
     }
     return bad;
   };
+
+  it('reads the top bar\'s height from --bar-h wherever a jump offset or the sticky cue depends on it', () => {
+    // A jumped-to target lands under the sticky bar when its offset is a number of its own: on a phone the bar wraps
+    // to two rows and grows past any fixed offset. The bar is drawn at --bar-h, and on a phone --bar-h is the sum of
+    // the variables the bar's own padding, gaps and line heights read, so a change to one of them moves the offsets too.
+    const css = blockCss(page, 'frame', 'the skeleton').replace(/\s+/g, ' ');
+    expect(css).toContain('.topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }');
+    expect(css).toMatch(/\.topbar-in \{[^}]*min-height: calc\(var\(--bar-h\) - 1px\);/);
+    expect(css).toMatch(/\.cue \{ position: sticky; top: var\(--bar-h\);/);
+    const offsets = [...css.matchAll(/scroll-margin-top: ([^;}]+)/g)].map((m) => m[1].trim());
+    expect(offsets.length).toBe(3);
+    for (const offset of offsets) expect(offset).toMatch(/^calc\(var\(--bar-h\) \+ \d+px\)$/);
+    const phone = css.match(/@media \(max-width: 760px\) \{ :root \{ ([^}]*)\} (\.topbar-in \{[^}]*\}) (\.topbar-meta \{[^}]*\}) (\.topbar-meta > span \{[^}]*\}) \}/);
+    expect(phone, 'the phone rules of the top bar').toBeTruthy();
+    expect(phone[1]).toContain('--bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px);');
+    expect(phone[2]).toContain('padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px;');
+    expect(phone[3]).toContain('line-height: var(--bar-line);');
+    expect(phone[4]).toContain('white-space: nowrap;');
+    expect(css).toMatch(/\.topbar-title \{[^}]*line-height: var\(--bar-row\);/);
+    expect(css).toMatch(/\.topbar-meta \{[^}]*gap: var\(--bar-gap\);/);
+  });
 
   it('carries no colour literal in the frame rules or the drawing kit defaults', () => {
     expect([
