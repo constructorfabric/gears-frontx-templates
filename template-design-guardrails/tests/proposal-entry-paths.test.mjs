@@ -70,6 +70,20 @@ describe('surveyed: the framing questions asked after the survey, kept for the n
     expect(JSON.parse(readText(path.join(root, page, 'r1/survey.json'))).request).toBe('Add a Tasks page.');
   });
 
+  it('keeps a request that starts with -- word for word, and refuses an empty one', () => {
+    const root = project();
+    const page = '.frontx/proposals/tasks';
+    const kept = node(root, SURVEY, ['--project', '.', '--out', `${page}/r1/survey.json`, '--request', '--no-sidebar on Tasks']);
+    expect(kept.status, kept.stderr).not.toBe(2);
+    expect(JSON.parse(readText(path.join(root, page, 'r1/survey.json'))).request).toBe('--no-sidebar on Tasks');
+    rmSync(path.join(root, page), { recursive: true });
+    for (const args of [['--request', ''], ['--request']]) {
+      const empty = node(root, SURVEY, ['--project', '.', '--out', `${page}/r1/survey.json`, ...args]);
+      expect([empty.status, empty.stderr.split('\n')[0]]).toEqual([2, '--request needs a text']);
+    }
+    expect(existsSync(path.join(root, page))).toBe(false);
+  });
+
   it('a survey.json beside a page, a link or not a regular file is no surveyed folder: uncommitted, removed', () => {
     const root = project();
     const page = '.frontx/proposals/tasks';

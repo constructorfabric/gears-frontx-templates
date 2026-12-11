@@ -1835,12 +1835,12 @@ function readBrandMark(root, files) {
     }
     // The BASE_URL form is read only up to its closing brace, found first by the lookahead: the word is then looked
     // for in that bounded run alone, so a src={ with many BASE_URL words and no closing brace costs linear time.
-    // Only the first <img> is the logo: a src it holds in another form (single quotes, an expression, a helper call, an
-    // attribute with > before it) cannot be read, and gives the accent square, never a later image.
+    // Only the first <img> is the logo among the images: a src it holds in another form (single quotes, an expression,
+    // a helper call, an attribute with > before it) cannot be read, and a later image is never taken in its place. The
+    // file's inline logo is still read below; with none, that first image gives the accent square.
     const firstImg = code.search(/<img\b/);
     IMG_SRC.lastIndex = Math.max(firstImg, 0);
     const img = firstImg === -1 ? null : IMG_SRC.exec(code);
-    if (firstImg !== -1 && !img) return { kind: 'logo', why: `the first image in ${rel(root, file)} has a src the survey cannot read: drawn as the accent square` };
     if (img) {
       // The base URL followed by a quoted file name with + (import.meta.env.BASE_URL + 'frontx-mark.svg'):
       // read as the template form below. The reverse order does not load at runtime: it cannot be read.
@@ -1884,6 +1884,7 @@ function readBrandMark(root, files) {
       if (clean.error) return { kind: 'logo', why: `an inline logo in ${rel(root, file)} cannot be inlined (${clean.error}): drawn as the accent square` };
       return { kind: 'svg', file: rel(root, file), svg: clean.svg, removed: clean.removed, why: `the inline logo in ${rel(root, file)}, its SVG inlined${clean.removed.length ? ` without ${clean.removed.join(', ')}` : ''}` };
     }
+    if (firstImg !== -1) return { kind: 'logo', why: `the first image in ${rel(root, file)} has a src the survey cannot read: drawn as the accent square` };
   }
   return { kind: 'initials', why: 'no logo in src-app/app/layout: drawn as initials' };
 }
@@ -2517,9 +2518,13 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--json') opts.json = true;
-    else if (arg === '--project' || arg === '--out' || arg === '--request') {
-      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${{ '--out': 'file', '--project': 'folder', '--request': 'text' }[arg]}`);
+    else if (arg === '--project' || arg === '--out') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${arg} needs a ${{ '--out': 'file', '--project': 'folder' }[arg]}`);
       opts[arg.slice(2)] = argv[(i += 1)];
+    } else if (arg === '--request') {
+      // The request is kept word for word, so the next argument is taken whatever it starts with, -- included.
+      if (!argv[i + 1]) throw new Error('--request needs a text');
+      opts.request = argv[(i += 1)];
     } else throw new Error(`unknown argument: ${arg}`);
   }
   return opts;

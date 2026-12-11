@@ -699,6 +699,22 @@ describe('survey-app.mjs reads the app\'s logo from the Header\'s img', () => {
     expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
   });
 
+  it('reads an inline SVG logo next to an avatar img whose src the survey cannot read', () => {
+    const root = realApp();
+    writeFileSync(path.join(root, 'src-app/app/layout/Header.tsx'), `export const Header = ({ user }) => (\n  <header className="header">\n    <svg className="logo" viewBox="0 0 30 30" aria-label="brand"><rect width="30" height="30" /></svg>\n    <img className="avatar" src={user.avatarUrl} alt="" />\n  </header>\n);\n`);
+    const result = survey.survey(root);
+    expect([result.brandMark.kind, result.brandMark.file]).toEqual(['svg', 'src-app/app/layout/Header.tsx']);
+    expect(result.brandMark.why).toBe('the inline logo in src-app/app/layout/Header.tsx, its SVG inlined without class');
+  });
+
+  // The first image of the first file that holds one is the logo: one whose src the survey cannot read gives the accent
+  // square, though the stock Menu, a later file, draws the FrontX logo component.
+  it('draws the accent square for an earlier file\'s first image it cannot read, never the logo of a later file', () => {
+    const result = survey.survey(headerApp('src={user.avatarUrl}'));
+    expect([result.brandMark.kind, result.brandMark.file ?? null]).toEqual(['logo', null]);
+    expect(result.brandMark.why).toBe('the first image in src-app/app/layout/Header.tsx has a src the survey cannot read: drawn as the accent square');
+  });
+
   it.each([
     ['an absolute src', 'src="/frontx-mark.svg?v=2"'],
     ['a template string src', 'src={`${import.meta.env.BASE_URL}frontx-mark.svg?v=2`}'],
