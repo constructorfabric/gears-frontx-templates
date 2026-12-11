@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y5VAolzeAHqGJn9oU1US1wlezHshtT/OhQNqjS22BVg=' 'sha256-fFQakq4lSfXsoHktvrJaLCm6YqEkps0gWqeWj+mk5Qw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-O2lWvmhaSekMfw80VfdPHGKDC33c1UOM9NqQRLt5zuQ=' 'sha256-fFQakq4lSfXsoHktvrJaLCm6YqEkps0gWqeWj+mk5Qw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proposal: Team tasks</title>
 <style id="frame">
@@ -271,18 +271,18 @@ a.flow-step:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var
 .cue a { display: inline-block; padding: 2px 8px; border-radius: 9999px; color: var(--muted); font-size: 0.75rem; line-height: 1rem; text-decoration: none; }
 .cue a:hover { color: var(--text); background: var(--raise); }
 .cue a[aria-current] { color: var(--text); background: var(--raise-2); font-weight: 600; }
-main:has(> .cue) [id] { scroll-margin-top: calc(var(--bar-h) + 75px); }
-@media (max-width: 760px) { .cue { position: static; margin: 0 0 8px; padding: 0 0 16px; border-bottom: 0; display: block; } .cue-title { display: block; margin-bottom: 6px; } .cue ol { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; } .cue a { padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; } .cue a[aria-current] { background: none; } main:has(> .cue) [id] { scroll-margin-top: calc(var(--bar-h) + 15px); } }
+main:has(> .cue) { --jump-gap: 75px; }
+@media (max-width: 760px) { .cue { position: static; margin: 0 0 8px; padding: 0 0 16px; border-bottom: 0; display: block; } .cue-title { display: block; margin-bottom: 6px; } .cue ol { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; } .cue a { padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; } .cue a[aria-current] { background: none; } main:has(> .cue) { --jump-gap: 15px; } }
 
 /* Top bar: the page title, two lines of page facts at the far end */
-/* --bar-h is the bar's height, its 1px bottom border included: the bar is drawn at it, and the sticky cue and the jump offset of every [id] target read it, so a jumped-to target never lands under the bar. On a phone it is the sum of the parts the bar's own rules read */
-:root { --bar-h: 57px; --bar-row: 1.5rem; --bar-line: calc(1rem + 4px); --bar-gap: 2px; }
+/* --bar-h is the bar's height, its 1px bottom border included: the bar is drawn at it, and the sticky cue and the jump offset of every [id] target read it, so a jumped-to target never lands under the bar. --jump-gap is the room between the bar and a jumped-to target (75px with a sticky cue, which sits in it); the page script reads the same variable to mark the section a jump lands on. On a phone it is the sum of the parts the bar's own rules read */
+:root { --bar-h: 57px; --bar-row: 1.5rem; --bar-line: calc(1rem + 4px); --bar-gap: 2px; --jump-gap: 15px; }
 .topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar-in { max-width: 1240px; margin: 0 auto; padding: 0 24px; min-height: calc(var(--bar-h) - 1px); display: flex; align-items: center; gap: 16px; }
 .topbar-title { font-size: 1rem; line-height: var(--bar-row); font-weight: 600; letter-spacing: 0; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-meta { margin: 0 0 0 auto; max-width: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--bar-gap); color: var(--muted); font-size: 0.75rem; line-height: 1rem; text-align: right; flex: none; }
 @media (max-width: 760px) { :root { --bar-pad: 8px; --bar-row-gap: 6px; --bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px); } .topbar-in { flex-wrap: wrap; padding: var(--bar-pad) 14px; gap: var(--bar-row-gap) 12px; } .topbar-meta { margin-left: 0; align-items: flex-start; text-align: left; flex: 1 1 100%; line-height: var(--bar-line); } .topbar-meta > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-[id] { scroll-margin-top: calc(var(--bar-h) + 15px); }
+[id] { scroll-margin-top: calc(var(--bar-h) + var(--jump-gap)); }
 main { padding-top: 28px; }
 /* The answer block: pick an option and the open questions, copy the text into the chat */
 .ans-hint { color: var(--muted); margin: -4px 0 20px; max-width: none; }
@@ -1231,8 +1231,12 @@ dialog button:hover { background: var(--raise); }
   const cue = document.querySelector('main > nav.cue');
   if (cue) {
     const links = [...cue.querySelectorAll('a[href^="#"]')].map((a) => ({ a, sec: document.getElementById(a.hash.slice(1)) })).filter((x) => x.sec);
+    const bar = document.querySelector('.topbar');
     const mark = () => {
-      const edge = (getComputedStyle(cue).position === 'sticky' ? cue.getBoundingClientRect().bottom : 72) + 24;
+      // A jump lands its target --jump-gap below the bar (scroll-margin-top reads the same
+      // variable), so a section counts from there: the bar's real bottom plus that gap, and
+      // one pixel for the rounding of the scroll position.
+      const edge = (bar ? bar.getBoundingClientRect().bottom : 0) + (parseFloat(getComputedStyle(cue).getPropertyValue('--jump-gap')) || 0) + 1;
       const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
       let current = null;
       for (const x of links) if (x.sec.getBoundingClientRect().top <= edge) current = x;

@@ -399,7 +399,9 @@ describe('the restored page styles', () => {
   // It moved again when the line defaults changed: --line the 45% mix of the text into the background, --line-strong
   // the 70% one (1abc5ef4..., from 4c4dcc04...). It moved again when the top bar's height became --bar-h, which the bar,
   // the sticky cue and the jump offsets read, summed on a phone from the parts the bar's rules read (ab569970..., from 1abc5ef4...).
-  const FRAME_PIN = 'ab56997015b898e5a0b0f2d5dcee3adfd4145c2c68809153a4819754a2f22d70';
+  // It moved again when the room between the bar and a jumped-to target became --jump-gap, which every jump offset and
+  // the page script's position cue read (74d83af0..., from ab569970...).
+  const FRAME_PIN = '74d83af08143970fc06a692f95cb5c26814b2eeb714e580e025973a8c21970c6';
   // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c1..., from 67ff31bb...).
   const DRAW_CSS_PIN = '62c508c175c0f78ca1b76217e3f1fcd41b679729c651e085cecca6cd1156f9b8';
 
@@ -468,9 +470,17 @@ describe('the restored page styles', () => {
     expect(css).toContain('.topbar { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }');
     expect(css).toMatch(/\.topbar-in \{[^}]*min-height: calc\(var\(--bar-h\) - 1px\);/);
     expect(css).toMatch(/\.cue \{ position: sticky; top: var\(--bar-h\);/);
+    // One jump offset, the bar's height plus --jump-gap; the gap is 15px, and 75px under a sticky cue, which sits in it.
     const offsets = [...css.matchAll(/scroll-margin-top: ([^;}]+)/g)].map((m) => m[1].trim());
-    expect(offsets.length).toBe(3);
-    for (const offset of offsets) expect(offset).toMatch(/^calc\(var\(--bar-h\) \+ \d+px\)$/);
+    expect(offsets).toEqual(['calc(var(--bar-h) + var(--jump-gap))']);
+    expect(css).toMatch(/:root \{ --bar-h: 57px;[^}]* --jump-gap: 15px; \}/);
+    expect(css).toContain('main:has(> .cue) { --jump-gap: 75px; }');
+    expect(css).toContain('main:has(> .cue) { --jump-gap: 15px; } }');
+    // The position cue marks the section a jump lands on: its edge is the bar's real bottom plus the same --jump-gap,
+    // not a number of its own (a fixed 72 + 24 left the previous section marked after a jump on a phone).
+    const script = /<script id="frame-js">([\s\S]*?)<\/script>/.exec(page)[1];
+    expect(script).toContain("const edge = (bar ? bar.getBoundingClientRect().bottom : 0) + (parseFloat(getComputedStyle(cue).getPropertyValue('--jump-gap')) || 0) + 1;");
+    expect(script).toContain("const bar = document.querySelector('.topbar');");
     const phone = css.match(/@media \(max-width: 760px\) \{ :root \{ ([^}]*)\} (\.topbar-in \{[^}]*\}) (\.topbar-meta \{[^}]*\}) (\.topbar-meta > span \{[^}]*\}) \}/);
     expect(phone, 'the phone rules of the top bar').toBeTruthy();
     expect(phone[1]).toContain('--bar-h: calc(2 * var(--bar-pad) + var(--bar-row) + var(--bar-row-gap) + 2 * var(--bar-line) + var(--bar-gap) + 1px);');
