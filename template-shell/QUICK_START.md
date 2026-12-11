@@ -177,8 +177,18 @@ scaffold step deletes it.
    ```
 
 4. **Expose the module** - add `./lifecycle-my-screen` to the MFE's
-   `vite.config.ts` exposes, then re-run `npm run dev:all`. The screen appears
-   in the menu automatically.
+   `vite.config.ts` exposes (`'./lifecycle-my-screen': './src/lifecycle-my-screen.tsx'`),
+   and bind the new entry to it in the top-level `exposes` map of `mfe.json`,
+   under the same key:
+   ```jsonc
+   "exposes": {
+     "./lifecycle": ["gts…entry_mf.v1~frontx.my_mfe.mfe.home.v1"],
+     "./lifecycle-my-screen": ["gts…entry_mf.v1~frontx.my_mfe.mfe.my_screen.v1"]
+   }
+   ```
+   The build refuses an entry that no key of this map lists, and a key that
+   `vite.config.ts` does not expose. Then re-run `npm run dev:all`. The screen
+   appears in the menu automatically.
 
 ## Add a microfrontend
 
