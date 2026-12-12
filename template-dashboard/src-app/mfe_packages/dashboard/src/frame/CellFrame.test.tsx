@@ -5,6 +5,68 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { CellFrame, DEFAULT_FRAME_TEXTS, type CellAction, type CellState, type LargerView } from './CellFrame';
 
+/**
+ * A ResizeObserver stub that keeps every live observer in a set, records what each one watches, and fires its callback
+ * as an element is observed; `resize()` fires them all again, as a resize of the cell would, and `resize(target)`
+ * fires only the observers that watch that element, as a resize of that element alone would. jsdom lays nothing out,
+ * so the observers only carry the changes the tests spy on the measures of.
+ */
+const liveObservers = () => {
+  const live = new Set<RecordingObserver>();
+  class RecordingObserver {
+    readonly callback: ResizeObserverCallback;
+    // The elements this observer watches: a resize of one of them is a change this observer reports.
+    readonly targets = new Set<Element>();
+    // One fire of its own per observer, so a resize reaches every observed element at once.
+    readonly fire = () => this.callback([], this as unknown as ResizeObserver);
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+      live.add(this);
+      this.fire();
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      live.delete(this);
+    }
+  }
+  vi.stubGlobal('ResizeObserver', RecordingObserver);
+  return {
+    live,
+    resize: (target?: Element) =>
+      act(() =>
+        [...live].forEach((observer) => {
+          if (target && !observer.targets.has(target)) return;
+          observer.fire();
+        }),
+      ),
+  };
+};
+
+/**
+ * The rules of a css module beside this test whose selector list names the given selector, read as text: jsdom applies
+ * no stylesheet, so a layout rule the behaviour rests on is pinned by reading the file it is written in. A file URL
+ * from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+ */
+const rulesOf = async (file: string, selector: string) => {
+  const here = import.meta.url;
+  const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+  const css = fs.readFileSync(new URL(`./${file}`, here), 'utf8');
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('}')
+    .map((block) => {
+      const at = block.indexOf('{');
+      return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
+    })
+    .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '')
+    .filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes(selector));
+};
+
 describe('CellFrame', () => {
   it('announces the loader as a status and marks the cell busy', () => {
     const { container } = render(<CellFrame title="Orders" state="loading" />);
@@ -59,14 +121,246 @@ describe('CellFrame', () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it('shows the description under the title on one line, with the full text in its title attribute', () => {
+  it('shows a short description under the title as one plain line, with no button and no title attribute', () => {
     const line = 'Merged into the default branch, last 7 days';
     render(<CellFrame title="Orders" description={line} state="shown" />);
     const description = screen.getByText(line);
-    expect(description.getAttribute('title')).toBe(line);
+    expect(description.hasAttribute('title')).toBe(false);
     expect(description.previousElementSibling?.textContent).toBe('Orders');
     expect(description.className).toContain('descriptionLine');
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText(line).closest('button')).toBeNull();
     expect(screen.queryByText(line, { selector: 'span' })).toBeNull();
+  });
+
+  it('makes a line description its two lines cut a collapsed button that click, Enter and Space toggle, with the whole text in the DOM', async () => {
+    const user = userEvent.setup();
+    const line = 'Merge commits are left out, and a repository counts from its first sync';
+    // jsdom lays nothing out: a cut text is one whose content is taller than its box, as the badge measures its width.
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      render(<CellFrame title="Orders" description={line} state="shown" />);
+      const toggle = screen.getByRole('button', { name: line, expanded: false });
+      expect(toggle.className).toContain('descriptionLine');
+      expect(toggle.hasAttribute('title')).toBe(false);
+      await user.tab();
+      expect(document.activeElement).toBe(toggle);
+      await user.keyboard('{Enter}');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByText(line)).toBe(toggle);
+      await user.keyboard(' ');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      await user.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      await user.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('measures a changed description afresh: a short one leaves no button and a long one starts collapsed', () => {
+    // jsdom lays nothing out: a cut text is one whose content is taller than its box, and the spy judges by the text.
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent ?? '').length > 20 ? 60 : 40;
+    });
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const { rerender } = render(<CellFrame title="Orders" description={long} state="shown" />);
+      fireEvent.click(screen.getByRole('button', { name: long, expanded: false }));
+      expect(screen.getByRole('button', { name: long, expanded: true })).toBeTruthy();
+      // A short text the line fits takes its plain look back, with no button left from the expanded one.
+      rerender(<CellFrame title="Orders" description="Merged, last 7 days" state="shown" />);
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.getByText('Merged, last 7 days')).toBeTruthy();
+      // A long text again starts collapsed, not already expanded.
+      rerender(<CellFrame title="Orders" description={long} state="shown" />);
+      expect(screen.getByRole('button', { name: long, expanded: false })).toBeTruthy();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('toggles once per key press, not on the keydowns an auto-repeat fires', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      fireEvent.keyDown(toggle, { key: 'Enter', repeat: true });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.keyDown(toggle, { key: 'Enter' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      // fireEvent answers whether the browser default survived: a repeat the keydown leaves alone scrolls the page.
+      expect(fireEvent.keyDown(toggle, { key: ' ', repeat: true })).toBe(false);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(fireEvent.keyDown(toggle, { key: ' ' })).toBe(false);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('keeps the button of a focused collapsed line the cell widens to fit, and drops it after the line blurs', async () => {
+    const user = userEvent.setup();
+    // As for the badge: the observers the frame keeps live, and a resize of the cell fires them.
+    const observers = liveObservers();
+    // jsdom lays nothing out: a cut text is one whose content is taller than its box, and the spy judges the cut by
+    // a flag the test turns as the cell would widen.
+    let cut = true;
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => (cut ? 60 : 40));
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const line = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={line} state="shown" />);
+      const toggle = screen.getByRole('button', { name: line, expanded: false });
+      await user.tab();
+      expect(document.activeElement).toBe(toggle);
+      // The cell widens while the collapsed line holds the focus: the button and the focus stay.
+      cut = false;
+      observers.resize();
+      expect(document.activeElement).toBe(toggle);
+      expect(toggle.getAttribute('role')).toBe('button');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // The focus leaves: a collapsed line that now fits loses its button again.
+      act(() => toggle.blur());
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.getByText(line)).toBeTruthy();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the button of a focused line in a shadow root the cell widens to fit, and its focus with it', () => {
+    // The observers the frame keeps live, and a resize of the cell fires them.
+    const observers = liveObservers();
+    let cut = true;
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => (cut ? 60 : 40));
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    const host = document.createElement('div');
+    const mount = document.createElement('div');
+    host.attachShadow({ mode: 'open' }).append(mount);
+    document.body.append(host);
+    try {
+      const line = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={line} state="shown" />, { container: mount });
+      const toggle = within(mount).getByRole('button', { name: line, expanded: false });
+      act(() => toggle.focus());
+      expect((host.shadowRoot as ShadowRoot).activeElement).toBe(toggle);
+      // The cell widens while the collapsed line holds the focus: the button and the focus stay.
+      cut = false;
+      observers.resize();
+      expect((host.shadowRoot as ShadowRoot).activeElement).toBe(toggle);
+      expect(toggle.getAttribute('role')).toBe('button');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+      vi.unstubAllGlobals();
+      host.remove();
+    }
+  });
+
+  it('wraps a description line at any character, so one long token breaks into the two-line clamp', async () => {
+    // jsdom applies no stylesheet, so the test reads frame.module.css as text: a description of one long unbreakable
+    // token would otherwise overflow the line sideways and be clipped with no ellipsis, and the height measure would
+    // never mark it cut. A file URL from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place
+    // into a URL of its server.
+    const [line] = await rulesOf('frame.module.css', '.descriptionLine');
+    expect(line, 'a rule for the description line').toBeTruthy();
+    // The clamp is what makes a long token read as cut at two lines: a rule that only wraps would overflow with no
+    // ellipsis and the height measure would never mark it cut.
+    expect(line!.body).toContain('overflow: hidden');
+    expect(line!.body).toContain('-webkit-line-clamp: 2');
+    expect(line!.body).toContain('overflow-wrap: anywhere');
+  });
+
+  it('caps an expanded line and scrolls it inside itself, so a short cell keeps the whole text reachable', async () => {
+    // jsdom lays nothing out and applies no stylesheet, so the cap itself is pinned here as text: the expanded line
+    // sits in the card header, the header does not scroll and the card clips its overflow, so an uncapped expanded
+    // description would leave its trailing text neither visible nor scrollable in a short cell. The line stays a
+    // focusable button while expanded, so the scroll inside it stays on the keyboard.
+    const [line] = await rulesOf('frame.module.css', '.descriptionLine[aria-expanded=\'true\']');
+    expect(line, 'a rule for the expanded description line').toBeTruthy();
+    expect(line!.body).toContain('max-block-size');
+    expect(line!.body).toContain('overflow-y: auto');
+  });
+
+  it('caps an expanded line at the room the card leaves under it, and measures again when the card or its header resizes', () => {
+    // The stub records what each observer watches, so the resize below reaches only the observers that watch the
+    // card: the line's own box comes from its text and its inline cap alone, so a card that grows shorter around it
+    // moves no box of the line, and an observer of the line alone would never measure again.
+    const observers = liveObservers();
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    const rectOf = (element: HTMLElement) => vi.spyOn(element, 'getBoundingClientRect');
+    let cardRect: ReturnType<typeof rectOf> | undefined;
+    let lineRect: ReturnType<typeof rectOf> | undefined;
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const { container } = render(<CellFrame title="Orders" description={long} state="shown" />);
+      const card = container.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+      const header = container.querySelector<HTMLElement>('[data-cell-frame="header"]')!;
+      const line = screen.getByText(long);
+      // A card that ends at y 176 with the line starting at y 93: the room under the line is 83 px, about three
+      // lines of the description's typography, under the six-line cap the stylesheet keeps as the default.
+      cardRect = rectOf(card).mockReturnValue({ bottom: 176, top: 0 } as DOMRect);
+      lineRect = rectOf(line).mockReturnValue({ top: 93 } as DOMRect);
+      fireEvent.click(screen.getByRole('button', { name: long, expanded: false }));
+      const toggle = screen.getByRole('button', { name: long, expanded: true });
+      // The inline cap keeps the two collapsed lines as the floor and the stylesheet's six lines as the ceiling, and
+      // puts the measured room between them.
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 83px));',
+      );
+      // The card and the header the line sits in are watched with it: a shorter card, from a grid row or a host
+      // container the card follows, and a header that rewraps move no box of the line, and the measure still runs.
+      expect([...observers.live].some((observer) => observer.targets.has(card))).toBe(true);
+      expect([...observers.live].some((observer) => observer.targets.has(header))).toBe(true);
+      // A resize of the card measures again: a shorter card caps the line lower.
+      cardRect.mockReturnValue({ bottom: 143, top: 0 } as DOMRect);
+      observers.resize(card);
+      expect(toggle.getAttribute('style')).toContain('50px');
+      // A room below the two collapsed lines stops at that floor.
+      cardRect.mockReturnValue({ bottom: 50, top: 0 } as DOMRect);
+      observers.resize(card);
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 0px));',
+      );
+      // A room past the six lines stops at that cap.
+      cardRect.mockReturnValue({ bottom: 400, top: 0 } as DOMRect);
+      observers.resize(card);
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 307px));',
+      );
+    } finally {
+      cardRect?.mockRestore();
+      lineRect?.mockRestore();
+      scroll.mockRestore();
+      client.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps the header of a titled cell without a description exactly as the title alone', () => {
@@ -208,40 +502,24 @@ describe('CellFrame', () => {
     });
 
     it('follows the badge as its width changes: a cut badge is a button, turns plain when it fits, and a button again when cut', () => {
-      // Every live observer, its callback fired by the test as a resize would. A text that left the page measures 0
+      // The observers the frame keeps live, and a resize fires them. A text that left the page measures 0
       // wide, as in a browser, so an observer left on the old text sees no cut.
-      const live = new Set<RecordingObserver>();
-      class RecordingObserver {
-        readonly callback: ResizeObserverCallback;
-        constructor(callback: ResizeObserverCallback) {
-          this.callback = callback;
-        }
-        observe() {
-          live.add(this);
-          this.callback([], this as unknown as ResizeObserver);
-        }
-        unobserve() {}
-        disconnect() {
-          live.delete(this);
-        }
-      }
-      vi.stubGlobal('ResizeObserver', RecordingObserver);
-      const resize = () => act(() => [...live].forEach((observer) => observer.callback([], observer as unknown as ResizeObserver)));
+      const observers = liveObservers();
       const line = 'Merged into the default branch over the last seven days, all repositories';
       cutWidths(true);
       render(<CellFrame title="Orders" description={line} descriptionDisplay="badge" state="shown" />);
       expect(screen.getByRole('button', { name: line })).toBeTruthy();
-      expect(live.size).toBe(1);
+      expect(observers.live.size).toBe(1);
       cutWidths(false);
-      resize();
+      observers.resize();
       expect(screen.queryByRole('button')).toBeNull();
       expect(screen.getByText(line).closest('button')).toBeNull();
       // The observer of the text that left the page is gone: exactly one watches the text in the page.
-      expect(live.size).toBe(1);
+      expect(observers.live.size).toBe(1);
       cutWidths(true);
-      resize();
+      observers.resize();
       expect(screen.getByRole('button', { name: line })).toBeTruthy();
-      expect(live.size).toBe(1);
+      expect(observers.live.size).toBe(1);
     });
 
     it('opens the popover of a cut badge only by a press, not when the pointer rests on the badge', async () => {

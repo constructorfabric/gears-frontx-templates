@@ -29,13 +29,42 @@
   padding-inline: calc(var(--border-width) + var(--space-4));
 }
 
-/* The description under the title (description_display line) stays on one line; the full text is in its title
-   attribute. */
+/* The description under the title (description_display line) wraps to at most two lines, cut with an ellipsis; a text
+   the two lines still cut makes the line a button that shows the whole text. A line of one long unbreakable token
+   wraps at any character, so it breaks into the clamp instead of overflowing sideways with no ellipsis. */
 .descriptionLine {
   min-inline-size: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* Set only on a line its two lines cut: the line is then a button that shows the whole text, with the pointer of a
+   control and the kit's own focus ring colours. */
+.descriptionLine[role='button'] {
+  cursor: pointer;
+}
+
+.descriptionLine[role='button']:focus-visible {
+  outline: var(--border-width-focus) solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* The whole text of an expanded line: the clamp is off, and it wraps to as many lines as the text needs. The height
+   stays capped at six lines of the description's own typography, and the component caps it further, inline, at the
+   room the card leaves under it down to the card's inner bottom edge, never below the collapsed two lines, and the
+   line scrolls the rest inside itself: the line sits in the card header, the header does not scroll and the card
+   clips its overflow, so an uncapped expanded description would leave its trailing text neither visible nor
+   scrollable in a short cell. The line keeps its button while expanded, so the scroll inside it stays on the
+   keyboard. */
+.descriptionLine[aria-expanded='true'] {
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+  max-block-size: calc(6 * var(--text-body-line-height));
+  overflow-y: auto;
 }
 
 /* With a description badge or the host's actions the title keeps at least half of the header's width, and the group

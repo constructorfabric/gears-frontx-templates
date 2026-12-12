@@ -54,10 +54,12 @@ export interface CartesianRender {
   y_axis?: { type?: 'value' | 'log'; label?: string };
   y_axis_secondary?: { type?: 'value' | 'log'; label?: string; unit?: string };
   legend_position?: LegendPosition;
-  /** Values written at the bars' ends (below a bar that grows down): `auto` when every bar is wide enough. */
+  /** Values written at the bars' ends (below a bar that grows down): `auto` writes every one where a single stack or a single bar series fills the room its row stands in, the category band on a category axis and the narrowest gap between the drawn bars on a value or time axis, where bars that share one x position leave no gap, so only the first of them writes its value, and thins them there to every 2nd, 3rd and so on bar where a label would touch the next one; with bars side by side it writes a value only while it fits its bar; under `auto` a segment of a stack writes no label where the stack draws another segment over its label's place. */
   value_labels?: 'auto' | 'always' | 'never';
   /** What a value label of a stacked bar shows: `segments` (the default) each segment's value, `total` one sum per stack at its end. */
   stack_labels?: 'segments' | 'total';
+  /** Values written over the points of the line and area series: `always` every one, even where labels overlap; `auto` only the ones that keep clear of the labels written before them, of any series, and of the plot's edge; `none` the default. A point where the series writes an end label or a max or min mark writes none. */
+  point_labels?: 'none' | 'always' | 'auto';
   /** The largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. */
   max_bar_width?: number;
   /** Marks open the data view with the picked row expanded, and a button opens the whole data view. */
@@ -106,9 +108,12 @@ export interface PieRender {
   center?: 'none' | 'total';
   /** A short caption under the total; with `center: total` only. */
   center_label?: string;
+  /** What a slice writes on itself: `value` its delivered value, `share` its percent of the sum of the slices above 0, `none` the default; a slice whose text does not fit inside it, judged by its chord and the rectangle the text covers against the ring, writes nothing. */
+  slice_labels?: 'none' | 'value' | 'share';
 }
 
 export interface PieData {
+  /** One slice per segment, in delivered order: a value below 0 draws no sector, as a 0 does not, and stays with its sign in the legend, the tooltip, the data view and the text alternative. */
   slices: { label: string | number | null; value: number | null }[];
 }
 
@@ -366,7 +371,8 @@ export interface TreemapData {
   /**
    * One to 60 items in the delivered order. When any item names a group, the items are nested one level by group
    * in first-seen order, and a null group goes under the widget's "Other" group. A null or 0 value draws no tile
-   * and stays in the data view.
+   * and stays in the data view, and a value below 0 draws no tile and stays in the data view too, with the count
+   * of those items noted under the treemap.
    */
   items: { label: string; value: number | null; group: string | null }[];
 }

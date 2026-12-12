@@ -1,12 +1,14 @@
-import { Label, Pie, PieChart as RechartsPieChart } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
+import { Label, Pie, PieChart as RechartsPieChart, type PieLabelRenderProps } from 'recharts';
+import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { PieData, PieRender } from '../types';
 import { legendOf, seriesColor } from './legend';
+import { sliceLabelPoint } from './sliceLabels';
 import { ChartShell } from './ChartShell';
+import { PlotTooltip } from './tooltip';
 import { FILL } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
@@ -100,10 +102,16 @@ export function PieChart({
   // The total of the slices, nulls left out, for the hole of a donut and its row in the text alternative; a total beyond
   // the largest number (two slices of 1e308) is left out of both.
   const sum = data.slices.reduce((total, slice) => total + (slice.value ?? 0), 0);
-  // Recharts sizes a slice by its share of the sum: when the sum overflows, the slices are drawn divided by the largest,
-  // which keeps every share. The legend, the tooltip and the text alternative show the delivered values.
-  const largest = data.slices.reduce((most, slice) => Math.max(most, Math.abs(slice.value ?? 0)), 0);
-  const drawnOf = (value: number) => (Number.isFinite(sum) ? value : value / largest);
+  // A slice below 0 draws as 0, so the sectors are shares of the same sum of the slices above 0 the share labels
+  // count over: drawn over the signed sum, a slice of 60 beside 30 and -10 would span three quarters of the circle
+  // while its share reads 66.67%. The legend, the tooltip and the text alternative keep the delivered values.
+  // The largest value above 0 is the one the shares go over, so the sum of their shares stays 1 whatever the raw
+  // total: a total past the largest number (two slices of 1e308) would overflow to Infinity and read every share as 0.
+  const most = data.slices.reduce((largest, slice) => Math.max(largest, slice.value !== null && slice.value > 0 ? slice.value : 0), 0);
+  const drawnTotal = data.slices.reduce((total, slice) => total + Math.max(0, slice.value ?? 0), 0);
+  // Recharts sizes a slice by its share of the drawn total: when that overflows, the slices are drawn divided by the
+  // largest value above 0, which keeps every share.
+  const drawnOf = (value: number) => (Number.isFinite(drawnTotal) ? Math.max(0, value) : Math.max(0, value) / most);
   // Each slice carries its own fill, the series colour the kit chart writes for its key.
   const rows = data.slices.map((slice, index) => ({ key: `p${index}`, value: drawnOf(slice.value ?? 0), fill: `var(--color-p${index})` }));
   const table: ValuesTable = { columns: [texts.columns.label, texts.columns.value], rows: data.slices.map((slice) => [slice.label, slice.value]) };
@@ -117,6 +125,27 @@ export function PieChart({
   const total = render.center === 'total' && Number.isFinite(sum) ? format(sum) : null;
   const totalRow = total === null ? [] : [[render.center_label ?? texts.pie.total, total]];
   const legend = !isCompact(height) || asked === 'none' ? asked : narrow ? 'none' : asked === 'top' || asked === 'bottom' ? 'right' : asked;
+  // A slice writes its delivered value, or its share of the sum of the slices above 0, by slice_labels. The shares
+  // of the slices above 0 are shares of that sum, so a slice at or below 0 writes no share; the fit decides for a
+  // value. A label that does not fit its slice writes none, and the tooltip, the legend and the text alternative
+  // still name every slice.
+  const sliceLabels = render.slice_labels === 'value' || render.slice_labels === 'share' ? render.slice_labels : null;
+  // The shares of the slices above 0 add up to 1 before each rounds, over `most` above, as the treemap's do.
+  const unitTotal = data.slices.reduce((sum, slice) => (slice.value !== null && slice.value > 0 ? sum + slice.value / most : sum), 0);
+  const sliceText = (index: number) => {
+    const value = data.slices[index]?.value ?? null;
+    if (sliceLabels === 'share') return value !== null && value > 0 && unitTotal > 0 ? formatValue(value / most / unitTotal, { value_type: 'percent' }, locale) : '';
+    return format(value);
+  };
+  const drawSliceLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }: PieLabelRenderProps) => {
+    const text = sliceText(Number(index));
+    const point = sliceLabelPoint(text, Number(cx), Number(cy), Number(midAngle), Number(percent ?? 0), Number(innerRadius), Number(outerRadius));
+    return point ? (
+      <text x={point.x} y={point.y} textAnchor="middle" dominantBaseline="central" className={styles.pieSliceLabel}>
+        {text}
+      </text>
+    ) : null;
+  };
 
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
@@ -133,8 +162,8 @@ export function PieChart({
           <ChartContainer config={config} style={FILL}>
             <RechartsPieChart>
               {/* The config label already carries the slice's formatted value, so the tooltip shows the label alone. */}
-              <ChartTooltip content={<ChartTooltipContent nameKey="key" hideLabel formatter={(_value, key) => <span>{String(config[String(key)]?.label ?? '')}</span>} />} />
-              <Pie data={rows} dataKey="value" nameKey="key" innerRadius={inner} outerRadius={outer} isAnimationActive={false} onClick={onPick ? (_entry: unknown, index: number) => onPick(index) : undefined}>
+              <PlotTooltip content={<ChartTooltipContent nameKey="key" hideLabel formatter={(_value, key) => <span>{String(config[String(key)]?.label ?? '')}</span>} />} />
+              <Pie data={rows} dataKey="value" nameKey="key" innerRadius={inner} outerRadius={outer} label={sliceLabels ? drawSliceLabel : false} labelLine={false} isAnimationActive={false} onClick={onPick ? (_entry: unknown, index: number) => onPick(index) : undefined}>
                 {total === null ? null : (
                   <Label
                     position="center"

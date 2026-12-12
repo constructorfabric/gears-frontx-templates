@@ -41,7 +41,7 @@
               "type": "array",
               "minItems": 1,
               "maxItems": 60,
-              "description": "One to 60 items in the delivered order. When any item names a group, the widget nests the items one level by group in first-seen order, and a null group goes under its Other group. All values zero or null shows the empty state.",
+              "description": "One to 60 items in the delivered order. When any item names a group, the widget nests the items one level by group in first-seen order, and a null group goes under its Other group. All values zero, null or below 0 shows the empty state, and the text alternative and, with drill_down, the data view keep the delivered values with their signs.",
               "items": {
                 "type": "object",
                 "required": [
@@ -62,7 +62,7 @@
                       "number",
                       "null"
                     ],
-                    "description": "The value of the item; at or above 0 (a negative one fails the cell, naming the item's position, a cross-check the widget runs). A tile is as large as its value's share of the total. Null draws no tile, and the item stays in the data view."
+                    "description": "The value of the item. A value above 0 draws a tile as large as its value's share of the sum of the values above 0. A value of 0, null or below 0 draws no tile, and the item stays in the data view with its signed value."
                   },
                   "group": {
                     "type": [

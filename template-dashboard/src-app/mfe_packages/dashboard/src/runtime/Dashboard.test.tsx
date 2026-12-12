@@ -326,7 +326,8 @@ describe('Dashboard on the real registry', () => {
     ])('draws the description as a line under the title %s', async (_name, extra) => {
       showDescribed(extra);
       const line = await screen.findByText(DESCRIPTION, {}, { timeout: 5000 });
-      expect(line.getAttribute('title')).toBe(DESCRIPTION);
+      // The layout's value reaches the frame: a line, with no title attribute, the whole text in the DOM.
+      expect(line.hasAttribute('title')).toBe(false);
       expect(line.classList.contains('descriptionLine')).toBe(true);
       expect(line.previousElementSibling?.textContent).toBe('Top repositories by commits');
     });

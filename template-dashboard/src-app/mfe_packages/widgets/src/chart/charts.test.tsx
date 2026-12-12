@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { PolarAngleAxis, PolarRadiusAxis, Radar, RadarChart as RechartsRadarChart, PieChart as RechartsPieChart, Pie } from 'recharts';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,8 +12,9 @@ import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
-import { TreemapChart, checkTreemap } from './TreemapChart';
+import { TreemapChart } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
+import { PlotTooltip } from './tooltip';
 import { seriesColor } from './palette';
 
 const DATA: CartesianData = {
@@ -615,7 +618,7 @@ describe('cartesian_chart', () => {
     const rows = within(alternative('Lead time')).getAllByRole('row', { hidden: true });
     expect(rows.slice(1).map((row) => row.textContent)).toEqual(['Mon2d 4h', 'Tue3h 30m']);
     const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
-    expect(ticks).toEqual(['0h', '15h', '1d 6h', '1d 21h', '2d 12h']);
+    expect(ticks).toEqual(['0', '15h', '1d 6h', '1d 21h', '2d 12h']);
   });
 
   // A compound duration rounds every part to a whole unit, so a fractional tick repeats a neighbour's label
@@ -625,7 +628,8 @@ describe('cartesian_chart', () => {
   // span is wide against the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s
   // all read 1d).
   const secondsOf = (label: string) =>
-    label
+    // The zero tick of a duration axis is a bare 0 (a zero has no unit), which names a whole second.
+    label === '0' ? 0 : label
       .split(' ')
       .reduce((seconds, part) => seconds + Number(part.slice(0, -1)) * ({ d: 86_400, h: 3_600, m: 60, s: 1 })[part.slice(-1) as 'd' | 'h' | 'm' | 's'], 0);
   /** A compound duration label in its milliseconds: below a second the formatter writes whole milliseconds. */
@@ -710,8 +714,9 @@ describe('cartesian_chart', () => {
     const places = tickPlacesOf(container, axisName);
     // A compound duration in ms writes anything from 1 s up in whole seconds, the coarsest part it shows: whole
     // milliseconds step two ticks onto one label (0..2000 ms read 0ms 500ms 1s 2s 2s). Below a second the ticks stay
-    // whole milliseconds, so this holds on every span here, and each of them reaches a second.
-    for (const place of places) expect(place.text === '0ms' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
+    // whole milliseconds, so this holds on every span here, and each of them reaches a second. The zero tick is a
+    // bare 0, as on every duration axis.
+    for (const place of places) expect(place.text === '0' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
   });
 
   // A span a little over a second that sits on no whole second, such as 1200 to 2300 ms, holds one whole-second tick
@@ -990,6 +995,59 @@ describe('pie_chart', () => {
   it('draws no centre without center total, as before', () => {
     const { container } = render(<PieChart payload={{ render: { radius: ['60%', '80%'] }, data: { slices: [{ label: 'A', value: 1 }] } }} label="Share" />);
     expect(container.querySelector('[class*="pieCenter"]')).toBeNull();
+  });
+
+  it('writes no slice label without slice_labels, as before', () => {
+    for (const asked of [{}, { slice_labels: 'none' as const }]) {
+      const { container, unmount } = render(<PieChart payload={{ render: asked, data: { slices: [{ label: 'North', value: 70 }, { label: 'South', value: 30 }] } }} label="Share" />);
+      expect(container.querySelectorAll('text[class*="pieSliceLabel"]')).toHaveLength(0);
+      unmount();
+    }
+  });
+
+  it.each([
+    ['value', ['70', '25']],
+    ['share', ['70%', '25%']],
+  ] as const)('writes the %s of each slice on the slice, and none on a slice too small for it', (slice_labels, expected) => {
+    const slices = [{ label: 'North', value: 70 }, { label: 'South', value: 25 }, { label: 'East', value: 4.5 }, { label: 'West', value: 0.5 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels }, data: { slices } }} label="Share" />);
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(expected);
+  });
+
+  it('computes a share over the sum of the slices above 0, and writes none on a slice at or below it', () => {
+    const slices = [{ label: 'North', value: 60 }, { label: 'South', value: 30 }, { label: 'Lost', value: -10 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels: 'share' }, data: { slices } }} label="Share" />);
+    // Of 60 and 30 over the positive sum of 90, not over the sum of 80: 66.67% and 33.33%, and the negative slice writes none.
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(['66.67%', '33.33%']);
+  });
+
+  it('draws a value below 0 as 0, so the sectors agree with the shares of the slices above 0', () => {
+    const slices = [{ label: 'North', value: 60 }, { label: 'South', value: 30 }, { label: 'Lost', value: -10 }];
+    const { container } = render(<PieChart payload={{ render: {}, data: { slices } }} label="Share" />);
+    // A sector path runs from its start on the outer arc to its end and back to the centre: its two arc points and
+    // the centre give the turn it covers.
+    const spanOf = (d: string) => {
+      const numbers = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+      const [x0, y0, , , , , sweep, x1, y1, cx, cy] = numbers;
+      const angleOf = (x: number, y: number) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+      const delta = angleOf(x1, y1) - angleOf(x0, y0);
+      return Math.abs(sweep === 0 ? (delta > 0 ? delta - 360 : delta) : delta < 0 ? delta + 360 : delta);
+    };
+    const spans = [...container.querySelectorAll('.recharts-pie-sector path')].map((path) => spanOf(path.getAttribute('d') ?? ''));
+    // Of the drawn values 60 and 30 over 90, not of 60 over the signed sum of 80: 240 and 120 degrees, and the
+    // sector below 0 draws nothing.
+    expect(spans[0]).toBeCloseTo(240, 4);
+    expect(spans[1]).toBeCloseTo(120, 4);
+    // The delivered values keep their signs everywhere else: the text alternative still lists -10.
+    const rows = within(alternative('Share')).getAllByRole('row', { hidden: true });
+    expect(rows.map((row) => row.textContent)).toEqual(['LabelValue', 'North60', 'South30', 'Lost-10']);
+  });
+
+  it('keeps the shares of a total past the largest number: they stay half and half, not 0', () => {
+    // Two slices of 1e308 sum to Infinity, so the shares are judged over the largest value, as the treemap does.
+    const slices = [{ label: 'North', value: 1e308 }, { label: 'South', value: 1e308 }];
+    const { container } = render(<PieChart payload={{ render: { slice_labels: 'share' }, data: { slices } }} label="Share" />);
+    expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(['50%', '50%']);
   });
 
   it('checks that a total stands in a donut, and that a centre caption comes with a total', () => {
@@ -1302,7 +1360,6 @@ describe('funnel_chart', () => {
   });
 });
 
-
 describe('radar_chart', () => {
   const POINTS: RadarData['points'] = [
     { axis: 'Mon', series: 'Web', value: 12 },
@@ -1377,6 +1434,17 @@ describe('radar_chart', () => {
     expect(ticks.filter((tick) => tick?.includes('commits'))).toEqual([]);
     // The text alternative, which the data view shares its cells with, writes each delivered value with its unit.
     expect(rowsOf().slice(1).map((row) => row[1])).toEqual(['80\u00a0commits', '41\u00a0commits', '8\u00a0commits']);
+  });
+
+  it('writes the zero tick of a duration radius as a bare 0, the other ticks with their unit', () => {
+    const { container } = draw(
+      [{ axis: 'Mon', series: null, value: 80 }, { axis: 'Tue', series: null, value: 41 }, { axis: 'Wed', series: null, value: 8 }],
+      {},
+      { value_format: { value_type: 'duration', unit: 'h' } },
+    );
+    const ticks = radiusTicks(container);
+    expect(ticks[0]).toBe('0');
+    expect(ticks.slice(1).every((tick) => tick !== '0' && /\D$/.test(tick ?? ''))).toBe(true);
   });
 
   it('takes scale_max as the top of the value axis, a larger value extending it, and rounds the largest value up without it', () => {
@@ -1803,8 +1871,37 @@ describe('treemap_chart', () => {
   it('names every tile and its value whatever the tile shows, and colours it by its palette place', () => {
     const { container } = draw(ITEMS);
     expect(tiles(container).map((tile) => tile.getAttribute('aria-label'))).toEqual(['payments-api: 420', 'web-console: 260', 'mobile-app: 140']);
-    expect(tiles(container).map((tile) => tile.getAttribute('title'))).toEqual(['payments-api: 420', 'web-console: 260', 'mobile-app: 140']);
     expect(tiles(container).map((tile) => tile.style.getPropertyValue('--tile'))).toEqual([seriesColor(0), seriesColor(1), seriesColor(2)]);
+  });
+
+  it('names a tile in a tooltip on hover and on keyboard focus: its group with its total, its label and its value, in that order', async () => {
+    const user = userEvent.setup();
+    const { container } = draw(
+      [
+        { label: 'payments-api', value: 990, group: 'Web' },
+        { label: 'tiny-tool', value: 10, group: 'Data' },
+      ],
+      {},
+      { value_format: { value_type: 'number', unit_label: 'commits' } },
+    );
+    const small = tiles(container).find((tile) => tile.getAttribute('aria-label')?.startsWith('tiny-tool'))!;
+    // The tile is too small for its label, so only the tooltip names it; no browser title shows a second one.
+    expect(small.textContent).toBe('');
+    expect(small.hasAttribute('title')).toBe(false);
+    const tooltip = () => document.body.querySelector<HTMLElement>('[class*="treemapTooltip"]');
+    const partsOf = (element: HTMLElement) => [...element.querySelectorAll('[data-part]')].map((part) => [part.getAttribute('data-part'), part.textContent]);
+
+    await user.hover(small);
+    await waitFor(() => expect(tooltip()).not.toBeNull());
+    expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]);
+    await user.unhover(small);
+    await waitFor(() => expect(tooltip()).toBeNull());
+
+    // Tab reaches each tile in turn, and a focused tile shows its tooltip too.
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(small);
+    await waitFor(() => expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]));
   });
 
   it('formats the values with value_format, in the tiles and the text alternative', () => {
@@ -1822,17 +1919,84 @@ describe('treemap_chart', () => {
     ]);
   });
 
-  it('fails the cell on a negative value, naming its position and never its value', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    draw([
+  it('draws no tile for a negative item, notes it under the treemap, and keeps it in the data view and the text alternative', () => {
+    const items: TreemapData['items'] = [
+      { label: 'api', value: 16, group: null },
+      { label: 'web', value: 14, group: null },
+      { label: 'db', value: 12, group: null },
+      { label: 'cron', value: 10, group: null },
+      { label: 'auth', value: 9, group: null },
+      { label: 'docs', value: 8, group: null },
+      { label: 'ml', value: 7, group: null },
+      { label: 'queue', value: 6, group: null },
+      { label: 'cache', value: 5, group: null },
+      { label: 'credit', value: -5, group: null },
+    ];
+    const { container } = draw(items);
+    expect(tiles(container)).toHaveLength(9);
+    // The note shows under the treemap and stands in the hidden text alternative, beside its table.
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toContainEqual(['credit', '-5']);
+  });
+
+  it('keeps the data view and the text alternative with the signed values when no item is above 0', async () => {
+    const user = userEvent.setup();
+    // One item below 0: the treemap itself shows its empty state, but the delivered value stays inspectable, so the
+    // Show data action of drill_down and the text alternative keep it.
+    const { container } = draw([{ label: 'credit', value: -5, group: null }], { drill_down: true });
+    expect(screen.getByText('No data to show')).toBeTruthy();
+    expect(tiles(container)).toHaveLength(0);
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toContainEqual(['credit', '-5']);
+    await user.click(screen.getByRole('button', { name: 'Show data' }));
+    const region = await screen.findByRole('region', { name: 'Data of Commits' });
+    expect(await within(region).findByText('credit')).toBeTruthy();
+    expect(within(region).getByText('-5')).toBeTruthy();
+  });
+
+  it('notes several negative items in the plural, and shares the total of the positive items only', () => {
+    const items: TreemapData['items'] = [
       { label: 'a', value: 3, group: null },
-      { label: 'b', value: -1, group: null },
+      { label: 'b', value: 1, group: null },
+      { label: 'c', value: -2, group: null },
+      { label: 'd', value: -4, group: null },
+      { label: 'e', value: -6, group: null },
+    ];
+    const { container } = draw(items, { show_share: true });
+    expect(tiles(container)).toHaveLength(2);
+    // The shares go over the sum of the values above 0, so a 3 beside a 1 is 75% and 25%, not shares of 3 of -8.
+    expect(tiles(container).map((tile) => tile.getAttribute('data-share'))).toEqual(['75', '25']);
+    expect(screen.getAllByText('3 items below 0 are not shown')).toHaveLength(2);
+  });
+
+  it('writes a share on the items above 0 only, and leaves the share cell of an item at or below 0 empty', () => {
+    draw(
+      [
+        { label: 'a', value: 3, group: null },
+        { label: 'b', value: 1, group: null },
+        { label: 'c', value: -2, group: null },
+        { label: 'd', value: 0, group: null },
+      ],
+      { show_share: true },
+    );
+    // An item below 0 holds no share of the positive sum, as a 0 holds none: its cell is empty, not a negative share.
+    expect(rowsOf().slice(1)).toEqual([
+      ['a', '3', '75%'],
+      ['b', '1', '25%'],
+      ['c', '-2', ''],
+      ['d', '0', ''],
     ]);
-    expect(screen.getByText('This widget cannot be shown')).toBeTruthy();
-    expect(error).toHaveBeenCalledWith('[widget] treemap_chart: data.items[1].value is below 0');
-    expect(String(error.mock.calls[0][0])).not.toContain('1 is');
-    expect(checkTreemap({ items: [{ label: 'a', value: 0, group: null }, { label: 'b', value: null, group: null }] })).toBeNull();
-    expect(checkTreemap({ items: [{ label: 'a', value: 2, group: null }] })).toBeNull();
+  });
+
+  it('shows the empty state with its note when no item is above 0', () => {
+    draw([
+      { label: 'a', value: -1, group: null },
+      { label: 'b', value: -2, group: null },
+    ]);
+    expect(screen.getByText('No data to show')).toBeTruthy();
+    // The note stands under the treemap and in the hidden text alternative, whose table keeps the signed values.
+    expect(screen.getAllByText('2 items below 0 are not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toEqual([['a', '-1'], ['b', '-2']]);
   });
 
   it.each([
@@ -1890,7 +2054,7 @@ describe('treemap_chart', () => {
       expect(inside.length).toBeGreaterThan(0);
       expect(new Set(inside.map((tile) => tile.style.getPropertyValue('--tile')))).toEqual(new Set([face.style.getPropertyValue('--tile')]));
     }
-    expect(tiles(container).map((tile) => tile.getAttribute('title'))).toEqual(['a: 4, Web', 'c: 2, Web', 'b: 3, Other', 'd: 1, Data']);
+    expect(tiles(container).map((tile) => tile.getAttribute('aria-label'))).toEqual(['a: 4, Web', 'c: 2, Web', 'b: 3, Other', 'd: 1, Data']);
     expect(tiles(container).map((tile) => tile.getAttribute('data-share'))).toEqual(['40', '20', '30', '10']);
   });
 
@@ -1902,7 +2066,36 @@ describe('treemap_chart', () => {
     ]);
     expect(heads(container).map((head) => head.textContent)).toEqual(['Web']);
     expect(faces(container)).toHaveLength(2);
-    expect(tiles(container).at(0)?.getAttribute('title')).toBe('a: 1, A group with a long name');
+    expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('a: 1, A group with a long name');
+  });
+
+  it('names a group too small for its header by its name and total, in its tiles tooltips and to a screen reader', async () => {
+    sized(300, 120);
+    const user = userEvent.setup();
+    const { container } = draw([
+      { label: 'web-console', value: 120, group: 'Web' },
+      { label: 'payments', value: 90, group: 'Web' },
+      { label: 'mobile', value: 60, group: 'Web' },
+      { label: 'warehouse', value: 110, group: 'Data' },
+      { label: 'etl', value: 70, group: 'Data' },
+      { label: 'reports', value: 50, group: 'Data' },
+      { label: 'api', value: 16, group: 'Platform' },
+      { label: 'cron', value: 6, group: 'Platform' },
+      { label: 'docs', value: 9, group: 'Platform' },
+      { label: 'ml', value: 12, group: 'Platform' },
+    ]);
+    // The small group draws no header, so no visible text names it.
+    expect(heads(container).map((head) => head.textContent)).toEqual(['Web, 270', 'Data, 230']);
+    // A screen reader meets its tiles inside a group named by the group's name and total, as every group is.
+    const platform = screen.getByRole('group', { name: 'Platform: 43' });
+    expect(within(platform).getAllByRole('img').map((tile) => tile.getAttribute('aria-label'))).toEqual(['api: 16, Platform', 'cron: 6, Platform', 'docs: 9, Platform', 'ml: 12, Platform']);
+    expect(screen.getByRole('group', { name: 'Web: 270' })).toBeTruthy();
+    // A tile's tooltip starts with its group's name and total.
+    const tooltip = () => document.body.querySelector<HTMLElement>('[class*="treemapTooltip"]');
+    await user.hover(within(platform).getAllByRole('img')[0]);
+    await waitFor(() => expect(tooltip()).not.toBeNull());
+    expect([...tooltip()!.querySelectorAll('[data-part]')].slice(0, 2).map((part) => [part.getAttribute('data-part'), part.textContent])).toEqual([['group', 'Platform'], ['group-total', '43']]);
+    expect(tooltip()!.firstElementChild?.textContent).toBe('Platform, 43');
   });
 
   it('writes the label and value of a tile where they fit by value_labels, and hides what does not', () => {
@@ -1918,7 +2111,7 @@ describe('treemap_chart', () => {
     expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual(['Long label here', 'x']);
     expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual(['3', null]);
     // The tooltip and the text alternative keep both anyway.
-    expect(tiles(container).at(0)?.getAttribute('title')).toBe('Long label here: 3');
+    expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('Long label here: 3');
     expect(rowsOf().slice(1)).toEqual([
       ['Long label here', '3'],
       ['x', '1'],
@@ -1962,7 +2155,7 @@ describe('treemap_chart', () => {
       { show_share: true },
     );
     expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapShare"]')?.textContent)).toEqual(['75%', '25%']);
-    expect(tiles(container).map((tile) => tile.getAttribute('title'))).toEqual(['a: 3, 75% of the total', 'b: 1, 25% of the total']);
+    expect(tiles(container).map((tile) => tile.getAttribute('aria-label'))).toEqual(['a: 3, 75% of the total', 'b: 1, 25% of the total']);
     cleanup();
     // Without show_share no share is written anywhere, and the text alternative has no share column.
     expect(draw([{ label: 'a', value: 3, group: null }, { label: 'b', value: 1, group: null }]).container.querySelectorAll('[class*="treemapShare"]')).toHaveLength(0);
@@ -2041,7 +2234,7 @@ describe('treemap_chart', () => {
     // the styles to cut; both values fit under their labels.
     expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual(['A long repository name here', 'b']);
     expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual(['3', '1']);
-    expect(tiles(container).at(0)?.getAttribute('title')).toBe('A long repository name here: 3');
+    expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('A long repository name here: 3');
     expect(rowsOf().slice(1).map((row) => row[0])).toEqual(['A long repository name here', 'b']);
   });
 
@@ -2054,7 +2247,7 @@ describe('treemap_chart', () => {
     cleanup();
     expect(label([{ label: 'a', value: 4, group: null }, { label: 'billing', value: 1, group: null }])).toEqual(['a', null]);
     expect(tiles(document.body).at(1)?.querySelector('[class*="treemapValue"]')).toBeNull();
-    expect(tiles(document.body).at(1)?.getAttribute('title')).toBe('billing: 1');
+    expect(tiles(document.body).at(1)?.getAttribute('aria-label')).toBe('billing: 1');
   });
 
   it('is a figure named by its label, with a text alternative of every item, formatted by value_format', () => {
@@ -2069,7 +2262,7 @@ describe('treemap_chart', () => {
   });
 
   it('takes the group heading, the Other group and the share words from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit' } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit', belowZeroOne: (count) => `${count} Wert unter 0 wird nicht gezeigt`, belowZeroMany: (count) => `${count} Werte unter 0 werden nicht gezeigt` } };
     const { container } = render(
       <TreemapChart
         payload={{
@@ -2081,7 +2274,15 @@ describe('treemap_chart', () => {
     );
     expect(within(alternative('Diagramm')).getAllByRole('columnheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['Label', 'Gruppe', 'Value', 'Anteil']);
     expect(heads(container).map((head) => head.textContent)).toEqual(['Rest, 3 75%', 'Web, 1 25%']);
-    expect(tiles(container).at(0)?.getAttribute('title')).toBe('a: 3, Rest, 75% von der Gesamtzeit');
+    expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('a: 3, Rest, 75% von der Gesamtzeit');
+  });
+
+  it('falls back to the default below-0 note when the host texts predate the note callbacks', () => {
+    // A host that wrote its texts out in full before the note existed has no callback in its object at all. The
+    // widget uses its own English wording then, instead of failing to draw the negative values at all.
+    const older = { ...DEFAULT_WIDGET_TEXTS, treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit' } } as unknown as WidgetTexts;
+    render(<TreemapChart payload={{ render: {}, data: { items: [{ label: 'credit', value: -5, group: null }] } }} label="Commits" texts={older} />);
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
   });
 
   it('opens the data view from the button and from a tile with drill_down', async () => {
@@ -2100,6 +2301,51 @@ describe('treemap_chart', () => {
     const { container } = draw(ITEMS);
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('button[class*="treemapTile"]')).toBeNull();
+  });
+
+  it('gives a tile that is not a button a focus ring of its own', async () => {
+    // jsdom applies no stylesheet, so the test reads widgets.module.css as text: a non-drill-down tile takes a Tab
+    // stop and shows its tooltip on keyboard focus, so the focus itself needs a visible ring, as a tile button has.
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const rules = css
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .map((block) => {
+        const at = block.indexOf('{');
+        return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
+      })
+      .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '');
+    const ring = rules.filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes('.treemapTile:focus-visible'));
+    expect(ring, 'a focus-visible rule for the tile alone').toHaveLength(1);
+    expect(ring[0]!.body).toContain('var(--ring)');
+  });
+
+  it('keeps the tile absolutely placed in its shared rule and the group holder a rule of its own', async () => {
+    // jsdom applies no stylesheet, so the test reads widgets.module.css as text: a rule for the group once went
+    // into the middle of the tile's selector list, which left the tiles without `position: absolute`, and in a
+    // grouped treemap they stacked at the top left and most were not drawn. A file URL from a variable: Vite
+    // rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const rules = css
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .map((block) => {
+        const at = block.indexOf('{');
+        return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
+      })
+      .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '');
+    const tileRules = rules.filter((rule) => rule.selector.includes('.treemapTile'));
+    const placed = tileRules.filter((rule) => rule.body.includes('position: absolute'));
+    expect(placed, 'one rule places the tile').toHaveLength(1);
+    expect(placed[0]!.selector, `the tile keeps its place beside the group's face and header: ${placed[0]?.selector}`).toContain('.treemapGroupFace');
+    for (const rule of tileRules) expect(rule.body, rule.selector).not.toContain('display: contents');
+    const group = rules.find((rule) => rule.selector === '.treemapGroup');
+    expect(group, '.treemapGroup is a rule of its own').toBeTruthy();
+    expect(group!.body).toContain('display: contents');
   });
 });
 
@@ -2136,6 +2382,14 @@ describe('waterfall_chart', () => {
   const tooltipRows = (container: HTMLElement) => [...container.querySelectorAll('.recharts-tooltip-wrapper [class*="tooltipRow"]')].map((row) => row.textContent);
 
   const sized = stubSizedObserver();
+
+  it('writes the zero tick of a duration axis as a bare 0, the other ticks with their unit', () => {
+    const { container } = draw(STEPS, {}, { value_format: { value_type: 'duration', unit: 'h' } });
+    // The total bar draws from zero, so the axis holds a 0 tick, which keeps no unit on any duration axis.
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks[0]).toBe('0');
+    expect(ticks.slice(1).every((tick) => tick !== '0' && /\D$/.test(tick ?? ''))).toBe(true);
+  });
 
   it('draws one bar per step that draws, the deltas stacked from the running sum and the total from zero', () => {
     const { container } = draw(STEPS);
@@ -2594,5 +2848,114 @@ describe('legend order', () => {
     };
     const { container } = render(<CartesianChart payload={payload} label="Mixed" />);
     expect(legendItems(container)).toEqual(names);
+  });
+});
+
+// The tooltip of a chart stays inside the chart: the kit's tooltip content has no upper width, so a long category name
+// once ran the tooltip past the chart's edge, where the card cut it and the cell body scrolled.
+describe('chart tooltips', () => {
+  const LONG = 'search returns results for a query with diacritics in the title of the page';
+  // The plot spans the chart less its margins and axes: a horizontal grid line runs across it.
+  const plotWidthOf = (container: HTMLElement) => {
+    const line = container.querySelector('.recharts-cartesian-grid-horizontal line');
+    return line ? Number(line.getAttribute('x2')) - Number(line.getAttribute('x1')) : 640;
+  };
+  // A scatter point takes the pointer itself; a band takes it at a place on the chart: 150 px is in the first band
+  // of a 640 px chart.
+  const hover = (container: HTMLElement) => {
+    const mark = container.querySelector('.recharts-scatter-symbol');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 150, clientY: 100, pageX: 150, pageY: 100 });
+  };
+  const charts: [string, () => ReturnType<typeof render>][] = [
+    ['bar chart', () => render(<CartesianChart payload={{ render: { series: [{ name: 'Failures', type: 'bar' }] }, data: { series: [{ name: 'Failures', points: [{ x: LONG, y: 3 }, { x: 'login', y: 1 }] }] } }} />)],
+    ['scatter chart', () => render(<CartesianChart payload={{ render: { x_axis: { type: 'value' }, series: [{ name: LONG, type: 'scatter' }] }, data: { series: [{ name: LONG, points: [{ x: 1, y: 2, label: LONG }] }] } }} />)],
+    ['waterfall chart', () => render(<WaterfallChart payload={{ render: {}, data: { steps: [{ label: LONG, value: 4 }, { label: 'Total', value: 4, kind: 'total' }] } }} />)],
+  ];
+
+  it.each(charts)('keeps the tooltip of a %s no wider than its plot', async (_name, draw) => {
+    const { container } = draw();
+    hover(container);
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBeGreaterThan(0);
+    expect(widest).toBeLessThanOrEqual(plotWidthOf(container));
+  });
+
+  // A pie and a radar draw no cartesian grid line, so no test can read their plot width off the drawn chart: their
+  // bound is the plot width `PlotTooltip` reads, which these charts of a known plot check directly.
+  const plot = { top: 20, right: 40, bottom: 30, left: 50 };
+  const knownCharts: [string, ReactElement][] = [
+    [
+      'pie',
+      <RechartsPieChart width={640} height={320} margin={plot}>
+        <Pie data={[{ name: LONG, value: 3 }, { name: 'login', value: 1 }]} dataKey="value" isAnimationActive={false} />
+        <PlotTooltip content={<div>{LONG}</div>} cursor />
+      </RechartsPieChart>,
+    ],
+    [
+      'radar',
+      <RechartsRadarChart width={640} height={320} margin={plot} data={[{ axis: LONG, value: 3 }]}>
+        <PolarAngleAxis dataKey="axis" />
+        <PolarRadiusAxis domain={[0, 3]} tick={false} axisLine={false} />
+        <Radar dataKey="value" isAnimationActive={false} />
+        <PlotTooltip content={<div>{LONG}</div>} cursor />
+      </RechartsRadarChart>,
+    ],
+  ];
+
+  it.each(knownCharts)('keeps the tooltip of a %s no wider than the plot its chart lays out', async (_name, element) => {
+    const { container } = render(element);
+    const mark = container.querySelector('.recharts-pie-sector path, .recharts-polygon');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 320, clientY: 100, pageX: 320, pageY: 100 });
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBe(640 - plot.left - plot.right);
+  });
+
+  // The real widgets draw no cartesian grid line either, and pass their chart no margin, so the chart library lays
+  // their plot out of the 640 px the test setup gives the chart: the bound is checked as a bound here, and the exact
+  // plot width equality the known charts above prove, which declare their margins.
+  const widgetCharts: [string, () => ReturnType<typeof render>][] = [
+    ['pie chart', () => render(<PieChart payload={{ render: {}, data: { slices: [{ label: LONG, value: 3 }, { label: 'login', value: 1 }] } }} label="Share" />)],
+    [
+      'radar chart',
+      () =>
+        render(
+          <RadarChart
+            payload={{ render: {}, data: { points: [{ axis: LONG, series: null, value: 3 }, { axis: 'login', series: null, value: 2 }, { axis: 'signup', series: null, value: 1 }] } }}
+            label="Radar"
+          />,
+        ),
+    ],
+  ];
+
+  it.each(widgetCharts)('keeps the tooltip of the real %s no wider than its plot', async (_name, draw) => {
+    const { container } = draw();
+    // The pie's slice takes the pointer itself; the radar's polygon carries no pointer events of its own (the widget
+    // draws it as a custom shape), so the radar takes the pointer at a place on its circle, on its first axis.
+    const mark = container.querySelector('.recharts-pie-sector path');
+    if (mark) fireEvent.mouseEnter(mark);
+    else fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: 320, clientY: 100, pageX: 320, pageY: 100 });
+    await waitFor(() => {
+      const content = container.querySelector('.recharts-tooltip-wrapper > div');
+      expect(content?.textContent).toContain(LONG.slice(0, 20));
+    });
+    const wrapper = container.querySelector<HTMLElement>('.recharts-tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
+    const widest = Number.parseFloat(wrapper!.style.maxWidth);
+    expect(widest, `the tooltip has no bound: ${wrapper!.getAttribute('style')}`).toBeGreaterThan(0);
+    expect(widest).toBeLessThanOrEqual(640);
   });
 });

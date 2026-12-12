@@ -82,6 +82,22 @@ export const MAX_HEATMAP_TILES = 10_000;
 
 const DAY_MS = 86_400_000;
 
+/**
+ * Shows each cell value whole or not at all: one that its tile would cut is hidden, and the tile still names it. All
+ * are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
+ */
+function hideCutValues(root: HTMLElement) {
+  const values = [...root.querySelectorAll<HTMLElement>('[data-heat-value]')];
+  for (const value of values) value.hidden = false;
+  const cut = values.map((value) => {
+    const tile = value.parentElement as HTMLElement;
+    return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
+  });
+  values.forEach((value, index) => {
+    value.hidden = cut[index];
+  });
+}
+
 // @cpt-algo:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2
 /**
  * The heatmap's own check of its render and rows: the problem, or null. The text names the scale ends,
@@ -150,6 +166,7 @@ export function Heatmap({
   useLayoutEffect(() => {
     if (!matrixGrid) return;
     const fit = () => {
+      hideCutValues(matrixGrid);
       const tile = matrixGrid.querySelector<HTMLElement>(`.${styles.heatCell}`);
       const labels = [...matrixGrid.querySelectorAll<HTMLElement>(`.${styles.heatColumnAxis}`)];
       if (!tile || labels.length === 0) return;
@@ -167,17 +184,7 @@ export function Heatmap({
     if (!calendarBox) return;
     const fit = () => {
       setCalendarScrolls(calendarBox.scrollWidth > calendarBox.clientWidth);
-      // A value is shown whole or not at all: one that its tile would cut is hidden, and the tile still names it.
-      // All are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
-      const values = [...calendarBox.querySelectorAll<HTMLElement>('[data-heat-value]')];
-      for (const value of values) value.hidden = false;
-      const cut = values.map((value) => {
-        const tile = value.parentElement as HTMLElement;
-        return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
-      });
-      values.forEach((value, index) => {
-        value.hidden = cut[index];
-      });
+      hideCutValues(calendarBox);
     };
     // The box keeps its size when the tiles change theirs, so the grid inside it is watched too.
     const observer = new ResizeObserver(fit);
@@ -413,8 +420,15 @@ export function Heatmap({
       </div>
     ) : null;
 
+  // A calendar sits in a frame that measures the cell for its tiles and sets the calendar, its x title and the scale in
+  // the middle of the cell; the frame counts the rows under the calendar, whose room the tiles leave.
+  const framed = (className: string) =>
+    calendar
+      ? { className: `${className} ${styles.heatCalendarFrame}`, style: { '--heat-under': (render.x_axis_label !== undefined ? 1 : 0) + (legend ? 1 : 0) } as CSSProperties }
+      : { className };
+
   return (
-    <div className={styles.heat} role="figure" aria-label={label}>
+    <div {...(render.drill_down === true ? { className: styles.heat } : framed(styles.heat))} role="figure" aria-label={label}>
       {render.drill_down === true ? (
         <ChartShell
           drillDown
@@ -425,7 +439,7 @@ export function Heatmap({
           locale={locale}
           container={container}
           draw={(onPick) => (
-            <div className={styles.heatBody}>
+            <div {...framed(styles.heatBody)}>
               {draw(onPick)}
               {legend}
             </div>

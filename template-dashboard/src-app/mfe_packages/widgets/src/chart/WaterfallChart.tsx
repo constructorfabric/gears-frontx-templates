@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis, useXAxisScale, useYAxisScale } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
+import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, nonFiniteProblemOf, textOf } from '../format';
@@ -8,6 +8,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { WaterfallData, WaterfallRender } from '../types';
 import { legendOf } from './legend';
 import { ChartShell } from './ChartShell';
+import { PlotTooltip } from './tooltip';
 import { FILL, pickIndexOf, TICK } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
@@ -304,7 +305,7 @@ export function WaterfallChart({
                 interval="equidistantPreserveStart"
               />
               <YAxis width={48} tick={TICK} tickLine={false} axisLine={false} tickFormatter={compactTick(value_format, locale)} />
-              <ChartTooltip
+              <PlotTooltip
                 content={(props) => (
                   <ChartTooltipContent
                     {...props}

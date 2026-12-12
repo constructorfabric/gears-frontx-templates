@@ -49,6 +49,18 @@
   font-size: var(--text-micro-size);
 }
 
+/* A pie slice's value or share on the slice: the tile text colour, which reads on a tile fill, with a card halo
+   over any slice colour. */
+.pieSliceLabel {
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+  font-size: var(--text-micro-size);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The value of a series' lowest or highest point beside its mark: body text contrast, with a card halo over lines and areas. */
 .extremeLabel {
   fill: var(--foreground);
@@ -608,18 +620,29 @@
   outline-offset: 1px;
 }
 
-/* Calendar mode. The box takes the room the cell leaves and measures it: a tile is the largest square
-   that lets every week fit the box's width and the month row and seven weekdays fit its height, at
-   least 4px and at most 1.25rem (2rem with the values in the tiles, so a value has room when the box
-   has it). The weekday labels take a fixed column so the arithmetic holds. When even 4px tiles are
-   too wide, the box scrolls sideways inside the cell; it never scrolls up and down, so a wheel over it
-   still scrolls the page. It is never lower than the month row and seven 4px tiles with their gaps, so a
-   low cell keeps the whole calendar in view and scrolls the cell instead of cutting it. */
-.heatCalendarBox {
-  flex: 1;
-  min-block-size: calc(1rem + 7 * (4px + 2px));
-  min-inline-size: 0;
+/* Calendar mode. The frame (the heatmap, or its body with drill-down) takes the room of the cell and
+   measures it: a tile is the largest square that lets every week fit the frame's width and the month
+   row, seven weekdays and the rows under the calendar (`--heat-under` of them: the x title and the
+   scale, each a meta line and a gap) fit its height, at least 4px and at most 1.25rem (2rem with the
+   values in the tiles, so a value has room when the cell has it). The frame is one column as wide as
+   the calendar, at most the cell, and sets that column in its middle both ways, so a calendar smaller
+   than its cell sits in the middle with its scale right under it. The weekday labels take a fixed
+   column so the arithmetic holds. When even 4px tiles are too wide, the box scrolls sideways inside
+   the cell; it never scrolls up and down, so a wheel over it still scrolls the page. The frame is never
+   lower than the month row, seven 4px tiles with their gaps and the rows under them, so a low cell
+   keeps the whole calendar in view and scrolls the cell instead of cutting it. */
+.heatCalendarFrame {
+  --heat-under-room: calc(var(--heat-under, 0) * (var(--text-meta-line-height) + var(--space-2)));
+  display: grid;
+  grid-template-columns: fit-content(100%);
+  align-content: safe center;
+  justify-content: safe center;
+  min-block-size: calc(1rem + 7 * (4px + 2px) + var(--heat-under-room));
   container-type: size;
+}
+
+.heatCalendarBox {
+  min-inline-size: 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -634,7 +657,7 @@
   --heat-tile-max: 1.25rem;
   --heat-tile: clamp(
     4px,
-    min((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px, (100cqb - 1rem) / 7 - 2px),
+    min((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px, (100cqb - 1rem - var(--heat-under-room)) / 7 - 2px),
     var(--heat-tile-max)
   );
   grid-template-rows: 1rem repeat(7, var(--heat-tile));
@@ -801,12 +824,13 @@
 }
 
 /* A toned markdown card: a soft surface in its tone (the tokens of the grid row meanings) around a leading icon in the
-   tone colour (the feed marks' classes) and the body. The tone sets only the surface and the icon, never the body's
-   colour or a heading's look, so it combines with heading_style and text_width whatever the rule order. The body
-   scrolls inside the surface as an untoned card scrolls inside the cell. */
+   tone colour (the feed marks' classes) and the body. The surface is as tall as its content and stands at the top of
+   the cell, so a short body does not stretch over the cell; a body taller than the cell shrinks it back to the cell.
+   The tone sets only the surface and the icon, never the body's colour or a heading's look, so it combines with
+   heading_style and text_width whatever the rule order. The body scrolls inside the surface as an untoned card
+   scrolls inside the cell. */
 .markdownTone {
   display: flex;
-  flex: 1;
   gap: var(--space-2);
   align-items: flex-start;
   min-block-size: 0;
@@ -1009,6 +1033,12 @@
   box-sizing: border-box;
 }
 
+/* The holder of a group's face, header and tiles: it names the group to assistive technology and takes no box,
+   so each of them keeps its place in the treemap box. */
+.treemapGroup {
+  display: contents;
+}
+
 .treemapGroupFace {
   border-radius: var(--radius-sm);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile) 45%, transparent);
@@ -1050,6 +1080,14 @@
   outline-offset: -2px;
 }
 
+/* A tile without drill-down is a focusable image, not a button, and shows its tooltip on keyboard focus: it takes the
+   same ring, inside its own face. A rule of its own, out of the shared placement rule of the tile, the group's face
+   and header. */
+.treemapTile:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 /* The text a tile writes, with the component's PAD around it and its LINE_GAP between label and value, as the box
    sets them; the tile clips what does not fit (value_labels always). */
 .treemapText {
@@ -1079,6 +1117,25 @@
    falls below 4.5:1 in the dark theme. */
 .treemapShare {
   color: var(--foreground);
+}
+
+/* A tile's tooltip, in the look of the chart tooltips. The kit tooltip paints itself and its arrow in --foreground with
+   --background text, so the two take the popover colours here; the doubled class outranks the kit's own class. */
+.treemapTooltip.treemapTooltip {
+  --foreground: var(--popover);
+  --background: var(--popover-foreground);
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-1);
+  min-inline-size: 8rem;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--popover-border);
+  box-shadow: var(--popover-shadow);
+  font-weight: normal;
+}
+
+.treemapTooltipGroup {
+  font-weight: var(--text-label-weight);
 }
 
 /* A waterfall: the bars the chart library draws, one per step of the running sum, and the thin lines the

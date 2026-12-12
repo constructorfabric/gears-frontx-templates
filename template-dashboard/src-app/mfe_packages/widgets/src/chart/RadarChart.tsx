@@ -1,5 +1,5 @@
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Polygon, Radar, RadarChart as RechartsRadarChart, useChartHeight, useChartWidth, usePlotArea, type Coordinate } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
+import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, nonFiniteProblemOf, textOf } from '../format';
@@ -7,6 +7,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { RadarData, RadarRender } from '../types';
 import { legendOf, seriesColor } from './legend';
 import { ChartShell } from './ChartShell';
+import { PlotTooltip } from './tooltip';
 import { FILL, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isLaidOut, useElementSize } from './size';
@@ -214,7 +215,7 @@ export function RadarChart({
                 tickFormatter={compactTick(value_format, locale)}
                 domain={[0, radiusTop]}
               />
-              <ChartTooltip
+              <PlotTooltip
                 content={(props) => (
                   <ChartTooltipContent
                     {...props}

@@ -1,6 +1,5 @@
-import { Fragment } from 'react';
 import type { CSSProperties } from 'react';
-import { Text } from '@gears-frontx/ui-kit';
+import { Text, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, nonFiniteProblemOf, percentInRange, textOf } from '../format';
@@ -51,12 +50,6 @@ const widthOf = (text: string) => estimateWidth(text, TEXT_PX);
 const TEXT_ROOM = { '--treemap-pad': `${PAD}px`, '--treemap-gap': `${LINE_GAP}px` } as CSSProperties;
 // What a group header writes between the group name and its total, and what the fit of the total counts.
 const GROUP_SEPARATOR = ', ';
-
-/** The treemap's own check of its data: the first item with a negative value, by its position, or null. */
-export function checkTreemap(data: TreemapData): string | null {
-  const index = data.items.findIndex((item) => item.value !== null && item.value < 0);
-  return index < 0 ? null : `treemap_chart: data.items[${index}].value is below 0`;
-}
 
 /**
  * The squarified layout of Bruls, Huizing and van Wijk: the values laid out largest first, each a rectangle of the
@@ -135,6 +128,8 @@ interface Tile {
   colour: string;
   /** The name of the group the tile is nested under, when the items come in groups. */
   group?: string;
+  /** The total of that group as written, or null when it passes the largest number. */
+  groupTotal?: string | null;
 }
 
 /** One nested group of tiles: its face in the box, its header band when the box fits it, and the tiles' total. */
@@ -187,17 +182,35 @@ export function TreemapChart({
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
-  const problem = checkTreemap(data);
-  if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
 
   const { items } = data;
   const valueOf = (value: number | null) => formatValue(value, value_format, locale);
+  // The items below 0 draw no tile, as a 0 and a null do not, and the widget notes them under the treemap.
+  const belowZero = items.filter((item) => item.value !== null && item.value < 0).length;
+  const countText = formatValue(belowZero, undefined, locale);
+  // A host whose texts object predates the note callbacks has neither, so the default object's own English note stands in.
+  const noteText =
+    belowZero === 0
+      ? null
+      : belowZero === 1
+        ? (texts.treemap.belowZeroOne ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroOne)(countText)
+        : (texts.treemap.belowZeroMany ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroMany)(countText);
+  const note = noteText !== null ? (
+    <Text typography="meta" tone="muted" render={<p />}>
+      {noteText}
+    </Text>
+  ) : null;
   // The shares and the areas go over the largest value, so a total beyond the largest number (two 1.5e308 items)
-  // divides by finite numbers only.
+  // divides by finite numbers only. Both go over the items above 0 only: a negative item draws no tile and holds no
+  // share of the box.
   const most = items.reduce((largest, item) => Math.max(largest, item.value ?? 0), 0);
-  if (!(most > 0)) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
-  const unitTotal = items.reduce((sum, item) => sum + (item.value ?? 0) / most, 0);
-  const shareOf = (value: number) => value / most / unitTotal;
+  // No item above 0: the treemap itself keeps its empty visual state, while the data view and the text alternative
+  // keep the delivered values with their signs, as every delivered value stays in them.
+  const noPositive = !(most > 0);
+  const unitTotal = items.reduce((sum, item) => ((item.value ?? 0) > 0 ? sum + (item.value as number) / most : sum), 0);
+  // A share stands on a positive total; with none, no item holds a share of one (the share of an item above 0 is the
+  // only share worked out, and there is no such item then), so the guard keeps the division off that path.
+  const shareOf = (value: number) => (unitTotal > 0 ? value / most / unitTotal : 0);
   const percentOf = (share: number | null) => formatValue(share, { value_type: 'percent' }, locale);
   const shareTextOf = (value: number) => percentOf(shareOf(value));
   // A tile is drawn for a value whose share of the box stays above 0 once scaled: a positive value too small beside
@@ -247,7 +260,7 @@ export function TreemapChart({
         group.tiles.map((tile) => tile.value),
         area,
       );
-      for (const [at, tile] of group.tiles.entries()) tile.box = boxes[at];
+      for (const [at, tile] of group.tiles.entries()) Object.assign(tile, { box: boxes[at], groupTotal: totalText });
       groups.push({ ...group, face, head, totalText, withTotal });
     }
   } else {
@@ -284,8 +297,9 @@ export function TreemapChart({
   const table: ValuesTable = {
     columns,
     rows: items.map((item) => {
-      // A null value has no share either, and the share is worked out only when the share column is shown.
-      const share = showShare && item.value !== null ? shareOf(item.value) : null;
+      // A value at or below 0 draws no tile and holds no share of the sum of the values above 0, so its share cell is
+      // empty, as the pie writes no share on a slice at or below 0; the share is worked out only when the column shows.
+      const share = showShare && item.value !== null && item.value > 0 ? shareOf(item.value) : null;
       return [item.label, ...(grouped ? [item.group] : []), item.value, ...(showShare ? [share] : [])];
     }),
   };
@@ -302,13 +316,42 @@ export function TreemapChart({
   // Nothing is drawn into a box without room (a group the rows before it left none, or an item those rows left none
   // for): no tile, no group face and no group header.
   const hasRoom = (tileBox: TileBox) => tileBox.width > 0 && tileBox.height > 0;
+  // The name of a group, in its header's title and to assistive technology: its name, its total and its share.
+  const groupNameOf = (group: Group) =>
+    [group.totalText === null ? group.name : `${group.name}: ${group.totalText}`, ...(showShare ? [`${groupShareOf(group)} ${texts.treemap.ofTotal}`] : [])].join(', ');
 
-  /** One tile: an image named by its item and value, or with drill-down a button that picks its row. */
+  /**
+   * One tile: an image named by its item and value, or with drill-down a button that picks its row. Hover and
+   * keyboard focus show its tooltip, which names the group, the label and the value whatever the tile writes.
+   */
   const tileOf = (tile: Tile, onPick: ((row: number) => void) | undefined) => {
     if (!hasRoom(tile.box)) return null;
     const text = textOfTile(tile);
     const name = nameOf(tile);
     const style = { ...place(tile.box), '--tile': tile.colour } as CSSProperties;
+    const tooltip = (
+      <TooltipContent container={container ?? undefined} positionMethod="fixed" className={styles.treemapTooltip}>
+        {tile.group ? (
+          <span className={styles.treemapTooltipGroup}>
+            <span data-part="group">{tile.group}</span>
+            {tile.groupTotal ? (
+              <>
+                {GROUP_SEPARATOR}
+                <span data-part="group-total" className={styles.tooltipValue}>
+                  {tile.groupTotal}
+                </span>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        <span className={styles.tooltipRow}>
+          <span data-part="label">{tile.label}</span>
+          <span data-part="value" className={styles.tooltipValue}>
+            {valueTextOf(tile)}
+          </span>
+        </span>
+      </TooltipContent>
+    );
     const content =
       text.label === null && text.value === null ? null : (
         <span className={styles.treemapText}>
@@ -327,14 +370,16 @@ export function TreemapChart({
         </span>
       );
     const share = percentInRange(shareOf(tile.value));
-    return onPick ? (
-      <button key={tile.index} type="button" className={`${styles.treemapTile} ${styles.treemapButton}`} style={style} title={name} aria-label={name} data-share={share} onClick={() => onPick(tile.index)}>
-        {content}
-      </button>
+    const face = onPick ? (
+      <button type="button" className={`${styles.treemapTile} ${styles.treemapButton}`} style={style} aria-label={name} data-share={share} onClick={() => onPick(tile.index)} />
     ) : (
-      <span key={tile.index} role="img" className={styles.treemapTile} style={style} title={name} aria-label={name} data-share={share}>
-        {content}
-      </span>
+      <span role="img" tabIndex={0} className={styles.treemapTile} style={style} aria-label={name} data-share={share} />
+    );
+    return (
+      <Tooltip key={tile.index}>
+        <TooltipTrigger render={face}>{content}</TooltipTrigger>
+        {tooltip}
+      </Tooltip>
     );
   };
 
@@ -349,11 +394,19 @@ export function TreemapChart({
         format={format}
         locale={locale}
         container={container}
-        draw={(onPick) => (
-          <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM}>
-            {grouped
+        draw={(onPick) =>
+          noPositive ? (
+            // The empty visual state of a treemap with no tile, inside the shell the data view switches away from.
+            <WidgetEmpty texts={texts} text={payload.empty_text} />
+          ) : (
+            <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM}>
+              {/* The provider opens a tile's tooltip at once, as a chart tooltip opens. */}
+              <TooltipProvider>
+              {grouped
               ? groups.map((group) => (
-                  <Fragment key={group.key === null ? 'null' : `group:${group.key}`}>
+                  // Each group holds its tiles under its name, so a screen reader names the group even where its header
+                  // does not fit; the holder takes no box of its own.
+                  <div key={group.key === null ? 'null' : `group:${group.key}`} role="group" aria-label={groupNameOf(group)} className={styles.treemapGroup}>
                     {hasRoom(group.face) ? <span aria-hidden="true" className={styles.treemapGroupFace} style={{ ...place(group.face), '--tile': group.colour } as CSSProperties} /> : null}
                     {group.head !== null && hasRoom(group.head) ? (
                       <Text
@@ -361,7 +414,7 @@ export function TreemapChart({
                         render={<span />}
                         className={styles.treemapGroupHead}
                         style={{ ...place(group.head), '--tile': group.colour } as CSSProperties}
-                        title={[group.totalText === null ? group.name : `${group.name}: ${group.totalText}`, ...(showShare ? [`${groupShareOf(group)} ${texts.treemap.ofTotal}`] : [])].join(', ')}
+                        title={groupNameOf(group)}
                       >
                         {/* One inline run: the header is a flex box, which drops the spaces at the edges of its text runs. */}
                         <span>
@@ -378,14 +431,18 @@ export function TreemapChart({
                       </Text>
                     ) : null}
                     {group.tiles.map((tile) => tileOf(tile, onPick))}
-                  </Fragment>
+                  </div>
                 ))
               : flat.map((tile) => tileOf(tile, onPick))}
-          </div>
-        )}
+              </TooltipProvider>
+            </div>
+          )
+        }
       />
-      {/* A text alternative of the delivered values, in delivered order. */}
-      <ValuesText caption={label} columns={table.columns} rows={table.rows.map((row) => row.map((value, column) => format(value, column)))} />
+      {/* The note on the items below 0, under the treemap. */}
+      {note}
+      {/* A text alternative of the delivered values, in delivered order, with the note on the items below 0. */}
+      <ValuesText note={noteText ?? undefined} caption={label} columns={table.columns} rows={table.rows.map((row) => row.map((value, column) => format(value, column)))} />
     </div>
   );
 }

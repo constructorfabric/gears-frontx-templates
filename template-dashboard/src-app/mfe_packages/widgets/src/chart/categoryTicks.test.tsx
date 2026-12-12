@@ -246,3 +246,138 @@ describe('cartesian_chart room left of a turned first label', () => {
     expect(labelLeft).toBeLessThan(2);
   });
 });
+
+describe('cartesian_chart labels at the edges of a category axis', () => {
+  const MONTHS = ['Aug 1', 'Sep 1', 'Oct 1'];
+  // 3 names of 20 characters: wider than twice the 44 px y axis when level.
+  const TEAMS = ['Synthetic team alpha', 'Synthetic team bravo', 'Synthetic team gamma'];
+  const drawn = (names: string[], type: 'line' | 'area' | 'bar', x_axis: CartesianRender['x_axis']) => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type }] }, data: dataOf(names) }} />);
+    const chartWidth = Number(container.querySelector('svg.recharts-surface')?.getAttribute('width'));
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')];
+    const xOf = (tick: Element) => Number(tick.getAttribute('x'));
+    const widthOf = (tick: Element) => (tick.textContent ?? '').length * TICK_CHAR_WIDTH;
+    const plotRight = Number(container.querySelector('.recharts-cartesian-grid-horizontal line')?.getAttribute('x2'));
+    const edges = { chartWidth, plotRight, first: ticks[0], last: ticks.at(-1)!, xOf, widthOf };
+    unmount();
+    return edges;
+  };
+
+  it.each([
+    ['line', MONTHS],
+    ['area', MONTHS],
+    ['line', TEAMS],
+  ] as const)('keeps each level label of a %s chart with tick_labels every inside the chart: %j', (type, names) => {
+    const { chartWidth, first, last, xOf, widthOf } = drawn([...names], type, { tick_labels: 'every', tick_angle: 'auto' });
+    // A level label is centred on its tick.
+    expect(xOf(first) - widthOf(first) / 2, `should not pass the left edge: ${first.textContent}`).toBeGreaterThanOrEqual(0);
+    expect(xOf(last) + widthOf(last) / 2, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
+  });
+
+  it.each([
+    [-45, Math.SQRT1_2],
+    [-90, 1],
+  ] as const)('keeps room right of the last label of a line chart turned %i, whose line stands right of its tick', (tick_angle, sine) => {
+    const { chartWidth, last, xOf } = drawn(MONTHS, 'line', { tick_labels: 'every', tick_angle });
+    expect(xOf(last) + TICK_TEXT_HEIGHT * sine, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
+  });
+
+  it('keeps the last level label of a narrow chart inside the room the edge reservation makes for it', () => {
+    // A narrow chart: 174 px less the 44 px y axis and the 8 px right margin leaves a level plot of 122 px, a slot of
+    // about 40.7 px over 3 rows of 6 characters. The reservation judges the labels on that plot and keeps 17 px for
+    // the half of the last one; the room it keeps raises the drawn step to 2, and the step's own room would let the
+    // whole 6-character label show, which needs 19.5 px and would run past the chart's edge.
+    class NarrowObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        const rect = { width: 174, height: 320, top: 0, left: 0, right: 174, bottom: 320, x: 0, y: 0 };
+        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', NarrowObserver);
+    try {
+      const { chartWidth, last, xOf, widthOf } = drawn(['alpha', 'bravo', 'charlie'], 'line', {});
+      expect(last.textContent, 'the last label is drawn').toBe('charlie');
+      expect(xOf(last) + widthOf(last) / 2, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the plot of a bar chart as wide whatever its last label, which stands in the middle of its band', () => {
+    const plotRightOf = (names: string[]) => drawn(names, 'bar', { tick_labels: 'every' }).plotRight;
+    expect(plotRightOf(MONTHS)).toBe(plotRightOf(['A', 'B', 'C']));
+    expect(plotRightOf(TEAMS)).toBe(plotRightOf(['A', 'B', 'C']));
+  });
+
+  it('keeps room right of the last label the drawn step names, which the edge step alone misses', () => {
+    // A narrow chart: the level plot is 112 - 44 - 8 = 60 px, a slot of 15 px over 4 rows, so the edge step labels
+    // every 2nd category and the last row (index 3) is none of them. The drawn step is read off the plot the left
+    // overhang of the first label leaves, a slot of 8.75 px over the 21.2 px a turned label line needs, so it names
+    // every 3rd category and the axis draws the last one: its label still needs its line of room at the right edge.
+    class NarrowObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        const rect = { width: 112, height: 320, top: 0, left: 0, right: 112, bottom: 320, x: 0, y: 0 };
+        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', NarrowObserver);
+    try {
+      const { chartWidth, last, xOf } = drawn(['012345678901234', 'one', 'two', 'three'], 'line', { tick_labels: 'every', tick_angle: -45 });
+      expect(xOf(last) + TICK_TEXT_HEIGHT * Math.SQRT1_2, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('cartesian_chart room a legend leaves a horizontal chart', () => {
+  // jsdom lays nothing out: the legend is given the height a browser measures, 40 px here. The tests' charts are
+  // 640 by 320 pixels, the primary value axis 30 px tall, so 18 categories label every one with no legend
+  // (a slot of 282 px / 18 over the 15 px of a label line) and every second one once the legend is counted.
+  const CATEGORIES = Array.from({ length: 18 }, (_, index) => `category-${String(index + 1).padStart(2, '0')}`);
+  const ticksOfY = (container: HTMLElement) => [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+
+  it('thins the category labels of a horizontal chart with a legend by the height the legend takes, and not without one', () => {
+    // A spy of its own, on top of the file's beforeEach and untouched by it: recharts measures every text in one
+    // hidden span, so the span gets the chart's own estimate, the legend wrapper the 40 px height a browser measures
+    // here, and everything else its real box.
+    const real = Element.prototype.getBoundingClientRect;
+    const spanSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('recharts-legend-wrapper')) {
+        const width = 640;
+        const height = 40;
+        return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
+      }
+      if (this.id === 'recharts_measurement_span') {
+        const width = (this.textContent ?? '').length * TICK_CHAR_WIDTH;
+        return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+      }
+      return real.call(this);
+    });
+    try {
+      const { container, unmount } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withLegend = ticksOfY(container);
+      unmount();
+      const plain = render(<CartesianChart payload={{ render: { orientation: 'horizontal', legend_position: 'none', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withoutLegend = ticksOfY(plain.container);
+      plain.unmount();
+      expect(withoutLegend, 'every category is labelled with no legend').toHaveLength(CATEGORIES.length);
+      expect(withLegend, 'the legend takes room from the plot, so the axis labels every second category').toHaveLength(CATEGORIES.length / 2);
+      expect(withLegend).toEqual(CATEGORIES.filter((_, index) => index % 2 === 0));
+    } finally {
+      spanSpy.mockRestore();
+    }
+  });
+});

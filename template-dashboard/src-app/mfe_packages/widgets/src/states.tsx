@@ -61,10 +61,13 @@ export interface WidgetTexts {
   radar: { axis: string };
   /**
    * A treemap_chart: the headings of the group column and (with show_share) the share column in its text alternative
-   * and data view, the name of the group the items without one go under, and the words after a tile's share in its
-   * tooltip.
+   * and data view, the name of the group the items without one go under, the words after a tile's share in its
+   * tooltip, and the note on the items below 0 the treemap draws no tile for, in the singular and in the plural (no
+   * plural rule exists in these texts, so the widget picks by count). The two note callbacks are optional: a host
+   * whose texts object predates them, written out in full without them, keeps type-checking, and its object renders
+   * negative treemap values with the English defaults instead of failing.
    */
-  treemap: { group: string; share: string; other: string; ofTotal: string };
+  treemap: { group: string; share: string; other: string; ofTotal: string; belowZeroOne?: (count: string) => string; belowZeroMany?: (count: string) => string };
   /**
    * A waterfall_chart: the headings of the change and running total columns in its text alternative and data view,
    * and the names of its three bar tones in its legend, an increase, a decrease and a total.
@@ -94,7 +97,7 @@ export interface WidgetTexts {
   };
 }
 
-export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']> } = {
+export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']>; treemap: Required<WidgetTexts['treemap']> } = {
   empty: 'No data to show',
   cannotBeShown: 'This widget cannot be shown',
   showData: 'Show data',
@@ -117,7 +120,14 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['g
   pie: { total: 'Total' },
   funnel: { conversion: 'Conversion', ofPrevious: 'of the previous stage' },
   radar: { axis: 'Axis' },
-  treemap: { group: 'Group', share: 'Share', other: 'Other', ofTotal: 'of the total' },
+  treemap: {
+    group: 'Group',
+    share: 'Share',
+    other: 'Other',
+    ofTotal: 'of the total',
+    belowZeroOne: (count) => `${count} item below 0 is not shown`,
+    belowZeroMany: (count) => `${count} items below 0 are not shown`,
+  },
   waterfall: { change: 'Change', running: 'Running total', increase: 'Increase', decrease: 'Decrease', total: 'Total' },
   feed: { name: 'Activity', showMore: 'Show more', tone: { neutral: 'Neutral', success: 'Success', warning: 'Warning', danger: 'Error', info: 'Info' } },
   link: { newTab: 'opens in a new tab' },
@@ -176,10 +186,12 @@ export function WidgetCannotBeShown({ texts, problem }: { texts: WidgetTexts; pr
   );
 }
 
-/** A text alternative of the values a widget shows only as graphics, for assistive technology. */
-export function ValuesText({ caption, columns, rows }: { caption: string; columns: string[]; rows: string[][] }) {
+/** A text alternative of the values a widget shows only as graphics, for assistive technology. `note` adds a word of
+ * its own above the table, as a treemap names the items it draws no tile for. */
+export function ValuesText({ caption, columns, rows, note }: { caption: string; columns: string[]; rows: string[][]; note?: string }) {
   return (
     <VisuallyHidden>
+      {note ? <p>{note}</p> : null}
       <table>
         <caption>{caption}</caption>
         <thead>

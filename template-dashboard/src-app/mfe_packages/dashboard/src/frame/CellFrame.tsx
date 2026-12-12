@@ -1,4 +1,4 @@
-import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -407,6 +407,96 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
 
 // @cpt-dod:cpt-frontx-dashboard-dod-dashboard-runtime-frame:p1
 /**
+ * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
+ * lines still cut makes the line a button that shows the whole text, by click, tap, Enter or Space, and cuts it
+ * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
+ * height capped at six lines of the description's typography, and at the room the card leaves under it down to the
+ * card's inner bottom edge when that is smaller (never below its collapsed two lines), measured from the card's and
+ * the line's own rectangles on the expand and again when the line, the card or the header it sits in is resized, and
+ * it scrolls the rest inside itself, so a short cell keeps the whole text reachable. A text that fits stays plain
+ * text, with no button. While the line holds the keyboard focus it keeps its button through a resize, so the focus
+ * does not drop to the page; on a blur the measure runs again.
+ */
+function DescriptionLine({ text }: { text: string }) {
+  const line = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  // The room the card leaves the expanded line, in pixels, under its six-line cap; null while collapsed, so the
+  // stylesheet's own cap applies.
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = line.current;
+    if (!element) return undefined;
+    if (!expanded) {
+      setRoom(null);
+      // The whole text never overflows the line without the clamp, so the line keeps its button until the viewer
+      // collapses it again, and a re-run on the text re-measures a changed description.
+      // A focused line keeps its button: the measure would drop its role and Tab stop and lose the focus. The tree the
+      // line itself belongs to tells where focus is: in a shadow root the document names the shadow host, not the line.
+      const measure = () => {
+        const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
+        if (active === element) return;
+        setCut(element.scrollHeight > element.clientHeight);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    // The card clips its overflow, so the room the expanded line may take ends at the card's inner bottom edge: the
+    // card's own rectangle less its bottom border, down from the line's top. The measure runs on the expand and on
+    // every resize the observer reports, so a resized cell keeps the whole text reachable; the two collapsed lines
+    // stay the floor, which the inline cap keeps with the stylesheet's six-line cap. The line's own box comes from
+    // its text and the inline cap alone, so a shorter card moves no box of the line: the card, whose height a grid
+    // row or a host container sets, and the header, whose rewrap moves the line's top, are watched with it.
+    const measure = () => {
+      const card = element.closest<HTMLElement>('[data-cell-frame="card"]');
+      if (!card) return;
+      const border = parseFloat(element.ownerDocument.defaultView?.getComputedStyle(card).borderBottomWidth ?? '') || 0;
+      const left = card.getBoundingClientRect().bottom - border - element.getBoundingClientRect().top;
+      setRoom(Number.isFinite(left) ? Math.max(left, 0) : null);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const card = element.closest<HTMLElement>('[data-cell-frame="card"]');
+    if (card) observer.observe(card);
+    const header = element.closest<HTMLElement>('[data-cell-frame="header"]');
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  const toggle = () => setExpanded((open) => !open);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A held key repeats its keydown: the line toggles once per press, so a repeat only skips the toggle. The keydown
+    // itself is cancelled either way, or a held Space would keep the browser's own scroll of the page.
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    toggle();
+  };
+  // The focus held the button while the cell changed around it: on a blur a collapsed line that now fits drops it,
+  // and an expanded one keeps it until the viewer collapses it.
+  const onBlur = () => {
+    const element = line.current;
+    if (element && !expanded) setCut(element.scrollHeight > element.clientHeight);
+  };
+  // The clamped line itself takes the button role: a <button> does not take the line clamp in every browser.
+  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  // While expanded the room the card leaves caps the line further than the stylesheet's six lines, inside the two
+  // collapsed lines as the floor; collapsed, the stylesheet's own cap applies unchanged.
+  const capped = expanded && room !== null
+    ? {
+        maxBlockSize: `max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), ${room}px))`,
+      }
+    : undefined;
+  return (
+    <CardDescription ref={line} className={styles.descriptionLine} style={capped} {...control} onBlur={onBlur}>
+      {text}
+    </CardDescription>
+  );
+}
+
+/**
  * The frame the dashboard root draws around every cell whose `frame` is not false: the widget's title,
  * its optional description (a line under the title, or a badge beside the cell's actions), the loader, the
  * cannot-be-shown state, the host's actions and, only when the cell has a larger view, the button that opens it in an
@@ -434,8 +524,9 @@ export function CellFrame({
   /** A short text; without it the header shows the title alone. */
   description?: string;
   /**
-   * `line` (the default): the description is a line under the title, one line with an ellipsis, the full text in its
-   * title attribute. `badge`: a badge beside the cell's actions, on the title's row, so it takes 4 px of the body's height in place of the line's 24 px.
+   * `line` (the default): the description is a line under the title, wrapped to at most two lines and cut with an
+   * ellipsis; a text the two lines still cut makes the line a button that shows the whole text and cuts it again.
+   * `badge`: a badge beside the cell's actions, on the title's row, so it takes 4 px of the body's height in place of the line's one or two lines.
    */
   descriptionDisplay?: DescriptionDisplay;
   /** `sm` (the default) or `default`; a frameless cell starts its content where the cards of that size start theirs. */
@@ -530,13 +621,9 @@ export function CellFrame({
       aria-busy={state === 'loading' || undefined}
     >
       {title || description || largerView || hostActions ? (
-        <CardHeader className={headerClass}>
+        <CardHeader data-cell-frame="header" className={headerClass}>
           {title ? <CardTitle>{title}</CardTitle> : null}
-          {description && !badge ? (
-            <CardDescription className={styles.descriptionLine} title={description}>
-              {description}
-            </CardDescription>
-          ) : null}
+          {description && !badge ? <DescriptionLine key={description} text={description} /> : null}
           {withBadge || hostActions || larger ? (
             <CardAction className={hostActions ? `${styles.actions} ${styles.withHostActions}` : withBadge ? styles.actions : undefined}>
               {withBadge ? <DescriptionBadge text={withBadge} title={title} name={texts.description?.trim() ? texts.description : DEFAULT_FRAME_TEXTS.description} container={inHeader} /> : null}
