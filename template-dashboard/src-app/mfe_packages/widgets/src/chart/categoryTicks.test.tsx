@@ -282,6 +282,33 @@ describe('cartesian_chart labels at the edges of a category axis', () => {
     expect(xOf(last) + TICK_TEXT_HEIGHT * sine, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
   });
 
+  it('keeps the last level label of a narrow chart inside the room the edge reservation makes for it', () => {
+    // A narrow chart: 174 px less the 44 px y axis and the 8 px right margin leaves a level plot of 122 px, a slot of
+    // about 40.7 px over 3 rows of 6 characters. The reservation judges the labels on that plot and keeps 17 px for
+    // the half of the last one; the room it keeps raises the drawn step to 2, and the step's own room would let the
+    // whole 6-character label show, which needs 19.5 px and would run past the chart's edge.
+    class NarrowObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        const rect = { width: 174, height: 320, top: 0, left: 0, right: 174, bottom: 320, x: 0, y: 0 };
+        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', NarrowObserver);
+    try {
+      const { chartWidth, last, xOf, widthOf } = drawn(['alpha', 'bravo', 'charlie'], 'line', {});
+      expect(last.textContent, 'the last label is drawn').toBe('charlie');
+      expect(xOf(last) + widthOf(last) / 2, `should not pass the right edge: ${last.textContent}`).toBeLessThanOrEqual(chartWidth);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the plot of a bar chart as wide whatever its last label, which stands in the middle of its band', () => {
     const plotRightOf = (names: string[]) => drawn(names, 'bar', { tick_labels: 'every' }).plotRight;
     expect(plotRightOf(MONTHS)).toBe(plotRightOf(['A', 'B', 'C']));

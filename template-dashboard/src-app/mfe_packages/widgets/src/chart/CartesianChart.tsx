@@ -1147,19 +1147,44 @@ export function CartesianChart({
   const needed = horizontal ? TICK_TEXT_HEIGHT : level ? Math.min(longest, MIN_LABEL_CHARS + 1) * TICK_CHAR_WIDTH + 8 : TICK_TEXT_HEIGHT / sine;
   const edgeStep = edgeSlot > 0 ? Math.max(1, Math.ceil(needed / edgeSlot)) : 1;
   const edgeChars = level ? charsIn(edgeStep * edgeSlot - 8) : turnedChars;
-  // The half of a level edge label that runs past its tick, its cut judged on the widest plot.
-  const halfLabelOf = (row: Row | undefined) => Math.ceil((cutLabel(tickText(row?.x ?? null), edgeChars).length * TICK_CHAR_WIDTH) / 2);
-  const leftOverhang = horizontal ? 0 : edgeTicks && level ? leftMarginOf(halfLabelOf(rows[0])) : overhangOf(angle, firstLabel);
-  // The step the axis names its ticks by, judged before the room at the right edge is known. That room is kept for
-  // the last label only when the axis draws it, and the drawn step is read off the plot the room leaves, so the two
-  // depend on each other; judged without the room, the step never runs behind the drawn one: keeping the room
-  // narrows the plot and can only raise the step, and without the room the two are the same step.
-  const openSlot = !horizontal && rows.length > 0 ? (levelPlotWidth - leftOverhang) / rows.length : 0;
-  const openStep = openSlot > 0 ? Math.max(1, Math.ceil(needed / openSlot)) : 1;
-  // The axis names every edgeStep-th or openStep-th category from the first, so the last edge label is drawn when
-  // the last row is one of them, whatever step the axis ends up drawing by.
-  const lastLabelled = edgeTicks && rows.length > 0 && ((rows.length - 1) % edgeStep === 0 || (rows.length - 1) % openStep === 0);
-  const rightOverhang = !lastLabelled ? 0 : Math.max(0, (level ? halfLabelOf(rows[rows.length - 1]) : Math.ceil(TICK_TEXT_HEIGHT * sine)) - (secondary ? secondaryWidth : 8));
+  // The half of a level edge label that runs past its tick, cut to the cap it is judged by.
+  const halfLabelOf = (row: Row | undefined, chars: number) => Math.ceil((cutLabel(tickText(row?.x ?? null), chars).length * TICK_CHAR_WIDTH) / 2);
+  // The room the edges keep, judged for labels cut to `chars`: the left overhang for the first label, the right one
+  // for the last label the drawn step names.
+  const reservedOf = (chars: number) => {
+    const left = horizontal ? 0 : edgeTicks && level ? leftMarginOf(halfLabelOf(rows[0], chars)) : overhangOf(angle, firstLabel);
+    // The step the axis names its ticks by, judged before the room at the right edge is known. That room is kept for
+    // the last label only when the axis draws it, and the drawn step is read off the plot the room leaves, so the two
+    // depend on each other; judged without the room, the step never runs behind the drawn one: keeping the room
+    // narrows the plot and can only raise the step, and without the room the two are the same step.
+    const openSlot = !horizontal && rows.length > 0 ? (levelPlotWidth - left) / rows.length : 0;
+    const openStep = openSlot > 0 ? Math.max(1, Math.ceil(needed / openSlot)) : 1;
+    // The axis names every edgeStep-th or openStep-th category from the first, so the last edge label is drawn when
+    // the last row is one of them, whatever step the axis ends up drawing by.
+    const lastLabelled = edgeTicks && rows.length > 0 && ((rows.length - 1) % edgeStep === 0 || (rows.length - 1) % openStep === 0);
+    const right = !lastLabelled ? 0 : Math.max(0, (level ? halfLabelOf(rows[rows.length - 1], chars) : Math.ceil(TICK_TEXT_HEIGHT * sine)) - (secondary ? secondaryWidth : 8));
+    return { left, right };
+  };
+  // The cap the level labels are cut to and the room the edges keep for them size each other: the room narrows the
+  // plot, which can raise the step and with it the cap, and a label wider than the room kept for it runs past the
+  // chart. The two settle together, the cap raised until the room made for it keeps it, and the labels are cut to
+  // the settled cap, so a drawn edge label is never wider than the room its edge keeps.
+  const edgeCapOf = () => {
+    let chars = edgeChars;
+    let room = reservedOf(chars);
+    for (let pass = 0; pass < 4; pass += 1) {
+      const slot = rows.length > 0 ? (levelPlotWidth - room.left - room.right) / rows.length : 0;
+      const step = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
+      const next = level ? charsIn(step * slot - 8) : turnedChars;
+      if (next === chars) return { chars, ...room };
+      chars = next;
+      room = reservedOf(chars);
+    }
+    return { chars, ...room };
+  };
+  const edge = edgeCapOf();
+  const leftOverhang = edge.left;
+  const rightOverhang = edge.right;
   // A horizontal chart writes its categories beside the plot: the axis takes their width, up to a third of the chart.
   const categoryWidth = Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + 12, Math.max(48, Math.round(width / 3))) + (render.x_axis?.label ? AXIS_TITLE : 0);
   // A value axis along a horizontal chart is as tall as its ticks, and its own title when it has one.
@@ -1186,7 +1211,7 @@ export function CartesianChart({
   // A value or time axis draws its own few number ticks, which minTickGap keeps apart.
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
-  const labelChars = horizontal ? charsIn(categoryWidth - 12 - (render.x_axis?.label ? AXIS_TITLE : 0)) : level ? charsIn(tickStep * slot - 8) : turnedChars;
+  const labelChars = horizontal ? charsIn(categoryWidth - 12 - (render.x_axis?.label ? AXIS_TITLE : 0)) : level ? Math.min(charsIn(tickStep * slot - 8), edge.chars) : turnedChars;
   const categoryTick = (base: typeof TICK) => (props: TextProps & { payload?: { value?: string | number } }) => {
     const full = tickText(props.payload?.value ?? null);
     return <CategoryTick {...props} {...base} full={full} shown={cutLabel(full, labelChars)} />;
