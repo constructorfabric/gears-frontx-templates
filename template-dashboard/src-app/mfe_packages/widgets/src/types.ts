@@ -108,7 +108,7 @@ export interface PieRender {
   center?: 'none' | 'total';
   /** A short caption under the total; with `center: total` only. */
   center_label?: string;
-  /** What a slice writes on itself: `value` its delivered value, `share` its percent of the sum of the slices above 0, `none` the default; a slice too small for its text writes nothing. */
+  /** What a slice writes on itself: `value` its delivered value, `share` its percent of the sum of the slices above 0, `none` the default; a slice whose text does not fit inside it, judged by its chord and the rectangle the text covers against the ring, writes nothing. */
   slice_labels?: 'none' | 'value' | 'share';
 }
 

@@ -126,7 +126,7 @@
                 "share"
               ],
               "default": "none",
-              "description": "What a slice writes on itself, at the middle of its ring: value, its delivered value formatted by value_format; share, its percent of the sum of the slices above 0; none. A slice whose text does not fit it there writes none, and a slice at or below 0 writes no share. The tooltip, the legend and the text alternative still name every slice. Without it, none."
+              "description": "What a slice writes on itself, at the middle of its ring: value, its delivered value formatted by value_format; share, its percent of the sum of the slices above 0; none. A slice whose text does not fit it there, judged by the slice's arc at the middle of its ring, the ring's width and the rectangle the text covers against the ring's inner and outer radius, writes none, and a slice at or below 0 writes no share. The tooltip, the legend and the text alternative still name every slice. Without it, none."
             }
           }
         }

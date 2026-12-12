@@ -29,6 +29,17 @@ describe('sliceLabelPoint', () => {
     expect(sliceLabelPoint('25%', 100, 100, 45, 0.25, 60, 80)).not.toBeNull();
   });
 
+  it('refuses a text whose positioned rectangle leaves the ring of a donut', () => {
+    // Four equal slices of 123456789: the text is 11 characters, 66 px wide, and the chord of a quarter slice at the
+    // middle of a 60 to 80 px ring is about 99 px, so the chord alone accepts it. At the mid angle of 45 degrees the
+    // horizontal text reaches radii of about 47 to 99 px, while the ring covers only 60 to 80 px.
+    expect(sliceLabelPoint('123,456,789', 100, 100, 45, 0.25, 60, 80)).toBeNull();
+    // A short label still fits a thicker ring: its rectangle stays inside the 60 to 80 px ring.
+    expect(sliceLabelPoint('25%', 100, 100, 45, 0.25, 60, 80)).not.toBeNull();
+    // The same long text fits a full pie of the same outer radius, whose label radius is well inside it.
+    expect(sliceLabelPoint('123,456,789', 100, 100, 45, 0.25, 0, 300)).not.toBeNull();
+  });
+
   it('refuses an empty text and a slice with no room at all', () => {
     expect(sliceLabelPoint('', 100, 100, 45, 0.5, 0, 80)).toBeNull();
     expect(sliceLabelPoint('25%', 100, 100, 45, 0, 0, 80)).toBeNull();
