@@ -167,6 +167,24 @@ describe('CellFrame', () => {
     }
   });
 
+  it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      // fireEvent answers whether the browser default survived: a repeat the keydown leaves alone scrolls the page.
+      expect(fireEvent.keyDown(toggle, { key: ' ', repeat: true })).toBe(false);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(fireEvent.keyDown(toggle, { key: ' ' })).toBe(false);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('keeps the button of a focused collapsed line the cell widens to fit, and drops it after the line blurs', async () => {
     const user = userEvent.setup();
     // As for the badge: the observers the frame keeps live, and a resize of the cell fires them.

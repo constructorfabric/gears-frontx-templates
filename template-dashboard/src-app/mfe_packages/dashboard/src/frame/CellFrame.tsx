@@ -436,9 +436,11 @@ function DescriptionLine({ text }: { text: string }) {
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // A held key repeats its keydown: the line toggles once per press, so a repeat changes nothing.
-    if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+    // A held key repeats its keydown: the line toggles once per press, so a repeat only skips the toggle. The keydown
+    // itself is cancelled either way, or a held Space would keep the browser's own scroll of the page.
+    if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
+    if (event.repeat) return;
     toggle();
   };
   // The focus held the button while the cell changed around it: on a blur a collapsed line that now fits drops it,
