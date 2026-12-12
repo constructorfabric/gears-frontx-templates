@@ -54,7 +54,7 @@ export interface CartesianRender {
   y_axis?: { type?: 'value' | 'log'; label?: string };
   y_axis_secondary?: { type?: 'value' | 'log'; label?: string; unit?: string };
   legend_position?: LegendPosition;
-  /** Values written at the bars' ends (below a bar that grows down): `auto` writes every one where a single stack or a single bar series fills the room its row stands in, the category band on a category axis and the narrowest gap between the drawn bars on a value or time axis, and thins them there to every 2nd, 3rd and so on bar where a label would touch the next one; with bars side by side it writes a value only while it fits its bar; under `auto` a segment of a stack writes no label where the stack draws another segment over its label's place. */
+  /** Values written at the bars' ends (below a bar that grows down): `auto` writes every one where a single stack or a single bar series fills the room its row stands in, the category band on a category axis and the narrowest gap between the drawn bars on a value or time axis, where bars that share one x position leave no gap, so only the first of them writes its value, and thins them there to every 2nd, 3rd and so on bar where a label would touch the next one; with bars side by side it writes a value only while it fits its bar; under `auto` a segment of a stack writes no label where the stack draws another segment over its label's place. */
   value_labels?: 'auto' | 'always' | 'never';
   /** What a value label of a stacked bar shows: `segments` (the default) each segment's value, `total` one sum per stack at its end. */
   stack_labels?: 'segments' | 'total';

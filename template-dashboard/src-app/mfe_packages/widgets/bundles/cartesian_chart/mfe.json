@@ -370,7 +370,7 @@
                 "never"
               ],
               "default": "never",
-              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto, which writes every one where a single stack or a single bar series fills the room its row stands in and thins them there to every 2nd, 3rd and so on bar where a label would touch the next one, the room being the category band on a category axis and the narrowest gap between the drawn bars on a value or time axis, where the bars stand at their x values; with bars side by side it writes a value only while it fits its bar; under auto a segment of a stack writes no label where the stack draws another segment over its label's place. Without it, never."
+              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto, which writes every one where a single stack or a single bar series fills the room its row stands in and thins them there to every 2nd, 3rd and so on bar where a label would touch the next one, the room being the category band on a category axis and the narrowest gap between the drawn bars on a value or time axis, where the bars stand at their x values and bars that share one x position leave no gap, so only the first of them writes its value; with bars side by side it writes a value only while it fits its bar; under auto a segment of a stack writes no label where the stack draws another segment over its label's place. Without it, never."
             },
             "stack_labels": {
               "enum": [

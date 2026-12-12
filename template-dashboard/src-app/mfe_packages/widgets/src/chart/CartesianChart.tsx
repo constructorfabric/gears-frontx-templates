@@ -1233,8 +1233,9 @@ export function CartesianChart({
   const valuesFit = barSlots <= 1 || valueRoom <= barWidth;
   // The room one step of rows leaves the labels. On a category axis the bars stand evenly in their slots, so the
   // slot judges it. On a value or time axis the bars stand at their x values, so the narrowest gap between the
-  // drawn bars does, mapped to the pixels the axis spans the data over: bars a step apart in the data can still
-  // touch. Bars that share a position leave no gap, and only the first label then writes.
+  // drawn bars does, mapped to the pixels the axis spans its own domain over: bars a step apart in the data can
+  // still touch, and line points or whole-second ticks can stretch that domain past the bars, which narrows the
+  // pixels a gap of the bars holds. Bars that share a position leave no gap, and only the first label then writes.
   const valueSlot = () => {
     if (horizontal || categories || plotWidth <= 0) return slot;
     const at = rows
@@ -1244,9 +1245,23 @@ export function CartesianChart({
     const least = Math.min(...at);
     const most = Math.max(...at);
     if (!(most > least)) return 0;
+    // The extent the axis really draws: the whole-second ticks it takes stand past the data, and without them the
+    // domain is the data's own bounds over every row, which the rows of a line or an area stretch past the bars.
+    let from = Infinity;
+    let to = -Infinity;
+    for (const row of rows) {
+      const x = Number(row.x);
+      if (x < from) from = x;
+      if (x > to) to = x;
+    }
+    if (xSecondTicks) {
+      from = xSecondTicks[0];
+      to = xSecondTicks[xSecondTicks.length - 1];
+    }
+    if (!(to > from)) return 0;
     const sorted = [...at].sort((left, right) => left - right);
     let gap = Infinity;
-    for (let index = 1; index < sorted.length; index += 1) gap = Math.min(gap, ((sorted[index] - sorted[index - 1]) / (most - least)) * plotWidth);
+    for (let index = 1; index < sorted.length; index += 1) gap = Math.min(gap, ((sorted[index] - sorted[index - 1]) / (to - from)) * plotWidth);
     return gap;
   };
   const valueStepOf = () => {

@@ -1361,4 +1361,81 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
     const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto' }, data }} />);
     expect(labelsOf(container).map((label) => label.text)).toEqual(Array.from({ length: 15 }, () => '100'));
   });
+
+  // One bar series at x 0, 4 and 100, and a line with points between the two close bars: the rows of the line stand
+  // between the bars and write no label of their own, so the step must count the bars, not the rows.
+  const MIXED: CartesianData = {
+    series: [
+      { name: 'Runs', points: [{ x: 0, y: 1000 }, { x: 4, y: 1000 }, { x: 100, y: 1000 }] },
+      { name: 'Trend', points: [{ x: 1, y: 1000 }, { x: 2, y: 1000 }, { x: 3, y: 1000 }, { x: 50, y: 1000 }] },
+    ],
+  };
+
+  it('thins the bar values of a mixed chart by the bars, so a line row between two bars parts them no further', () => {
+    // The narrowest gap between the drawn bars is 4 of the 100 the axis spans, about 23 px of the plot, which
+    // cannot hold the 34 px two "1,000" labels need, so the step is 2 and only every second bar writes.
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }, { name: 'Trend', type: 'line' }], value_labels: 'auto', max_bar_width: 20 },
+          data: MIXED,
+        }}
+      />,
+    );
+    const labels = labelsOf(container);
+    expect(labels.length, 'some labels are written').toBeGreaterThan(0);
+    const sorted = [...labels].sort((left, right) => left.at - right.at);
+    for (let at = 1; at < sorted.length; at += 1) {
+      const room = ((sorted[at - 1].text.length + sorted[at].text.length) / 2) * LABEL_CHAR_WIDTH;
+      expect(sorted[at].at - sorted[at - 1].at, `labels ${sorted[at - 1].text} and ${sorted[at].text} keep apart`).toBeGreaterThanOrEqual(room);
+    }
+  });
+
+  it('thins the bar values by the room the axis really spans, which line points stretch past the bars', () => {
+    // Two bars at x 0 and 100, and a line whose points at -1000 and 1100 stretch the axis over 21 times the bars'
+    // own span: the bars stand about 28 px apart on the plot, so both labels would lie on each other.
+    const data: CartesianData = {
+      series: [
+        { name: 'Runs', points: [{ x: 0, y: 1000 }, { x: 100, y: 1000 }] },
+        { name: 'Trend', points: [{ x: -1000, y: 1000 }, { x: 1100, y: 1000 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }, { name: 'Trend', type: 'line' }], value_labels: 'auto', max_bar_width: 20 },
+          data,
+        }}
+      />,
+    );
+    const labels = labelsOf(container);
+    expect(labels.length, 'some labels are written').toBeGreaterThan(0);
+    const sorted = [...labels].sort((left, right) => left.at - right.at);
+    for (let at = 1; at < sorted.length; at += 1) {
+      const room = ((sorted[at - 1].text.length + sorted[at].text.length) / 2) * LABEL_CHAR_WIDTH;
+      expect(sorted[at].at - sorted[at - 1].at, `labels ${sorted[at - 1].text} and ${sorted[at].text} keep apart`).toBeGreaterThanOrEqual(room);
+    }
+  });
+
+  it('writes the first bar value where bars share one x position and the step has no room', () => {
+    // Two bars at the same x leave no gap between the drawn bars, so the step has no room and only the first bar
+    // writes; the row before them holds only a line point, so the one label cannot stand there either.
+    const data: CartesianData = {
+      series: [
+        { name: 'Runs', points: [{ x: 5, y: 1000 }, { x: 5, y: 1000 }] },
+        { name: 'Trend', points: [{ x: 0, y: 1000 }, { x: 5, y: 1000 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }, { name: 'Trend', type: 'line' }], value_labels: 'auto', max_bar_width: 20 },
+          data,
+        }}
+      />,
+    );
+    const labels = labelsOf(container);
+    expect(labels.length, 'the first bar writes its value').toBe(1);
+    expect(labels[0].text.length, 'the label carries a value').toBeGreaterThan(0);
+  });
 });
