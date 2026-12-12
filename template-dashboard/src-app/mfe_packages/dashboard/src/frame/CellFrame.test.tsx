@@ -6,30 +6,45 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CellFrame, DEFAULT_FRAME_TEXTS, type CellAction, type CellState, type LargerView } from './CellFrame';
 
 /**
- * A ResizeObserver stub that keeps every live observer in a set and fires its callback as the element is first
- * observed; `resize` fires them all again, as a resize of the cell would. jsdom lays nothing out, so the observers
- * only carry the changes the tests spy on the measures of.
+ * A ResizeObserver stub that keeps every live observer in a set, records what each one watches, and fires its callback
+ * as an element is observed; `resize()` fires them all again, as a resize of the cell would, and `resize(target)`
+ * fires only the observers that watch that element, as a resize of that element alone would. jsdom lays nothing out,
+ * so the observers only carry the changes the tests spy on the measures of.
  */
 const liveObservers = () => {
   const live = new Set<RecordingObserver>();
   class RecordingObserver {
     readonly callback: ResizeObserverCallback;
+    // The elements this observer watches: a resize of one of them is a change this observer reports.
+    readonly targets = new Set<Element>();
     // One fire of its own per observer, so a resize reaches every observed element at once.
     readonly fire = () => this.callback([], this as unknown as ResizeObserver);
     constructor(callback: ResizeObserverCallback) {
       this.callback = callback;
     }
-    observe() {
+    observe(target: Element) {
+      this.targets.add(target);
       live.add(this);
       this.fire();
     }
-    unobserve() {}
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
     disconnect() {
       live.delete(this);
     }
   }
   vi.stubGlobal('ResizeObserver', RecordingObserver);
-  return { live, resize: () => act(() => [...live].forEach((observer) => observer.fire())) };
+  return {
+    live,
+    resize: (target?: Element) =>
+      act(() =>
+        [...live].forEach((observer) => {
+          if (target && !observer.targets.has(target)) return;
+          observer.fire();
+        }),
+      ),
+  };
 };
 
 /**
@@ -292,27 +307,56 @@ describe('CellFrame', () => {
     expect(line!.body).toContain('overflow-y: auto');
   });
 
-  it('caps an expanded line at the room the card leaves under it, and measures again on a resize', () => {
+  it('caps an expanded line at the room the card leaves under it, and measures again when the card or its header resizes', () => {
+    // The stub records what each observer watches, so the resize below reaches only the observers that watch the
+    // card: the line's own box comes from its text and its inline cap alone, so a card that grows shorter around it
+    // moves no box of the line, and an observer of the line alone would never measure again.
     const observers = liveObservers();
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    const rectOf = (element: HTMLElement) => vi.spyOn(element, 'getBoundingClientRect');
+    let cardRect: ReturnType<typeof rectOf> | undefined;
+    let lineRect: ReturnType<typeof rectOf> | undefined;
     try {
       const long = 'Merge commits are left out, and a repository counts from its first sync';
       const { container } = render(<CellFrame title="Orders" description={long} state="shown" />);
-      const card = container.querySelector('[data-cell-frame="card"]')!;
+      const card = container.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+      const header = container.querySelector<HTMLElement>('[data-cell-frame="header"]')!;
       const line = screen.getByText(long);
       // A card that ends at y 176 with the line starting at y 93: the room under the line is 83 px, about three
       // lines of the description's typography, under the six-line cap the stylesheet keeps as the default.
-      vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ bottom: 176, top: 0 } as DOMRect);
-      vi.spyOn(line, 'getBoundingClientRect').mockReturnValue({ top: 93 } as DOMRect);
+      cardRect = rectOf(card).mockReturnValue({ bottom: 176, top: 0 } as DOMRect);
+      lineRect = rectOf(line).mockReturnValue({ top: 93 } as DOMRect);
       fireEvent.click(screen.getByRole('button', { name: long, expanded: false }));
       const toggle = screen.getByRole('button', { name: long, expanded: true });
-      expect(toggle.getAttribute('style')).toContain('83px');
-      // A resize of the cell measures again: a shorter card caps the line lower.
-      vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ bottom: 143, top: 0 } as DOMRect);
-      observers.resize();
+      // The inline cap keeps the two collapsed lines as the floor and the stylesheet's six lines as the ceiling, and
+      // puts the measured room between them.
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 83px));',
+      );
+      // The card and the header the line sits in are watched with it: a shorter card, from a grid row or a host
+      // container the card follows, and a header that rewraps move no box of the line, and the measure still runs.
+      expect([...observers.live].some((observer) => observer.targets.has(card))).toBe(true);
+      expect([...observers.live].some((observer) => observer.targets.has(header))).toBe(true);
+      // A resize of the card measures again: a shorter card caps the line lower.
+      cardRect.mockReturnValue({ bottom: 143, top: 0 } as DOMRect);
+      observers.resize(card);
       expect(toggle.getAttribute('style')).toContain('50px');
+      // A room below the two collapsed lines stops at that floor.
+      cardRect.mockReturnValue({ bottom: 50, top: 0 } as DOMRect);
+      observers.resize(card);
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 0px));',
+      );
+      // A room past the six lines stops at that cap.
+      cardRect.mockReturnValue({ bottom: 400, top: 0 } as DOMRect);
+      observers.resize(card);
+      expect(toggle.getAttribute('style')).toBe(
+        'max-block-size: max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), 307px));',
+      );
     } finally {
+      cardRect?.mockRestore();
+      lineRect?.mockRestore();
       scroll.mockRestore();
       client.mockRestore();
       vi.unstubAllGlobals();

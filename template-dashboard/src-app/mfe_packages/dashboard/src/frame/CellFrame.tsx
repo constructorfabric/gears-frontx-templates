@@ -412,8 +412,8 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
  * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
  * height capped at six lines of the description's typography, and at the room the card leaves under it down to the
  * card's inner bottom edge when that is smaller (never below its collapsed two lines), measured from the card's and
- * the line's own rectangles on the expand and again on a resize, and it scrolls the rest inside itself, so a short
- * cell keeps the whole text reachable. A text that fits stays plain
+ * the line's own rectangles on the expand and again when the line, the card or the header it sits in is resized, and
+ * it scrolls the rest inside itself, so a short cell keeps the whole text reachable. A text that fits stays plain
  * text, with no button. While the line holds the keyboard focus it keeps its button through a resize, so the focus
  * does not drop to the page; on a blur the measure runs again.
  */
@@ -446,7 +446,9 @@ function DescriptionLine({ text }: { text: string }) {
     // The card clips its overflow, so the room the expanded line may take ends at the card's inner bottom edge: the
     // card's own rectangle less its bottom border, down from the line's top. The measure runs on the expand and on
     // every resize the observer reports, so a resized cell keeps the whole text reachable; the two collapsed lines
-    // stay the floor, which the inline cap keeps with the stylesheet's six-line cap.
+    // stay the floor, which the inline cap keeps with the stylesheet's six-line cap. The line's own box comes from
+    // its text and the inline cap alone, so a shorter card moves no box of the line: the card, whose height a grid
+    // row or a host container sets, and the header, whose rewrap moves the line's top, are watched with it.
     const measure = () => {
       const card = element.closest<HTMLElement>('[data-cell-frame="card"]');
       if (!card) return;
@@ -457,6 +459,10 @@ function DescriptionLine({ text }: { text: string }) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    const card = element.closest<HTMLElement>('[data-cell-frame="card"]');
+    if (card) observer.observe(card);
+    const header = element.closest<HTMLElement>('[data-cell-frame="header"]');
+    if (header) observer.observe(header);
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
@@ -615,7 +621,7 @@ export function CellFrame({
       aria-busy={state === 'loading' || undefined}
     >
       {title || description || largerView || hostActions ? (
-        <CardHeader className={headerClass}>
+        <CardHeader data-cell-frame="header" className={headerClass}>
           {title ? <CardTitle>{title}</CardTitle> : null}
           {description && !badge ? <DescriptionLine key={description} text={description} /> : null}
           {withBadge || hostActions || larger ? (
