@@ -1276,10 +1276,10 @@ export function CartesianChart({
   // label text reads against the fill of the other series, and the kit pairs no text colour with its chart fills that
   // holds in both themes, so auto writes no label at such a place; a label past the outer end of its stack, where the
   // top segment writes, stands clear of every fill and stays. `always` writes every label as before.
-  const labelOverFill = (rowIndex: number, index: number) => {
+  const labelOverFill = (row: Row | undefined, index: number) => {
     if (labels === 'always') return false;
     const stack = stackOf(index);
-    const value = rows[rowIndex]?.[`s${index}`];
+    const value = row?.[`s${index}`];
     if (stack === undefined || typeof value !== 'number' || value === 0) return false;
     // The band each member of the stack draws in this row, from the running total before it to the one after, the way
     // Recharts stacks the bars of one group; a member with no value draws nothing and shifts no total.
@@ -1287,7 +1287,7 @@ export function CartesianChart({
     let total = 0;
     data.series.forEach((_, at) => {
       if (stackOf(at) !== stack) return;
-      const member = rows[rowIndex]?.[`s${at}`];
+      const member = row?.[`s${at}`];
       if (typeof member !== 'number' || member === 0) return;
       const end = total + member;
       bands.push({ index: at, low: Math.min(total, end), high: Math.max(total, end) });
@@ -1335,7 +1335,7 @@ export function CartesianChart({
       if (stack !== undefined) totals.set(stack, top);
       if (stackTotals && stack !== undefined && typeof row[`t${index}`] !== 'number') return [];
       // A label auto drops stands nowhere, so an end label keeps no box clear of it.
-      if (labelOverFill(rowIndex, index)) return [];
+      if (labelOverFill(row, index)) return [];
       return [{ axis, value: top, below: value < 0 } as LabelledTop];
     });
   };
@@ -1618,7 +1618,11 @@ export function CartesianChart({
                         {/* The label shows the delivered value, also where the bar stands at its share of a percent stack. */}
                         {showValues ? (
                           <LabelList
-                            valueAccessor={(entry: { payload?: Row }, row: number) => (writesValue(row) && !labelOverFill(row, index) ? entry.payload?.[valueKeyOf(index)] : undefined)}
+                            // Recharts hands the accessor the ordinal of the drawn bar among the rectangles that
+                            // survived its filter of the zero-height and missing ones, so the regular-step thinning
+                            // keeps that ordinal, while the stack-overlap check reads the bar's own row from the
+                            // entry's payload, which is the row of the chart data the bar was drawn from.
+                            valueAccessor={(entry: { payload?: Row }, row: number) => (writesValue(row) && !labelOverFill(entry.payload, index) ? entry.payload?.[valueKeyOf(index)] : undefined)}
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}

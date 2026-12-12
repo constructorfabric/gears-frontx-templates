@@ -939,6 +939,20 @@ describe('cartesian_chart value labels over a stacked segment', () => {
     expect(textsOf(container).sort()).toEqual(['2', '3', '7']);
   });
 
+  it('judges a segment of a row whose other members draw no bar by that row, not by the ordinal of the drawn bars', () => {
+    // Mon draws no bar at all (0, 0), so Recharts drops its rectangles before the labels and Read's Tue bar is the
+    // first drawn one: judged by that ordinal the check reads Mon, finds no cover and lets the label through,
+    // although Write's segment of Tue is drawn over its place.
+    const data: CartesianData = {
+      series: [
+        { name: 'Read', points: [{ x: 'Mon', y: 0 }, { x: 'Tue', y: 10 }] },
+        { name: 'Write', points: [{ x: 'Mon', y: 0 }, { x: 'Tue', y: 20 }] },
+      ],
+    };
+    const { container } = render(<CartesianChart payload={{ render: { series: pair(), value_labels: 'auto' }, data }} />);
+    expect(textsOf(container)).toEqual(['20']);
+  });
+
   it('writes every segment label under always, Read included, as before', () => {
     const { container } = render(<CartesianChart payload={{ render: { series: pair(), value_labels: 'always' }, data: IO }} />);
     expect(textsOf(container).sort()).toEqual(['12', '2', '3', '7', '9']);
