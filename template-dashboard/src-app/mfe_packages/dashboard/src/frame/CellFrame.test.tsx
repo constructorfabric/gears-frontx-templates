@@ -32,6 +32,26 @@ const liveObservers = () => {
   return { live, resize: () => act(() => [...live].forEach((observer) => observer.fire())) };
 };
 
+/**
+ * The rules of a css module beside this test whose selector list names the given selector, read as text: jsdom applies
+ * no stylesheet, so a layout rule the behaviour rests on is pinned by reading the file it is written in. A file URL
+ * from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+ */
+const rulesOf = async (file: string, selector: string) => {
+  const here = import.meta.url;
+  const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+  const css = fs.readFileSync(new URL(`./${file}`, here), 'utf8');
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('}')
+    .map((block) => {
+      const at = block.indexOf('{');
+      return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
+    })
+    .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '')
+    .filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes(selector));
+};
+
 describe('CellFrame', () => {
   it('announces the loader as a status and marks the cell busy', () => {
     const { container } = render(<CellFrame title="Orders" state="loading" />);
@@ -252,24 +272,24 @@ describe('CellFrame', () => {
     // token would otherwise overflow the line sideways and be clipped with no ellipsis, and the height measure would
     // never mark it cut. A file URL from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place
     // into a URL of its server.
-    const here = import.meta.url;
-    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
-    const css = fs.readFileSync(new URL('./frame.module.css', here), 'utf8');
-    const rules = css
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .split('}')
-      .map((block) => {
-        const at = block.indexOf('{');
-        return at < 0 ? null : { selector: block.slice(0, at).trim(), body: block.slice(at + 1) };
-      })
-      .filter((rule): rule is { selector: string; body: string } => rule !== null && rule.selector !== '');
-    const line = rules.filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes('.descriptionLine'));
-    expect(line, 'a rule for the description line').toHaveLength(1);
+    const [line] = await rulesOf('frame.module.css', '.descriptionLine');
+    expect(line, 'a rule for the description line').toBeTruthy();
     // The clamp is what makes a long token read as cut at two lines: a rule that only wraps would overflow with no
     // ellipsis and the height measure would never mark it cut.
-    expect(line[0]!.body).toContain('overflow: hidden');
-    expect(line[0]!.body).toContain('-webkit-line-clamp: 2');
-    expect(line[0]!.body).toContain('overflow-wrap: anywhere');
+    expect(line!.body).toContain('overflow: hidden');
+    expect(line!.body).toContain('-webkit-line-clamp: 2');
+    expect(line!.body).toContain('overflow-wrap: anywhere');
+  });
+
+  it('caps an expanded line and scrolls it inside itself, so a short cell keeps the whole text reachable', async () => {
+    // jsdom lays nothing out and applies no stylesheet, so the cap itself is pinned here as text: the expanded line
+    // sits in the card header, the header does not scroll and the card clips its overflow, so an uncapped expanded
+    // description would leave its trailing text neither visible nor scrollable in a short cell. The line stays a
+    // focusable button while expanded, so the scroll inside it stays on the keyboard.
+    const [line] = await rulesOf('frame.module.css', '.descriptionLine[aria-expanded=\'true\']');
+    expect(line, 'a rule for the expanded description line').toBeTruthy();
+    expect(line!.body).toContain('max-block-size');
+    expect(line!.body).toContain('overflow-y: auto');
   });
 
   it('keeps the header of a titled cell without a description exactly as the title alone', () => {

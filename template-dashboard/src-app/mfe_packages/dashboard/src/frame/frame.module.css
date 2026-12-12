@@ -53,10 +53,16 @@
   outline-offset: 2px;
 }
 
-/* The whole text of an expanded line: the clamp is off, and it wraps to as many lines as the text needs. */
+/* The whole text of an expanded line: the clamp is off, and it wraps to as many lines as the text needs. The height
+   stays capped at six lines of the description's own typography and the line scrolls the rest inside itself: the line
+   sits in the card header, the header does not scroll and the card clips its overflow, so an uncapped expanded
+   description would leave its trailing text neither visible nor scrollable in a short cell. The line keeps its button
+   while expanded, so the scroll inside it stays on the keyboard. */
 .descriptionLine[aria-expanded='true'] {
   -webkit-line-clamp: unset;
   line-clamp: none;
+  max-block-size: calc(6 * var(--text-body-line-height));
+  overflow-y: auto;
 }
 
 /* With a description badge or the host's actions the title keeps at least half of the header's width, and the group

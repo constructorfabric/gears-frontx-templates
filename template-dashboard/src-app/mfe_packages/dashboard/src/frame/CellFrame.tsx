@@ -409,7 +409,9 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
 /**
  * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
  * lines still cut makes the line a button that shows the whole text, by click, tap, Enter or Space, and cuts it
- * again; the full text is in the DOM in both states, so a screen reader reads it once. A text that fits stays plain
+ * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
+ * height capped at six lines of the description's typography and scrolls the rest inside itself, so a short cell
+ * keeps the whole text reachable. A text that fits stays plain
  * text, with no button. While the line holds the keyboard focus it keeps its button through a resize, so the focus
  * does not drop to the page; on a blur the measure runs again.
  */
