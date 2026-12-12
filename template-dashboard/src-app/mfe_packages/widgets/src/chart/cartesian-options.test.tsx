@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CartesianData, CartesianRender, CartesianSeriesOption } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
-import { VALUE_LABEL_OFFSET } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_OFFSET } from './labelBox';
 import { seriesColor } from './legend';
 
 /*
@@ -1322,5 +1322,43 @@ describe('cartesian_chart point_labels', () => {
     // The margin right of the plot grows from 16 to the 48 that holds a point label right of the largest value.
     const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'deploys', type: 'line' }], point_labels: 'always' }, data }} />);
     expect(plotOf(container).right).toBe(base - 32);
+  });
+});
+
+describe('cartesian_chart value labels on a value or time x axis', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // One bar series at x 0, 1, 1000, values 100 each: the average slot of the 640 px chart is wide, but the first two
+  // bars stand about half a pixel apart on the axis, so the labels written by the slot would lie on each other.
+  const RUNS: CartesianData = { series: [{ name: 'Runs', points: [{ x: 0, y: 100 }, { x: 1, y: 100 }, { x: 1000, y: 100 }] }] };
+  const TIMES: CartesianData = {
+    series: [{ name: 'Runs', points: [{ x: '2026-01-01T00:00:00Z', y: 100 }, { x: '2026-01-01T00:01:00Z', y: 100 }, { x: '2027-01-01T00:00:00Z', y: 100 }] }],
+  };
+
+  const labelsOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('text.valueLabel')].map((text) => ({ at: Number(text.getAttribute('x')), text: text.textContent ?? '' }));
+
+  it.each<[string, 'value' | 'time', CartesianData]>([
+    ['a value axis', 'value', RUNS],
+    ['a time axis', 'time', TIMES],
+  ])('thins the bar values of %s by the drawn bar positions, so no two labels touch', (_case, type, data) => {
+    const { container } = render(
+      <CartesianChart payload={{ render: { x_axis: { type }, series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto', max_bar_width: 20 }, data }} />,
+    );
+    const labels = labelsOf(container);
+    expect(labels.length, 'some labels are written').toBeGreaterThan(0);
+    const sorted = [...labels].sort((left, right) => left.at - right.at);
+    for (let at = 1; at < sorted.length; at += 1) {
+      const room = ((sorted[at - 1].text.length + sorted[at].text.length) / 2) * LABEL_CHAR_WIDTH;
+      expect(sorted[at].at - sorted[at - 1].at, `labels ${sorted[at - 1].text} and ${sorted[at].text} keep apart`).toBeGreaterThanOrEqual(room);
+    }
+  });
+
+  it('keeps the thinning of a category axis by its slots, as before', () => {
+    // 30 categories of a 640 px chart: a slot of 19.6 px cannot hold the 22 px a value label needs beside its
+    // neighbour's, so every second bar writes.
+    const data: CartesianData = { series: [{ name: 'Runs', points: Array.from({ length: 30 }, (_, index) => ({ x: `c${String(index + 1).padStart(2, '0')}`, y: 100 })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto' }, data }} />);
+    expect(labelsOf(container).map((label) => label.text)).toEqual(Array.from({ length: 15 }, () => '100'));
   });
 });

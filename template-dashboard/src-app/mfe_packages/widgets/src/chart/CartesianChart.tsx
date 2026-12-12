@@ -1231,7 +1231,30 @@ export function CartesianChart({
   );
   const valueRoom = (horizontal ? VALUE_LABEL_HEIGHT : longestValue * LABEL_CHAR_WIDTH) + VALUE_LABEL_GAP;
   const valuesFit = barSlots <= 1 || valueRoom <= barWidth;
-  const valueStep = barSlots <= 1 && slot > 0 ? Math.max(1, Math.ceil(valueRoom / slot)) : 1;
+  // The room one step of rows leaves the labels. On a category axis the bars stand evenly in their slots, so the
+  // slot judges it. On a value or time axis the bars stand at their x values, so the narrowest gap between the
+  // drawn bars does, mapped to the pixels the axis spans the data over: bars a step apart in the data can still
+  // touch. Bars that share a position leave no gap, and only the first label then writes.
+  const valueSlot = () => {
+    if (horizontal || categories || plotWidth <= 0) return slot;
+    const at = rows
+      .filter((row) => data.series.some((series, index) => typeOf(series.name) === 'bar' && typeof row[`v${index}`] === 'number'))
+      .map((row) => Number(row.x));
+    if (at.length < 2) return slot;
+    const least = Math.min(...at);
+    const most = Math.max(...at);
+    if (!(most > least)) return 0;
+    const sorted = [...at].sort((left, right) => left - right);
+    let gap = Infinity;
+    for (let index = 1; index < sorted.length; index += 1) gap = Math.min(gap, ((sorted[index] - sorted[index - 1]) / (most - least)) * plotWidth);
+    return gap;
+  };
+  const valueStepOf = () => {
+    if (barSlots > 1) return 1;
+    const room = valueSlot();
+    return room > 0 ? Math.max(1, Math.ceil(valueRoom / room)) : Infinity;
+  };
+  const valueStep = valueStepOf();
   const writesValue = (row: number) => (labels === 'always' ? showValues : showValues && valuesFit && row % valueStep === 0);
   // Under auto, a stacked segment's value label stands just past the segment's drawn end, above it when the segment
   // grows up and below it when it grows down, which is where the stack draws the next segment over it. There the dark
