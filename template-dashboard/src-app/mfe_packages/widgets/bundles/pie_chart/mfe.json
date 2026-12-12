@@ -59,7 +59,8 @@
                     "type": [
                       "number",
                       "null"
-                    ]
+                    ],
+                    "description": "The value of the segment. A value below 0 draws no sector, as a 0 does not, and stays with its sign in the legend, the tooltip, the data view and the text alternative."
                   }
                 }
               }

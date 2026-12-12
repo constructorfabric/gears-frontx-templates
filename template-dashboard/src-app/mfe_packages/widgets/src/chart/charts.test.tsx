@@ -1021,6 +1021,28 @@ describe('pie_chart', () => {
     expect([...container.querySelectorAll('text[class*="pieSliceLabel"]')].map((text) => text.textContent)).toEqual(['66.67%', '33.33%']);
   });
 
+  it('draws a value below 0 as 0, so the sectors agree with the shares of the slices above 0', () => {
+    const slices = [{ label: 'North', value: 60 }, { label: 'South', value: 30 }, { label: 'Lost', value: -10 }];
+    const { container } = render(<PieChart payload={{ render: {}, data: { slices } }} label="Share" />);
+    // A sector path runs from its start on the outer arc to its end and back to the centre: its two arc points and
+    // the centre give the turn it covers.
+    const spanOf = (d: string) => {
+      const numbers = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+      const [x0, y0, , , , , sweep, x1, y1, cx, cy] = numbers;
+      const angleOf = (x: number, y: number) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+      const delta = angleOf(x1, y1) - angleOf(x0, y0);
+      return Math.abs(sweep === 0 ? (delta > 0 ? delta - 360 : delta) : delta < 0 ? delta + 360 : delta);
+    };
+    const spans = [...container.querySelectorAll('.recharts-pie-sector path')].map((path) => spanOf(path.getAttribute('d') ?? ''));
+    // Of the drawn values 60 and 30 over 90, not of 60 over the signed sum of 80: 240 and 120 degrees, and the
+    // sector below 0 draws nothing.
+    expect(spans[0]).toBeCloseTo(240, 4);
+    expect(spans[1]).toBeCloseTo(120, 4);
+    // The delivered values keep their signs everywhere else: the text alternative still lists -10.
+    const rows = within(alternative('Share')).getAllByRole('row', { hidden: true });
+    expect(rows.map((row) => row.textContent)).toEqual(['LabelValue', 'North60', 'South30', 'Lost-10']);
+  });
+
   it('keeps the shares of a total past the largest number: they stay half and half, not 0', () => {
     // Two slices of 1e308 sum to Infinity, so the shares are judged over the largest value, as the treemap does.
     const slices = [{ label: 'North', value: 1e308 }, { label: 'South', value: 1e308 }];

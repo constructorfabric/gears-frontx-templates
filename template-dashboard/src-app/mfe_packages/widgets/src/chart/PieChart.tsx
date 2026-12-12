@@ -102,10 +102,16 @@ export function PieChart({
   // The total of the slices, nulls left out, for the hole of a donut and its row in the text alternative; a total beyond
   // the largest number (two slices of 1e308) is left out of both.
   const sum = data.slices.reduce((total, slice) => total + (slice.value ?? 0), 0);
-  // Recharts sizes a slice by its share of the sum: when the sum overflows, the slices are drawn divided by the largest,
-  // which keeps every share. The legend, the tooltip and the text alternative show the delivered values.
-  const largest = data.slices.reduce((most, slice) => Math.max(most, Math.abs(slice.value ?? 0)), 0);
-  const drawnOf = (value: number) => (Number.isFinite(sum) ? value : value / largest);
+  // A slice below 0 draws as 0, so the sectors are shares of the same sum of the slices above 0 the share labels
+  // count over: drawn over the signed sum, a slice of 60 beside 30 and -10 would span three quarters of the circle
+  // while its share reads 66.67%. The legend, the tooltip and the text alternative keep the delivered values.
+  // The largest value above 0 is the one the shares go over, so the sum of their shares stays 1 whatever the raw
+  // total: a total past the largest number (two slices of 1e308) would overflow to Infinity and read every share as 0.
+  const most = data.slices.reduce((largest, slice) => Math.max(largest, slice.value !== null && slice.value > 0 ? slice.value : 0), 0);
+  const drawnTotal = data.slices.reduce((total, slice) => total + Math.max(0, slice.value ?? 0), 0);
+  // Recharts sizes a slice by its share of the drawn total: when that overflows, the slices are drawn divided by the
+  // largest value above 0, which keeps every share.
+  const drawnOf = (value: number) => (Number.isFinite(drawnTotal) ? Math.max(0, value) : Math.max(0, value) / most);
   // Each slice carries its own fill, the series colour the kit chart writes for its key.
   const rows = data.slices.map((slice, index) => ({ key: `p${index}`, value: drawnOf(slice.value ?? 0), fill: `var(--color-p${index})` }));
   const table: ValuesTable = { columns: [texts.columns.label, texts.columns.value], rows: data.slices.map((slice) => [slice.label, slice.value]) };
@@ -124,10 +130,7 @@ export function PieChart({
   // value. A label that does not fit its slice writes none, and the tooltip, the legend and the text alternative
   // still name every slice.
   const sliceLabels = render.slice_labels === 'value' || render.slice_labels === 'share' ? render.slice_labels : null;
-  // The shares go over the largest value above 0, so the sum stays 1 whatever the raw total: a total past the largest
-  // number (two slices of 1e308) would overflow to Infinity and read every share as 0. The shares of the slices above
-  // 0 add up to 1 before each rounds, as the treemap's do.
-  const most = data.slices.reduce((largest, slice) => Math.max(largest, slice.value !== null && slice.value > 0 ? slice.value : 0), 0);
+  // The shares of the slices above 0 add up to 1 before each rounds, over `most` above, as the treemap's do.
   const unitTotal = data.slices.reduce((sum, slice) => (slice.value !== null && slice.value > 0 ? sum + slice.value / most : sum), 0);
   const sliceText = (index: number) => {
     const value = data.slices[index]?.value ?? null;

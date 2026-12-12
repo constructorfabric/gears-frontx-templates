@@ -113,6 +113,7 @@ export interface PieRender {
 }
 
 export interface PieData {
+  /** One slice per segment, in delivered order: a value below 0 draws no sector, as a 0 does not, and stays with its sign in the legend, the tooltip, the data view and the text alternative. */
   slices: { label: string | number | null; value: number | null }[];
 }
 
