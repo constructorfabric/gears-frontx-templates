@@ -85,7 +85,7 @@ describe('the host-set empty text', () => {
       pie: { total: 'x' },
       funnel: { conversion: 'x', ofPrevious: 'x' },
       radar: { axis: 'x' },
-      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: 'x', belowZeroOne: () => 'x', belowZeroMany: () => 'x' },
+      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: 'x' },
       waterfall: { change: 'x', running: 'x', increase: 'x', decrease: 'x', total: 'x' },
       feed: { name: 'x', showMore: 'x', tone: { neutral: 'x', success: 'x', warning: 'x', danger: 'x', info: 'x' } },
       link: { newTab: 'x' },
@@ -169,7 +169,11 @@ describe('a null metric with null_value dash', () => {
       const draw = drawOf(bundle);
       const context = { locale: 'en', container: null };
       const { container } = render(<>{draw({ ...EMPTY[bundle] } as never, context)}</>);
-      const box = getComputedStyle(container.firstElementChild!);
+      // The empty box itself, not the widget root: a treemap with no value above 0 keeps its data view, so its empty
+      // state stands inside the chart the shell draws rather than at the root of the widget.
+      const emptyBox = container.querySelector<HTMLElement>('[class*="empty"]')!;
+      expect(emptyBox, `an empty state box: ${bundle}`).toBeTruthy();
+      const box = getComputedStyle(emptyBox);
       expect(box.width, `should take the width of the cell: ${bundle}`).toBe('100%');
       expect(box.maxWidth, `should have no width cap: ${bundle}`).toBe('none');
     });

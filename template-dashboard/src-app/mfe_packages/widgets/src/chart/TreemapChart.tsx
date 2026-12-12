@@ -188,7 +188,13 @@ export function TreemapChart({
   // The items below 0 draw no tile, as a 0 and a null do not, and the widget notes them under the treemap.
   const belowZero = items.filter((item) => item.value !== null && item.value < 0).length;
   const countText = formatValue(belowZero, undefined, locale);
-  const noteText = belowZero === 0 ? null : belowZero === 1 ? texts.treemap.belowZeroOne(countText) : texts.treemap.belowZeroMany(countText);
+  // A host whose texts object predates the note callbacks has neither, so the default object's own English note stands in.
+  const noteText =
+    belowZero === 0
+      ? null
+      : belowZero === 1
+        ? (texts.treemap.belowZeroOne ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroOne)(countText)
+        : (texts.treemap.belowZeroMany ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroMany)(countText);
   const note = noteText !== null ? (
     <Text typography="meta" tone="muted" render={<p />}>
       {noteText}

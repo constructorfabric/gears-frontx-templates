@@ -2255,6 +2255,14 @@ describe('treemap_chart', () => {
     expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('a: 3, Rest, 75% von der Gesamtzeit');
   });
 
+  it('falls back to the default below-0 note when the host texts predate the note callbacks', () => {
+    // A host that wrote its texts out in full before the note existed has no callback in its object at all. The
+    // widget uses its own English wording then, instead of failing to draw the negative values at all.
+    const older = { ...DEFAULT_WIDGET_TEXTS, treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit' } } as unknown as WidgetTexts;
+    render(<TreemapChart payload={{ render: {}, data: { items: [{ label: 'credit', value: -5, group: null }] } }} label="Commits" texts={older} />);
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
+  });
+
   it('opens the data view from the button and from a tile with drill_down', async () => {
     const user = userEvent.setup();
     const { container, unmount } = draw(ITEMS, { drill_down: true });

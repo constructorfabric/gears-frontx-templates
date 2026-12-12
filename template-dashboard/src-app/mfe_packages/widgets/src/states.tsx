@@ -63,9 +63,11 @@ export interface WidgetTexts {
    * A treemap_chart: the headings of the group column and (with show_share) the share column in its text alternative
    * and data view, the name of the group the items without one go under, the words after a tile's share in its
    * tooltip, and the note on the items below 0 the treemap draws no tile for, in the singular and in the plural (no
-   * plural rule exists in these texts, so the widget picks by count).
+   * plural rule exists in these texts, so the widget picks by count). The two note callbacks are optional: a host
+   * whose texts object predates them, written out in full without them, keeps type-checking, and its object renders
+   * negative treemap values with the English defaults instead of failing.
    */
-  treemap: { group: string; share: string; other: string; ofTotal: string; belowZeroOne: (count: string) => string; belowZeroMany: (count: string) => string };
+  treemap: { group: string; share: string; other: string; ofTotal: string; belowZeroOne?: (count: string) => string; belowZeroMany?: (count: string) => string };
   /**
    * A waterfall_chart: the headings of the change and running total columns in its text alternative and data view,
    * and the names of its three bar tones in its legend, an increase, a decrease and a total.
@@ -95,7 +97,7 @@ export interface WidgetTexts {
   };
 }
 
-export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']> } = {
+export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']>; treemap: Required<WidgetTexts['treemap']> } = {
   empty: 'No data to show',
   cannotBeShown: 'This widget cannot be shown',
   showData: 'Show data',
