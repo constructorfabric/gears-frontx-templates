@@ -40,6 +40,13 @@ describe('sliceLabelPoint', () => {
     expect(sliceLabelPoint('123,456,789', 100, 100, 45, 0.25, 0, 300)).not.toBeNull();
   });
 
+  it('refuses a text whose rectangle reaches past the start or the end angle of its slice', () => {
+    // A slice of 3.4 percent spans about 12.2 degrees, half 6.1, and its chord at the label radius is about 10.2 px,
+    // which the one character text and its room just fit. But a corner of the text stands about 8.0 degrees off the
+    // mid angle, past the slice's own edge, while its radius stays inside the ring.
+    expect(sliceLabelPoint('1', 0, 0, 35, 0.034, 0, 80)).toBeNull();
+  });
+
   it('refuses an empty text and a slice with no room at all', () => {
     expect(sliceLabelPoint('', 100, 100, 45, 0.5, 0, 80)).toBeNull();
     expect(sliceLabelPoint('25%', 100, 100, 45, 0, 0, 80)).toBeNull();
