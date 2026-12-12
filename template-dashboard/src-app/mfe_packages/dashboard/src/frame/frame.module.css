@@ -54,10 +54,12 @@
 }
 
 /* The whole text of an expanded line: the clamp is off, and it wraps to as many lines as the text needs. The height
-   stays capped at six lines of the description's own typography and the line scrolls the rest inside itself: the line
-   sits in the card header, the header does not scroll and the card clips its overflow, so an uncapped expanded
-   description would leave its trailing text neither visible nor scrollable in a short cell. The line keeps its button
-   while expanded, so the scroll inside it stays on the keyboard. */
+   stays capped at six lines of the description's own typography, and the component caps it further, inline, at the
+   room the card leaves under it down to the card's inner bottom edge, never below the collapsed two lines, and the
+   line scrolls the rest inside itself: the line sits in the card header, the header does not scroll and the card
+   clips its overflow, so an uncapped expanded description would leave its trailing text neither visible nor
+   scrollable in a short cell. The line keeps its button while expanded, so the scroll inside it stays on the
+   keyboard. */
 .descriptionLine[aria-expanded='true'] {
   -webkit-line-clamp: unset;
   line-clamp: none;

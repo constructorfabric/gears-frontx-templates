@@ -292,6 +292,33 @@ describe('CellFrame', () => {
     expect(line!.body).toContain('overflow-y: auto');
   });
 
+  it('caps an expanded line at the room the card leaves under it, and measures again on a resize', () => {
+    const observers = liveObservers();
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const { container } = render(<CellFrame title="Orders" description={long} state="shown" />);
+      const card = container.querySelector('[data-cell-frame="card"]')!;
+      const line = screen.getByText(long);
+      // A card that ends at y 176 with the line starting at y 93: the room under the line is 83 px, about three
+      // lines of the description's typography, under the six-line cap the stylesheet keeps as the default.
+      vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ bottom: 176, top: 0 } as DOMRect);
+      vi.spyOn(line, 'getBoundingClientRect').mockReturnValue({ top: 93 } as DOMRect);
+      fireEvent.click(screen.getByRole('button', { name: long, expanded: false }));
+      const toggle = screen.getByRole('button', { name: long, expanded: true });
+      expect(toggle.getAttribute('style')).toContain('83px');
+      // A resize of the cell measures again: a shorter card caps the line lower.
+      vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ bottom: 143, top: 0 } as DOMRect);
+      observers.resize();
+      expect(toggle.getAttribute('style')).toContain('50px');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the header of a titled cell without a description exactly as the title alone', () => {
     // The header markup of a titled cell is the title element alone, with or without an empty description.
     const headerOf = (description?: string) => {

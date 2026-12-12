@@ -410,8 +410,10 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
  * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
  * lines still cut makes the line a button that shows the whole text, by click, tap, Enter or Space, and cuts it
  * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
- * height capped at six lines of the description's typography and scrolls the rest inside itself, so a short cell
- * keeps the whole text reachable. A text that fits stays plain
+ * height capped at six lines of the description's typography, and at the room the card leaves under it down to the
+ * card's inner bottom edge when that is smaller (never below its collapsed two lines), measured from the card's and
+ * the line's own rectangles on the expand and again on a resize, and it scrolls the rest inside itself, so a short
+ * cell keeps the whole text reachable. A text that fits stays plain
  * text, with no button. While the line holds the keyboard focus it keeps its button through a resize, so the focus
  * does not drop to the page; on a blur the measure runs again.
  */
@@ -419,17 +421,38 @@ function DescriptionLine({ text }: { text: string }) {
   const line = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  // The room the card leaves the expanded line, in pixels, under its six-line cap; null while collapsed, so the
+  // stylesheet's own cap applies.
+  const [room, setRoom] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = line.current;
-    // The whole text never overflows the line without the clamp, so the line keeps its button until the viewer
-    // collapses it again, and a re-run on the text re-measures a changed description.
-    if (!element || expanded) return undefined;
-    // A focused line keeps its button: the measure would drop its role and Tab stop and lose the focus. The tree the
-    // line itself belongs to tells where focus is: in a shadow root the document names the shadow host, not the line.
+    if (!element) return undefined;
+    if (!expanded) {
+      setRoom(null);
+      // The whole text never overflows the line without the clamp, so the line keeps its button until the viewer
+      // collapses it again, and a re-run on the text re-measures a changed description.
+      // A focused line keeps its button: the measure would drop its role and Tab stop and lose the focus. The tree the
+      // line itself belongs to tells where focus is: in a shadow root the document names the shadow host, not the line.
+      const measure = () => {
+        const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
+        if (active === element) return;
+        setCut(element.scrollHeight > element.clientHeight);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    // The card clips its overflow, so the room the expanded line may take ends at the card's inner bottom edge: the
+    // card's own rectangle less its bottom border, down from the line's top. The measure runs on the expand and on
+    // every resize the observer reports, so a resized cell keeps the whole text reachable; the two collapsed lines
+    // stay the floor, which the inline cap keeps with the stylesheet's six-line cap.
     const measure = () => {
-      const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
-      if (active === element) return;
-      setCut(element.scrollHeight > element.clientHeight);
+      const card = element.closest<HTMLElement>('[data-cell-frame="card"]');
+      if (!card) return;
+      const border = parseFloat(element.ownerDocument.defaultView?.getComputedStyle(card).borderBottomWidth ?? '') || 0;
+      const left = card.getBoundingClientRect().bottom - border - element.getBoundingClientRect().top;
+      setRoom(Number.isFinite(left) ? Math.max(left, 0) : null);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -453,8 +476,15 @@ function DescriptionLine({ text }: { text: string }) {
   };
   // The clamped line itself takes the button role: a <button> does not take the line clamp in every browser.
   const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  // While expanded the room the card leaves caps the line further than the stylesheet's six lines, inside the two
+  // collapsed lines as the floor; collapsed, the stylesheet's own cap applies unchanged.
+  const capped = expanded && room !== null
+    ? {
+        maxBlockSize: `max(calc(2 * var(--text-body-line-height)), min(calc(6 * var(--text-body-line-height)), ${room}px))`,
+      }
+    : undefined;
   return (
-    <CardDescription ref={line} className={styles.descriptionLine} {...control} onBlur={onBlur}>
+    <CardDescription ref={line} className={styles.descriptionLine} style={capped} {...control} onBlur={onBlur}>
       {text}
     </CardDescription>
   );
