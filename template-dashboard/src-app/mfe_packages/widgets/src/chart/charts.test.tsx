@@ -1917,6 +1917,21 @@ describe('treemap_chart', () => {
     expect(rowsOf().slice(1)).toContainEqual(['credit', '-5']);
   });
 
+  it('keeps the data view and the text alternative with the signed values when no item is above 0', async () => {
+    const user = userEvent.setup();
+    // One item below 0: the treemap itself shows its empty state, but the delivered value stays inspectable, so the
+    // Show data action of drill_down and the text alternative keep it.
+    const { container } = draw([{ label: 'credit', value: -5, group: null }], { drill_down: true });
+    expect(screen.getByText('No data to show')).toBeTruthy();
+    expect(tiles(container)).toHaveLength(0);
+    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toContainEqual(['credit', '-5']);
+    await user.click(screen.getByRole('button', { name: 'Show data' }));
+    const region = await screen.findByRole('region', { name: 'Data of Commits' });
+    expect(await within(region).findByText('credit')).toBeTruthy();
+    expect(within(region).getByText('-5')).toBeTruthy();
+  });
+
   it('notes several negative items in the plural, and shares the total of the positive items only', () => {
     const items: TreemapData['items'] = [
       { label: 'a', value: 3, group: null },
@@ -1957,7 +1972,9 @@ describe('treemap_chart', () => {
       { label: 'b', value: -2, group: null },
     ]);
     expect(screen.getByText('No data to show')).toBeTruthy();
-    expect(screen.getByText('2 items below 0 are not shown')).toBeTruthy();
+    // The note stands under the treemap and in the hidden text alternative, whose table keeps the signed values.
+    expect(screen.getAllByText('2 items below 0 are not shown')).toHaveLength(2);
+    expect(rowsOf().slice(1)).toEqual([['a', '-1'], ['b', '-2']]);
   });
 
   it.each([

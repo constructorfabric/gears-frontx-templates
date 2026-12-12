@@ -198,16 +198,13 @@ export function TreemapChart({
   // divides by finite numbers only. Both go over the items above 0 only: a negative item draws no tile and holds no
   // share of the box.
   const most = items.reduce((largest, item) => Math.max(largest, item.value ?? 0), 0);
-  if (!(most > 0)) {
-    return (
-      <>
-        <WidgetEmpty texts={texts} text={payload.empty_text} />
-        {note}
-      </>
-    );
-  }
+  // No item above 0: the treemap itself keeps its empty visual state, while the data view and the text alternative
+  // keep the delivered values with their signs, as every delivered value stays in them.
+  const noPositive = !(most > 0);
   const unitTotal = items.reduce((sum, item) => ((item.value ?? 0) > 0 ? sum + (item.value as number) / most : sum), 0);
-  const shareOf = (value: number) => value / most / unitTotal;
+  // A share stands on a positive total; with none, no item holds a share of one (the share of an item above 0 is the
+  // only share worked out, and there is no such item then), so the guard keeps the division off that path.
+  const shareOf = (value: number) => (unitTotal > 0 ? value / most / unitTotal : 0);
   const percentOf = (share: number | null) => formatValue(share, { value_type: 'percent' }, locale);
   const shareTextOf = (value: number) => percentOf(shareOf(value));
   // A tile is drawn for a value whose share of the box stays above 0 once scaled: a positive value too small beside
@@ -391,11 +388,15 @@ export function TreemapChart({
         format={format}
         locale={locale}
         container={container}
-        draw={(onPick) => (
-          <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM}>
-            {/* The provider opens a tile's tooltip at once, as a chart tooltip opens. */}
-            <TooltipProvider>
-            {grouped
+        draw={(onPick) =>
+          noPositive ? (
+            // The empty visual state of a treemap with no tile, inside the shell the data view switches away from.
+            <WidgetEmpty texts={texts} text={payload.empty_text} />
+          ) : (
+            <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM}>
+              {/* The provider opens a tile's tooltip at once, as a chart tooltip opens. */}
+              <TooltipProvider>
+              {grouped
               ? groups.map((group) => (
                   // Each group holds its tiles under its name, so a screen reader names the group even where its header
                   // does not fit; the holder takes no box of its own.
@@ -427,9 +428,10 @@ export function TreemapChart({
                   </div>
                 ))
               : flat.map((tile) => tileOf(tile, onPick))}
-            </TooltipProvider>
-          </div>
-        )}
+              </TooltipProvider>
+            </div>
+          )
+        }
       />
       {/* The note on the items below 0, under the treemap. */}
       {note}
