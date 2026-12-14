@@ -1266,11 +1266,16 @@ export function CartesianChart({
     }
     if (!(to > from)) return Infinity;
     const pixelOf = (x: number) => ((x - from) / (to - from)) * plotWidth;
+    // A candidate step writes the first drawn bar row and every step-th row of the chart past it, so the search
+    // visits only those rows of its own, about n/1 + n/2 + ... of them over all steps, instead of walking every
+    // bar row once per step.
+    const drawn = new Set(barRows);
+    const lastBarRow = barRows[barRows.length - 1] ?? -1;
     for (let step = 1; step <= rows.length; step += 1) {
       let previous: number | null = null;
       let apart = true;
-      for (const at of barRows) {
-        if ((at - firstBarRow) % step !== 0) continue;
+      for (let at = firstBarRow; at <= lastBarRow; at += step) {
+        if (!drawn.has(at)) continue;
         const x = pixelOf(Number(rows[at].x));
         if (previous !== null && x - previous < valueRoom) {
           apart = false;
@@ -1282,7 +1287,8 @@ export function CartesianChart({
     }
     return Infinity;
   };
-  const valueStep = valueStepOf();
+  // Only auto thins by a step: always writes every label and never writes none, so neither runs the search.
+  const valueStep = labels === 'auto' ? valueStepOf() : 1;
   // The count the labels thin by is the row of the chart data a bar is drawn from, so a stacked series whose
   // neighbour misses rows thins on the same rows, and the end label asks the same question of the row its point
   // stands in.

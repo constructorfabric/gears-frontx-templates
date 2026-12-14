@@ -1546,6 +1546,28 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
     const shared = labels[labels.length - 1]!.at;
     expect(labels.filter((label) => label.at === shared), 'one label at the place both x 3 bars stand on').toHaveLength(1);
   });
+
+  // Eight thousand bars at x 1 and one at x 2: every step short of 8000 writes two bars that stand on the same
+  // place of the axis, so the smallest valid step is 8000 and rows 0 and 8000 write, one at each end of the axis.
+  const CROWD: CartesianData = { series: [{ name: 'Runs', points: Array.from({ length: 8001 }, (_, index) => ({ x: index === 8000 ? 2 : 1, y: 1000 })) }] };
+
+  it('thins thousands of bars that share their x to the smallest step, one label at each end of the axis', () => {
+    const { container } = render(
+      <CartesianChart payload={{ render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto', max_bar_width: 20 }, data: CROWD }} />,
+    );
+    const labels = [...labelsOf(container)].sort((left, right) => left.at - right.at);
+    expect(labels, 'rows 0 and 8000 write, no other row').toHaveLength(2);
+    expect(labels[0]!.text).toBe('1,000');
+    expect(labels[1]!.text).toBe('1,000');
+    expect(labels[1]!.at, 'the second label stands at x 2, past the crowd at x 1').toBeGreaterThan(labels[0]!.at);
+  }, 30000);
+
+  it('writes every one of thousands of bar values under always, where no step is searched', () => {
+    const { container } = render(
+      <CartesianChart payload={{ render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }], value_labels: 'always', max_bar_width: 20 }, data: CROWD }} />,
+    );
+    expect(labelsOf(container), 'always writes all 8001 values, step or no step').toHaveLength(8001);
+  }, 30000);
 });
 
 describe('cartesian_chart bar value thinning and end labels', () => {
