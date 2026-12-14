@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CartesianData, CartesianRender, CartesianSeriesOption } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
-import { LABEL_CHAR_WIDTH, VALUE_LABEL_OFFSET } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET } from './labelBox';
 import { seriesColor } from './legend';
 
 /*
@@ -1343,7 +1343,8 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
   afterEach(() => vi.restoreAllMocks());
 
   // One bar series at x 0, 1, 1000, values 100 each: the average slot of the 640 px chart is wide, but the first two
-  // bars stand about half a pixel apart on the axis, so the labels written by the slot would lie on each other.
+  // bars stand about half a pixel apart on the axis, so a step that trusted the slot would write lying labels. The
+  // step is the smallest one whose written bars keep a value's room apart on the axis as it is drawn.
   const RUNS: CartesianData = { series: [{ name: 'Runs', points: [{ x: 0, y: 100 }, { x: 1, y: 100 }, { x: 1000, y: 100 }] }] };
   const TIMES: CartesianData = {
     series: [{ name: 'Runs', points: [{ x: '2026-01-01T00:00:00Z', y: 100 }, { x: '2026-01-01T00:01:00Z', y: 100 }, { x: '2027-01-01T00:00:00Z', y: 100 }] }],
@@ -1355,7 +1356,7 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
   it.each<[string, 'value' | 'time', CartesianData]>([
     ['a value axis', 'value', RUNS],
     ['a time axis', 'time', TIMES],
-  ])('thins the bar values of %s by the drawn bar positions, so no two labels touch', (_case, type, data) => {
+  ])('thins the bar values of %s to the smallest step whose written labels keep apart', (_case, type, data) => {
     const { container } = render(
       <CartesianChart payload={{ render: { x_axis: { type }, series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto', max_bar_width: 20 }, data }} />,
     );
@@ -1385,9 +1386,11 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
     ],
   };
 
-  it('thins the bar values of a mixed chart by the bars, so a line row between two bars parts them no further', () => {
+  it('thins the bar values of a mixed chart so its written labels keep apart, the line rows between the bars included', () => {
     // The narrowest gap between the drawn bars is 4 of the 100 the axis spans, about 23 px of the plot, which
-    // cannot hold the 34 px two "1,000" labels need, so the step is 2 and only every second bar writes.
+    // cannot hold the 34 px two "1,000" labels need, and the line rows between the two close bars are no room of
+    // their own: the smallest step whose written bars keep apart skips the second bar and writes the first and the
+    // third, which stand a value's room apart on the axis as it is drawn.
     const { container } = render(
       <CartesianChart
         payload={{
@@ -1451,5 +1454,67 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
     const labels = labelsOf(container);
     expect(labels.length, 'the first bar writes its value').toBe(1);
     expect(labels[0].text.length, 'the label carries a value').toBeGreaterThan(0);
+  });
+});
+
+describe('cartesian_chart bar value thinning and end labels', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // Twelve categories of a 640 px chart leave a slot of about 48 px, and a nine-character value needs about 58 px,
+  // so under auto only every second row of the chart writes its value.
+  const MONTHS = Array.from({ length: 12 }, (_, index) => `m${index + 1}`);
+
+  it('keeps the end label clear of the bar value written at its row', () => {
+    // The bar misses one row in the middle, so the drawn bars and the rows of the chart count apart: the bar of the
+    // last row is the eleventh drawn one, which the even ordinals write, while its row is the twelfth, which they
+    // do not. The end label of the line stands at that row, at the height of the bar's end.
+    const data: CartesianData = {
+      series: [
+        { name: 'runs', points: MONTHS.map((x, index) => ({ x, y: index === 5 ? null : index === 10 ? 2_000_000 : 1_000_000 })) },
+        { name: 'goal', points: MONTHS.map((x) => ({ x, y: 1_000_000 })) },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: { series: [{ name: 'runs', type: 'bar' }, { name: 'goal', type: 'line', label: 'Goal' }], value_labels: 'auto' }, data }}
+      />,
+    );
+    const end = [...container.querySelectorAll('text.lineLabel')].find((text) => text.textContent === 'Goal')!;
+    const endX = Number(end.getAttribute('x'));
+    const endY = Number(end.getAttribute('y'));
+    const endLeft = endX - (end.textContent?.length ?? 0) * LABEL_CHAR_WIDTH;
+    for (const label of [...container.querySelectorAll('text.valueLabel')].filter((text) => text.textContent)) {
+      const x = Number(label.getAttribute('x'));
+      const half = ((label.textContent?.length ?? 0) * LABEL_CHAR_WIDTH) / 2;
+      if (x + half <= endLeft || x - half >= endX) continue;
+      expect(Math.abs(Number(label.getAttribute('y')) - endY), `the end label crosses the value ${label.textContent}`).toBeGreaterThanOrEqual(VALUE_LABEL_HEIGHT);
+    }
+  });
+
+  it('thins a stack on the same rows for both of its series, where their gaps fall on different rows', () => {
+    // One series draws every row, the other only every second one: counted by the drawn bars of their own, the top
+    // segment writes on rows 0, 4 and 8, and the stacks between write nothing though their top segment has the room.
+    const data: CartesianData = {
+      series: [
+        { name: 'first', points: MONTHS.map((x) => ({ x, y: 1_000_000 })) },
+        { name: 'second', points: MONTHS.map((x, index) => ({ x, y: index % 2 === 0 ? 1_000_000 : null })) },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { series: [{ name: 'first', type: 'bar', stack_group: 'runs' }, { name: 'second', type: 'bar', stack_group: 'runs' }], value_labels: 'auto' },
+          data,
+        }}
+      />,
+    );
+    const labels = [...container.querySelectorAll('text.valueLabel')]
+      .filter((text) => text.textContent)
+      .map((text) => Number(text.getAttribute('x')))
+      .sort((left, right) => left - right);
+    // Every second stack of the twelve writes its top segment's value, the first one included, at one regular step.
+    expect(labels, 'every second stack writes').toHaveLength(6);
+    const steps = labels.slice(1).map((x, index) => x - labels[index]);
+    for (const step of steps) expect(step).toBeCloseTo(steps[0], 0);
   });
 });

@@ -1216,10 +1216,10 @@ export function CartesianChart({
     const full = tickText(props.payload?.value ?? null);
     return <CategoryTick {...props} {...base} full={full} shown={cutLabel(full, labelChars)} />;
   };
-  // Value labels thin out as the ticks do: where a label would touch the next one, only every 2nd, 3rd... category
-  // from the first writes its value, judged by the longest value a bar writes. Bars side by side keep their values
-  // only while a value fits its bar, as no thinning of the categories parts the bars of one category. `always`
-  // writes every label whatever it fits, as before.
+  // Value labels thin out as the ticks do: where a label would touch the next one, only every 2nd, 3rd... row of
+  // the chart from the first drawn bar writes its value, judged by the longest value a bar writes. Bars side by
+  // side keep their values only while a value fits its bar, as no thinning of the rows parts the bars of one
+  // category. `always` writes every label whatever it fits, as before.
   const valueKeyOf = (index: number) => (stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`);
   const longestValue = rows.reduce(
     (most, row) =>
@@ -1231,22 +1231,28 @@ export function CartesianChart({
   );
   const valueRoom = (horizontal ? VALUE_LABEL_HEIGHT : longestValue * LABEL_CHAR_WIDTH) + VALUE_LABEL_GAP;
   const valuesFit = barSlots <= 1 || valueRoom <= barWidth;
+  // The rows that draw a bar, in row order: a bar of 0 or without a value draws nothing and writes no label. The
+  // first of them anchors the thinning, so the first drawn bar writes its value, and every series of a stack thins
+  // on the same rows of the chart.
+  const barRows = rows.flatMap((row, at) =>
+    data.series.some((series, index) => typeOf(series.name) === 'bar' && typeof row[`v${index}`] === 'number' && row[`v${index}`] !== 0) ? [at] : [],
+  );
+  const firstBarRow = barRows[0] ?? -1;
+  // The chart data row each bar reads its values from, so a label thins by the row and not by the ordinal of the
+  // drawn bar Recharts hands the label accessor.
+  const rowIndexOf = new Map(rows.map((row, at) => [row, at] as const));
   // The room one step of rows leaves the labels. On a category axis the bars stand evenly in their slots, so the
-  // slot judges it. On a value or time axis the bars stand at their x values, so the narrowest gap between the
-  // drawn bars does, mapped to the pixels the axis spans its own domain over: bars a step apart in the data can
-  // still touch, and line points or whole-second ticks can stretch that domain past the bars, which narrows the
-  // pixels a gap of the bars holds. Bars that share a position leave no gap, and only the first label then writes.
-  const valueSlot = () => {
-    if (horizontal || categories || plotWidth <= 0) return slot;
-    const at = rows
-      .filter((row) => data.series.some((series, index) => typeOf(series.name) === 'bar' && typeof row[`v${index}`] === 'number'))
-      .map((row) => Number(row.x));
-    if (at.length < 2) return slot;
-    const least = Math.min(...at);
-    const most = Math.max(...at);
-    if (!(most > least)) return 0;
-    // The extent the axis really draws: the whole-second ticks it takes stand past the data, and without them the
-    // domain is the data's own bounds over every row, which the rows of a line or an area stretch past the bars.
+  // slot judges it. On a value or time axis the bars stand at their x values, so the step is the smallest one whose
+  // written bars keep a value's room apart on the axis as it is drawn: a step of rows can name two bars that stand
+  // beside each other, where a line row of another series stands between them, and no room read off the drawn bars
+  // alone sees that. The extent the axis really draws decides how many pixels a gap holds: the whole-second ticks
+  // it takes stand past the data, and without them the domain is the data's own bounds over every row, which the
+  // rows of a line or an area stretch past the bars. Bars that share a position leave no gap, and only the first
+  // drawn bar then writes.
+  const valueStepOf = () => {
+    if (barSlots > 1) return 1;
+    if (categories) return slot > 0 ? Math.max(1, Math.ceil(valueRoom / slot)) : Infinity;
+    if (plotWidth <= 0 || firstBarRow < 0) return Infinity;
     let from = Infinity;
     let to = -Infinity;
     for (const row of rows) {
@@ -1258,19 +1264,30 @@ export function CartesianChart({
       from = xSecondTicks[0];
       to = xSecondTicks[xSecondTicks.length - 1];
     }
-    if (!(to > from)) return 0;
-    const sorted = [...at].sort((left, right) => left - right);
-    let gap = Infinity;
-    for (let index = 1; index < sorted.length; index += 1) gap = Math.min(gap, ((sorted[index] - sorted[index - 1]) / (to - from)) * plotWidth);
-    return gap;
-  };
-  const valueStepOf = () => {
-    if (barSlots > 1) return 1;
-    const room = valueSlot();
-    return room > 0 ? Math.max(1, Math.ceil(valueRoom / room)) : Infinity;
+    if (!(to > from)) return Infinity;
+    const pixelOf = (x: number) => ((x - from) / (to - from)) * plotWidth;
+    for (let step = 1; step <= rows.length; step += 1) {
+      let previous: number | null = null;
+      let apart = true;
+      for (const at of barRows) {
+        if ((at - firstBarRow) % step !== 0) continue;
+        const x = pixelOf(Number(rows[at].x));
+        if (previous !== null && x - previous < valueRoom) {
+          apart = false;
+          break;
+        }
+        previous = x;
+      }
+      if (apart) return step;
+    }
+    return Infinity;
   };
   const valueStep = valueStepOf();
-  const writesValue = (row: number) => (labels === 'always' ? showValues : showValues && valuesFit && row % valueStep === 0);
+  // The count the labels thin by is the row of the chart data a bar is drawn from, so a stacked series whose
+  // neighbour misses rows thins on the same rows, and the end label asks the same question of the row its point
+  // stands in.
+  const writesValue = (row: number) =>
+    labels === 'always' ? showValues : showValues && valuesFit && firstBarRow >= 0 && row >= firstBarRow && (row - firstBarRow) % valueStep === 0;
   // Under auto, a stacked segment's value label stands just past the segment's drawn end, above it when the segment
   // grows up and below it when it grows down, which is where the stack draws the next segment over it. There the dark
   // label text reads against the fill of the other series, and the kit pairs no text colour with its chart fills that
@@ -1619,10 +1636,14 @@ export function CartesianChart({
                         {showValues ? (
                           <LabelList
                             // Recharts hands the accessor the ordinal of the drawn bar among the rectangles that
-                            // survived its filter of the zero-height and missing ones, so the regular-step thinning
-                            // keeps that ordinal, while the stack-overlap check reads the bar's own row from the
-                            // entry's payload, which is the row of the chart data the bar was drawn from.
-                            valueAccessor={(entry: { payload?: Row }, row: number) => (writesValue(row) && !labelOverFill(entry.payload, index) ? entry.payload?.[valueKeyOf(index)] : undefined)}
+                            // survived its filter of the zero-height and missing ones, and the row of the chart data
+                            // the bar was drawn from as the entry's payload. The thinning counts that row, so every
+                            // series of a stack thins on the same rows and the end label asks the same question of
+                            // the row its point stands in, while the stack-overlap check reads the same row.
+                            valueAccessor={(entry: { payload?: Row }, row: number) => {
+                              const at = entry.payload !== undefined ? rowIndexOf.get(entry.payload) : undefined;
+                              return writesValue(typeof at === 'number' ? at : row) && !labelOverFill(entry.payload, index) ? entry.payload?.[valueKeyOf(index)] : undefined;
+                            }}
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}
