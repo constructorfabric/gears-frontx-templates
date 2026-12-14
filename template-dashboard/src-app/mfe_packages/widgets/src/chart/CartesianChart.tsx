@@ -1247,8 +1247,8 @@ export function CartesianChart({
   // beside each other, where a line row of another series stands between them, and no room read off the drawn bars
   // alone sees that. The extent the axis really draws decides how many pixels a gap holds: the whole-second ticks
   // it takes stand past the data, and without them the domain is the data's own bounds over every row, which the
-  // rows of a line or an area stretch past the bars. Bars that share a position leave no gap, and only the first
-  // drawn bar then writes.
+  // rows of a line or an area stretch past the bars. Bars that share a position leave no gap, and at most one of
+  // them then writes.
   const valueStepOf = () => {
     if (barSlots > 1) return 1;
     if (categories) return slot > 0 ? Math.max(1, Math.ceil(valueRoom / slot)) : Infinity;

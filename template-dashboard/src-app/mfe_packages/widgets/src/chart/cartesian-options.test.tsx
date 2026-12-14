@@ -1529,6 +1529,23 @@ describe('cartesian_chart value labels on a value or time x axis', () => {
     expect(labels.length, 'the first bar writes its value').toBe(1);
     expect(labels[0].text.length, 'the label carries a value').toBeGreaterThan(0);
   });
+
+  it('writes at most one of the values of bars that share one x position, at whichever row the step lands', () => {
+    // Five bars at x 0, 1, 2, 3, 3: the smallest step whose written bars keep apart is 2, which writes rows 0, 2
+    // and 4, so the SECOND bar at x 3 writes and the first does not. The shared place still carries one value,
+    // which is the most the step can land on it, since two of them would stand a gap of no pixels apart.
+    const data: CartesianData = {
+      series: [{ name: 'Runs', points: [{ x: 0, y: 10 }, { x: 1, y: 10 }, { x: 2, y: 10 }, { x: 3, y: 7 }, { x: 3, y: 9 }] }],
+    };
+    const { container } = render(
+      <CartesianChart payload={{ render: { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'bar' }], value_labels: 'auto', max_bar_width: 20 }, data }} />,
+    );
+    const labels = labelsOf(container);
+    // The step lands on the second bar's row: the value written at the shared place is 9, not the first bar's 7.
+    expect(labels.map((label) => label.text)).toEqual(['10', '10', '9']);
+    const shared = labels[labels.length - 1]!.at;
+    expect(labels.filter((label) => label.at === shared), 'one label at the place both x 3 bars stand on').toHaveLength(1);
+  });
 });
 
 describe('cartesian_chart bar value thinning and end labels', () => {
