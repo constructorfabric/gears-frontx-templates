@@ -1259,6 +1259,42 @@ describe('cartesian_chart point_labels', () => {
     expect(at('5')).toEqual(at('15'));
   });
 
+  /** The rows the composed chart draws from, which Recharts keeps out of the DOM: read from the React tree. */
+  type FiberLike = { memoizedProps?: { data?: unknown }; return?: FiberLike };
+  const chartRowsOf = (container: HTMLElement): Record<string, unknown>[] => {
+    const node = container.querySelector('.recharts-wrapper')!;
+    const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'));
+    let fiber: FiberLike | undefined = key ? (node as unknown as Record<string, FiberLike>)[key] : undefined;
+    while (fiber && !(Array.isArray(fiber.memoizedProps?.data) && (fiber.memoizedProps?.data as unknown[]).every((row) => typeof row === 'object' && row !== null && 'x' in row && !('payload' in row)))) {
+      fiber = fiber.return;
+    }
+    if (!fiber) throw new Error('the rows of the chart data are not in the React tree');
+    return fiber.memoizedProps!.data as Record<string, unknown>[];
+  };
+
+  it('keeps the rows of the chart data free of the drawn edges the point labels read', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'a', points: [{ x: 'Mon', y: 10 }, { x: 'Tue', y: 10 }] },
+        { name: 'b', points: [{ x: 'Mon', y: 5 }, { x: 'Tue', y: 5 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: { series: [{ name: 'a', type: 'area', stack_group: 'all' }, { name: 'b', type: 'area', stack_group: 'all' }], point_labels: 'always' }, data }}
+      />,
+    );
+    // The labels of the stacked areas still stand at the group's drawn edge, the running total, and the rows the
+    // chart draws from keep only the delivered and drawn values of the series: no edge key of the point labels
+    // leaks into them, where the tooltip payloads and every other reader of the rows would see it.
+    expect(container.querySelectorAll('text.valueLabel')).toHaveLength(4);
+    const rows = chartRowsOf(container);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(Object.keys(row).some((key) => /^e\d+$/.test(key)), `an edge key in ${JSON.stringify(row)}`).toBe(false);
+    }
+  });
+
   it('labels a stacked area above a bar of its group at the stack edge, not at its own value', () => {
     const data: CartesianData = {
       series: [

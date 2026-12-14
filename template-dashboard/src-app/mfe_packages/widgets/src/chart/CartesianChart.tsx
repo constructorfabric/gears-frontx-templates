@@ -1369,15 +1369,16 @@ export function CartesianChart({
   // keep their own value_labels.
   const pointLabels = render.point_labels === 'always' || render.point_labels === 'auto' ? render.point_labels : null;
   // The running totals of the stacked areas of each axis and stack group, one entry per row, as `drawnValues` keeps
-  // them for the line stacks.
+  // them for the line stacks: the drawn edge a stacked area's point label stands at.
   const areaEdges = new Map<string, number[]>();
-  // The drawn edge of every stacked area point, kept as `e<i>` beside its row: the running total of the bar and area
-  // members of the same axis and stack group before it, in series order within the row, as Recharts stacks the bars
-  // and areas of one stackId together (the chart groups them as the `fill` stack in `valueAxisWidth` and
-  // `drawnValues`). A line stack already holds its running total in `s<i>`, and under a percent stack `s<i>` holds
-  // the drawn share `drawnValues` computes for the whole group, which the running total adds up the same way, so a
-  // point label of a stacked area stands at its drawn edge, not at its own value, the way `labelledTops` puts a
-  // stacked bar's label at the stack's running total.
+  // The drawn edge of every stacked area point, per axis and stack group and row: the running total of the bar and
+  // area members of the group before it, in series order within the row, as Recharts stacks the bars and areas of
+  // one stackId together (the chart groups them as the `fill` stack in `valueAxisWidth` and `drawnValues`). A line
+  // stack already holds its running total in `s<i>`, and under a percent stack `s<i>` holds the drawn share
+  // `drawnValues` computes for the whole group, which the running total adds up the same way, so a point label of a
+  // stacked area stands at its drawn edge, not at its own value, the way `labelledTops` puts a stacked bar's label
+  // at the stack's running total. The edges stay in this map: the rows are the chart's data and its tooltip
+  // payloads, and no scratch key of the point labels goes into them.
   if (pointLabels)
     data.series.forEach((series, index) => {
       const kind = typeOf(series.name);
@@ -1390,7 +1391,6 @@ export function CartesianChart({
         const value = row[`s${index}`];
         if (typeof value !== 'number') return;
         sums[at] += value;
-        if (kind === 'area') row[`e${index}`] = sums[at];
       });
     });
   // A category axis whose rows repeat an x value switches its domain to the row indexes, as Recharts does with
@@ -1412,12 +1412,16 @@ export function CartesianChart({
     : data.series.flatMap((series, index) => {
         const kind = typeOf(series.name);
         if (kind !== 'line' && kind !== 'area') return [];
+        const option = optionOf(series.name);
         const marks = extremesOf(index);
-        const end = optionOf(series.name)?.label ? lastDrawn(index) : -1;
+        const end = option?.label ? lastDrawn(index) : -1;
         const side = onSecondary(index) ? 'secondary' : 'primary';
         return rows.flatMap((row, at) => {
           const value = row[`v${index}`];
-          const drawn = typeof row[`e${index}`] === 'number' ? (row[`e${index}`] as number) : row[`s${index}`];
+          // A stacked area stands at its group's drawn edge, which the pass above kept for the group and row; a
+          // series with no edge of its own at the row stands at its drawn value.
+          const edge = kind === 'area' && option?.stack_group !== undefined ? areaEdges.get(`${side}:${option.stack_group}`)?.[at] : undefined;
+          const drawn = typeof edge === 'number' ? edge : row[`s${index}`];
           if (typeof value !== 'number' || typeof drawn !== 'number' || at === end || at === marks.min || at === marks.max) return [];
           return [{ text: formatSeries(index)(value), value: drawn, side, x: row.x ?? null, row: at }];
         });
