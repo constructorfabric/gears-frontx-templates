@@ -1320,6 +1320,44 @@ describe('cartesian_chart point_labels', () => {
     expect(at('10')).toEqual(at('110'));
   });
 
+  it('labels every stacked area of a group at its own running total, not at the group total', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'a', points: [{ x: 'Mon', y: 1 }, { x: 'Tue', y: 1 }] },
+        { name: 'b', points: [{ x: 'Mon', y: 2 }, { x: 'Tue', y: 2 }] },
+        { name: 'c', points: [{ x: 'Mon', y: 3 }, { x: 'Tue', y: 3 }] },
+        { name: 'one', points: [{ x: 'Mon', y: 1 }, { x: 'Tue', y: 1 }] },
+        { name: 'three', points: [{ x: 'Mon', y: 3 }, { x: 'Tue', y: 3 }] },
+        { name: 'six', points: [{ x: 'Mon', y: 6 }, { x: 'Tue', y: 6 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [
+              { name: 'a', type: 'area', stack_group: 'all' },
+              { name: 'b', type: 'area', stack_group: 'all' },
+              { name: 'c', type: 'area', stack_group: 'all' },
+              { name: 'one', type: 'line' },
+              { name: 'three', type: 'line' },
+              { name: 'six', type: 'line' },
+            ],
+            point_labels: 'always',
+          },
+          data,
+        }}
+      />,
+    );
+    // Area a draws from 0 to 1, area b from 1 to 3 and area c from 3 to 6: each label stands where the plain line of
+    // its own running total stands, not where the group's total of 6 puts every one of them.
+    const at = (text: string) => labelsOf(container).filter((label) => label.text === text).map((label) => label.y).sort((x, y) => x - y);
+    const yOf = valueYOf(container);
+    expect(at('1')).toEqual([yOf(1) - VALUE_LABEL_OFFSET, yOf(1) - VALUE_LABEL_OFFSET, yOf(1) - VALUE_LABEL_OFFSET, yOf(1) - VALUE_LABEL_OFFSET]);
+    expect(at('2')).toEqual([yOf(3) - VALUE_LABEL_OFFSET, yOf(3) - VALUE_LABEL_OFFSET]);
+    expect(at('3')).toEqual([yOf(6) - VALUE_LABEL_OFFSET, yOf(6) - VALUE_LABEL_OFFSET, yOf(3) - VALUE_LABEL_OFFSET, yOf(3) - VALUE_LABEL_OFFSET]);
+  });
+
   it('writes the point labels of a line whose category x repeats, at the rows its points draw at', () => {
     const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 10 }, { x: 'Mon', y: 20 }, { x: 'Tue', y: 30 }] }] };
     const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'a', type: 'line' }], point_labels: 'always' }, data }} />);

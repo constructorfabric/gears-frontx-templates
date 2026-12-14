@@ -1368,30 +1368,31 @@ export function CartesianChart({
   // point where the series writes its end label, or a max or min mark, writes none, so neither is pushed out. Bars
   // keep their own value_labels.
   const pointLabels = render.point_labels === 'always' || render.point_labels === 'auto' ? render.point_labels : null;
-  // The running totals of the stacked areas of each axis and stack group, one entry per row, as `drawnValues` keeps
-  // them for the line stacks: the drawn edge a stacked area's point label stands at.
-  const areaEdges = new Map<string, number[]>();
-  // The drawn edge of every stacked area point, per axis and stack group and row: the running total of the bar and
-  // area members of the group before it, in series order within the row, as Recharts stacks the bars and areas of
-  // one stackId together (the chart groups them as the `fill` stack in `valueAxisWidth` and `drawnValues`). A line
-  // stack already holds its running total in `s<i>`, and under a percent stack `s<i>` holds the drawn share
+  // The drawn edge of every stacked area point, per series index and row: the running total of the bar and area
+  // members of the series' stack group before it, in series order within the row, as Recharts stacks the bars and
+  // areas of one stackId together (the chart groups them as the `fill` stack in `valueAxisWidth` and `drawnValues`).
+  // A line stack already holds its running total in `s<i>`, and under a percent stack `s<i>` holds the drawn share
   // `drawnValues` computes for the whole group, which the running total adds up the same way, so a point label of a
   // stacked area stands at its drawn edge, not at its own value, the way `labelledTops` puts a stacked bar's label
-  // at the stack's running total. The edges stay in this map: the rows are the chart's data and its tooltip
-  // payloads, and no scratch key of the point labels goes into them.
+  // at the stack's running total. Each series keeps the snapshot of its own edges, taken while the pass adds it: a
+  // later member of the group goes on top of it and must not move it. The edges stay in this map: the rows are the
+  // chart's data and its tooltip payloads, and no scratch key of the point labels goes into them.
+  const areaEdges = new Map<number, number[]>();
+  const stackSums = new Map<string, number[]>();
   if (pointLabels)
     data.series.forEach((series, index) => {
       const kind = typeOf(series.name);
       const option = optionOf(series.name);
       if ((kind !== 'area' && kind !== 'bar') || option?.stack_group === undefined) return;
       const group = `${onSecondary(index) ? 'secondary' : 'primary'}:${option.stack_group}`;
-      const sums = areaEdges.get(group) ?? rows.map(() => 0);
-      areaEdges.set(group, sums);
+      const sums = stackSums.get(group) ?? rows.map(() => 0);
+      stackSums.set(group, sums);
       rows.forEach((row, at) => {
         const value = row[`s${index}`];
         if (typeof value !== 'number') return;
         sums[at] += value;
       });
+      if (kind === 'area') areaEdges.set(index, [...sums]);
     });
   // A category axis whose rows repeat an x value switches its domain to the row indexes, as Recharts does with
   // allowDuplicatedCategory at its default: it then maps its points by row, not by x value. Decided once, so the
@@ -1418,9 +1419,9 @@ export function CartesianChart({
         const side = onSecondary(index) ? 'secondary' : 'primary';
         return rows.flatMap((row, at) => {
           const value = row[`v${index}`];
-          // A stacked area stands at its group's drawn edge, which the pass above kept for the group and row; a
+          // A stacked area stands at its group's drawn edge, which the pass above kept for the series and row; a
           // series with no edge of its own at the row stands at its drawn value.
-          const edge = kind === 'area' && option?.stack_group !== undefined ? areaEdges.get(`${side}:${option.stack_group}`)?.[at] : undefined;
+          const edge = kind === 'area' && option?.stack_group !== undefined ? areaEdges.get(index)?.[at] : undefined;
           const drawn = typeof edge === 'number' ? edge : row[`s${index}`];
           if (typeof value !== 'number' || typeof drawn !== 'number' || at === end || at === marks.min || at === marks.max) return [];
           return [{ text: formatSeries(index)(value), value: drawn, side, x: row.x ?? null, row: at }];
