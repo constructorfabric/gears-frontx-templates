@@ -1,5 +1,8 @@
 import type { GridHeightClass, GridSizeClass } from '@gears-frontx/ui-kit';
 
+/** The role a widget instance plays in its cell: the cell's own widget, or its larger view. */
+export type Role = 'cell' | 'larger_view';
+
 /*
  * The dashboard and widget contract as TypeScript types. The bundle schemas in
  * ./gts are the normative definition; these types mirror them for the code of
@@ -98,10 +101,30 @@ export interface RenderWidgetPayload<TRender = Record<string, unknown>, TData = 
   render: TRender;
   /** The widget instance's title: the widget's accessible name, in place of its own English default. */
   title?: string;
+  /** The role the widget plays in its cell, which a `pick_mark` the widget sends names back to the root. */
+  role?: Role;
   value_format?: ValueFormat;
   /** Data widgets only: the widget instance's `empty_text`, shown in the empty state; one with nothing visible shows the widget's own. */
   empty_text?: string;
   data?: TData;
+}
+
+/**
+ * What `<Dashboard>` hands the host's `onMarkPick` when a widget sends the `pick_mark` action: one mark of one widget
+ * whose render carries `drill_down: "host"`. `row` is the row of the widget's values table the mark stands for;
+ * `series`, when the widget knows one, is the index of the data series the mark belongs to; `values` is the picked
+ * row's delivered values. `dashboardId`, `widgetId` and `role` name the cell, as the root read them out of the
+ * generated extension the action names.
+ */
+export interface MarkPick {
+  dashboardId: string;
+  widgetId: string;
+  role: Role;
+  row: number;
+  /** The series index of the mark, when the widget knows one for it: a bar, a slice or a point. */
+  series?: number;
+  /** The picked row's delivered values, as the widget's data carried them. */
+  values: unknown;
 }
 
 /**
@@ -164,6 +187,11 @@ export const REQUEST_TYPE_ID = 'gts.frontx.dashboard.widget.request.v1~';
 export const DATA_WIDGET_TYPE_ID = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~';
 export const WIDGET_DATA_BASE_ID = 'gts.frontx.dashboard.widget_data.widget_data.v1~';
 export const RENDER_WIDGET_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~';
+/**
+ * The widget-to-host `pick_mark` action: a widget whose render carries `drill_down: "host"` sends it when one of its
+ * marks is activated. The payload names the sending extension, which the root checks against the cells it mounted.
+ */
+export const PICK_MARK_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~';
 export const WIDGET_EXT_TYPE_ID = 'gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~';
 export const WIDGETS_DOMAIN_ID = 'gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1';
 export const ENTRY_MF_TYPE_ID = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~';

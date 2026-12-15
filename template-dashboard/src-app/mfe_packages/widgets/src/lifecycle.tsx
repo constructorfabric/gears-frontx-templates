@@ -1,15 +1,18 @@
 import { Component, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import type { ActionHandler, ChildMfeBridge, MfeEntryLifecycle } from '@gears-frontx/mfes';
+import type { ActionHandler, ChildMfeBridge, MfeEntryLifecycle, MfeMountContext } from '@gears-frontx/mfes';
 import kitThemeCss from '@gears-frontx/ui-kit/theme.css?inline';
 import {
   intlLocaleOf,
   kitScopeOf,
   LANGUAGE_PROPERTY_ID,
   OVERLAY_CONTAINER_PROPERTY_ID,
+  PICK_MARK_ACTION_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
+  WIDGETS_DOMAIN_ID,
+  type MarkPick,
   type OverlayContainerValue,
   type RenderWidgetPayload,
 } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -38,6 +41,14 @@ export interface WidgetContext {
    * widget's stylesheets. Either way the overlay keeps the widget's styles.
    */
   container: HTMLElement | null;
+  /**
+   * Sends the host's `pick_mark` action to the widgets domain with one mark pick, for a widget whose render carries
+   * `drill_down: "host"`; the payload carries the mark's `row`, its `series` when the widget knows one, and the row's
+   * delivered `values`, and names this extension and its role as the sender. `undefined` when the extension id or the
+   * role is not known (a direct mount outside the runtime, or no `render_widget` yet), so a renderer draws no
+   * host-picking mark then.
+   */
+  pickMark?: (pick: Pick<MarkPick, 'row' | 'series' | 'values'>) => void;
 }
 
 export type WidgetRenderer = (payload: RenderWidgetPayload, context: WidgetContext) => ReactNode;
@@ -146,6 +157,8 @@ function WidgetHost({
   overlayContainer,
   styled,
   render,
+  bridge,
+  extension,
 }: {
   payload: Store<RenderWidgetPayload | undefined>;
   theme: Store<string | undefined>;
@@ -153,6 +166,8 @@ function WidgetHost({
   overlayContainer: Store<HTMLElement | null>;
   styled: Element | ShadowRoot;
   render: WidgetRenderer;
+  bridge: ChildMfeBridge | undefined;
+  extension: Store<string | undefined>;
 }) {
   const current = useSyncExternalStore(payload.subscribe, payload.get);
   const scope = kitScopeOf(useSyncExternalStore(theme.subscribe, theme.get));
@@ -162,11 +177,34 @@ function WidgetHost({
   // Kit overlays open in this layer, in the theme scope and the language. Each overlay gets it as an explicit
   // `container`, which wins over any portal container the kit itself provides.
   const layer = <div ref={setOverlays} data-theme={scope} lang={locale} />;
+  // The sender this mount stands for: the runtime hands its id at mount and the payload's role names the cell role,
+  // so a pick can name the cell it comes from. The bridge hands an actions chain to the host registry while this
+  // extension is mounted and a render_widget has arrived; outside that, the send does nothing.
+  const sender = useSyncExternalStore(extension.subscribe, extension.get);
+  const role = current?.role;
+  const pickMark =
+    sender === undefined || bridge === undefined || role === undefined
+      ? undefined
+      : (pick: Pick<MarkPick, 'row' | 'series' | 'values'>) => {
+          bridge.executeActionsChain({
+            action: {
+              type: PICK_MARK_ACTION_ID,
+              target: WIDGETS_DOMAIN_ID,
+              payload: {
+                extension: sender,
+                role,
+                row: pick.row,
+                ...(pick.series !== undefined ? { series: pick.series } : {}),
+                values: pick.values,
+              },
+            },
+          });
+        };
   return (
     <div data-theme={scope} lang={locale} className={styles.widgetRoot}>
       {current ? (
         <DrawingBoundary payload={current}>
-          <Drawn render={render} payload={current} context={{ locale, container: overlays }} />
+          <Drawn render={render} payload={current} context={{ locale, container: overlays, pickMark }} />
         </DrawingBoundary>
       ) : null}
       {overlayRoot ? createPortal(layer, overlayRoot) : layer}
@@ -180,6 +218,9 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   const theme = new Store<string | undefined>(undefined);
   const language = new Store<string | undefined>(undefined);
   const overlayContainer = new Store<HTMLElement | null>(null);
+  // The generated extension id the runtime hands at mount, or undefined when the mount carries none: a `pick_mark`
+  // payload names it as the sender.
+  const extension = new Store<string | undefined>(undefined);
   let root: Root | undefined;
   // The bridge the handler is registered on. The FrontX MF handler keeps one lifecycle per extension id for the page's
   // life, and an extension registered again (a dashboard left and opened again) comes with a new bridge.
@@ -187,7 +228,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   let unsubscribe: (() => void)[] = [];
 
   return {
-    mount(container: Element | ShadowRoot, bridge: ChildMfeBridge) {
+    mount(container: Element | ShadowRoot, bridge: ChildMfeBridge, mountContext?: MfeMountContext) {
       if (registeredOn !== bridge) {
         // Once per bridge: a bridge keeps the handler across unmounts and hands it to the next mount.
         bridge.registerActionHandler(
@@ -197,6 +238,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         );
         registeredOn = bridge;
       }
+      extension.set(mountContext?.extensionId);
       theme.set(bridge.getProperty(THEME_PROPERTY_ID)?.value as string | undefined);
       language.set(bridge.getProperty(LANGUAGE_PROPERTY_ID)?.value as string | undefined);
       overlayContainer.set(elementOf(bridge.getProperty(OVERLAY_CONTAINER_PROPERTY_ID)?.value, container.ownerDocument));
@@ -217,11 +259,12 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         container.prepend(tokens);
       }
       root = createRoot(container);
-      root.render(<WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} />);
+      root.render(<WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} />);
     },
     unmount() {
       // A remount shows nothing until the root sends its next render_widget, never the last mount's payload.
       payload.set(undefined);
+      extension.set(undefined);
       for (const stop of unsubscribe) stop();
       unsubscribe = [];
       root?.unmount();

@@ -5,7 +5,7 @@ import { ActionHandler, MfeHandlerMF, type ChildMfeBridge, type MfeEntryLifecycl
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { CellAction } from '../frame/CellFrame';
-import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGETS_DOMAIN_ID, type FailureReport, type ServedFile } from '../contract';
+import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGETS_DOMAIN_ID, type FailureReport, type ServedFile } from '../contract';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS, WIDGET_ENTRIES } from '@gears-frontx/frontx-dashboard-widgets/testing';
 import { createMockHost, DEMO_DASHBOARD_ID, DEMO_SERVED_FILE as DEMO_WITHOUT_BUNDLES } from '../mock/mockHost';
 import { composeServedFile } from './served';
@@ -1635,6 +1635,56 @@ describe('variables from the host', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Last 7 days' }));
     await settle();
     expect(sent).toEqual(['/api/demo/ci/outcomes?period=30d']);
+  }, 15_000);
+
+  // Two dashboards of one root show the same widget. The fallback of a render_widget chain is held by extension
+  // id alone, so the leave of one dashboard must keep the fallback the surviving cell set, or a later fallback of
+  // the survivor's chain leaves the cell shown over an unmounted widget.
+  it('fails the surviving cell when the chain of the widget another dashboard left falls back', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let renders = 0;
+    let reached: () => void = () => undefined;
+    const refusing = new Promise<void>((resolve) => { reached = resolve; });
+    const showsThenRefuses: MfeEntryLifecycle = {
+      mount(container, bridge) {
+        const output = container.appendChild(document.createElement('output'));
+        bridge.registerActionHandler(
+          RENDER_WIDGET_ACTION_ID,
+          ActionHandler.fromFunction(async (_type, payload) => {
+            renders += 1;
+            if (renders > 2) {
+              reached();
+              await settle(300);
+              throw new Error('refused');
+            }
+            output.textContent = `value ${String((payload as { data?: { value?: unknown } }).data?.value)}`;
+          }),
+        );
+      },
+      unmount() {},
+    };
+    // One widget id in both dashboards: the two cells share the one extension, and each dashboard holds it.
+    const shared = CELLS[2];
+    const file: ServedFile = {
+      ...DEMO_SERVED_FILE,
+      instances: [
+        ...DEMO_SERVED_FILE.instances,
+        { id: VARIABLES_ID, title: 'Variables', layout: { cells: [shared] } },
+        { id: SECOND_ID, title: 'Second', layout: { cells: [shared] } },
+      ],
+    };
+    const { host } = countingHost(file);
+    const root = new DashboardRoot({ host, entries: { ...entries, [METRIC]: () => showsThenRefuses }, origin: 'http://localhost' });
+    const one = render(<Dashboard root={root} dashboardId={VARIABLES_ID} theme="light" language="en" variables={{ period: '30d' }} />);
+    const other = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" variables={{ period: '30d' }} />);
+    await waitFor(() => expect(values(one.container)).toEqual(['value 30']), { timeout: 5000 });
+    await waitFor(() => expect(values(other.container)).toEqual(['value 30']), { timeout: 5000 });
+    // The survivor runs its chain again: it refuses a while after the chain started, and the leave of the other
+    // dashboard lands between the chain's start and its fallback.
+    other.rerender(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" variables={{ period: '7d' }} />);
+    await refusing;
+    one.unmount();
+    expect(await screen.findByText(CANNOT, {}, { timeout: 5000 })).toBeTruthy();
   }, 15_000);
 
   it('prefetches a closed larger view at load, and on a variable change only when it opens', async () => {
@@ -4036,5 +4086,393 @@ describe('actions from the host', () => {
     expect(within(dialog).queryByRole('button', { name: 'Rows' })).toBeNull();
     expect(hostLines(errors)).toEqual(['[dashboard] a host action failed as it rendered: Error: the icon broke']);
     expect(screen.getAllByRole('button', { name: 'Rows', hidden: true })).toHaveLength(2);
+  }, 15_000);
+});
+
+describe('pick_mark from a widget extension', () => {
+  /** The file with one dashboard of its own: a heading cell, then the given cells, each a metric card. */
+  const pickFile = (cells: unknown[]): ServedFile => ({
+    ...DEMO_SERVED_FILE,
+    instances: [...DEMO_SERVED_FILE.instances, { id: REPORTED_ID, title: 'Picks', layout: { cells: [heading, ...cells] } }],
+  });
+  // Each mounted extension registers its own send, keyed by the extension id the runtime handed it at mount.
+  const pickEntries = () => {
+    const sends = new Map<string, (payload: Record<string, unknown>) => void>();
+    const pickEntry = (): MfeEntryLifecycle => {
+      let bridge: ChildMfeBridge | undefined;
+      let extensionId: string | undefined;
+      let root: HTMLElement | undefined;
+      return {
+        mount(container, childBridge, context) {
+          bridge = childBridge;
+          extensionId = context?.extensionId;
+          if (extensionId)
+            sends.set(extensionId, (payload) => {
+              bridge?.executeActionsChain({ action: { type: PICK_MARK_ACTION_ID, target: WIDGETS_DOMAIN_ID, payload } });
+            });
+          root = document.createElement('output');
+          root.textContent = `sender ${String(extensionId)}`;
+          container.appendChild(root);
+          childBridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => undefined));
+        },
+        unmount() {
+          if (extensionId) sends.delete(extensionId);
+          root?.remove();
+        },
+      };
+    };
+    return { sends, entries: Object.fromEntries(TYPES.map((type) => [`${ENTRY}${type}.v1`, pickEntry])) };
+  };
+  // The extension id the root generates for one widget of a cell or of a larger view, from its id and its catalog entry.
+  const extensionOf = (widgetId: string, role: 'cell' | 'larger_view' = 'cell') => {
+    const chain = widgetId.slice(0, widgetId.length - 36);
+    const name = chain.split('~').at(-2)!.split('.').at(-2)!;
+    return extensionIdOf(widgetId, role, `${ENTRY}${name}.v1`);
+  };
+  const dashboardLines = (errors: { mock: { calls: unknown[][] } }) => errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('[dashboard]') && line.includes('pick_mark'));
+
+  it('reaches onMarkPick with the identity of the cell whose extension sent it, the payload validated against the action type', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: pickFile([cellOf('c0a1', STATIC), cellOf('c0a2', STATIC)]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onMarkPick = vi.fn();
+    const { container } = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onMarkPick} />);
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')).toHaveLength(3), { timeout: 5000 });
+    // The two metric cells: the root's own id derivation matches each sender to its widget.
+    const hosts = [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')];
+    const idOf = (host: HTMLElement) => host.getAttribute('data-widget-extension')!;
+    const widgetIds = new Map(
+      [cellOf('c0a1', STATIC), cellOf('c0a2', STATIC)].map((cell) => [extensionOf(cell.widget.id), cell.widget.id] as const).filter(([id]) => hosts.some((host) => idOf(host) === id)),
+    );
+    expect(widgetIds.size).toBe(2);
+    const [sender, senderWidget] = [...widgetIds.entries()][0];
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 3, series: 1, values: ['x', 7] });
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onMarkPick).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: senderWidget, role: 'cell', row: 3, series: 1, values: ['x', 7] });
+    // A second extension sends its own pick; each names its own cell.
+    const [secondSender, secondWidget] = [...widgetIds.entries()][1];
+    sends.get(secondSender)!({ extension: secondSender, role: 'cell', row: 0, values: ['y'] });
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onMarkPick).toHaveBeenLastCalledWith({ dashboardId: REPORTED_ID, widgetId: secondWidget, role: 'cell', row: 0, values: ['y'] });
+    // A pick whose payload fails the action type takes the chain's fallback (none) and reports nothing.
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 'three' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(onMarkPick).toHaveBeenCalledTimes(2);
+    expect(dashboardLines(errors)).toEqual([]);
+  }, 15_000);
+
+  // The root reads the pick's role and widget out of its own bookkeeping of the claimed extension, never out of the
+  // payload: a cell's extension claiming the larger view's role still picks as its cell, and the open larger view's
+  // extension picks with the larger view's role and its own widget id, whatever its payload claims.
+  it('names the cell identity its own bookkeeping keeps, a claimed larger_view role of a cell aside and the open larger view with its own', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const larger = widgetOf('c0b1', STATIC);
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: pickFile([{ ...cellOf('c0a1', STATIC), larger_view: larger }]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onMarkPick = vi.fn();
+    const { container } = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onMarkPick} />);
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    const cellSender = extensionOf(cellOf('c0a1', STATIC).widget.id);
+    // (a) The cell's extension claims the larger view's role: the host hears of a cell pick of the cell's widget.
+    sends.get(cellSender)!({ extension: cellSender, role: 'larger_view', row: 2, values: ['x'] });
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onMarkPick).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: cellOf('c0a1', STATIC).widget.id, role: 'cell', row: 2, values: ['x'] });
+    // (b) The open larger view's extension claims the cell's role: the host hears of a larger_view pick of the
+    // larger view's widget, so a host that opens its own view of the row tells the two apart.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Metric c0a1 larger' }));
+    await screen.findByRole('dialog');
+    const largerSender = extensionOf(larger.id, 'larger_view');
+    await waitFor(() => expect(sends.get(largerSender)).toBeDefined(), { timeout: 5000 });
+    sends.get(largerSender)!({ extension: largerSender, role: 'cell', row: 0, values: ['y'] });
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onMarkPick).toHaveBeenLastCalledWith({ dashboardId: REPORTED_ID, widgetId: larger.id, role: 'larger_view', row: 0, values: ['y'] });
+    expect(dashboardLines(errors), 'neither pick is refused').toEqual([]);
+  }, 15_000);
+
+  it('drops a pick with no onMarkPick passed, and one whose claimed extension id names no cell of this dashboard, without reaching the host', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: pickFile([cellOf('c0a1', STATIC), cellOf('c0a2', STATIC)]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const { container, rerender } = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />);
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')).toHaveLength(3), { timeout: 5000 });
+    const sender = [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].map((host) => host.getAttribute('data-widget-extension')!).find((id) => id !== extensionOf(heading.widget.id))!;
+    // No prop: the pick is dropped, and nothing is kept for a function the host passes later.
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 1, values: ['z'] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dashboardLines(errors)).toEqual([]);
+
+    // An id shaped like a generated extension id but never mounted here is refused with one dev console line, sent
+    // by an extension still mounted: the id is well formed, so the action type accepts it, and the root's own cell
+    // bookkeeping is what refuses it.
+    const onMarkPick = vi.fn();
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onMarkPick} />);
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 2, values: ['w'] });
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    sends.get(sender)!({ extension: `${extensionOf(cellOf('c0a1', STATIC).widget.id)}11112222-3333-4555-8666-777788889999`, role: 'cell', row: 1, values: ['z'] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(onMarkPick, 'the unknown extension id is refused').toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors)).toHaveLength(1);
+    expect(dashboardLines(errors)[0]).toContain('pick_mark');
+
+    // A pick from an extension whose cell has left never reaches the root at all: releasing the dashboard tears the
+    // extension's bridge down, and a bridge of an unregistered extension hands nothing over, so the host is not
+    // called and the root draws no line of its own either.
+    const staleSend = sends.get(sender)!;
+    rerender(<Dashboard root={root} dashboardId={MISSING_A} theme="light" language="en" onMarkPick={onMarkPick} />);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await root.release(REPORTED_ID);
+    staleSend({ extension: sender, role: 'cell', row: 3, values: ['v'] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(onMarkPick, 'the pick of the released extension never reaches the host').toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors)).toHaveLength(1);
+  }, 15_000);
+
+  // One root serves several shown `Dashboard` views at once, so a pick reaches only the `onMarkPick` of the view
+  // showing the dashboard that mounted the claimed cell, and a view that leaves clears only its own handler.
+  it('hands each pick to the onMarkPick of the view showing the dashboard that mounted the claimed cell, and to no other view', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    // Two dashboards of the file, each a heading of its own plus one metric cell, so every extension of the two is
+    // its own: a pick of one names a cell of one dashboard alone.
+    const first = cellOf('c0a1', STATIC);
+    const second = cellOf('c0b1', STATIC);
+    const headingSecond = { ...heading, widget: { ...heading.widget, id: heading.widget.id.replace(/[0-9a-f]{4}$/, 'c0b0') } };
+    const file: ServedFile = {
+      ...DEMO_SERVED_FILE,
+      instances: [
+        ...DEMO_SERVED_FILE.instances,
+        { id: REPORTED_ID, title: 'Reported', layout: { cells: [heading, first] } },
+        { id: SECOND_ID, title: 'Second', layout: { cells: [headingSecond, second] } },
+      ],
+    };
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+    const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    await waitFor(() => expect(firstView.container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    await waitFor(() => expect(secondView.container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    // A pick claiming a cell of the second dashboard reaches the second view's onMarkPick only.
+    const senderSecond = extensionOf(second.widget.id);
+    sends.get(senderSecond)!({ extension: senderSecond, role: 'cell', row: 3, series: 1, values: ['x', 7] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onSecond).toHaveBeenCalledWith({ dashboardId: SECOND_ID, widgetId: second.widget.id, role: 'cell', row: 3, series: 1, values: ['x', 7] });
+    expect(onFirst, 'the first view hears nothing of the second dashboard pick').not.toHaveBeenCalled();
+    // And the reverse: a pick claiming a cell of the first dashboard reaches the first view's onMarkPick only.
+    const senderFirst = extensionOf(first.widget.id);
+    sends.get(senderFirst)!({ extension: senderFirst, role: 'cell', row: 0, values: ['y'] });
+    await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onFirst).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: first.widget.id, role: 'cell', row: 0, values: ['y'] });
+    expect(onSecond).toHaveBeenCalledTimes(1);
+    // The first view leaves: the second view's picks keep working, and the root draws no refusal line of it.
+    firstView.unmount();
+    sends.get(senderSecond)!({ extension: senderSecond, role: 'cell', row: 1, values: ['z'] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onSecond).toHaveBeenLastCalledWith({ dashboardId: SECOND_ID, widgetId: second.widget.id, role: 'cell', row: 1, values: ['z'] });
+    expect(onFirst).toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors)).toEqual([]);
+  }, 15_000);
+
+  // One root serves several views of one dashboard, and it calls every view's dispatcher plain: a handler the host
+  // wrote that throws, or whose promise rejects, is one console line of the view's own guard, and the pick still
+  // reaches the other views of the dashboard.
+  it('keeps the pick of the other view coming when one view throws or rejects in onMarkPick, with one line of its own', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: pickFile([cellOf('c0a1', STATIC)]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={() => { throw new Error('the first view broke'); }} />);
+    const secondView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    await waitFor(() => expect(firstView.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(secondView.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
+    const sender = extensionOf(cellOf('c0a1', STATIC).widget.id);
+    await waitFor(() => expect(sends.get(sender)).toBeDefined(), { timeout: 5000 });
+    const lines = () => errors.mock.calls.map(([line]) => String(line));
+    // The throw of the first view's handler: one line, and the second view still gets the pick.
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 1, values: ['x'] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onSecond).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: cellOf('c0a1', STATIC).widget.id, role: 'cell', row: 1, values: ['x'] });
+    expect(lines().filter((line) => line.includes('the host onMarkPick failed')), 'one line for the throw').toHaveLength(1);
+    // A handler whose promise rejects: the same one line, and the second view still gets its pick.
+    firstView.rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={() => Promise.reject(new Error('the first view broke later'))} />);
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 2, values: ['y'] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onSecond).toHaveBeenLastCalledWith({ dashboardId: REPORTED_ID, widgetId: cellOf('c0a1', STATIC).widget.id, role: 'cell', row: 2, values: ['y'] });
+    expect(lines().filter((line) => line.includes('the host onMarkPick failed')), 'one line for the rejection, and no more').toHaveLength(2);
+    firstView.unmount();
+    secondView.unmount();
+  }, 15_000);
+
+  // Two dashboards that name one widget id share one extension id (extension ids do not depend on the dashboard), so
+  // the root cannot tell their two cells apart at a pick of it: the pick is ambiguous and is refused with one dev
+  // console line, and when one of the two leaves, the picks of the one that stays reach its view again (the runtime
+  // FEATURE, the host pick of a mark). The two orders of leaving are pinned separately.
+  const sharedPickFile = (): { file: ServedFile; shared: ReturnType<typeof cellOf> } => {
+    // One cell object of one widget id in both dashboards: the served file copies it, but the id is the same.
+    const shared = cellOf('c0a1', STATIC);
+    const headingSecond = { ...heading, widget: { ...heading.widget, id: heading.widget.id.replace(/[0-9a-f]{4}$/, 'c0b0') } };
+    const file: ServedFile = {
+      ...DEMO_SERVED_FILE,
+      instances: [
+        ...DEMO_SERVED_FILE.instances,
+        { id: REPORTED_ID, title: 'Reported', layout: { cells: [heading, shared] } },
+        { id: SECOND_ID, title: 'Second', layout: { cells: [headingSecond, shared] } },
+      ],
+    };
+    return { file, shared };
+  };
+  const shownSharedSender = async (view: { container: HTMLElement }, shared: ReturnType<typeof cellOf>, sends: Map<string, (payload: Record<string, unknown>) => void>) => {
+    // The two views share the one extension and its one container, so the extension host of the shared cell counts
+    // once, in whichever view holds it: the shared extension has mounted when its sender is in the map, and the view
+    // has shown its own cell when its loader is gone.
+    await waitFor(() => expect(view.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
+    const sender = extensionOf(shared.widget.id);
+    await waitFor(() => expect(sends.get(sender)).toBeDefined(), { timeout: 5000 });
+    return sender;
+  };
+  /** Unmounts one view of a shared pick, before the next test's own cleanup can unmount it again. */
+  const leaveShared = async (view: { unmount(): void }, root: DashboardRoot) => {
+    view.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await root.release(REPORTED_ID);
+    await root.release(SECOND_ID);
+  };
+
+  it('refuses the pick of a widget id two shown dashboards share with one line, and delivers it to neither view', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const { file, shared } = sharedPickFile();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+    const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    const sender = await shownSharedSender(firstView, shared, sends);
+    await shownSharedSender(secondView, shared, sends);
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 3, values: ['x'] });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(onFirst, 'the ambiguous pick reaches no view').not.toHaveBeenCalled();
+    expect(onSecond, 'the ambiguous pick reaches no view').not.toHaveBeenCalled();
+    expect(dashboardLines(errors), 'one line names the ambiguity').toHaveLength(1);
+    expect(dashboardLines(errors)[0]).toContain('pick_mark');
+    expect(dashboardLines(errors)[0]).toContain(extensionOf(shared.widget.id));
+    await leaveShared(secondView, root);
+  }, 15_000);
+
+  it('hands the shared widget picks to the view that stays, whichever of the two leaves', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    // The first order: the second view leaves, and the first view's picks reach it again.
+    {
+      const { file, shared } = sharedPickFile();
+      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
+      onTestFinished(() => root.dispose());
+      const onFirst = vi.fn();
+      const onSecond = vi.fn();
+      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+      const sender = await shownSharedSender(firstView, shared, sends);
+      await shownSharedSender(secondView, shared, sends);
+      secondView.unmount();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      sends.get(sender)!({ extension: sender, role: 'cell', row: 1, values: ['y'] });
+      await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(1), { timeout: 5000 });
+      expect(onFirst).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: shared.widget.id, role: 'cell', row: 1, values: ['y'] });
+      expect(onSecond).not.toHaveBeenCalled();
+      expect(dashboardLines(errors), 'a pick of a single holder is not ambiguous').toEqual([]);
+      await leaveShared(firstView, root);
+    }
+    // The reverse order: the first view leaves, and the second view's picks reach it again.
+    {
+      const { file, shared } = sharedPickFile();
+      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
+      onTestFinished(() => root.dispose());
+      const onFirst = vi.fn();
+      const onSecond = vi.fn();
+      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+      const sender = await shownSharedSender(firstView, shared, sends);
+      await shownSharedSender(secondView, shared, sends);
+      firstView.unmount();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      sends.get(sender)!({ extension: sender, role: 'cell', row: 2, values: ['z'] });
+      await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+      expect(onSecond).toHaveBeenCalledWith({ dashboardId: SECOND_ID, widgetId: shared.widget.id, role: 'cell', row: 2, values: ['z'] });
+      expect(onFirst).not.toHaveBeenCalled();
+      expect(dashboardLines(errors), 'a pick of a single holder is not ambiguous').toEqual([]);
+      await leaveShared(secondView, root);
+    }
+  }, 20_000);
+
+  // A dashboard the host released leaves its cells, and the leave of the last holder drops the extension's identity
+  // from the root's bookkeeping: an extension that is still mounted (another dashboard's, whose bridge is live) may
+  // claim the released id in its payload, and the root refuses it with one dev console line and no host call.
+  it('refuses a pick a still-mounted extension sends for the extension id of a released dashboard, with one line and no host call', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const first = cellOf('c0a1', STATIC);
+    const second = cellOf('c0b1', STATIC);
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: fileWithTwo([first], [second]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+    const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    await waitFor(() => expect(firstView.container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    await waitFor(() => expect(secondView.container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    const releasedSender = extensionOf(first.widget.id);
+    const senderSecond = extensionOf(second.widget.id);
+    firstView.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await root.release(REPORTED_ID);
+    // The second dashboard's extension is still mounted and its bridge is live: it sends a pick that names the
+    // released dashboard's extension id, which no running cell of the root mounts any more.
+    sends.get(senderSecond)!({ extension: releasedSender, role: 'cell', row: 1, values: ['x'] });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(onFirst, 'the released dashboard hears nothing').not.toHaveBeenCalled();
+    expect(onSecond, 'the still shown dashboard hears nothing of a pick it did not send').not.toHaveBeenCalled();
+    expect(dashboardLines(errors), 'one refusal line').toHaveLength(1);
+    expect(dashboardLines(errors)[0]).toContain('pick_mark');
+    expect(dashboardLines(errors)[0]).toContain(releasedSender);
+    secondView.unmount();
+  }, 15_000);
+
+  // Several views may show one dashboard id of one root at once, and each keeps its own pick dispatcher on the
+  // root: a pick of the dashboard reaches every view showing it, and the disposer a view gets back removes that
+  // view's dispatcher alone, so the views that stay keep theirs whichever of them leaves first.
+  it('hands a pick of one dashboard to every view showing it, and a view that leaves takes only its own dispatcher with it', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sends, entries: pickEntriesForAll } = pickEntries();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: pickFile([cellOf('c0a1', STATIC)]) }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+    const secondView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    // The two views share the one extension and its one container: the view has shown its cell when its loader is
+    // gone, and the extension has mounted when its sender is in the map.
+    await waitFor(() => expect(firstView.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(secondView.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
+    const sender = extensionOf(cellOf('c0a1', STATIC).widget.id);
+    await waitFor(() => expect(sends.get(sender)).toBeDefined(), { timeout: 5000 });
+    // A pick of the dashboard reaches both views.
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 3, values: ['x'] });
+    await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onFirst).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: cellOf('c0a1', STATIC).widget.id, role: 'cell', row: 3, values: ['x'] });
+    // The second view leaves: the first view's dispatcher stays, and its picks keep reaching it.
+    secondView.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    sends.get(sender)!({ extension: sender, role: 'cell', row: 1, values: ['y'] });
+    await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onSecond, 'the view that left hears nothing more').toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors), 'the pick of the view that stays is not refused').toEqual([]);
+    firstView.unmount();
   }, 15_000);
 });

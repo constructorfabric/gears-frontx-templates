@@ -11,7 +11,8 @@ import { WIDGET_EXT_TYPE_ID } from '../contract';
 export const UUID_NAMESPACE = 'b3f7a1c2-4d6e-4f8a-9c1b-3e5d7f9a2b04';
 
 /** The role a widget instance plays in its cell. */
-export type Role = 'cell' | 'larger_view';
+export type { Role } from '../contract';
+import type { Role } from '../contract';
 
 function sha1(bytes: Uint8Array): Uint8Array {
   const words: number[] = [];

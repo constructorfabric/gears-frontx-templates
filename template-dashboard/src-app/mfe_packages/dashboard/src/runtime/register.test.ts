@@ -81,6 +81,17 @@ describe('registration order under reference lookup', () => {
     expect(result.ok && result.dashboard.layout.cells[0].widget).not.toBe(dashboard!.layout.cells[0].widget);
   });
 
+  it('passes validation for an old document with no "host" anywhere, and every cell of it registers', () => {
+    // The demo dashboards' own document: the bundles' types may name "host" in the drill_down descriptions.
+    const text = JSON.stringify(DEMO_WITHOUT_BUNDLES.instances);
+    expect(text.includes('"host"'), 'the demo file carries no host drill_down').toBe(false);
+    const { types, outcome } = loaded();
+    expect(outcome.ok).toBe(true);
+    const dashboard = outcome.ok ? outcome.dashboards.get(DEMO_DASHBOARD_ID) : undefined;
+    const result = registerDashboard(types, dashboard!);
+    expect(result.ok && [...result.failed.keys()]).toEqual([]);
+  });
+
   // A widget that fails its own type stays a failure of its own cell. Every shipped widget type closes its
   // render object: each row takes a valid widget of that type from the demo dashboards and changes its render.
   const shipped = IN_BUNDLE_PARTS.types.map((type) => String(type.$id).replace(/^gts:\/\//, '')).filter((id) => id.startsWith('gts.frontx.dashboard.widget.widget.v1~'));
@@ -155,6 +166,9 @@ describe('registration order under reference lookup', () => {
     expect(stale, `wrongValue entries whose field their render type does not declare: ${stale.join(', ')}`).toEqual([]);
   });
   type Change = (render: Record<string, unknown>) => Record<string, unknown>;
+  // A field the render type checks with an `enum` rejects with the enum phrase, not "is not of type"; the anchor
+  // stays on the field's own path, so an unevaluated-property error on the same field does not match.
+  const enumAnchors: Record<string, RegExp> = { cartesian_chart: new RegExp('/render/drill_down` to be one of ') };
   const cases = shipped.flatMap((type) => {
     const name = /\.([a-z_]+)\.v1~$/.exec(type)![1];
     const wrong = wrongValue[name];
@@ -163,7 +177,7 @@ describe('registration order under reference lookup', () => {
     return [
       [`${name} with an extra render field`, type, ((render) => ({ ...render, not_a_field: 1 })) as Change, /\/render Invalid unevaluated property `#\/render\/not_a_field`/] as const,
       // Anchored to the type error, so an unevaluated-property error on the same field does not match.
-      ...(wrong ? [[`${name} with a render field of the wrong type`, type, ((render) => ({ ...render, ...wrong })) as Change, new RegExp(`/render/${field} is not of type `)] as const] : []),
+      ...(wrong ? [[`${name} with a render field of the wrong type`, type, ((render) => ({ ...render, ...wrong })) as Change, enumAnchors[name] ?? new RegExp(`/render/${field} is not of type `)] as const] : []),
       ...required.map(
         (missing) =>
           [

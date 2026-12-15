@@ -2,7 +2,7 @@ import { GtsPlugin } from '@gears-frontx/gts-plugin';
 import { describe, expect, it } from 'vitest';
 
 import { cellFailuresOf } from '../layout/layoutChecks';
-import { RENDER_WIDGET_ACTION_ID, WIDGET_EXT_TYPE_ID } from '../contract';
+import { PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, WIDGET_EXT_TYPE_ID } from '../contract';
 import { BUNDLE_SCHEMAS, SHARED_PROPERTY_SCHEMAS, WIDGETS_DOMAIN } from './index';
 
 // A minimal concrete widget type: the widget base is abstract, so an embedded widget names a type derived from it.
@@ -260,6 +260,8 @@ describe('the render_widget action', () => {
     ['a title', { title: 'Open pull requests' }],
     ['an empty_text of 1 character', { empty_text: 'x' }],
     ['an empty_text of 160 characters', { empty_text: 'x'.repeat(160) }],
+    ['the cell role', { role: 'cell' }],
+    ['the larger_view role', { role: 'larger_view' }],
   ])('accepts a payload with %s', (_name, extra) => {
     expect(() => registry().register(action({ render: { label: 'Deploys' }, ...extra }))).not.toThrow();
   });
@@ -329,6 +331,16 @@ describe('the render_widget action', () => {
     expect(paths).toContain('/payload/title');
   });
 
+  it('rejects a role outside its values', () => {
+    let paths: string[] = [];
+    try {
+      registry().register(action({ render: { label: 'Deploys' }, role: 'header' }));
+    } catch (error) {
+      paths = instancePathsOf(error);
+    }
+    expect(paths).toContain('/payload/role');
+  });
+
   it.each([
     ['a string', 'compact'],
     ['an array', [{ label: 'Deploys' }]],
@@ -340,6 +352,50 @@ describe('the render_widget action', () => {
       paths = instancePathsOf(error);
     }
     expect(paths).toContain('/payload/render');
+  });
+});
+
+// The pick_mark action as the widgets domain checks it before the root hears of a pick: typeSystem.register(action),
+// a transient instance with no id, whose target is the widgets domain the extension sends it to.
+describe('the pick_mark action', () => {
+  const EXTENSION = `${WIDGET_EXT_TYPE_ID}8a4c2e6d-1b3f-4a5c-9d7e-2f0b1c3d4e5f`;
+
+  function registry() {
+    const gts = plugin();
+    for (const schema of SHARED_PROPERTY_SCHEMAS) gts.registerSchema(schema);
+    gts.register(WIDGETS_DOMAIN);
+    gts.register({ id: EXTENSION, domain: WIDGETS_DOMAIN.id, entry: TEST_ENTRY });
+    return gts;
+  }
+
+  const action = (payload: Record<string, unknown>) => ({ type: PICK_MARK_ACTION_ID, target: WIDGETS_DOMAIN.id, payload });
+
+  it.each([
+    ['nothing but the required fields', {}],
+    ['the larger_view role', { role: 'larger_view' }],
+    ['a series', { series: 3 }],
+    ['a row further down', { row: 123456 }],
+    ['values of any shape', { values: ['x', 7, null, { a: 1 }] }],
+  ])('accepts a payload with %s', (_name, extra) => {
+    expect(() => registry().register(action({ extension: EXTENSION, role: 'cell', row: 0, values: ['x'], ...extra }))).not.toThrow();
+  });
+
+  it.each([
+    ['a negative row', { extension: EXTENSION, role: 'cell', row: -1, values: ['x'] }, '/payload/row'],
+    ['a fractional row', { extension: EXTENSION, role: 'cell', row: 1.5, values: ['x'] }, '/payload/row'],
+    ['a negative series', { extension: EXTENSION, role: 'cell', row: 0, series: -1, values: ['x'] }, '/payload/series'],
+    ['a role outside its values', { extension: EXTENSION, role: 'modal', row: 0, values: ['x'] }, '/payload/role'],
+    ['no values', { extension: EXTENSION, role: 'cell', row: 0 }, '/payload'],
+    ['no extension', { role: 'cell', row: 0, values: ['x'] }, '/payload'],
+    ['an extra field', { extension: EXTENSION, role: 'cell', row: 0, values: ['x'], mark: 'first' }, '/payload'],
+  ])('rejects a payload with %s', (_name, payload, path) => {
+    let paths: string[] = [];
+    try {
+      registry().register(action(payload));
+    } catch (error) {
+      paths = instancePathsOf(error);
+    }
+    expect(paths).toContain(path);
   });
 });
 

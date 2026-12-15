@@ -11,6 +11,7 @@ import {
   type Dashboard,
   type DashboardFailureKind,
   type FailureReport,
+  type MarkPick,
   type OverlayContainerValue,
   type WidgetInstance,
 } from '../contract';
@@ -175,6 +176,13 @@ export class DashboardRoot {
   private readonly bundleIds: Set<string>;
   private readonly containers = new Map<string, HTMLElement>();
   private readonly mountWaiters = new Map<string, Set<(error?: unknown) => void>>();
+  /**
+   * The extension ids whose latest mount in this root ended in a mount: the domain settles the `mount_ext` of an
+   * extension it has mounted already with no second `mounted` event, so a cell that names one of these takes its
+   * mount as ended at once (unless the extension's unmount is still in flight, when a fresh mount runs and the
+   * cell waits for its event like any first mount).
+   */
+  private readonly mountedExtensions = new Set<string>();
   /** What `dispose` waits on for each mount in flight: the registry unmounts only an extension whose mount ended. */
   private readonly mountEnds = new Map<string, Set<() => void>>();
   private readonly leaving = new Set<string>();
@@ -185,6 +193,20 @@ export class DashboardRoot {
   private readonly extensions = new Map<string, Set<string>>();
   /** How many cells that have not left name each extension id, from the start of their registration. */
   private readonly cells = new Map<string, number>();
+  /** The widget id and role each extension id was generated from, as `runCell` read them, for a `pick_mark` the extension sends. */
+  private readonly cellIdentity = new Map<string, { widgetId: string; role: Role }>();
+  /**
+   * The running cells of each extension id, by the dashboard each runs in. Extension ids do not depend on the
+   * dashboard, so one widget named by two dashboards of the root holds the id once per dashboard, and a cell's
+   * leave removes its own dashboard's holder alone.
+   */
+  private readonly cellHolders = new Map<string, Map<string, number>>();
+  /**
+   * The pick dispatcher of each shown `Dashboard` view, by the id of the dashboard the view shows. One dashboard
+   * id may be shown by several views at once, so each view keeps its own dispatcher and a pick of the dashboard
+   * reaches every view showing it; a view whose prop is absent keeps a dispatcher that drops.
+   */
+  private readonly pickHandlers = new Map<string, Set<(pick: MarkPick) => void>>();
   /** The last theme id and language the `widgets` domain accepted, each on its own. */
   private readonly published: { theme?: string; language?: string; overlays?: HTMLElement | null } = {};
   /** The release still running for a dashboard id. */
@@ -222,14 +244,17 @@ export class DashboardRoot {
         mounted: (id, error) => {
           // A fresh mount ends any leave the root asked for earlier and whose unmount never ran.
           this.leaving.delete(id);
+          if (!error) this.mountedExtensions.add(id);
           for (const waiter of [...(this.mountWaiters.get(id) ?? [])]) waiter(error ?? undefined);
           for (const end of [...(this.mountEnds.get(id) ?? [])]) end();
         },
         unmounted: (id) => {
+          this.mountedExtensions.delete(id);
           if (this.leaving.delete(id)) return;
           // The root did not ask for this unmount: it is the fallback of a `render_widget` chain.
           this.renderFallbacks.get(id)?.();
         },
+        picked: (id, payload) => this.pickOf(id, payload),
       });
     } catch (error) {
       console.error(`[dashboard] the registry rejected the widgets domain: ${firstLineOf(error, CANNOT_SHOW)}`);
@@ -384,6 +409,10 @@ export class DashboardRoot {
     this.containers.clear();
     this.leaving.clear();
     this.cells.clear();
+    this.cellIdentity.clear();
+    this.cellHolders.clear();
+    this.pickHandlers.clear();
+    this.mountedExtensions.clear();
     this.sources.clear();
   }
 
@@ -611,6 +640,71 @@ export class DashboardRoot {
   }
 
   /**
+   * Sets the host's `onMarkPick` for one dashboard id, which the root calls when a widget extension sends the
+   * `pick_mark` action (`drill_down: "host"`) of a cell of that dashboard; `undefined` sets nothing. One root
+   * serves several shown `Dashboard` views, so the dispatchers are kept per dashboard id: a pick reaches every
+   * view showing the dashboard the claimed cell runs in. Several views may show one dashboard id at once, so
+   * each view keeps its own dispatcher and the root returns a disposer that removes that dispatcher alone: a
+   * view that leaves, or moves to another dashboard, stops only its own deliveries, and the views that stay
+   * keep theirs however the views mounted and left in between. The root itself calls a dispatcher with no
+   * guard, so the caller guards (the view wraps the host's function in `callHost`).
+   */
+  setPickHandler(dashboardId: string, handler: ((pick: MarkPick) => void) | undefined): () => void {
+    if (!handler) return () => undefined;
+    const handlers = this.pickHandlers.get(dashboardId) ?? new Set<(pick: MarkPick) => void>();
+    this.pickHandlers.set(dashboardId, handlers);
+    handlers.add(handler);
+    return () => {
+      const kept = this.pickHandlers.get(dashboardId);
+      if (kept?.delete(handler) && !kept.size) this.pickHandlers.delete(dashboardId);
+    };
+  }
+
+  /**
+   * Delivers one `pick_mark` the widgets domain accepted, or nothing: the payload's `extension` is claimed by the
+   * widget, so the root reads the cell identity for it out of its own bookkeeping, and an id no running cell of this
+   * root mounted (an unknown id, or one whose cells have all left) is refused with one console line and never reaches
+   * the host. The pick goes to the dispatchers of the dashboard the cell runs in, so the views showing that dashboard
+   * hear of it alone; a dashboard no view shows a dispatcher for (or one whose prop is absent) drops it. One widget
+   * named by two or more shown dashboards of the root holds its one extension id for each of them, so the sender of
+   * a pick of it cannot be told and the pick is refused with one console line that names the ambiguity; each
+   * dashboard that wants its picks gives the widget its own widget id. The claimed `role` is not read: the identity
+   * comes from the bookkeeping alone.
+   */
+  private pickOf(extensionId: string, payload: Record<string, unknown>): void {
+    const identity = this.cellIdentity.get(extensionId);
+    const holders = this.cellHolders.get(extensionId);
+    if (!identity || !holders?.size) {
+      console.error(
+        `[dashboard] ${escapeControls(`a widget sent pick_mark for extension ${extensionId || '(none)'}, which no running cell of this root mounted, so the pick is dropped`)}`,
+      );
+      return;
+    }
+    const dashboards = [...holders.keys()];
+    if (dashboards.length > 1) {
+      console.error(
+        `[dashboard] ${escapeControls(`a widget sent pick_mark for extension ${extensionId}, which the dashboards ${dashboards.join(', ')} of this root show at once, so the sender of the pick cannot be told and the pick is dropped; give each shown dashboard its own widget id`)}`,
+      );
+      return;
+    }
+    const dashboardId = dashboards[0]!;
+    const handlers = this.pickHandlers.get(dashboardId);
+    if (!handlers?.size) return;
+    const row = payload.row;
+    if (typeof row !== 'number' || !Number.isInteger(row) || row < 0) return;
+    const series = payload.series;
+    for (const handler of handlers)
+      handler({
+        dashboardId,
+        widgetId: identity.widgetId,
+        role: identity.role,
+        row,
+        ...(typeof series === 'number' && Number.isInteger(series) && series >= 0 ? { series } : {}),
+        values: payload.values,
+      });
+  }
+
+  /**
    * The binding of a widget, or nothing: only a widget that registered and whose type's effective traits carry
    * `data_type` (a data widget) has one. A widget that failed its own registration may carry any `data`, and a widget
    * type outside `data_widget` has no data to deliver, so neither sends a request.
@@ -728,6 +822,13 @@ export class DashboardRoot {
       if (gone()) return;
       extensionId = id;
       this.cells.set(id, (this.cells.get(id) ?? 0) + 1);
+      // The cell's own holder of the extension id, next to any other dashboard's: a `pick_mark` the extension sends
+      // reaches the one dashboard holding it alone, and is refused when two or more hold it at once (extension ids
+      // do not depend on the dashboard, so two dashboards of the root may share one).
+      const holders = this.cellHolders.get(id) ?? new Map<string, number>();
+      this.cellHolders.set(id, holders);
+      holders.set(dashboardId, (holders.get(dashboardId) ?? 0) + 1);
+      this.cellIdentity.set(id, { widgetId: widget.id, role });
       try {
         const registers = !registry.getExtension(id);
         if (registers) await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
@@ -746,10 +847,10 @@ export class DashboardRoot {
         return fail(`the generated extension is rejected: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
       }
       if (gone()) return;
+      // Each run waits on its own: a re-run of the same extension never takes over an earlier run's waiter.
+      const waiters = this.mountWaiters.get(id) ?? new Set<(error?: unknown) => void>();
+      this.mountWaiters.set(id, waiters);
       const mounted = new Promise<void>((resolve, reject) => {
-        // Each run waits on its own: a re-run of the same extension never takes over an earlier run's waiter.
-        const waiters = this.mountWaiters.get(id) ?? new Set<(error?: unknown) => void>();
-        this.mountWaiters.set(id, waiters);
         const timer = setTimeout(() => waiter(new Error(`mount_ext did not finish within ${MOUNT_TIMEOUT_MS} ms`)), MOUNT_TIMEOUT_MS);
         const waiter = (error?: unknown) => {
           clearTimeout(timer);
@@ -760,6 +861,11 @@ export class DashboardRoot {
         waiters.add(waiter);
       });
       registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
+      // The domain settles the `mount_ext` of an extension it has mounted already with no second `mounted` event
+      // (another cell of this root mounted it, and extension ids do not depend on the dashboard), so this cell takes
+      // its mount as ended at once; while the extension's unmount is still in flight, the fresh mount runs and the
+      // cell waits for its event like any first mount.
+      if (this.mountedExtensions.has(id) && !this.leaving.has(id)) for (const waiter of [...waiters]) waiter();
       // The binding runs while the widget mounts; the root sends nothing before both have finished.
       latest = start(current);
       try {
@@ -797,14 +903,29 @@ export class DashboardRoot {
 
     return {
       leave: () => {
+        // The view's own holder of the extension id goes: another dashboard of the root may still show the same
+        // widget, which keeps the extension mounted and keeps serving its picks to the dashboard that holds it alone.
+        let lastHolder = true;
         if (live && extensionId) {
-          const others = (this.cells.get(extensionId) ?? 1) - 1;
-          if (others > 0) this.cells.set(extensionId, others);
+          const total = (this.cells.get(extensionId) ?? 1) - 1;
+          if (total > 0) this.cells.set(extensionId, total);
           else this.cells.delete(extensionId);
+          const holders = this.cellHolders.get(extensionId);
+          const mine = (holders?.get(dashboardId) ?? 0) - 1;
+          if (holders && mine > 0) holders.set(dashboardId, mine);
+          else holders?.delete(dashboardId);
+          if (!holders?.size) {
+            this.cellHolders.delete(extensionId);
+            this.cellIdentity.delete(extensionId);
+          }
+          lastHolder = total <= 0;
         }
         live = false;
         // A disposed root unmounted every widget already.
         if (!registry || !extensionId || this.disposed) return;
+        // Only the leave of the last holder drops the fallback of the render_widget chain: another dashboard of the
+        // root may still show the widget, and its cell keeps failing when the chain it runs later falls back.
+        if (!lastHolder) return;
         this.renderFallbacks.delete(extensionId);
         this.leaving.add(extensionId);
         registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: extensionId, history: 'none' } } });
@@ -855,7 +976,8 @@ export class DashboardRoot {
   }): Promise<void> {
     // The title it checked, trimmed, so the widget's accessible name has no stray spaces; a blank title sends none.
     const title = typeof widget.title === 'string' ? widget.title.trim() : '';
-    let payload: Record<string, unknown> = { render, ...(title ? { title } : {}) };
+    // The role goes with every payload: a widget whose render carries drill_down "host" names it back in a pick_mark.
+    let payload: Record<string, unknown> = { render, role, ...(title ? { title } : {}) };
     try {
       const result = await data;
       if (result.dropped || !isCurrent()) return;
