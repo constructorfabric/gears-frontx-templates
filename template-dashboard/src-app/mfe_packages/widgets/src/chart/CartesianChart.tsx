@@ -12,6 +12,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { CartesianData, CartesianRender, CartesianSeriesData, CartesianSeriesOption, ReferenceLineOption } from '../types';
 import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
+import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
 import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
@@ -652,6 +653,7 @@ export function CartesianChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<CartesianRender, CartesianData>;
   locale?: string;
@@ -659,6 +661,8 @@ export function CartesianChart({
   /** The chart's accessible name; `texts.chart` when the cell gives none. */
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data: delivered, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -1490,7 +1494,7 @@ export function CartesianChart({
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={render.drill_down ?? false}
         laidOut={laidOut}
         table={table}
         label={texts.dataOf(label)}
@@ -1498,7 +1502,8 @@ export function CartesianChart({
         format={(value, column) => formatColumn(column)(value)}
         locale={locale}
         container={container}
-        draw={(onPick) => (
+        pickMark={pickMark}
+        draw={(onPick, keyboard) => (
           <ChartContainer config={config} style={FILL}>
             <ComposedChart
               data={rows}
@@ -1520,6 +1525,17 @@ export function CartesianChart({
                   : undefined
               }
             >
+              {/* The pick of the active mark from the keyboard, under drill_down "host" only: the chart keeps its own Tab stop, arrows and tooltip. */}
+              {render.drill_down === 'host' ? (
+                <KeyboardPicks
+                  keyboard={keyboard}
+                  onPick={onPick}
+                  rowOf={(point) => {
+                    const row = rows.indexOf(point as Row);
+                    return row < 0 ? undefined : { row };
+                  }}
+                />
+              ) : null}
               <CartesianGrid vertical={horizontal} horizontal={!horizontal} />
               {horizontal ? (
                 <YAxis
@@ -1637,7 +1653,7 @@ export function CartesianChart({
                         fill={`var(--color-${key})`}
                         radius={option?.stack_group ? 0 : horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0]}
                         isAnimationActive={false}
-                        onClick={onPick ? (_entry: unknown, barIndex: number) => onPick(barIndex) : undefined}
+                        onClick={onPick ? (_entry: unknown, barIndex: number) => onPick(barIndex, index) : undefined}
                       >
                         {/* The label shows the delivered value, also where the bar stands at its share of a percent stack. */}
                         {showValues ? (

@@ -1,6 +1,6 @@
 import { act, fireEvent } from '@testing-library/react';
 import type { ActionHandler, ChildMfeBridge } from '@gears-frontx/mfes';
-import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID } from '@gears-frontx/frontx-dashboard-root/contract';
+import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGETS_DOMAIN_ID } from '@gears-frontx/frontx-dashboard-root/contract';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Popover, PopoverContent, PopoverTrigger } from '@gears-frontx/ui-kit';
 import { useEffect } from 'react';
@@ -113,6 +113,55 @@ describe('the render_widget handler across bridges', () => {
     await second.send({ render: { text: 'second' } });
     expect(shadow.textContent).toContain('second');
     await act(async () => lifecycle.unmount(shadow));
+  });
+});
+
+describe('the pick_mark the widget sends', () => {
+  it('hands the pick to the bridge as a pick_mark action for the widgets domain, naming the mount context extension and the payload role', async () => {
+    const chains: unknown[] = [];
+    const { child, send } = bridge();
+    (child as ChildMfeBridge & { executeActionsChain: (chain: unknown) => void }).executeActionsChain = (chain: unknown) => {
+      chains.push(chain);
+    };
+    const picks: Array<((pick: { row: number; series?: number; values: unknown[] }) => void) | undefined> = [];
+    const lifecycle = createWidgetLifecycle((_payload, context) => {
+      picks.push(context.pickMark);
+      return <button type="button" onClick={() => context.pickMark?.({ row: 2, series: 1, values: ['x', 7] })}>mark</button>;
+    });
+    const { shadow } = mountPoint();
+    await act(async () => lifecycle.mount(shadow, child, { extensionId: 'ext-9', domainId: 'domain-9' }));
+    await send({ render: {}, role: 'cell' });
+    fireEvent.click(shadow.querySelector('button')!);
+    expect(chains).toEqual([
+      {
+        action: {
+          type: PICK_MARK_ACTION_ID,
+          target: WIDGETS_DOMAIN_ID,
+          payload: { extension: 'ext-9', role: 'cell', row: 2, series: 1, values: ['x', 7] },
+        },
+      },
+    ]);
+    await act(async () => lifecycle.unmount(shadow));
+    // After the unmount the bridge is the extension's own; a pick of a widget still drawn (a stale frame) sends nothing.
+    const stale = shadow.querySelector('button');
+    expect(stale).toBeNull();
+    // The pick function the mounted render handed the widget is the frame's own: called after the widget left, it
+    // sends nothing, or a stale frame could pick on the next widget's account.
+    await act(async () => picks[0]?.({ row: 2, series: 1, values: ['x', 7] }));
+    expect(chains).toHaveLength(1);
+  });
+
+  it('gives the widget no pick function when the mount carries no extension id, as a direct mount outside the runtime', async () => {
+    const picked: unknown[] = [];
+    const { child, send } = bridge();
+    const lifecycle = createWidgetLifecycle((_payload, context) => {
+      picked.push(context.pickMark);
+      return <output>drawn</output>;
+    });
+    const { shadow } = mountPoint();
+    await act(async () => lifecycle.mount(shadow, child));
+    await send({ render: {}, role: 'cell' });
+    expect(picked).toEqual([undefined]);
   });
 });
 

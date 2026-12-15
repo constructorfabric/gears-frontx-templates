@@ -973,7 +973,146 @@ describe('cartesian_chart', () => {
     expect(off.container.querySelectorAll('.recharts-bar-rectangle path[tabindex="0"]')).toHaveLength(0);
     expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
   });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the marks hand their picks to the host
+  // through `pickMark`, and the widget draws no data view of its own.
+  describe('drill_down "host"', () => {
+    it('sends one pick of the clicked bar, though the bar and the chart both see the click, and draws no data view of its own', async () => {
+      const user = userEvent.setup();
+      const picks = vi.fn();
+      const { container } = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
+      expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+      const bars = container.querySelectorAll('.recharts-bar-rectangle');
+      await user.click(bars[1].querySelector('path') ?? bars[1]);
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, series: 0, values: ['Tue', 7, 10] });
+      expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+    });
+
+    it('picks the active mark with Enter and with Space from the keyboard, and holds the scroll of Space only when it picks', async () => {
+      const user = userEvent.setup();
+      const picks = vi.fn();
+      render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
+      const svg = screen.getByRole('figure', { name: 'Orders per day' }).querySelector<SVGElement>('svg.recharts-surface')!;
+      svg.focus();
+      await user.keyboard('{ArrowRight}');
+      const scrollHeld = await pressAndHold(user, ' ');
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, 10] });
+      expect(scrollHeld).toBe(true);
+      picks.mockClear();
+      // Enter picks the active mark too, and takes its default while it does. The mark's activation does not survive
+      // the press (the chart's own Enter ends the tooltip with it), so the pick is asserted on its own press.
+      const enterHeld = await pressAndHold(user, 'Enter');
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, 10] });
+      expect(enterHeld).toBe(true);
+    });
+
+    // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
+    // "host" it draws as with drill-down off: no clickable marks, no data view of its own, and no keyboard bridge,
+    // so Enter and Space keep their defaults, as they do wherever nothing is picked.
+    it('draws as with drill-down off under drill_down "host" when the context carries no pick function', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { container } = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" />);
+      expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+      // With the picks on the bar paths carry Tab stops; without a pick function the chart draws with drill-down off,
+      // and the bars take no stops and no clicks.
+      expect(container.querySelectorAll('.recharts-bar-rectangle path[tabindex="0"]')).toHaveLength(0);
+      expect(container.querySelectorAll('button')).toHaveLength(0);
+      expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+      // The chart library's own surface keeps the one stop it keeps with drill-down off (the arrows still walk the
+      // tooltip there); the bridge that picked the active mark with Enter and Space is gone with the pick function,
+      // so Space keeps its scroll.
+      const surface = container.querySelector<SVGElement>('svg.recharts-surface');
+      expect(surface).toBeTruthy();
+      expect(surface!.getAttribute('tabindex')).toBe('0');
+      surface!.focus();
+      await user.keyboard('{ArrowRight}');
+      const spaceHeld = await pressAndHold(user, ' ');
+      expect(spaceHeld, 'Space keeps its default without a pick function').toBe(false);
+    });
+
+  });
 });
+
+/** The four charts the chart library draws, which share the keyboard of the host picks. */
+const KEYBOARD_CHARTS = ['cartesian', 'pie', 'radar', 'waterfall'] as const;
+type KeyboardChart = (typeof KEYBOARD_CHARTS)[number];
+/** The label each keyboard chart of the pin is drawn with. */
+const KEYBOARD_LABELS: Record<KeyboardChart, string> = { cartesian: 'Orders per day', pie: 'Share', radar: 'Commits', waterfall: 'Lead time' };
+/** Draws one of the four charts with the given drill_down and the host's pick function. */
+const keyboardChartOf = (chart: KeyboardChart, drill_down: boolean, picks: (pick: { row: number; series?: number; values: unknown[] }) => void): ReactElement => {
+  switch (chart) {
+    case 'cartesian':
+      return <CartesianChart payload={{ render: { ...RENDER, drill_down }, data: DATA }} label={KEYBOARD_LABELS[chart]} pickMark={picks} />;
+    case 'pie':
+      return <PieChart payload={{ render: { drill_down }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label={KEYBOARD_LABELS[chart]} pickMark={picks} />;
+    case 'radar':
+      return (
+        <RadarChart
+          payload={{ render: { drill_down }, data: { points: [{ axis: 'Mon', series: 'Web', value: 12 }, { axis: 'Tue', series: 'Web', value: 7 }, { axis: 'Wed', series: 'Web', value: 0 }] } }}
+          label={KEYBOARD_LABELS[chart]}
+          pickMark={picks}
+        />
+      );
+    case 'waterfall':
+      return (
+        <WaterfallChart
+          payload={{ render: { drill_down }, data: { steps: [{ label: 'Coding', value: 4.1 }, { label: 'Review', value: 17 }, { label: 'Lead time', value: 21.1, kind: 'total' }] } }}
+          label={KEYBOARD_LABELS[chart]}
+          pickMark={picks}
+        />
+      );
+  }
+};
+
+// The keyboard under drill_down true and false, pinned over the four charts the chart library draws (widget catalog
+// FEATURE, "Host pick of a mark"): the chart's own keyboard is what main had, whatever the field's type grows into.
+// Enter shows and hides the chart's own tooltip, Space does nothing, no keydown default is held, and no pick reaches
+// the host.
+it.each(KEYBOARD_CHARTS.flatMap((chart) => [{ chart, drill_down: true as boolean }, { chart, drill_down: false as boolean }]))(
+  'keeps the keyboard of the $chart with drill_down $drill_down: Enter shows and hides the tooltip, Space does nothing and picks nothing',
+  async ({ chart, drill_down }: { chart: KeyboardChart; drill_down: boolean }) => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(keyboardChartOf(chart, drill_down, picks));
+    const tooltip = () => container.querySelector<HTMLElement>('.recharts-tooltip-wrapper')!;
+    screen.getByRole('figure', { name: KEYBOARD_LABELS[chart] }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // Focus activates the first mark, whose tooltip shows.
+    await waitFor(() => expect(tooltip().style.visibility).toBe('visible'));
+    // Enter hides the tooltip, and Enter again shows it, with the default never held.
+    const enterHeld = await pressAndHold(user, 'Enter');
+    await waitFor(() => expect(tooltip().style.visibility).toBe('hidden'));
+    expect(enterHeld, 'Enter keeps its default').toBe(false);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(tooltip().style.visibility).toBe('visible'));
+    // Space does nothing: no pick, the default not held, the tooltip as it was.
+    const spaceHeld = await pressAndHold(user, ' ');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(picks).not.toHaveBeenCalled();
+    expect(spaceHeld, 'Space keeps its default').toBe(false);
+    expect(tooltip().style.visibility).toBe('visible');
+  },
+);
+
+/** Presses `key` and answers whether its keydown ended with the default held (`preventDefault`). The listener and
+ * its removal carry the same options, so the helper leaves nothing on the window: a bubble listener here reads
+ * `defaultPrevented` after the widget's handlers ran, which capture would not. */
+const pressAndHold = async (user: ReturnType<typeof userEvent.setup>, key: string) => {
+  let held = false;
+  const watch = (event: KeyboardEvent) => {
+    if (event.key === key) held = event.defaultPrevented;
+  };
+  window.addEventListener('keydown', watch);
+  try {
+    await user.keyboard(key === ' ' ? ' ' : `{${key}}`);
+  } finally {
+    window.removeEventListener('keydown', watch);
+  }
+  return held;
+};
 
 describe('pie_chart', () => {
   it('lists every slice with its value in the text alternative, formatted by value_format', () => {
@@ -995,6 +1134,35 @@ describe('pie_chart', () => {
     await user.click(sectors[1].querySelector('path') ?? sectors[1]);
     const region = await screen.findByRole('region', { name: 'Data of Share' });
     expect(await within(region).findByText('South', { selector: '[aria-current="true"]' })).toBeTruthy();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the slice hands its pick to the host.
+  it('sends one pick of the clicked slice to the host, and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<PieChart payload={{ render: { drill_down: 'host' }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label="Share" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    const sectors = container.querySelectorAll('.recharts-pie-sector');
+    await user.click(sectors[1].querySelector('path') ?? sectors[1]);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['South', 1] });
+    expect(screen.queryByRole('region', { name: 'Data of Share' })).toBeNull();
+  });
+
+  it('picks the active slice with Enter and with Space from the keyboard, and holds the scroll of Space only when it picks', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<PieChart payload={{ render: { drill_down: 'host' }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label="Share" pickMark={picks} />);
+    screen.getByRole('figure', { name: 'Share' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active slice off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['South', 1] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['South', 1] });
   });
 
   it('shows the empty state for no slices', () => {
@@ -1679,6 +1847,25 @@ describe('radar_chart', () => {
     const { container } = draw(POINTS);
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="clickable"]')).toBeNull();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the spoke hands its pick to the host.
+  it('picks the active spoke with Enter and with Space from the keyboard when drill_down is "host", and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<RadarChart payload={{ render: { drill_down: 'host' }, data: { points: POINTS } }} label="Commits" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    screen.getByRole('figure', { name: 'Commits' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active spoke off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, null] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['Tue', 7, null] });
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
   });
 });
 
@@ -2866,6 +3053,37 @@ describe('waterfall_chart', () => {
     const { container } = draw(STEPS);
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="clickable"]')).toBeNull();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the step hands its pick to the host.
+  // A pick here needs the hover state a move sets first: the chart's own click handler reads it, as it does with drill-down on.
+  it('sends one pick of the clicked bar to the host, and draws no data view of its own', async () => {
+    const picks = vi.fn();
+    const { container } = render(<WaterfallChart payload={{ render: { drill_down: 'host' }, data: { steps: STEPS } }} label="Lead time" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    const wrapper = container.querySelector('.recharts-wrapper')!;
+    fireEvent.mouseMove(wrapper, { clientX: 210, clientY: 100, pageX: 210, pageY: 100 });
+    await waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper [class*="tooltipRow"]')).not.toBeNull());
+    fireEvent.click(wrapper, { clientX: 210, clientY: 100, pageX: 210, pageY: 100 });
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Review', 17, 21.1] });
+    expect(screen.queryByRole('region', { name: 'Data of Lead time' })).toBeNull();
+  });
+
+  it('picks the active step with Enter and with Space from the keyboard', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<WaterfallChart payload={{ render: { drill_down: 'host' }, data: { steps: STEPS } }} label="Lead time" pickMark={picks} />);
+    screen.getByRole('figure', { name: 'Lead time' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active step off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Review', 17, 21.1] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['Review', 17, 21.1] });
   });
 });
 
