@@ -92,6 +92,35 @@ describe('registration order under reference lookup', () => {
     expect(result.ok && [...result.failed.keys()]).toEqual([]);
   });
 
+  // The render type of the cartesian chart refuses a scatter with drill_down "host" (the points of a scatter over a
+  // value or time x axis name no row of a values table), in a series option and in series_default alike.
+  it('refuses a cartesian render with drill_down "host" and a scatter, naming the cause and the field', () => {
+    const { types } = loaded();
+    const renderOf = (render: Record<string, unknown>) => ({
+      id: `gts.frontx.dashboard.widget.render.v1~frontx.dashboard.widget.cartesian_chart_render.v1~1a2b3c4d-0000-4000-8000-00000000003a`,
+      ...render,
+    });
+    const attempt = (render: Record<string, unknown>) => {
+      try {
+        types.register(renderOf(render));
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const refused = attempt({ drill_down: 'host', series: [{ name: 'a', type: 'scatter' }] });
+    expect(refused).toContain('drill_down');
+    expect(refused).toContain('scatter');
+    expect(attempt({ drill_down: 'host', series_default: { type: 'scatter' } })).toContain('scatter');
+    expect(attempt({ drill_down: 'host', series: [{ name: 'a', type: 'bar' }] })).toBeNull();
+    // The refusal follows drill_down "host" alone: a scatter with drill_down true, and one without drill_down,
+    // register, in a series option and in series_default alike.
+    expect(attempt({ drill_down: true, series: [{ name: 'a', type: 'scatter' }] })).toBeNull();
+    expect(attempt({ drill_down: true, series_default: { type: 'scatter' } })).toBeNull();
+    expect(attempt({ series: [{ name: 'a', type: 'scatter' }] })).toBeNull();
+    expect(attempt({ series_default: { type: 'scatter' } })).toBeNull();
+  });
+
   // A widget that fails its own type stays a failure of its own cell. Every shipped widget type closes its
   // render object: each row takes a valid widget of that type from the demo dashboards and changes its render.
   const shipped = IN_BUNDLE_PARTS.types.map((type) => String(type.$id).replace(/^gts:\/\//, '')).filter((id) => id.startsWith('gts.frontx.dashboard.widget.widget.v1~'));
