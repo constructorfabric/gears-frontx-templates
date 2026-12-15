@@ -747,7 +747,11 @@ const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@sc
  * with media 'other' gets media 'other' too, whatever its own condition says,
  * so a min-width @media inside one of those blocks or inside a non-min-width
  * @media never feeds the look; a min-width @media inside a min-width @media
- * takes the innermost min-width. A rule inside any other at-rule is not
+ * takes the innermost min-width. A rule inside a top-level @media
+ * (max-width: N px) that names no min-width also carries max, the width in
+ * px the condition holds below (read as N * 16 px for rem or em), for a
+ * caller that needs the phone widths; every other rule has no max. A rule
+ * inside any other at-rule is not
  * kept and the file is read on. One pass:
  * each open @media body is a frame with its own brace depth, start and
  * selector, so a body is read where it stands and never scanned again. A
@@ -837,8 +841,17 @@ function parseCssRules(css, file = '', full = null) {
             if (full) skip(full, `block at-rules (@media, @supports, @layer, ...) nested more than ${MEDIA_DEPTH_CAP} deep: the rest of the file is not read${linkNote(full)}`);
             return rules;
           }
+          // The max-width in px of a top-level @media (max-width: N px, or N rem or N em read as N * 16 px) that names
+          // no min-width: a rule inside it carries it as max, so a caller can tell the widths a condition holds at the
+          // 390 px phone window. A max-width beside a min-width, a max-width inside another frame, and a max-width
+          // inside a rule-holding block at-rule are left unread (max undefined, inherited from the frame outside).
+          const maxMatch = atMedia && f.media === null && !/min-width/i.test(f.selector)
+            ? /max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/i.exec(f.selector)
+            : null;
+          // A min-width @media inside a max-width one may be false at the phone width, so it resets an inherited max.
+          const max = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : atMedia && min ? undefined : f.max;
           f.depth = 1;
-          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
+          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
           continue;
         }
       }
@@ -859,7 +872,7 @@ function parseCssRules(css, file = '', full = null) {
         if (!f.selector.startsWith('@')) {
           const decls = new Map();
           for (const m of text.slice(f.start, i).matchAll(/(?<![\w-])(--[\w-]{1,100}|[a-z-]{1,100})\s*:\s*([^;{}]+)/g)) decls.set(m[1], m[2].trim());
-          rules.push({ selector: f.selector, media: f.media, decls, file });
+          rules.push(f.max === undefined ? { selector: f.selector, media: f.media, decls, file } : { selector: f.selector, media: f.media, max: f.max, decls, file });
         }
         reset(f, i + 1);
       }
@@ -1306,7 +1319,9 @@ function resolveVars(raw, lookup, depth = 0, cache = new Map()) {
  */
 function toPx(value, kitVar = null) {
   if (value === null || value === undefined) return null;
-  const v = String(value).trim();
+  // A declaration's value keeps its "!important" in the rule's map; the flag
+  // says nothing about the length, so it goes before the value is read.
+  const v = String(value).replace(/!\s*important\s*$/i, '').trim();
   const plain = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem)?$/.exec(v);
   if (plain) {
     const n = Number(plain[1]) * (plain[2] === 'rem' ? 16 : 1);
@@ -1687,12 +1702,95 @@ function readChrome(root, lookup) {
   else if (chrome.nav === 'top') {
     const column = rules.find((r) => r.media === null && /\.(bar|header)\b/.test(r.selector) && r.decls.get('flex-direction') === 'column');
     if (column) { chrome.phone = 'rows'; chrome.sources.phone = `${column.file} ${column.selector} flex-direction: column, no menu button`; }
-  } else if (chrome.nav === 'side') { chrome.phone = 'menu-button'; chrome.sources.phone = 'the shell folds the side menu into a menu button on a phone'; }
+  } else if (chrome.nav === 'side') {
+    const rail = railRuleOf(root, layoutDir);
+    if (rail) { chrome.phone = 'icon-rail'; chrome.sources.phone = rail; }
+    else { chrome.phone = 'menu-button'; chrome.sources.phone = 'the shell folds the side menu into a menu button on a phone'; }
+  }
   // The app's mark.
   const brand = readBrandMark(root, tsx);
   chrome.mark = brand.kind;
   chrome.sources.mark = brand.why;
   return { chrome, rules, shellCss: shellCss.map((f) => rel(root, f)), brand, menuRules: menuOwnRules(root, layoutDir, shellCss) };
+}
+
+/** The width of the 390 px phone window: a max-width condition at or above it holds on the phone. */
+const PHONE_WIDTH = 390;
+/** The widest a collapsed menu may measure for the survey to draw it as an icon rail on the phone: 5 rem. */
+const RAIL_MAX_PX = 80;
+
+/**
+ * The rule that keeps the side menu at a collapsed width on a phone, or null: a top-level @media (max-width: N px)
+ * with N at or above the 390 px phone window, whose selector names the menu and whose width is a rail's (above 0, at
+ * most 5 rem). The selector list counts when any selector of it names the menu element itself: one class token of the
+ * menu's own (a navLink, a menuIcon, a navBadge or the stock shell's sidebar, the right-hand panel, is none of it), no
+ * descendant, child or sibling combinator, which would name another element instead, and no whitespace, which a
+ * combinator is read from. A state of the menu itself (an attribute selector, a functional pseudo-class) is no second
+ * element. A pseudo-element of the selector (a double-colon one, or the legacy single-colon before, after, first-line
+ * or first-letter) draws no element box of its own, so a rule that styles one is no rail either. The text names the
+ * selector that names the menu, not the first of the list. The layout CSS of the whole
+ * layout folder is read for it:
+ * the stock shell keeps its 3.5 rem rail in Layout.module.css, which names no Header, Menu, Sidebar or Nav. The survey
+ * draws such a shell's phone with the menu's own icon rail (the d-side--rail block), not a menu button, and the text
+ * names the file, the selector and the width it read.
+ */
+/** The class token that names the menu element itself, never one of its children or another panel. */
+const MENU_SELF = /\.(?:menuSlot|menu|sideMenu|nav|aside)(?![\w-])/i;
+
+/**
+ * The selectors of a selector list, split on the commas that sit outside any parentheses or attribute selector: a
+ * comma inside one of those is part of a :not() argument or an attribute value, no list separator. Each part is
+ * trimmed; an empty part (a trailing comma) goes.
+ */
+function selectorList(selector) {
+  const selectors = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) { selectors.push(selector.slice(start, i).trim()); start = i + 1; }
+  }
+  selectors.push(selector.slice(start).trim());
+  return selectors.filter(Boolean);
+}
+
+/** The selector without its attribute selectors and functional pseudo-classes: what a combinator is read from, since a space or a combinator character inside one names no second element, and a state of the menu itself (an attribute, a :not) is no second element. The innermost arguments go first and the pass repeats until the string stops changing, so an argument that holds a functional pseudo-class of its own (`:not(:is(.a) .b)`) goes in its turn and leaves no outer argument behind. */
+const ownSelector = (selector) => {
+  let own = selector.replace(/\[[^\]]*\]/g, '');
+  for (let previous = null; previous !== own; ) {
+    previous = own;
+    own = own.replace(/\([^()]*\)/g, '');
+  }
+  return own.trim();
+};
+
+/** A pseudo-element of the selector's subject: any double-colon pseudo-element, or the legacy single-colon before, after, first-line or first-letter. Such a pseudo-element draws no element box of its own in the layout, so a rule that styles it is no rail of the menu. */
+const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
+
+function railRuleOf(root, layoutDir) {
+  for (const file of walk(layoutDir, (f) => /\.css$/i.test(f))) {
+    const hit = cssRules(file, rel(root, file)).flatMap((r) => {
+      if (r.max === undefined || r.max < PHONE_WIDTH) return [];
+      // The selector of the list that names the menu by itself, if any: that
+      // is the one the text names, whether it stands first or later.
+      const named = selectorList(r.selector).find((selector) => {
+        // A pseudo-element of any element of the selector draws no element box,
+        // so the rule is no rail: rejected before the menu itself is matched.
+        // Read without the attribute selectors: a value of an attribute may
+        // hold a colon or a pseudo-element name, and it names no pseudo-element.
+        if (PSEUDO_ELEMENT.test(selector.replace(/\[[^\]]*\]/g, ''))) return undefined;
+        const own = ownSelector(selector);
+        return !/[\s>+~]/.test(own) && MENU_SELF.test(own) ? own : undefined;
+      });
+      if (named === undefined) return [];
+      const width = toPx(r.decls.get('width') ?? '');
+      return width !== null && width > 0 && width <= RAIL_MAX_PX ? [{ rule: r, named }] : [];
+    })[0];
+    if (hit) return `${rel(root, file)} ${hit.named} width ${hit.rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${hit.rule.max} px`;
+  }
+  return null;
 }
 
 /**
@@ -2410,7 +2508,7 @@ const initialsOf = (name) => (name === UNRESOLVED ? UNRESOLVED : name.split(/\s+
 function variantsOf(chrome) {
   const active = chrome.active === UNRESOLVED ? null : `d-active--${chrome.active}`;
   const nav = chrome.nav === 'side' ? ['d-side', active] : ['d-top', chrome.links === 'end' ? 'd-top--end' : null, active];
-  const phone = chrome.phone === 'rows' ? ['d-top', 'd-top--rows', active] : ['d-top'];
+  const phone = chrome.phone === 'rows' ? ['d-top', 'd-top--rows', active] : chrome.phone === 'icon-rail' ? ['d-side', 'd-side--rail', active] : ['d-top'];
   return {
     window: chrome.nav === 'side' ? 'd-app' : 'd-app d-app--top',
     nav: nav.filter(Boolean).join(' '),
@@ -2531,7 +2629,7 @@ export function readable(result) {
   for (const s of result.notShown) out.push(`  ${s.label}  ${s.route}  [${s.package}]  ${s.reason}`);
   if (result.nav === 'top') out.push(`Header links: ${c.links === 'end' ? 'at the far end' : c.links === 'after-brand' ? 'right after the brand' : c.links} (${c.sources.links ?? 'unresolved'})`);
   out.push(`Active link: ${c.active} (${c.sources.active ?? 'unresolved'})`);
-  out.push(`Phone header: ${c.phone === 'rows' ? 'a second row of links, no menu button' : c.phone === 'menu-button' ? 'a menu button' : c.phone} (${c.sources.phone ?? 'unresolved'})`);
+  out.push(`Phone header: ${c.phone === 'rows' ? 'a second row of links, no menu button' : c.phone === 'menu-button' ? 'a menu button' : c.phone === 'icon-rail' ? 'the collapsed menu as an icon rail, no menu button' : c.phone} (${c.sources.phone ?? 'unresolved'})`);
   const markWord = { svg: 'the app\'s logo, inlined', raster: 'the app\'s logo image, embedded', logo: 'the accent square', initials: `initials ${c.initials}` }[c.mark] ?? c.mark;
   out.push(`Brand: ${result.appName}, mark: ${markWord} (${c.sources.mark})`);
   if (result.brandDefs) out.push(`Brand mark, defined once right after <body> (paste as is, ${result.brandDefs.length} characters; take it whole from brandDefs in the JSON): ${result.brandDefs.slice(0, 120)}...`);

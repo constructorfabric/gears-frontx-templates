@@ -91,6 +91,102 @@ describe('survey-app.mjs', () => {
     expect([result.nav, result.appName]).toEqual(['side', 'Team Hub']);
   });
 
+  it('draws the phone of a side menu whose layout CSS keeps a collapsed width below the phone breakpoint as an icon rail, not a menu button', () => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 767.98px) {\n  .menuSlot { width: 3.5rem; }\n}\n');
+    const result = survey.survey(rail);
+    expect(result.chrome.phone).toBe('icon-rail');
+    expect(result.chrome.sources.phone).toContain('3.5rem');
+    expect(result.chrome.sources.phone).toContain('Layout.module.css');
+    expect(result.variants.phone).toBe('d-side d-side--rail d-active--filled');
+    // The drawing kit holds the block the survey names: the drawing-kit classes exist and a block fragment shows them.
+    const blocks = readFileSync(path.join(skill, 'templates/draw/blocks.html'), 'utf8');
+    expect(blocks).toContain('d-side--rail');
+  });
+
+  // The rail rule may carry a state of the menu itself: an attribute selector
+  // or a functional pseudo-class names no second element, so the rule still
+  // draws the icon rail. The argument of a functional pseudo-class may hold
+  // another functional pseudo-class of its own. A pseudo-element check reads
+  // the selector without its attribute selectors, so a value of an attribute
+  // that holds a pseudo-element name or a double colon is no pseudo-element.
+  it.each([
+    ['.menuSlot[data-collapsed] { width: 3.5rem; }', 'the menu slot with a collapsed state attribute'],
+    ['.menuSlot:not(.open) { width: 3.5rem; }', 'the menu slot outside its open state'],
+    ['.menuSlot:not(:is(.a) .b) { width: 3.5rem; }', 'the menu slot outside a state whose argument holds a state of its own'],
+    ['.menuSlot[data-label="a::b"] { width: 3.5rem; }', 'the menu slot with an attribute whose value holds a double colon'],
+    ['.menuSlot[title=":before"] { width: 3.5rem; }', 'the menu slot with an attribute whose value holds a pseudo-element name'],
+  ])('draws the icon rail when the only narrow rule below the phone breakpoint styles %s', (rule, what) => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), `@media (max-width: 767.98px) {\n  ${rule}\n}\n`);
+    const result = survey.survey(rail);
+    expect(result.chrome.phone, what).toBe('icon-rail');
+    expect(result.chrome.sources.phone).toContain('3.5rem');
+  });
+
+  // The rail rule may name the menu inside a selector list: the rule counts
+  // when any selector of the list names the menu by itself, and the survey
+  // names that selector, not the first of the list. A comma inside
+  // parentheses or an attribute selector is no list separator.
+  it.each([
+    ['.menuIcon, .menuSlot { width: 3.5rem; }', '.menuSlot', 'a list whose second selector names the menu'],
+    ['.menuSlot, .sidebar { width: 3.5rem; }', '.menuSlot', 'a list whose first selector names the menu'],
+    ['.menuSlot:not(.open, .wide) { width: 3.5rem; }', '.menuSlot:not(.open, .wide)', 'a menu state whose argument holds a comma'],
+  ])('draws the icon rail when %s, and names the selector that names the menu', (rule, named, what) => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), `@media (max-width: 767.98px) {\n  ${rule}\n}\n`);
+    const result = survey.survey(rail);
+    expect(result.chrome.phone, what).toBe('icon-rail');
+    expect(result.chrome.sources.phone, what).toContain(`${named} width 3.5rem`);
+  });
+
+  it('keeps the menu button when no selector of the list names the menu', () => {
+    const notRail = writeProposalApp(tempDir());
+    writeFileSync(path.join(notRail, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 767.98px) {\n  .menuIcon, .sidebar { width: 3.5rem; }\n}\n');
+    const result = survey.survey(notRail);
+    expect(result.chrome.phone).toBe('menu-button');
+  });
+
+  it('keeps the menu button for a side menu with no collapsed width of its own below the phone breakpoint', () => {
+    const wide = writeProposalApp(tempDir());
+    writeFileSync(path.join(wide, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 767.98px) {\n  .menuSlot { width: 240px; }\n}\n');
+    const result = survey.survey(wide);
+    expect(result.chrome.phone).toBe('menu-button');
+  });
+
+  // The rail read names the menu element itself: a small element inside the
+  // menu (an icon, a link, a badge) or another panel (the stock shell's
+  // sidebar is the right-hand panel) with a narrow width of its own is no
+  // rail, and the phone keeps the menu button. A pseudo-element of the menu
+  // (a double-colon one, or the legacy single-colon name) draws no element of
+  // its own in the layout, so it is no rail either.
+  it.each([
+    ['.navLink svg { width: 20px; }', 'a link inside the menu'],
+    ['.menuIcon { width: 1.5rem; }', 'the menu\'s icon'],
+    ['.navBadge { width: 1.5rem; }', 'a badge inside the menu'],
+    ['.sidebar { width: 3.5rem; }', 'the right-hand panel'],
+    ['.nav~.menu { width: 3.5rem; }', 'a sibling of the menu'],
+    ['.nav+.menu { width: 3.5rem; }', 'the menu that follows another element'],
+    ['.menuSlot::before { width: 3.5rem; }', 'the menu slot before its content'],
+    ['.menuSlot::after { width: 3.5rem; }', 'the menu slot after its content'],
+    ['.menuSlot:before { width: 3.5rem; }', 'the menu slot before its content, the legacy single-colon name'],
+    ['.menuSlot:first-letter { width: 3.5rem; }', 'the menu slot first letter, the legacy single-colon name'],
+  ])('keeps the menu button when the only narrow rule below the phone breakpoint styles %s', (rule, what) => {
+    const notRail = writeProposalApp(tempDir());
+    writeFileSync(path.join(notRail, 'src-app/app/layout/Layout.module.css'), `@media (max-width: 767.98px) {\n  ${rule}\n}\n`);
+    const result = survey.survey(notRail);
+    expect(result.chrome.phone, what).toBe('menu-button');
+  });
+
+  it('reads a width that carries !important as the rail it is', () => {
+    const forced = writeProposalApp(tempDir());
+    writeFileSync(path.join(forced, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 767.98px) {\n  .menuSlot { width: 3.5rem !important; }\n}\n');
+    const result = survey.survey(forced);
+    expect(result.chrome.phone).toBe('icon-rail');
+    expect(result.chrome.sources.phone).toContain('3.5rem');
+    expect(result.chrome.sources.phone).toContain('Layout.module.css');
+  });
+
   it('resolves the look through the theme first, then the kit scope of its appearance', () => {
     const { look, lookSources, unresolved } = survey.survey(app);
     expect(lookSources.themeId).toBe('default');
