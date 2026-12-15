@@ -468,6 +468,44 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "drill_down": {
+                "const": "host"
+              }
+            },
+            "required": [
+              "drill_down"
+            ]
+          },
+          "then": {
+            "properties": {
+              "series": {
+                "items": {
+                  "properties": {
+                    "type": {
+                      "not": {
+                        "const": "scatter",
+                        "description": "takes no scatter: a scatter draws points over a value or time x axis, which name no row of the values table a pick names, so drill_down \"host\" takes no scatter series"
+                      }
+                    }
+                  }
+                }
+              },
+              "series_default": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "scatter",
+                      "description": "takes no scatter: a scatter draws points over a value or time x axis, which name no row of the values table a pick names, so drill_down \"host\" takes no scatter series"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ],
       "unevaluatedProperties": false

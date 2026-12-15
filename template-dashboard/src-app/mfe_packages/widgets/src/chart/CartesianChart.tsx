@@ -122,6 +122,15 @@ function seriesFormOf(render: CartesianRender, data: CartesianData): SeriesForm 
 // @cpt-algo:cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks:p2
 /** The chart's own check of its data against its render, in either data form: the first problem found, or null. */
 export function checkCartesian(render: CartesianRender, data: CartesianData): string | null {
+  // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks:p2:inst-wc-cart-host-scatter
+  // A scatter draws points over a value or time x axis, which name no row of the values table a pick names: the
+  // host takes no scatter with drill_down "host", in a series option and in series_default alike.
+  if (render.drill_down === 'host') {
+    const scatter = (render.series ?? []).findIndex((option) => option.type === 'scatter');
+    if (scatter >= 0) return `cartesian_chart: drill_down "host" takes no scatter series, and series option ${scatter} is a scatter`;
+    if (render.series_default?.type === 'scatter') return 'cartesian_chart: drill_down "host" takes no scatter series, and series_default.type is a scatter';
+  }
+  // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks:p2:inst-wc-cart-host-scatter
   const form = seriesFormOf(render, data);
   return typeof form === 'string' ? form : checkSeriesForm(render, form);
 }
