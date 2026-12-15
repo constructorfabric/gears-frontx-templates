@@ -12,6 +12,7 @@
 import type { FrontXPlugin } from '../types';
 import { mockSlice } from '../slices/mockSlice';
 import { initMockEffects, toggleMockMode } from '../effects/mockEffects';
+import { apiRegistry, isMockPlugin } from '@gears-frontx/api';
 
 /**
  * Detect if running in development environment.
@@ -25,6 +26,21 @@ function isDevEnvironment(): boolean {
   return hostname === 'localhost'
     || hostname === '127.0.0.1'
     || hostname.endsWith('.local');
+}
+
+/**
+ * Whether any registered API service carries a mock plugin. The warning below
+ * only concerns builds whose services would answer in mock mode: without it,
+ * a build with no mocks registered would be warned about a mode that has
+ * nothing to switch on.
+ */
+function hasRegisteredMockPlugins(): boolean {
+  for (const service of apiRegistry.getAll()) {
+    for (const plugins of service.getPlugins().values()) {
+      if (Array.from(plugins).some((plugin) => isMockPlugin(plugin))) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -87,6 +103,19 @@ export function mock(config?: MockPluginConfig): FrontXPlugin {
       if (enabledByDefault) {
         // Enable mock mode immediately after initialization
         toggleMockMode(true);
+      } else if (
+        config?.enabledByDefault === undefined
+        && typeof window !== 'undefined'
+        && hasRegisteredMockPlugins()
+      ) {
+        // Mock mode stays off because of the host name alone (an explicit
+        // `enabledByDefault: false` is a decision, not a gap), while services
+        // with mock plugins registered would answer nothing but network
+        // requests. One line at start tells the visit, naming the host and
+        // the option that turns mock mode on (issue 113, point 31).
+        console.warn(
+          `[mock] Mock mode is off on this host (${window.location.hostname}): mock mode is on by default only on local hosts (localhost, 127.0.0.1, *.local), and services with mock plugins are registered. Pass mock({ enabledByDefault: true }) to turn mock mode on here.`,
+        );
       }
     },
 
