@@ -202,6 +202,30 @@ describe('CellFrame', () => {
     }
   });
 
+  it('does not toggle on the click a drag that selected part of the text ends in, and toggles on a plain click', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      // A drag that started on the line leaves part of its text selected, and the click that ends the drag lands on it.
+      const node = toggle.firstChild!;
+      const selection = document.getSelection()!;
+      selection.setBaseAndExtent(node, 2, node, 20);
+      expect(selection.isCollapsed).toBe(false);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // A click with no selection of the line's text still toggles.
+      selection.removeAllRanges();
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);

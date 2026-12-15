@@ -409,7 +409,8 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
 /**
  * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
  * lines still cut makes the line a button that shows the whole text, by click, tap, Enter or Space, and cuts it
- * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
+ * again; a click that only ends a drag which selected part of the line's text does not toggle it. The full text is
+ * in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
  * height capped at six lines of the description's typography, and at the room the card leaves under it down to the
  * card's inner bottom edge when that is smaller (never below its collapsed two lines), measured from the card's and
  * the line's own rectangles on the expand and again when the line, the card or the header it sits in is resized, and
@@ -466,6 +467,15 @@ function DescriptionLine({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
+  // A drag that started on the line to select part of its text ends in a click on it: that click has selected, and
+  // does not also toggle the line. Any other click toggles, and Enter and Space stay the keyboard path.
+  const onClick = () => {
+    const element = line.current;
+    const selection = element?.ownerDocument.getSelection();
+    if (!element) return toggle();
+    if (selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode)) return;
+    toggle();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // A held key repeats its keydown: the line toggles once per press, so a repeat only skips the toggle. The keydown
     // itself is cancelled either way, or a held Space would keep the browser's own scroll of the page.
@@ -481,7 +491,7 @@ function DescriptionLine({ text }: { text: string }) {
     if (element && !expanded) setCut(element.scrollHeight > element.clientHeight);
   };
   // The clamped line itself takes the button role: a <button> does not take the line clamp in every browser.
-  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick, onKeyDown } : {};
   // While expanded the room the card leaves caps the line further than the stylesheet's six lines, inside the two
   // collapsed lines as the floor; collapsed, the stylesheet's own cap applies unchanged.
   const capped = expanded && room !== null
