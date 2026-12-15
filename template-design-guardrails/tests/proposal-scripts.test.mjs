@@ -187,6 +187,19 @@ describe('survey-app.mjs', () => {
     expect(result.chrome.sources.phone).toContain('Layout.module.css');
   });
 
+  it('folds the header links of a top header app into a menu button when they cannot fit a 390 px row', () => {
+    const wide = writeTopApp(tempDir());
+    for (const [rel, label] of [['src-app/mfe_packages/home-mfe/mfe.json', 'Operations overview'], ['src-app/mfe_packages/docs-mfe/mfe.json', 'Customer billing statements']]) {
+      const file = path.join(wide, rel);
+      writeFileSync(file, readFileSync(file, 'utf8').replaceOrFail(/"label": "[^"]+"/, `"label": "${label}"`));
+    }
+    const result = survey.survey(wide);
+    expect(result.chrome.phone).toBe('menu-button');
+    expect(result.chrome.sources.phone).toContain('390 px row');
+    // The burger header carries no links, so it takes no active-link variant.
+    expect(result.variants.phone).toBe('d-top');
+  });
+
   it('resolves the look through the theme first, then the kit scope of its appearance', () => {
     const { look, lookSources, unresolved } = survey.survey(app);
     expect(lookSources.themeId).toBe('default');
@@ -502,6 +515,196 @@ describe('the record lookup in references/build.md', () => {
   it('names another skill\'s steps by what they do, never by a number that can go stale', () => {
     const docs = ['SKILL.md', ...readdirSync(path.join(skill, 'references')).filter((f) => f.endsWith('.md')).map((f) => `references/${f}`)];
     for (const doc of docs) expect(readFileSync(path.join(skill, doc), 'utf8'), doc).not.toMatch(/add-mfe-package[^.]*\bsteps? \d/i);
+  });
+});
+
+describe('the overflow cue of the phone link row (draw.css and the frame script of templates/proposal.html)', () => {
+  const page = readFileSync(path.join(skill, 'templates/proposal.html'), 'utf8');
+  const js = /<script id="frame-js">([\s\S]*?)<\/script>/.exec(page)[1];
+  // The pattern follows the skeleton's layout (two-space indent, the function
+  // closed by "  }"): the fade's read (rowOver) and the function that marks
+  // the rows, from the read's first line to the function's closing brace.
+  const src = /\n {2}const rowOver = \(row\) =>[\s\S]*?\n {2}\}\n/.exec(js)?.[0];
+
+  it('holds the phone header to the window, so the links row overflows itself', () => {
+    const css = readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8');
+    // The bar is a grid item of the phone window: without a rule that lets it shrink below its
+    // content width it grows to its links, the window clips it, and the row never overflows itself.
+    expect(css).toMatch(/\.d-top--rows \{[^}]*min-inline-size: 0/);
+    expect(css).toMatch(/\.d-toplinks \{[^}]*min-width: 0/);
+  });
+
+  it('styles the overflow cue in the drawing kit, on the row the frame script marks', () => {
+    const css = readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8');
+    expect(css).toMatch(/\.d-toplinks\[data-over\]/);
+    expect(css).toContain('mask-image');
+  });
+
+  it('marks an overflowing row and keeps its active link in view by scrolling the row itself', () => {
+    if (!src) throw new Error('the frame script of templates/proposal.html has no markToplinks over the link rows');
+    // No scrollIntoView on anything and no page scroll restore: the row sets its own scrollLeft,
+    // so no ancestor of the row (the phone window among them) ever scrolls.
+    expect(src).not.toContain('scrollIntoView');
+    expect(src).not.toContain('scrollTo');
+    const active = {
+      rect: { left: 0, width: 60 },
+      calls: 0,
+      getBoundingClientRect() { return this.rect; },
+      scrollIntoView() { this.calls += 1; },
+    };
+    const row = (over, box, rect) => ({
+      attrs: new Set(),
+      scrollLeft: 0,
+      offsetWidth: 358,
+      clientWidth: 358,
+      scrollWidth: over ? 500 : 100,
+      getBoundingClientRect: () => rect,
+      toggleAttribute(name, on) { on ? this.attrs.add(name) : this.attrs.delete(name); },
+      addEventListener() {},
+      querySelector: (s) => (s === '.d-navlink--active' ? active : null),
+      ...box,
+    });
+    // The active link sits 300 px into the row's content, the row's visible box is 100 px from the
+    // page's left edge: 300 less half the free room (358 - 60) centres it at 151, and the row's room
+    // to scroll (500 - 358) clamps that to 142.
+    const wide = row(true, {}, { left: 100, width: 358 });
+    // The same row drawn half size (a thumbnail): the boxes read in the page's px, the row scrolls
+    // in its own, so the same 142 comes out of the half-size boxes.
+    const mini = row(true, {}, { left: 50, width: 179 });
+    // The active link at 200 px into the content centres without a clamp; at 40 px the centre is
+    // negative, so the row stays at 0.
+    const mid = row(true, {}, { left: 100, width: 358 });
+    const early = row(true, {}, { left: 100, width: 358 });
+    const quiet = row(false, {}, { left: 100, width: 358 });
+    const rows = [wide, mini, mid, early, quiet];
+    const doc = { querySelectorAll: (s) => (s === '.d-toplinks' ? rows : []) };
+    const markToplinks = new Function('document', `${src}\nreturn markToplinks;`)(doc);
+    wide.querySelector = (s) => { active.rect = { left: 400, width: 60 }; return s === '.d-navlink--active' ? active : null; };
+    mini.querySelector = (s) => { active.rect = { left: 200, width: 30 }; return s === '.d-navlink--active' ? active : null; };
+    mid.querySelector = (s) => { active.rect = { left: 300, width: 60 }; return s === '.d-navlink--active' ? active : null; };
+    early.querySelector = (s) => { active.rect = { left: 140, width: 60 }; return s === '.d-navlink--active' ? active : null; };
+    quiet.querySelector = () => null;
+    markToplinks();
+    // Wide and mini sit scrolled to their end, so no link hides at their right
+    // any more and the fade that would cover the active link goes.
+    expect([...wide.attrs]).toEqual([]);
+    expect([...mid.attrs]).toEqual(['data-over']);
+    expect([...early.attrs]).toEqual(['data-over']);
+    expect([...quiet.attrs]).toEqual([]);
+    expect(wide.scrollLeft).toBe(142);
+    expect(mini.scrollLeft).toBe(142);
+    expect(mid.scrollLeft).toBe(51);
+    expect(early.scrollLeft).toBe(0);
+    expect(quiet.scrollLeft).toBe(0);
+    expect(active.calls).toBe(0);
+  });
+
+  // The fade says whether links still hide at the row's right end, and the
+  // row's own scroll keeps it honest; the centring is the first pass's job
+  // alone, so a reader who scrolled the row keeps their place when a details
+  // toggle or a resize runs layout() again.
+  it('moves the fade with the row\u2019s own scroll and centres each row once', () => {
+    if (!src) throw new Error('the frame script of templates/proposal.html has no markToplinks over the link rows');
+    const active = {
+      rect: { left: 400, width: 60 },
+      getBoundingClientRect() { return this.rect; },
+    };
+    const row = () => {
+      const standIn = {
+        attrs: new Set(),
+        scrollLeft: 0,
+        offsetWidth: 358,
+        clientWidth: 358,
+        scrollWidth: 500,
+        getBoundingClientRect: () => ({ left: 100, width: 358 }),
+        toggleAttribute(name, on) { on ? standIn.attrs.add(name) : standIn.attrs.delete(name); },
+        addEventListener(type, fn) { standIn.onScroll = fn; },
+        querySelector: (s) => (s === '.d-navlink--active' ? active : null),
+      };
+      return standIn;
+    };
+    const wide = row();
+    const doc = { querySelectorAll: (s) => (s === '.d-toplinks' ? [wide] : []) };
+    const markToplinks = new Function('document', `${src}\nreturn markToplinks;`)(doc);
+    markToplinks();
+    // The centring scroll runs the row to its end: no link hides at the right, no fade.
+    expect(wide.scrollLeft).toBe(142);
+    expect([...wide.attrs]).toEqual([]);
+    // The reader scrolls the row back: the fade comes back with the scroll itself.
+    wide.scrollLeft = 0;
+    wide.onScroll();
+    expect([...wide.attrs]).toEqual(['data-over']);
+    // A details toggle or a resize runs layout() again: the reader's place stays.
+    markToplinks();
+    expect(wide.scrollLeft).toBe(0);
+    expect([...wide.attrs]).toEqual(['data-over']);
+  });
+
+  // A row inside a closed details has no layout: its clientWidth is 0 and its
+  // boxes read as nothing. Centring such a row would record it before it ever
+  // got its place, so when the details opens the row would stay where it was.
+  // The row is centred on the pass that first finds a layout.
+  it('centres a row on the pass that first finds a layout, so a row inside a closed details is centred when the details opens', () => {
+    if (!src) throw new Error('the frame script of templates/proposal.html has no markToplinks over the link rows');
+    const active = {
+      rect: { left: 400, width: 60 },
+      getBoundingClientRect() { return this.rect; },
+    };
+    const row = (closed) => ({
+      attrs: new Set(),
+      scrollLeft: 0,
+      offsetWidth: closed ? 0 : 358,
+      clientWidth: closed ? 0 : 358,
+      scrollWidth: 500,
+      getBoundingClientRect: () => ({ left: 100, width: 358 }),
+      toggleAttribute(name, on) { on ? this.attrs.add(name) : this.attrs.delete(name); },
+      addEventListener() {},
+      querySelector: (s) => (s === '.d-navlink--active' ? active : null),
+    });
+    const closed = row(true);
+    const doc = { querySelectorAll: (s) => (s === '.d-toplinks' ? [closed] : []) };
+    const markToplinks = new Function('document', `${src}\nreturn markToplinks;`)(doc);
+    markToplinks();
+    // No layout: no centring, and nothing recorded as centred.
+    expect(closed.scrollLeft).toBe(0);
+    // The details opens: the next pass centres the row on its active link.
+    closed.offsetWidth = 358;
+    closed.clientWidth = 358;
+    markToplinks();
+    expect(closed.scrollLeft).toBe(142);
+  });
+
+  // The enlarged copy of a drawing holds no scroll of its own (cloneNode keeps
+  // no scrollLeft), so the enlargement centres its rows itself: markToplinks
+  // reads the rows of the root it is given, not always the document's.
+  it('marks the rows of the root it is given, so an enlarged drawing keeps its active link in view', () => {
+    if (!src) throw new Error('the frame script of templates/proposal.html has no markToplinks over the link rows');
+    const active = {
+      rect: { left: 400, width: 60 },
+      getBoundingClientRect() { return this.rect; },
+    };
+    const row = () => ({
+      attrs: new Set(),
+      scrollLeft: 0,
+      offsetWidth: 358,
+      clientWidth: 358,
+      scrollWidth: 500,
+      getBoundingClientRect: () => ({ left: 100, width: 358 }),
+      toggleAttribute(name, on) { on ? this.attrs.add(name) : this.attrs.delete(name); },
+      addEventListener() {},
+      querySelector: (s) => (s === '.d-navlink--active' ? active : null),
+    });
+    const pageRow = row();
+    const zoomRow = row();
+    const document = { querySelectorAll: (s) => (s === '.d-toplinks' ? [pageRow] : []) };
+    const zoomBody = { querySelectorAll: (s) => (s === '.d-toplinks' ? [zoomRow] : []) };
+    const markToplinks = new Function('document', `${src}\nreturn markToplinks;`)(document);
+    markToplinks(zoomBody);
+    // The page's own row stays where it was; the enlarged copy's row is centred on its active link.
+    expect(pageRow.scrollLeft).toBe(0);
+    expect([...pageRow.attrs]).toEqual([]);
+    expect([...zoomRow.attrs]).toEqual([]);
+    expect(zoomRow.scrollLeft).toBe(142);
   });
 });
 

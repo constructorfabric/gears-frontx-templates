@@ -57,7 +57,7 @@ The survey names the classes under `variants` in `survey.json`; the check fails 
 |---|---|---|
 | Active link | `d-active--underline`, `d-active--pill`, `d-active--filled` on `d-side` or `d-top` | the active link underlined in the accent, on a pill in a quiet surface colour, or filled |
 | Header links | `d-top--end` on `d-top` (else right after the brand) | links pushed to the far end |
-| Phone header, two rows | `d-top d-top--rows` with `d-toplinks` | the brand row, then a row of links that scrolls sideways inside itself; no menu button |
+| Phone header, two rows | `d-top d-top--rows` with `d-toplinks` | the brand row, then a row of links that scrolls sideways inside itself; while the links overflow the row, its right edge fades out and the page script keeps the active link in view; no menu button |
 | Phone header, menu button | `d-top` with `d-burger` | the menu folded into a button |
 | Phone header, icon rail | `d-side d-side--rail` on the phone window's nav, with the active-link variant | a side menu whose layout CSS keeps a collapsed width (at most 5 rem) below the phone breakpoint: the phone keeps the menu's rail of icons, no menu button |
 | Brand mark | `d-brand d-brand--logo` with `d-logo` (the app's own logo), `d-brand` (a square in the accent), `d-brand d-brand--initials` with `d-mark` | the app's logo inlined; the square when there is a logo the survey cannot use; a letter or initials when there is no logo |

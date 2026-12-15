@@ -198,8 +198,7 @@ describe('the restored page styles', () => {
   // that holds it to the window, so the row overflows itself and scrolls (7ca0b6ef2b45..., from bef5f678afd2...).
   // It moved again when the rail phone window took its own main width, so a band bleeds inside the content
   // column instead of over the rail (b42a8d462e63..., from 7ca0b6ef2b45...).
-  // It moved again when the rail phone window took its own main width (from the pin above).
-  const DRAW_CSS_PIN = 'b3356ac435849f9af4aff16a5875eee985f3df4094be03e29a0698980682c55d';
+  const DRAW_CSS_PIN = 'b42a8d462e633a6df22711726aba7e13cc79adb7b4f6fd2cd7af617fd2b84a06';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
