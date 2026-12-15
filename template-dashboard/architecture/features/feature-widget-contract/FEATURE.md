@@ -2,7 +2,7 @@
 status: accepted
 version: 1
 date: 2026-10-31
-description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
+description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the pick_mark action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
 ---
 
 # Feature: Widget Contract
@@ -29,6 +29,7 @@ description: "Feature: the widget contract: the widget base and its entry trait,
   - [Request type](#request-type)
   - [Widget-data base and stamped data](#widget-data-base-and-stamped-data)
   - [render_widget action](#render_widget-action)
+  - [pick_mark action](#pick_mark-action)
   - [widgets extension type](#widgets-extension-type)
   - [widgets domain instance](#widgets-domain-instance)
   - [Generated extension instance](#generated-extension-instance)
@@ -537,7 +538,7 @@ The transform result, the data a widget receives, must not carry a top-level fie
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-render-action`
 
-The system **MUST** ship the `render_widget {render, title?, value_format?, empty_text?, data?}` action type. `render` is the stamped render instance: the widget instance's `render` object with the `id` the root stamps, validated with the widget instance against its own type and registered against the widget type's render type before the action is sent. The payload checks it against the render base, so it is an object whose `id`, when present, names a registered render instance; the check that it is the widget type's own render type is that registration by the root, not the action. The widget receives `render.id` and ignores it. `value_format` is the data widget's value format, when it has one, checked against the closed value_format type; `empty_text` is the data widget instance's `empty_text`, when it has one, as the served file writes it, with the same limits of 1 to 160 characters, and a larger view sends its own instance's, never the cell's; `data` is the stamped data instance, already validated against its data type. `title` is the widget instance's title, which the root sends with the spaces at its ends trimmed, and only when that leaves a character (the widget base sets no length limit on a title, and neither does the payload; the payload schema checks only that it is not empty): the widget names itself by it, trimmed, for assistive technology, in place of its own English default name, which it keeps for a title of nothing but spaces, and the root still draws it in the cell frame. The widget gets nothing else: not the widget id and not the binding. The widget renders the payload, including its own empty state, and makes no requests. The root sends it once `mount_ext` has finished and the data is valid; a `markdown_card` cell gets `render_widget {render, title?}` at once, with no loader.
+The system **MUST** ship the `render_widget {render, role, title?, value_format?, empty_text?, data?}` action type. `render` is the stamped render instance: the widget instance's `render` object with the `id` the root stamps, validated with the widget instance against its own type and registered against the widget type's render type before the action is sent. The payload checks it against the render base, so it is an object whose `id`, when present, names a registered render instance; the check that it is the widget type's own render type is that registration by the root, not the action. The widget receives `render.id` and ignores it. `value_format` is the data widget's value format, when it has one, checked against the closed value_format type; `empty_text` is the data widget instance's `empty_text`, when it has one, as the served file writes it, with the same limits of 1 to 160 characters, and a larger view sends its own instance's, never the cell's; `data` is the stamped data instance, already validated against its data type. `role` is the role the widget plays in its cell, `cell` or `larger_view`, always sent: a widget whose render carries `drill_down: "host"` names it back to the root in the payload of a pick_mark action ([pick_mark action](#pick_mark-action)). `title` is the widget instance's title, which the root sends with the spaces at its ends trimmed, and only when that leaves a character (the widget base sets no length limit on a title, and neither does the payload; the payload schema checks only that it is not empty): the widget names itself by it, trimmed, for assistive technology, in place of its own English default name, which it keeps for a title of nothing but spaces, and the root still draws it in the cell frame. The widget gets nothing else: not the widget id and not the binding. The widget renders the payload, including its own empty state, and makes no requests. The root sends it once `mount_ext` has finished and the data is valid; a `markdown_card` cell gets `render_widget {render, title?}` at once, with no loader.
 
 **Schema**:
 
@@ -572,6 +573,10 @@ The system **MUST** ship the `render_widget {render, title?, value_format?, empt
               "minLength": 1,
               "description": "The widget instance's title. The root sends it with the spaces at its ends trimmed, and only when that leaves a character; the schema checks only that it is not empty. The widget names itself by it, trimmed, for assistive technology, and keeps its own name when it has nothing but spaces. Like the widget base title it has no length limit. The root still draws the title in the cell frame."
             },
+            "role": {
+              "enum": ["cell", "larger_view"],
+              "description": "The role the widget plays in its cell, always sent: a widget whose render carries drill_down \"host\" names it back to the root in the payload of a pick_mark action."
+            },
             "value_format": {
               "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
               "description": "Data widget only: the widget instance's value_format."
@@ -599,6 +604,76 @@ The system **MUST** ship the `render_widget {render, title?, value_format?, empt
 
 **Touches**:
 - Entities: render_widget action
+
+### pick_mark action
+
+- [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-pick-action`
+
+The system **MUST** ship the `pick_mark {extension, role, row, series?, values}` action type, a widget-to-host action a widget extension sends to the `widgets` domain when one of its marks is activated and its render carries `drill_down: "host"` (widget catalog FEATURE, the host pick of a mark). `extension` names the sending generated extension, claimed by the widget: it is a plain string, not an instance reference, so an id whose cell has left still reaches the domain and the root can refuse it with its own cell bookkeeping. `role` names the role the sender plays in its cell, as the `render_widget` payload carried it; the root reads the cell identity out of its own bookkeeping of the named extension and does not read the claimed `role`. `row` is the row of the widget's values table the picked mark stands for; `series`, when the widget knows one for the mark (a bar, a slice or a point), is the index of the data series; `values` is the picked row's delivered values, as the widget's data carried them.
+
+The root registers the domain handler for the action: it checks the named extension against the cells it mounted and delivers the pick to the host's `onMarkPick` with the cell identity (`dashboardId`, `widgetId`, `role`) and the mark; an extension no running cell of the root mounted (an unknown id, or one whose cell has left) is refused with one dev console line and never reaches the host, and a pick that arrives while the host passes no `onMarkPick` is dropped, not kept. One root serves several shown `Dashboard` views, so the root keeps a dispatcher per view, keyed by the dashboard id the view shows: a pick reaches every view showing the dashboard that mounted the claimed cell, and the disposer a view gets back removes that view's dispatcher alone, so a view that leaves takes only its own dispatcher with it however the views mounted and left in between. Showing one widget id in two dashboards of one root at once is not supported: the root keeps one mounted extension and one container per widget id and does not refuse the second cell, so one cell draws the widget and the other can be left without it and without a failure state; a pick of such a widget is refused with one dev console line, and a dashboard that wants its picks gives the widget its own widget id. The root wraps the host's function so a call that throws writes one console line and changes nothing else.
+
+**Schema**:
+
+```json
+{
+  "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pick_mark",
+  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the series the mark belongs to when the widget knows one, and the row's delivered values. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
+  "allOf": [
+    {
+      "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
+    },
+    {
+      "type": "object",
+      "required": ["payload"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "x-gts-instance-ref": "gts.frontx.mfes.ext.domain.v1~*",
+          "description": "The widgets domain."
+        },
+        "payload": {
+          "type": "object",
+          "required": ["extension", "role", "row", "values"],
+          "additionalProperties": false,
+          "properties": {
+            "extension": {
+              "type": "string",
+              "description": "The sending widget extension: the generated extension in the widgets domain the pick comes from, claimed by the widget. Not an instance reference: an id whose cell has left must still reach the widgets domain, so the root can refuse it with its own cell bookkeeping."
+            },
+            "role": {
+              "enum": ["cell", "larger_view"],
+              "description": "The role the sender plays in its cell, as the render_widget payload carried it. The root reads the cell identity from its own bookkeeping of the extension named in extension, so this field tells the root nothing it does not know; it is here so the action names the whole cell."
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The row of the widget's values table the picked mark stands for."
+            },
+            "series": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The index of the data series the mark belongs to, when the widget knows one for it: a bar, a slice or a point."
+            },
+            "values": {
+              "type": "array",
+              "description": "The picked row's delivered values, as the widget's data carried them."
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}
+```
+
+**Implements**: `cpt-frontx-dashboard-interface-contract`.
+
+**Touches**:
+- Entities: pick_mark action
 
 ### widgets extension type
 
@@ -639,7 +714,7 @@ The system **MUST** ship the `widgets` extension type `gts.frontx.mfes.ext.exten
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-domain`
 
-The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language and overlay container, `actions` `mount_ext` and `unmount_ext`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
+The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language and overlay container, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
 
 **Instance**:
 
@@ -653,7 +728,8 @@ The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.doma
   ],
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~",
-    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~"
+    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~",
+    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
   ],
   "extensionsActions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
@@ -852,7 +928,8 @@ A walkthrough with someone who did not build the template verifies the guide. A 
 - [ ] The root resolves effective traits as the RFC 7396 merge along the `$id` chain, with defaults filled; a schema missing along the type chain is a failure, never a partial result.
 - [ ] The `render_widget` action carries a single `target` (a `widget_ext` extension) and a closed payload of `{render, title?, value_format?, empty_text?, data?}`: the stamped render instance (of the render base, its `id` naming a registered render instance), the widget's title, trimmed, when it is not blank, and, for a data widget, its `value_format` (of the value_format type), its `empty_text` (1 to 160 characters) and the stamped data instance. It carries no widget id or binding.
 - [ ] The `widgets` extension type narrows `domain` to the `widgets` domain id and adds no field; a generated extension's `entry` is the entry named by the widget type's `entry` trait.
-- [ ] The `widgets` domain instance declares `sharedProperties` theme, language and overlay container, `actions` `mount_ext` and `unmount_ext`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
+- [ ] The `widgets` domain instance declares `sharedProperties` theme, language and overlay container, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
+- [ ] The `pick_mark` action carries a single `target` (the `widgets` domain) and a closed payload of `{extension, role, row, series?, values}`: the sending generated extension (a plain string, claimed by the widget), the cell role the `render_widget` payload carried, the picked row of the widget's values table, the series when the widget knows one, and the row's delivered values. Given a pick from an extension a running cell of the root mounted, the root hands the host's `onMarkPick` the cell identity (`dashboardId`, `widgetId`, `role`) and the mark as it arrives, to the view showing the dashboard that mounted the claimed cell alone; given one from an extension no running cell mounted, it refuses the pick with one dev console line and never reaches the host; given one while the prop is absent, it drops it and keeps nothing.
 - [ ] The domain and every entry refer to the FrontX theme and language ids; the root registers the template's minimal schema for each only when the type store has none under that id, and never replaces a schema already registered.
 - [ ] In each bundle's `mfe.json` the widget author writes the manifest's `id` and the `exposes` build config (module to entry ids); the FrontX manifest pipeline produces the served manifest's remaining fields (`exposes[K] = { entries, module, css }`, `metaData`, `units`, `lists`), and the entry holds only its base fields.
 - [ ] A generated extension id is the `widget_ext` type followed by `UUIDv5(namespace, widget id | role | entry id)`; a stamped data id is the data type followed by `UUIDv5(namespace, widget id | role)`; a stamped render id is the render type (or the render base) followed by `UUIDv5(namespace, widget id | role | render)`; name parts are joined with `|`, in UTF-8, with ids in lowercase; ids are never persisted.

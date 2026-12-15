@@ -23,7 +23,7 @@ The packages export their TypeScript source, not built JavaScript (`exports` poi
 
 Create one dashboard root for the application, then render `<Dashboard>` wherever a dashboard shows.
 
-One `<Dashboard>` per root is on screen at a time: two views on one root are not supported.
+One root can show several dashboards at once, one `<Dashboard>` view each. Showing one widget id in two dashboards of one root at once is not supported: the root keeps one mounted extension and one container per widget id and does not refuse the second cell, so one cell draws the widget and the other can be left without it and without a failure state; a pick of such a widget is refused with one dev console line, so give each shown dashboard its own widget id.
 
 ```tsx
 import '@gears-frontx/ui-kit/theme.css';
@@ -167,6 +167,34 @@ export function DashboardPage({ id, theme, language }: { id: string; theme: stri
 - A `cellActions` that throws writes one console line naming the cell, and that cell or larger view shows no product button. An `onSelect` that throws, or returns a promise that rejects, writes one console line each time it runs, and the buttons stay. An icon whose component throws as it renders writes one console line of the dashboard, and that cell or larger view shows no product button until the ids of its actions change. React also reports that error through the `onCaughtError` of the host's React root, whose default writes the raw error to the console in development and in production, so the console holds that entry as well; a host that wants the dashboard's line alone passes its own `onCaughtError` to `createRoot`. The rest of the dashboard keeps working.
 - In a narrow cell a description badge narrows first, then the buttons wrap onto more rows, and in a cell narrower than about 18 rem (a small cell on a phone) the buttons take a row of their own under the title. Keep a cell to three or four buttons: in a small cell on a phone the body gives the header the room it needs.
 - A chart widget already has its own "Show data" button, which shows its values as a table; an action that only shows the same values duplicates it.
+
+## Picks from a chart
+
+Pass `onMarkPick` to receive the marks a viewer activates on a chart whose `drill_down` is `"host"`: a bar, a slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile or a heatmap tile. The chart draws no "Show data" button and no data view of its own under `"host"`, so the product owns the view of the rows behind the mark, such as opening its own table or detail page.
+
+```tsx
+import { Dashboard, DashboardRoot, fetchHost, type MarkPick } from '@gears-frontx/frontx-dashboard-root';
+
+const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json' }) });
+
+declare function openRow(widgetId: string, row: number): void;
+
+export function DashboardPage({ id, theme, language }: { id: string; theme: string; language: string }) {
+  return (
+    <Dashboard
+      root={dashboards}
+      dashboardId={id}
+      theme={theme}
+      language={language}
+      onMarkPick={(pick: MarkPick) => openRow(pick.widgetId, pick.row)}
+    />
+  );
+}
+```
+
+- The pick is `{ dashboardId, widgetId, role, row, series?, values }`: `dashboardId`, `widgetId` and `role` name the cell (`role` is `cell`, or `larger_view` while its larger view is open), `row` is the row of the widget's values table the mark stands for, `series` is the index of the data series when the widget knows one for the mark (a bar, a slice or a point), and `values` is the picked row's delivered values, as the widget's data carried them. The root checks the pick against the cells it mounted itself: a pick whose claimed extension names no running cell of the root is refused with one dev console line and never reaches the product. A pick reaches only the view showing the dashboard that mounted the claimed cell, so each view hears of the picks of its own dashboard alone. That holds while the host trusts its widgets: the widget names the sender itself (the claimed extension above, checked by the root against the cells it mounted, not by the runtime), and the runtime validates the action's shape but does not tie `values` back to the data the cell delivered, so the host treats `values` as unchecked data. A widget shown by two dashboards of one root at once cannot pick for the host, because the root keeps one mounted extension and one container per widget id ([Embed the component](#embed-the-component)); the root refuses such a pick with one dev console line, so give each shown dashboard its own widget id.
+- The pick arrives as it happens, and nothing is kept for a function the product passes later: a pick that lands while the prop is absent is dropped, so pass `onMarkPick` whenever the dashboard shows charts with `"host"`. A new function on every render is fine. A call that throws, or returns a promise that rejects, writes one console line and changes nothing else.
+- A chart with `drill_down: "host"` must not also name a scatter series: the points of a scatter over a value or time x axis name no row of a values table, so the served file refuses the pair and the cell cannot be shown.
 
 ## Variables
 
