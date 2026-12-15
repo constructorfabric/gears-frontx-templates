@@ -1558,6 +1558,124 @@ describe('funnel_chart', () => {
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="funnelPick"]')).toBeNull();
   });
+
+  // A stage with drill-down on, or one that picks for the host, is a real button of its own: named by the tooltip it
+  // showed before, worked by Enter and Space like any button, with the decorative line and bar hidden from assistive
+  // technology instead of the whole list.
+  it('makes every stage a button named by its tooltip with drill_down on, and hides the decorative parts instead of the list', () => {
+    const { container } = draw(STAGES, { drill_down: true });
+    const stages = [...container.querySelectorAll('button[data-stage]')];
+    expect(stages).toHaveLength(4);
+    expect(stages.map((stage) => stage.getAttribute('aria-label'))).toEqual([
+      'Opened: 200',
+      'Reviewed: 150, 75% of the previous stage',
+      'Approved: 120, 80% of the previous stage',
+      'Merged: 96, 80% of the previous stage',
+    ]);
+    expect(stages.every((stage) => stage.getAttribute('type') === 'button')).toBe(true);
+    expect(container.querySelector('ol')?.hasAttribute('aria-hidden')).toBe(false);
+    const lines = container.querySelectorAll('[class*="funnelLine"]');
+    const tracks = container.querySelectorAll('[class*="funnelTrack"]');
+    expect([...lines, ...tracks]).toHaveLength(8);
+    expect([...lines, ...tracks].every((part) => part.getAttribute('aria-hidden') === 'true')).toBe(true);
+    // A button holds phrasing content only, so the stage's line and track inside it are not divs: the document
+    // would have to repair the nesting on its way in.
+    expect(stages.every((stage) => stage.querySelector('div') === null), 'a div inside a stage button').toBe(true);
+  });
+
+  // jsdom lays nothing out, so the test reads widgets.module.css as text: a stage that is a button must carry the
+  // stage class whose rule gives it the li's block flex box, beside the pick class. A button left to its own defaults
+  // is inline-block, shrinks to its content and sets its own font, so the stage line would bunch up at the left and
+  // the bars would be a fraction of a narrow box. The browser keeps a button at its content width even as a flex
+  // box, so the stage rule must also give the button the li's full inline size, as the li has it as a list item.
+  it('keeps the stage box of the li on the stage button with drill_down true and host', async () => {
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const boxOf = (container: HTMLElement) => [...container.querySelectorAll('button[data-stage]')].map((stage) => stage.className);
+    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" />);
+    expect(boxOf(host.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
+    host.unmount();
+    const drill = draw(STAGES, { drill_down: true });
+    expect(boxOf(drill.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
+    drill.unmount();
+    const stageRule = /\.funnelStage\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(stageRule, 'the stage rule is the block flex box the li had').toContain('display: flex');
+    expect(stageRule, 'the stage box takes the li full inline size, so the line and the bar span the cell as without a button').toContain('inline-size: 100%');
+    const pickRule = /\.funnelPick\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(pickRule, 'the pick rule leaves the inherited text and no margins on the button').toContain('font: inherit');
+    expect(pickRule, 'the pick rule leaves no button margin').toContain('margin: 0');
+  });
+
+  // The host branch of the chart shell holds the chart in the same box the false branch does: the branch adds the
+  // keydown of the picks and nothing else, so a chart fills its cell alike with drill-down off and with "host".
+  it('draws the chart of drill_down host in the same wrapper element and class as with drill-down off', () => {
+    const wrapperOf = (container: HTMLElement) => container.querySelector('[role="figure"] > :first-child')!;
+    const plain = draw(STAGES);
+    const plainBox = { tag: wrapperOf(plain.container).tagName, className: wrapperOf(plain.container).className };
+    plain.unmount();
+    const host = draw(STAGES, { drill_down: 'host' });
+    const hostBox = { tag: wrapperOf(host.container).tagName, className: wrapperOf(host.container).className };
+    host.unmount();
+    expect(hostBox).toEqual(plainBox);
+  });
+
+  it('opens the data view with Enter and with Space on a stage button, reached by Tab', async () => {
+    const user = userEvent.setup();
+    const { container } = draw(STAGES, { drill_down: true });
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show data' }));
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="0"]'));
+    await user.keyboard('{Enter}');
+    const region = await screen.findByRole('region', { name: 'Data of Pull requests' });
+    expect(await within(region).findByText('Opened', { selector: '[aria-current="true"]' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show chart' }));
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="0"]'));
+    const scrollHeld = await pressAndHold(user, ' ');
+    expect(await screen.findByRole('region', { name: 'Data of Pull requests' })).toBeTruthy();
+    expect(scrollHeld).toBe(false);
+  });
+
+  it('hands the picked stage to the host from a click and from the keyboard, and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(4);
+    await user.click(container.querySelector('button[data-stage="2"]')!);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 2, values: ['Approved', 120, 0.8] });
+    expect(screen.queryByRole('region', { name: 'Data of Pull requests' })).toBeNull();
+    // The focus stayed on the clicked stage, and Tab takes the next one; Enter picks the stage in focus.
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="3"]'));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 3, values: ['Merged', 96, 0.8] });
+  });
+
+  it('draws no stage button with drill-down off, the list staying hidden from assistive technology', () => {
+    const { container } = draw(STAGES);
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(0);
+    expect(container.querySelector('ol')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('[data-stage="1"]')?.getAttribute('title')).toBe('Reviewed: 150, 75% of the previous stage');
+  });
+
+  // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
+  // "host" it draws as with drill-down off: no stage is a button, so no stage keeps a Tab stop that picks nothing,
+  // and the list stays hidden from assistive technology as with drill-down off.
+  it('draws no stage buttons under drill_down "host" when the context carries no pick function', () => {
+    const { container } = draw(STAGES, { drill_down: 'host' });
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-stage]')).toHaveLength(4);
+    expect(container.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
+    expect(container.querySelector('ol')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Data of Pull requests' })).toBeNull();
+    expect(container.querySelector('[data-stage="1"]')?.getAttribute('title')).toBe('Reviewed: 150, 75% of the previous stage');
+  });
 });
 
 describe('radar_chart', () => {
