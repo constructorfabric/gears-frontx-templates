@@ -719,6 +719,19 @@ describe('cartesian_chart', () => {
     for (const place of places) expect(place.text === '0' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
   });
 
+  // compound_from moves the unit the labels land on off the axis's own one: with compound_from min the labels of a
+  // millisecond axis land on whole seconds, so whole-millisecond ticks put two of them on one label (0..2400 ms
+  // read 0 1s 1s 2s 2s). The axis steps the unit the labels land on instead.
+  it('draws whole ticks of the unit the labels land on for compound_from min', () => {
+    const data: CartesianData = { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2400 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'Latency', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'ms', compound: true, compound_from: 'min' }, data }} label="Latency" />,
+    );
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length, ticks.join(' ')).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
   // A span a little over a second that sits on no whole second, such as 1200 to 2300 ms, holds one whole-second tick
   // (2s) alone: an axis that kept only the ticks the span holds would draw the single label 2s and measure its room
   // by it. Every axis that takes the whole-second ticks takes their extent as its domain instead, so all of them are

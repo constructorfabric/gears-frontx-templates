@@ -24,7 +24,8 @@ type DurationUnit = 'ms' | 's' | 'min' | 'h' | 'd';
  * How a widget formats the numbers it shows. percent 0.25 means 25%. `decimals` is the exact number of fraction
  * digits, `max_decimals` the largest, so a whole value shows none; a format sets one of them at most. `unit_label` is
  * a unit word after a number; `currency` is an ISO 4217 code. A `compound` duration shows its two largest whole parts
- * (52 h is 2d 4h), so it takes neither `decimals` nor `max_decimals`.
+ * (52 h is 2d 4h), so it takes neither `decimals` nor `max_decimals`; `compound_from` names that largest part
+ * (`h` keeps 1234.5 h in hours: 1,234h 30m).
  */
 export type ValueFormat =
   | (({ decimals?: number; max_decimals?: never } | { decimals?: never; max_decimals?: number }) & (
@@ -33,7 +34,7 @@ export type ValueFormat =
       | { value_type: 'duration'; unit: DurationUnit; compound?: false }
       | { value_type: 'currency'; currency: string }
     ))
-  | { value_type: 'duration'; unit: DurationUnit; compound: true; decimals?: never; max_decimals?: never };
+  | { value_type: 'duration'; unit: DurationUnit; compound: true; compound_from?: DurationUnit; decimals?: never; max_decimals?: never };
 
 // @cpt-dod:cpt-frontx-dashboard-dod-widget-contract-base:p1
 /** A widget instance as embedded in a cell: the widget base fields. A concrete widget type closes `render`, through its own render type or inline. */

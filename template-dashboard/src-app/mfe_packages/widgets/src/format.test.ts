@@ -113,6 +113,47 @@ describe('formatValue', () => {
     }
   });
 
+  // A compound_from names the largest part: the value shows in that unit and the next smaller one, and a
+  // value below the named unit shows in the next smaller unit only. The named part keeps its group
+  // separators; the part after it does not.
+  it.each<[number, 'ms' | 's' | 'min' | 'h' | 'd', 'ms' | 's' | 'min' | 'h' | 'd', string]>([
+    [1234.5, 'h', 'h', '1,234h 30m'],
+    [-1234.5, 'h', 'h', '-1,234h 30m'],
+    [0.5, 'h', 'h', '30m'],
+    [-0.5, 'h', 'h', '-30m'],
+    [0, 'h', 'h', '0h'],
+    // A value that shows as zero carries no sign and keeps the zero form of the named unit, whatever part it
+    // would land in: a tiny negative one reads 0h, not -0m, and a tiny positive one does not read 0m beside 0h.
+    [-0.001, 'h', 'h', '0h'],
+    [1e-6, 'h', 'h', '0h'],
+    [23.5, 'h', 'd', '24h'],
+    [0.5, 'd', 'd', '12h'],
+    [90, 's', 'min', '1m 30s'],
+    [0.5, 'min', 'min', '30s'],
+    [1234.5, 'min', 'min', '1,234m 30s'],
+    [1.5, 's', 's', '1s 500ms'],
+    [0.5, 's', 's', '500ms'],
+    [1500, 'ms', 'ms', '1,500ms'],
+    // compound_from smaller than the value's own unit: the value shows in the named unit and the next smaller one,
+    // so 2 h reads in whole minutes with no hour part.
+    [2, 'h', 'min', '120m'],
+  ])('writes %d %s with compound_from %s as %s', (value, unit, from, text) => {
+    expect(formatValue(value, { value_type: 'duration', unit, compound: true, compound_from: from }, 'en')).toBe(text);
+  });
+
+  it('writes the named part with the group separators of the host language and the part after it without', () => {
+    const narrow = (unit: string, amount: number, grouped: boolean) => new Intl.NumberFormat('de', { style: 'unit', unit, unitDisplay: 'narrow', useGrouping: grouped }).format(amount);
+    const list = new Intl.ListFormat('de', { type: 'unit', style: 'narrow' }).format([narrow('hour', 1234, true), narrow('minute', 30, false)]);
+    expect(formatValue(1234.5, { value_type: 'duration', unit: 'h', compound: true, compound_from: 'h' }, 'de')).toBe(list);
+  });
+
+  it('formats a compound duration without compound_from exactly as before', () => {
+    expect(formatValue(1234.5, { value_type: 'duration', unit: 'h', compound: true }, 'en')).toBe('51d 11h');
+    expect(formatValue(1234, { value_type: 'duration', unit: 'h', compound: true }, 'en')).toBe('51d 10h');
+    expect(formatValue(1234.5, { value_type: 'duration', unit: 'min', compound: true }, 'en')).toBe('20h 35m');
+    expect(formatValue(1234, { value_type: 'duration', unit: 'd', compound: true }, 'de')).toMatch(/^1234\D/);
+  });
+
   it('writes a compound duration with the narrow units and the unit list of the host language', () => {
     const narrow = (unit: string, amount: number) => new Intl.NumberFormat('de', { style: 'unit', unit, unitDisplay: 'narrow' }).format(amount);
     const list = new Intl.ListFormat('de', { type: 'unit', style: 'narrow' }).format([narrow('day', 2), narrow('hour', 4)]);
