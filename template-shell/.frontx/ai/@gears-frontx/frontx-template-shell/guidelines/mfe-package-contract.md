@@ -331,11 +331,14 @@ stylesheets are still travelling:
   such a nested root stays visible. A fullscreen element is not hidden
   either: the sheet hides `dialog:modal`, a popover and their backdrops, and
   a fullscreen element is none of those.
-- When a fragment has opened a native modal dialog and then one of its
-  stylesheets fails, the dialog stays modal under the gate's hiding, so the
-  page outside it, the error card's Retry button included, cannot be used
-  until the page is reloaded. A fragment should not open a native modal
-  before its stylesheets are applied.
+- When a fragment has opened a native modal dialog or a popover and then one
+  of its stylesheets fails, the shell, in the failed state, closes every open
+  modal dialog and hides every open popover in the guarded hosts' shadow
+  roots, so the error card and its Retry button stay usable without a
+  reload. A fragment's own open state can then disagree with the DOM (its
+  dialog was closed by the shell), and a later stylesheet load that opens the
+  screen shows it without that dialog. A fragment should not open a native
+  modal before its stylesheets are applied.
 
 A host that loads fragments from other origins must allow their stylesheet
 origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A
