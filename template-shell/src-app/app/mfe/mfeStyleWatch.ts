@@ -35,9 +35,16 @@
  *   and the error card): a React render may land a frame later, the mark may
  *   not.
  * - A stylesheet that fails, or one still pending after the bound, gives the
- *   state `failed`, and the shell shows its error card. After the bound the
- *   error card is shown; a stylesheet that still loads later opens the
- *   screen. An `error` is never undone without a new request (an `href` or
+ *   state `failed`, and the shell shows its error card. In that state, before
+ *   it is reported, the watch also closes every open modal dialog and hides
+ *   every open popover in the shadow roots it guards: the closed-gate sheet
+ *   hides a native modal and takes its pointer away, but opacity and
+ *   pointer-events do not end a dialog's modality over the rest of the page,
+ *   so an open one would leave the error card inert. This stays in the
+ *   shell's gate layer: the watch already writes its own sheet into those
+ *   shadow roots. A later stylesheet load that opens the screen (the bound
+ *   case above) then shows the screen without that dialog or popover. An
+ *   `error` is never undone without a new request (an `href` or
  *   `rel` change): after such a change the watch cannot tell whose `error` it
  *   saw, so a later `load` replacing it could open the gate over a blocked
  *   one.
@@ -57,8 +64,10 @@
  *
  * The watch writes to the gate element, marks the hosts it discovers with one
  * attribute and, while the gate is closed, appends its own sheet to each
- * shadow root it observes. It changes nothing else inside a shadow root and
- * intercepts nothing of the mount. A framework that hides the fragment's
+ * shadow root it observes; in the failed state it also closes every open
+ * modal dialog and hides every open popover in those shadow roots. It changes
+ * nothing else inside a shadow root and intercepts nothing of the mount. A
+ * framework that hides the fragment's
  * `:host` until the same condition holds leaves this watch nothing to add:
  * the gate opens in the same reading.
  */
@@ -119,6 +128,42 @@ const CLOSED_GATE_SHEET_CSS = [
 
 /** How long a fragment's stylesheets may stay on their way before the slot shows the error card. */
 export const MFE_STYLES_BOUND_MS = 10_000;
+
+/**
+ * Whether `element` carries the pseudo-class state named: a pseudo-class the
+ * environment does not know (`:modal`, `:popover-open`) can name nothing
+ * there, so a `matches` that cannot answer it reads as absent instead of
+ * ending the pass with a thrown selector.
+ */
+function carriesPseudoState(element: Element, pseudoClass: string): boolean {
+  try {
+    return element.matches(pseudoClass);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ends what a fragment can leave over the closed gate inside `root`, one of
+ * the shadow roots the watch already keeps its own sheet in: every open
+ * modal dialog (`dialog:modal`) is closed and every open popover
+ * (`:popover-open`) is hidden. The sheet hides them and takes their pointer
+ * away, but a modal dialog sits in the top layer and its modality holds over
+ * the rest of the page whatever the CSS says, so what it blocks stays inert.
+ * The state is read through `matches`, one element at a time, so an
+ * environment that implements neither feature answers "not shown" per
+ * element and ends nothing, the same as an element that was already ended.
+ */
+function closeTopLayerContent(root: ShadowRoot): void {
+  for (const dialog of Array.from(root.querySelectorAll('dialog'))) {
+    if (!carriesPseudoState(dialog, ':modal')) continue;
+    dialog.close();
+  }
+  for (const popover of Array.from(root.querySelectorAll<HTMLElement>('[popover]'))) {
+    if (!carriesPseudoState(popover, ':popover-open')) continue;
+    popover.hidePopover();
+  }
+}
 
 export interface MfeStylesWatchOptions {
   /** Told the state once at the start and each time it changes. */
@@ -538,6 +583,24 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
         if (host.shadowRoot !== null) insertOwnedSheet(host.shadowRoot);
         guardedHosts.add(host);
+      }
+    }
+
+    // In the failed state, before it is reported: the shell shows its error
+    // card over the slot, and a modal dialog or a popover the fragment opened
+    // before the failure would keep that card inert, since the top layer
+    // holds the page inert while it is open. The watch already writes its own
+    // sheet into these shadow roots, so ending what the fragment left in the
+    // top layer stays in the shell's gate layer; the shell reaches no deeper
+    // into a fragment than it already does. Every host a failed reading
+    // discovered is guarded above, so the shadow roots here are the guarded
+    // ones. A later stylesheet load that opens the screen (the bound case in
+    // the header) then shows it without that dialog or popover. Closing and
+    // hiding change no attribute the reading filters on, so they wake no
+    // reading of their own.
+    if (state === 'failed') {
+      for (const host of hosts) {
+        if (host.shadowRoot !== null) closeTopLayerContent(host.shadowRoot);
       }
     }
 
