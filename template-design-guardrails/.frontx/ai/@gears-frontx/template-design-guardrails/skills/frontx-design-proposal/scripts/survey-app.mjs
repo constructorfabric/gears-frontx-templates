@@ -1657,7 +1657,7 @@ function pickRule(rules, role) {
 const firstSelector = (selector) => { const comma = selector.indexOf(','); return comma === -1 ? selector : selector.slice(0, comma).trimEnd(); };
 const describe = (hit) => `${hit.rule.file} ${firstSelector(hit.rule.selector)}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
 
-function readChrome(root, lookup) {
+function readChrome(root, lookup, screens = []) {
   const layoutDir = path.join(root, 'src-app/app/layout');
   const layout = path.join(layoutDir, 'Layout.tsx');
   const chrome = { nav: UNRESOLVED, links: null, active: UNRESOLVED, phone: UNRESOLVED, mark: 'logo', initials: null, sources: {} };
@@ -1701,7 +1701,16 @@ function readChrome(root, lookup) {
   if (button) { chrome.phone = 'menu-button'; chrome.sources.phone = `a menu button in src-app/app/layout (${button[0].trim()})`; }
   else if (chrome.nav === 'top') {
     const column = rules.find((r) => r.media === null && /\.(bar|header)\b/.test(r.selector) && r.decls.get('flex-direction') === 'column');
-    if (column) { chrome.phone = 'rows'; chrome.sources.phone = `${column.file} ${column.selector} flex-direction: column, no menu button`; }
+    // A second row holds the links only while they fit the 390 px phone row: the window less a phone
+    // gutter at each end. Each link is estimated at its characters by the drawing's own sizes (a character
+    // of the 14 px nav size about 8 px, the link's padding, the gap), so a header with many or long links
+    // is drawn as the burger block, whose open menu holds them.
+    const labels = screens.filter((s) => s.label !== UNRESOLVED).map((s) => s.label);
+    const need = labels.reduce((sum, label) => sum + label.length * LINK_CHAR_PX + 2 * LINK_PAD_PX, 0) + Math.max(0, labels.length - 1) * LINK_GAP_PX;
+    if (column && labels.length && need > PHONE_LINK_ROW_PX) {
+      chrome.phone = 'menu-button';
+      chrome.sources.phone = `${labels.length} header links need about ${need} px, more than the ${PHONE_LINK_ROW_PX} px of a 390 px row, so the phone folds them into a menu button`;
+    } else if (column) { chrome.phone = 'rows'; chrome.sources.phone = `${column.file} ${column.selector} flex-direction: column, no menu button`; }
   } else if (chrome.nav === 'side') {
     const rail = railRuleOf(root, layoutDir);
     if (rail) { chrome.phone = 'icon-rail'; chrome.sources.phone = rail; }
@@ -1716,6 +1725,11 @@ function readChrome(root, lookup) {
 
 /** The width of the 390 px phone window: a max-width condition at or above it holds on the phone. */
 const PHONE_WIDTH = 390;
+/** The room a 390 px phone row of header links has: the window less a phone gutter of 16 px at each end. */
+const PHONE_LINK_ROW_PX = 358;
+/** What one link of a 390 px row is estimated at, from the drawing kit's own phone sizes: a character of the
+ * 14 px nav size at about 8 px, the link's side padding and the gap between two links. */
+const LINK_CHAR_PX = 8, LINK_PAD_PX = 10, LINK_GAP_PX = 16;
 /** The widest a collapsed menu may measure for the survey to draw it as an icon rail on the phone: 5 rem. */
 const RAIL_MAX_PX = 80;
 
@@ -2552,7 +2566,7 @@ export function survey(root) {
   const appName = readAppName(root);
   const { screens, notShown, registry } = readScreens(root);
   const { services, mocks } = readServices(root, new Set(screens.map((s) => s.package)));
-  const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup));
+  const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup, screens));
   const plan = frameLookPlan({ look });
   chrome.initials = chrome.mark === 'initials' ? initialsOf(appName) : null;
   const variants = variantsOf(chrome);
