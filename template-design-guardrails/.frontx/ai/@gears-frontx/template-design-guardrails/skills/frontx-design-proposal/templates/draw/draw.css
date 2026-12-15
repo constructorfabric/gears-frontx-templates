@@ -88,9 +88,16 @@
 .d-side.d-active--underline .d-navlink--active { color: var(--d-nav-active); box-shadow: inset 0 -2px 0 var(--d-nav-active); }
 .d-active--pill .d-navlink--active { background: var(--d-subtle); color: var(--d-base-text); border-radius: 999px; }
 .d-active--filled .d-navlink--active { background: var(--d-nav-active); color: var(--d-nav-active-text); }
-.d-top--rows { flex-direction: column; align-items: stretch; height: auto; gap: 0; }
+/* The bar is a grid item of the window: a grid item's automatic minimum size keeps it at its links'
+   width, so the window clips the bar and the row never overflows itself. The shrink rule holds the
+   bar to the window's column, so the links row is the window's inner width less the gutters. */
+.d-top--rows { flex-direction: column; align-items: stretch; height: auto; gap: 0; min-inline-size: 0; }
 .d-top--rows > .d-brand { height: var(--d-nav-h); }
 .d-toplinks { display: flex; align-items: stretch; gap: var(--d-nav-gap); height: var(--d-navrow-h-phone); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* The row shows that it continues: while the frame script marks it over (data-over, set when the links
+   overflow the row), its last 24 px fade out at the row's right edge. The mask takes the row's own colour,
+   so only the links fade; the bar's surface shows through the row. */
+.d-toplinks[data-over] { mask-image: linear-gradient(to right, currentcolor calc(100% - 24px), transparent); }
 .d-burger { width: 20px; height: 14px; border-top: 2px solid currentColor; border-bottom: 2px solid currentColor; position: relative; flex: none; }
 .d-burger::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 2px solid currentColor; }
 /* A phone window of a shell whose menu keeps a collapsed width draws the menu as an icon rail: the mark and
