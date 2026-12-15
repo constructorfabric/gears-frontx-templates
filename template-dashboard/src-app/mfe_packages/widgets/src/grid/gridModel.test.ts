@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { GridRender, GridValue } from '../types';
-import { checkGrid, pinnedCount, sortRows } from './gridModel';
+import { checkGrid, pinnedCount, searchRows, shownTextOf, sortRows } from './gridModel';
 
 const columns = (...keys: string[]) => keys.map((key) => ({ key }));
 const rows = (width: number, count = 1): GridValue[][] => Array.from({ length: count }, () => Array.from({ length: width }, () => null));
@@ -50,6 +50,53 @@ describe('grid sort', () => {
 
   it('reverses within each group and keeps nulls last when descending', () => {
     expect(sort('desc').map((item) => item.index)).toEqual([1, 6, 4, 0, 5, 3, 2]);
+  });
+
+  // A cell of text and value shows and is searched by its text and sorts by its value: a date in words
+  // keeps the order of its dates, not the order of its words.
+  it('sorts a text and value cell by the value it carries, so a date in words sorts by its date', () => {
+    const dates: GridValue[] = [
+      { text: '15 Sep 2026', value: '2026-09-15' },
+      { text: '1 Oct 2026', value: '2026-10-01' },
+      { text: '2 Aug 2026', value: '2026-08-02' },
+    ];
+    const sortDates = (direction: 'asc' | 'desc') => sortRows(dates.map((value, index) => ({ value, index })), (item) => item.value, direction, 'en');
+    expect(sortDates('asc').map((item) => (item.value as { text: string }).text)).toEqual(['2 Aug 2026', '15 Sep 2026', '1 Oct 2026']);
+    expect(sortDates('desc').map((item) => (item.value as { text: string }).text)).toEqual(['1 Oct 2026', '15 Sep 2026', '2 Aug 2026']);
+  });
+
+  it('sorts numbers numerically first and keeps a null value last in both directions', () => {
+    const cells: GridValue[] = [
+      { text: 'Ten', value: 10 },
+      { text: 'Unknown', value: null },
+      { text: 'Two', value: 2 },
+      { text: 'Words', value: 'beta' },
+    ];
+    const sortCells = (direction: 'asc' | 'desc') => sortRows(cells.map((value, index) => ({ value, index })), (item) => item.value, direction, 'en');
+    expect(sortCells('asc').map((item) => (item.value as { text: string }).text)).toEqual(['Two', 'Ten', 'Words', 'Unknown']);
+    expect(sortCells('desc').map((item) => (item.value as { text: string }).text)).toEqual(['Ten', 'Two', 'Words', 'Unknown']);
+  });
+
+  it('shows and searches a text and value cell by its text', () => {
+    const column = { key: 'when' };
+    expect(shownTextOf({ text: '15 Sep 2026', value: '2026-09-15' }, column, undefined, 'en')).toBe('15 Sep 2026');
+    const items = [{ row: [{ text: '15 Sep 2026', value: '2026-09-15' } as GridValue] }, { row: ['Billing'] }];
+    const found = searchRows(items, (item) => item.row, 'sep', [column], undefined, 'en');
+    expect(found).toEqual([items[0]]);
+  });
+
+  it('fails a text and value cell that is malformed, and passes the old cells as before', () => {
+    expect(checkGrid({ columns: columns('a') }, { rows: [[{ text: 5, value: '2026-09-15' } as unknown as GridValue]] })).toContain('neither a link nor a text and value cell');
+    expect(checkGrid({ columns: columns('a') }, { rows: [[{ text: '15 Sep 2026', value: true } as unknown as GridValue]] })).toContain('neither a link nor a text and value cell');
+    expect(checkGrid({ columns: columns('a') }, { rows: [[{ text: '15 Sep 2026' } as unknown as GridValue]] })).toContain('neither a link nor a text and value cell');
+    expect(checkGrid({ columns: columns('a') }, { rows: [[{ text: 'x', value: 'y', note: 'z' } as unknown as GridValue]] })).toContain('neither a link nor a text and value cell');
+    expect(checkGrid({ columns: columns('a') }, { rows: [[{ text: '15 Sep 2026', value: '2026-09-15' }]] })).toBeNull();
+    expect(checkGrid({ columns: columns('a', 'b', 'c', 'd') }, { rows: [['plain', 3, null, { text: 'l', href: '/x' }]] })).toBeNull();
+  });
+
+  it('refuses a text and value cell in a progress column and in a sparkline column, through the kind checks', () => {
+    expect(checkGrid({ columns: [{ key: 'p', kind: 'progress' }] }, { rows: [[{ text: 'x', value: 0.5 }]] })).toContain('progress');
+    expect(checkGrid({ columns: [{ key: 's', kind: 'sparkline' }] }, { rows: [[{ text: 'x', value: 0.5 }]] })).toContain('not a list');
   });
 });
 
