@@ -1897,11 +1897,73 @@ describe('treemap_chart', () => {
     await user.unhover(small);
     await waitFor(() => expect(tooltip()).toBeNull());
 
-    // Tab reaches each tile in turn, and a focused tile shows its tooltip too.
+    // The treemap is one Tab stop: the first Tab takes the tile the roving index holds, and the arrows move both
+    // to the next tile, whose tooltip opens on the focus.
     await user.tab();
-    await user.tab();
+    expect(document.activeElement).toBe(tiles(container)[0]);
+    await user.keyboard('{ArrowRight}');
     expect(document.activeElement).toBe(small);
     await waitFor(() => expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]));
+  });
+
+  it('is one Tab stop of tiles: one tile takes it and the roving index and the focus move with the arrows', async () => {
+    const user = userEvent.setup();
+    sized(100, 100);
+    const { container } = draw([1, 2, 3, 4].map((at) => ({ label: `v${at}`, value: 1, group: null })));
+    const list = tiles(container);
+    // Only one tile of the four holds the Tab stop, and every tile carries an explicit place in the roving set.
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+    await user.tab();
+    expect(document.activeElement).toBe(list[0]);
+    // The four equal tiles sit in a square: Down takes the one under, Right the one beside it.
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(list[2]);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['-1', '-1', '0', '-1']);
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(list[3]);
+    await user.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(list[2]);
+    await user.keyboard('{ArrowUp}');
+    expect(document.activeElement).toBe(list[0]);
+    // Home and End take the first and the last tile of the treemap.
+    await user.keyboard('{End}');
+    expect(document.activeElement).toBe(list[3]);
+    await user.keyboard('{Home}');
+    expect(document.activeElement).toBe(list[0]);
+  });
+
+  it('keeps the group headers out of the roving set, and the roving set in the drawn order of the tiles', async () => {
+    sized(600, 300);
+    const { container } = draw([
+      { label: 'a', value: 4, group: 'Web' },
+      { label: 'b', value: 3, group: null },
+      { label: 'c', value: 2, group: 'Web' },
+      { label: 'd', value: 1, group: 'Data' },
+    ]);
+    expect(heads(container).every((head) => head.getAttribute('tabindex') === null)).toBe(true);
+    expect(heads(container).every((head) => head.getAttribute('tabindex') !== '0')).toBe(true);
+    // The tiles of a group come with their group, in delivered order: a Web tile, a lone one, a Data one.
+    const named = tiles(container).map((tile) => tile.getAttribute('aria-label')?.slice(0, 1));
+    expect(named).toEqual(['a', 'c', 'b', 'd']);
+    expect(tiles(container).map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+  });
+
+  it('keeps the drill-down tiles one Tab stop of buttons that the arrows move between', async () => {
+    const user = userEvent.setup();
+    sized(100, 100);
+    const { container } = draw([1, 2, 3, 4].map((at) => ({ label: `v${at}`, value: 1, group: null })), { drill_down: true });
+    const list = tiles(container);
+    expect(list.map((tile) => tile.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON']);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+    // The Show data button of the drill-down takes its own Tab stop before the tiles; the next one takes the tile
+    // the roving set holds.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show data' }));
+    await user.tab();
+    expect(document.activeElement).toBe(list[0]);
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(list[2]);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['-1', '-1', '0', '-1']);
   });
 
   it('formats the values with value_format, in the tiles and the text alternative', () => {
