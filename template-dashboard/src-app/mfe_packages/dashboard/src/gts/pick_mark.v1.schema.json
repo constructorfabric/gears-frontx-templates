@@ -1,0 +1,62 @@
+{
+  "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pick_mark",
+  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the series the mark belongs to when the widget knows one, and the row's delivered values. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
+  "allOf": [
+    {
+      "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
+    },
+    {
+      "type": "object",
+      "required": [
+        "payload"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "x-gts-instance-ref": "gts.frontx.mfes.ext.domain.v1~*",
+          "description": "The widgets domain."
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "extension",
+            "role",
+            "row",
+            "values"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "extension": {
+              "type": "string",
+              "description": "The sending widget extension: the generated extension in the widgets domain the pick comes from, claimed by the widget. Not an instance reference: an id whose cell has left must still reach the widgets domain, so the root can refuse it with its own cell bookkeeping."
+            },
+            "role": {
+              "enum": [
+                "cell",
+                "larger_view"
+              ],
+              "description": "The role the sender plays in its cell, as the render_widget payload carried it. The root reads the cell identity from its own bookkeeping of the extension named in extension, so this field tells the root nothing it does not know; it is here so the action names the whole cell."
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The row of the widget's values table the picked mark stands for."
+            },
+            "series": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The index of the data series the mark belongs to, when the widget knows one for it: a bar, a slice or a point."
+            },
+            "values": {
+              "type": "array",
+              "description": "The picked row's delivered values, as the widget's data carried them."
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

@@ -34,6 +34,13 @@
               "minLength": 1,
               "description": "The widget instance's title. The root sends it with the spaces at its ends trimmed, and only when that leaves a character; the schema checks only that it is not empty. The widget names itself by it, trimmed, for assistive technology, and keeps its own name when it has nothing but spaces. Like the widget base title it has no length limit. The root still draws the title in the cell frame."
             },
+            "role": {
+              "enum": [
+                "cell",
+                "larger_view"
+              ],
+              "description": "The role the widget plays in its cell, always sent: a widget whose render carries drill_down \"host\" names it back to the root in the payload of a pick_mark action."
+            },
             "value_format": {
               "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
               "description": "Data widget only: the widget instance's value_format."

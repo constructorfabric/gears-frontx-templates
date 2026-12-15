@@ -17,7 +17,9 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": []
+      "domainActions": [
+        "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
+      ]
     }
   ],
   "extensions": [],
@@ -113,9 +115,13 @@
               "description": "none hides the legend, which one series never shows. Without it, bottom."
             },
             "drill_down": {
-              "type": "boolean",
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a spoke. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a spoke, or hands each spoke pick to the host: true offers the data view and opens it from a click on a spoke; \"host\" makes the spokes pick for the host, sending the widgets domain a pick_mark action for the picked row, and draws no data view; false, the default, draws no clickable marks.",
+              "enum": [
+                false,
+                true,
+                "host"
+              ]
             }
           }
         }
