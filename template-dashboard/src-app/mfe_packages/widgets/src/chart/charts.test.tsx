@@ -37,6 +37,25 @@ const alternative = (name: string) => within(screen.getByRole('figure', { name }
 describe('cartesian_chart', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  // drill_down "host" picks a row of the values table, which the points of a scatter over a value or time x axis do
+  // not name: the document refuses the pair, in a series option and in series_default alike.
+  it('refuses a scatter with drill_down "host", and takes a plain chart with host', () => {
+    const data = { series: [{ name: 'a', points: [{ x: 'Mon', y: 2 }] }] };
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: 'host' }, data)).toContain('drill_down "host"');
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: 'host' }, data)).toContain('scatter');
+    expect(
+      checkCartesian(
+        { series: [{ name: 'a', type: 'bar' }, { name: 'b', type: 'scatter' }], drill_down: 'host' },
+        { series: [{ name: 'a', points: [{ x: 'Mon', y: 2 }] }, { name: 'b', points: [{ x: 'Mon', y: 3 }] }] },
+      ),
+    ).toContain('drill_down "host"');
+    expect(checkCartesian({ series_default: { type: 'scatter' }, drill_down: 'host' }, data)).toContain('series_default');
+    // The refusal follows drill_down "host" alone: a scatter with drill_down true, and one without drill_down, pass.
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: true }, data)).toBeNull();
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }] }, data)).toBeNull();
+    expect(checkCartesian({ ...RENDER, drill_down: 'host' }, DATA)).toBeNull();
+  });
+
   it('checks x values against the x axis type', () => {
     expect(checkCartesian({ x_axis: { type: 'value' } }, { series: [{ name: 'a', points: [{ x: 'Mon', y: 1 }] }] })).toContain('point 0 needs a number x');
     expect(checkCartesian({ x_axis: { type: 'time' } }, { series: [{ name: 'a', points: [{ x: 'yesterday', y: 1 }] }] })).toContain('ISO 8601');
