@@ -1348,6 +1348,212 @@
           }
         ]
       }
+    },
+    {
+      "id": "gts.frontx.dashboard.dashboard.dashboard.v1~9a5c3e1f-2b4d-4f6a-8c8e-1d3f5a7b9c1e",
+      "title": "Host picks",
+      "requests": {
+        "daily": {
+          "method": "GET",
+          "path": "/api/demo/delivery/daily"
+        }
+      },
+      "layout": {
+        "cells": [
+          {
+            "size": "large",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.markdown_card.v1~7f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b",
+              "render": {
+                "body": "## Picks for the host\n\nEvery mark here carries `drill_down: \"host\"`: activating one hands the pick to the host page, and the host bar shows the last one. No cell here opens a data view of its own."
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.cartesian_chart.v1~1b6e2f0a-4c8d-4e21-9a3b-5d7f1c9e2b12",
+              "title": "Commits and merged pull requests per day",
+              "render": {
+                "series": [
+                  {
+                    "name": "Commits",
+                    "type": "bar"
+                  },
+                  {
+                    "name": "Merged PRs",
+                    "type": "line"
+                  }
+                ],
+                "x_axis": {
+                  "type": "category"
+                },
+                "y_axis": {
+                  "type": "value",
+                  "label": "Count"
+                },
+                "legend_position": "bottom",
+                "drill_down": "host"
+              },
+              "data": {
+                "source": "daily",
+                "transform": "{'series': [{'name': 'Commits', 'points': response.daily.map(d, {'x': d.day, 'y': d.commits})}, {'name': 'Merged PRs', 'points': response.daily.map(d, {'x': d.day, 'y': d.prs_merged})}]}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.pie_chart.v1~2c7f3a1b-5d9e-4f32-8b4c-6e8a2d0f3b11",
+              "title": "CI runs by outcome",
+              "render": {
+                "radius": [
+                  "55%",
+                  "80%"
+                ],
+                "legend_position": "right",
+                "drill_down": "host"
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/ci/outcomes",
+                  "variables": {
+                    "period": "period"
+                  }
+                },
+                "transform": "{'slices': [{'label': 'Passed', 'value': response.passed}, {'label': 'Failed', 'value': response.failed}, {'label': 'Cancelled', 'value': response.cancelled}, {'label': 'Skipped', 'value': response.skipped}]}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.radar_chart.v1~9d4e0f8a-2c6b-4a51-8d93-7e5b3c1f6a12",
+              "title": "Commits by weekday, top repositories",
+              "description": "The three most active repositories of the period",
+              "render": {
+                "legend_position": "bottom",
+                "drill_down": "host"
+              },
+              "value_format": {
+                "value_type": "number",
+                "unit_label": "commits"
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/commits/weekday",
+                  "variables": {
+                    "period": "period"
+                  }
+                },
+                "transform": "{'points': response.points.map(p, {'axis': p.axis, 'series': p.series, 'value': p.value})}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.waterfall_chart.v1~6b0c4e8a-3d5f-4a7b-9c2d-4e6f8a0b2c11",
+              "title": "Lead time by stage, hours",
+              "description": "How each stage adds to the lead time",
+              "render": {
+                "connectors": true,
+                "value_labels": "auto",
+                "drill_down": "host"
+              },
+              "value_format": {
+                "value_type": "duration",
+                "unit": "h",
+                "decimals": 1
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/delivery/leadtime"
+                },
+                "transform": "{'steps': response.steps.map(s, {'label': s.label, 'value': s.value, 'kind': s.kind})}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.funnel_chart.v1~5a9b3d7f-2c4e-4f6a-8b8c-3d5e7f9a1b11",
+              "title": "Pull requests in the last 30 days, from opened to merged",
+              "render": {
+                "drill_down": "host"
+              },
+              "value_format": {
+                "value_type": "number"
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/delivery/funnel"
+                },
+                "transform": "{'stages': [{'label': 'Opened', 'value': response.opened}, {'label': 'Reviewed', 'value': response.reviewed}, {'label': 'Approved', 'value': response.approved}, {'label': 'Merged', 'value': response.merged}]}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.treemap_chart.v1~1f5c9b3d-7a2e-4c68-9d14-5b8e0f2a6c11",
+              "title": "Commits by repository, share of the period",
+              "description": "Every repository of the period; activating a tile picks for the host",
+              "render": {
+                "value_labels": "auto",
+                "show_share": true,
+                "drill_down": "host"
+              },
+              "value_format": {
+                "value_type": "number",
+                "unit_label": "commits"
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/repos/commits",
+                  "variables": {
+                    "period": "period"
+                  }
+                },
+                "transform": "{'items': response.items.map(i, {'label': i.label, 'value': i.value, 'group': i.group})}"
+              }
+            }
+          },
+          {
+            "size": "medium",
+            "height": "high",
+            "widget": {
+              "id": "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.heatmap.v1~8c3f9a7b-1d5e-4f98-8ba2-4e5a8d6f9b11",
+              "title": "Commits by weekday and hour, UTC",
+              "description": "Last 31 days, in two-hour blocks",
+              "render": {
+                "x_axis_label": "Hour",
+                "y_axis_label": "Weekday",
+                "show_cell_values": true,
+                "drill_down": "host"
+              },
+              "data": {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/demo/commits/heatmap"
+                },
+                "transform": "{'rows': response.cells.map(c, {'x': c.block, 'y': c.weekday, 'value': c.count})}"
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }
