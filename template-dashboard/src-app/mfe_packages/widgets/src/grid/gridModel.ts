@@ -1,7 +1,7 @@
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue } from '../format';
-import type { GridColumn, GridData, GridLink, GridRender, GridValue } from '../types';
+import type { GridCell, GridColumn, GridData, GridLink, GridRender, GridValue } from '../types';
 
 export const DEFAULT_PAGE_SIZES = [10, 25, 50, 100, 500];
 
@@ -68,10 +68,16 @@ function valueProblemOf(kind: NonNullable<GridColumn['kind']>, value: GridValue)
   if (value === null) return null;
   if (kind === 'sparkline') return Array.isArray(value) ? null : 'holds a value that is not a list';
   if (Array.isArray(value)) return 'holds a list outside a sparkline column';
-  if (kind !== 'progress') return null;
-  if (typeof value !== 'number') return 'holds a progress value that is not a number';
-  // Written as the range it must be in, so NaN, which compares false, fails it too.
-  return value >= 0 && value <= 1 ? null : 'holds a progress value outside 0 to 1';
+  if (kind === 'progress') {
+    if (typeof value !== 'number') return 'holds a progress value that is not a number';
+    // Written as the range it must be in, so NaN, which compares false, fails it too.
+    return value >= 0 && value <= 1 ? null : 'holds a progress value outside 0 to 1';
+  }
+  if (typeof value === 'object') {
+    if (isLink(value) || isCell(value)) return null;
+    return 'holds an object that is neither a link nor a text and value cell';
+  }
+  return null;
 }
 
 /** Whether a header click sorts by the column: a sparkline column never sorts, any other unless `sortable` is false. */
@@ -81,14 +87,14 @@ export const isSortable = (column: GridColumn) => column.kind !== 'sparkline' &&
 export const valueFormatOf = (column: GridColumn, widgetFormat: ValueFormat | undefined): ValueFormat | undefined => column.value_format ?? widgetFormat;
 
 /**
- * The text a cell shows, which the search matches: a link's text, a number formatted by the column's value format
- * (its own, or the widget's) and its notation, a progress value as its percent (neither format applies), a string as
- * it is; a sparkline shows none.
+ * The text a cell shows, which the search matches: a link's text, a text and value cell's text, a number formatted by
+ * the column's value format (its own, or the widget's) and its notation, a progress value as its percent (neither
+ * format applies), a string as it is; a sparkline shows none.
  */
 export function shownTextOf(value: GridValue, column: GridColumn, valueFormat: ValueFormat | undefined, locale: string): string {
   if (column.kind === 'sparkline') return '';
   if (column.kind === 'progress') return typeof value === 'number' ? formatValue(value, { value_type: 'percent' }, locale) : '';
-  if (isLink(value)) return value.text;
+  if (isLink(value) || isCell(value)) return value.text;
   if (typeof value === 'number') return formatValue(value, valueFormatOf(column, valueFormat), locale, column.format?.notation);
   return typeof value === 'string' ? value : '';
 }
@@ -101,10 +107,21 @@ export function searchRows<T>(items: readonly T[], rowOf: (item: T) => GridValue
 }
 
 export const isLink = (value: GridValue): value is GridLink =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.text === 'string' && typeof value.href === 'string';
+  typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as GridLink).text === 'string' && typeof (value as GridLink).href === 'string';
 
-/** The value a grid cell sorts and reads by: a link by its text. */
-export const plainOf = (value: GridValue): string | number | null => (isLink(value) ? value.text : typeof value === 'object' ? null : value);
+/** Whether a cell carries a text and a value of its own, and nothing else: the text is what it shows, the value what a sort orders by. */
+export const isCell = (value: GridValue): value is GridCell =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as GridCell).text === 'string'
+  && Object.hasOwn(value as GridCell, 'value')
+  && (typeof (value as GridCell).value === 'string' || typeof (value as GridCell).value === 'number' || (value as GridCell).value === null)
+  && Object.keys(value as GridCell).every((key) => key === 'text' || key === 'value');
+
+/** The value a grid cell sorts and reads by: a link by its text, a text and value cell by its value. */
+export const plainOf = (value: GridValue): string | number | null => {
+  if (isLink(value)) return value.text;
+  if (isCell(value)) return value.value;
+  return typeof value === 'object' ? null : (value as string | number | null);
+};
 
 // @cpt-algo:cpt-frontx-dashboard-algo-widget-catalog-grid-sort:p2
 /**
