@@ -8,6 +8,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { WaterfallData, WaterfallRender } from '../types';
 import { legendOf } from './legend';
 import { ChartShell } from './ChartShell';
+import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
 import { FILL, pickIndexOf, TICK } from './chrome';
 import type { ValuesTable } from './DataView';
@@ -216,12 +217,15 @@ export function WaterfallChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<WaterfallRender, WaterfallData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -272,7 +276,7 @@ export function WaterfallChart({
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={render.drill_down ?? false}
         laidOut={isLaidOut({ width, height })}
         table={table}
         label={texts.dataOf(label)}
@@ -280,7 +284,8 @@ export function WaterfallChart({
         format={cellOf}
         locale={locale}
         container={container}
-        draw={(onPick) => (
+        pickMark={pickMark}
+        draw={(onPick, keyboard) => (
           <ChartContainer config={config} style={FILL}>
             <BarChart
               data={steps}
@@ -294,6 +299,17 @@ export function WaterfallChart({
                   : undefined
               }
             >
+              {/* The pick of the active step from the keyboard, under drill_down "host" only: the chart keeps its own Tab stop and tooltip. */}
+              {render.drill_down === 'host' ? (
+                <KeyboardPicks
+                  keyboard={keyboard}
+                  onPick={onPick}
+                  rowOf={(point) => {
+                    const row = steps.indexOf(point as Step);
+                    return row < 0 ? undefined : { row };
+                  }}
+                />
+              ) : null}
               <CartesianGrid vertical={false} />
               <XAxis
                 dataKey="key"

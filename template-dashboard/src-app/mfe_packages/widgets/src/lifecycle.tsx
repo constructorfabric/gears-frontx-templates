@@ -186,6 +186,9 @@ function WidgetHost({
     sender === undefined || bridge === undefined || role === undefined
       ? undefined
       : (pick: Pick<MarkPick, 'row' | 'series' | 'values'>) => {
+          // The frame's own liveness, read when the pick fires rather than when the frame drew: the unmount
+          // empties the extension store, so a pick of a widget still drawn (a stale frame) sends nothing.
+          if (extension.get() === undefined) return;
           bridge.executeActionsChain({
             action: {
               type: PICK_MARK_ACTION_ID,
