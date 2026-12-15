@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -565,6 +565,36 @@ describe('heatmap in calendar mode', () => {
     // Two rows have 08:00: the picked one is the Monday row with 9, not the Friday row with no value.
     const picked = await within(region).findByText('08:00', { selector: '[aria-current="true"]' });
     expect(within(picked.closest('tr')!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['08:00', 'Mon', '9']);
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): a tile with a delivered row hands its pick to
+  // the host, from a click and from the keyboard, and the widget draws no data view of its own.
+  it('hands the picked tile to the host from a click and from the keyboard when drill_down is "host"', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<Heatmap payload={{ render: { drill_down: 'host' }, data: DATA }} label="Commits" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '08:00, Mon: 9' }));
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['08:00', 'Mon', 9] });
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
+    // A tile button takes its own Tab stop; the clicked tile is the last in the grid, so Shift+Tab takes the one
+    // before it, and Enter picks the tile in focus.
+    await user.tab({ shift: true });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('20:00, Mon: 1');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 2, values: ['20:00', 'Mon', 1] });
+  });
+  // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
+  // "host" it draws as with drill-down off: no tile is a button and the chart holds no Tab stop.
+  it('draws no tile buttons under drill_down "host" when the context carries no pick function', () => {
+    const { container } = render(<Heatmap payload={{ render: { drill_down: 'host' }, data: DATA }} label="Commits" />);
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelectorAll('[role="img"]')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
+    expect(container.querySelector('[tabindex="0"]')).toBeNull();
   });
 });
 
