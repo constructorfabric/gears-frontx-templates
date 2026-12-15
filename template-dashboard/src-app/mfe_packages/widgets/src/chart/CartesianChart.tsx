@@ -5,7 +5,7 @@ import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dash
 
 import { compoundDurationUnitOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { legendOf, seriesColor } from './legend';
-import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, type LabelBox } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_GAP, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, valueLabelBox, type LabelBox } from './labelBox';
 import { TONE_COLORS } from './palette';
 import { dateFormatOf, timeOf as timeOfText } from '../time';
 import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
@@ -211,18 +211,26 @@ function checkSeriesForm(render: CartesianRender, { data, pointAt, seriesAt }: S
 }
 
 /**
- * A bar value label at the end label's row: the y axis it is drawn on, the value at the bar's end, and whether
- * Recharts writes it below that end, which it does for a bar or stack segment that grows downwards.
+ * A box the end label lifts over: the y axis its label is drawn on, the value at its anchor, and whether it is
+ * written below that anchor, which a bar or stack segment that grows downwards does.
  */
-export interface LabelledTop {
+export interface LabelledTopBox {
   axis: 'primary' | 'secondary';
   value: number;
   below: boolean;
 }
 
+/**
+ * A bar value label at the end label's row: where it stands (a `LabelledTopBox`) and the text it writes, which
+ * the point labels keep clear of too.
+ */
+export interface LabelledTop extends LabelledTopBox {
+  text: string;
+}
+
 // The name of a series at its end, drawn on its last point so it follows a target that changes over the period.
 // It moves up above any value label it would cover there. One component type for every render; LabelList clones the element with the point's props.
-function EndLabel(props: LabelProps & { text?: string; last?: number; tops?: LabelledTop[]; horizontal?: boolean }) {
+function EndLabel(props: LabelProps & { text?: string; last?: number; tops?: LabelledTopBox[]; horizontal?: boolean }) {
   const scales = { primary: useYAxisScale('primary'), secondary: useYAxisScale('secondary') };
   if (props.index !== props.last) return null;
   // A horizontal chart ends a series at its lowest category: the name stands to the right of that point.
@@ -326,9 +334,25 @@ interface PointLabelItem {
  * The point labels of the line and area series, each over its point (right of it on a horizontal chart): `auto`
  * reads the candidates left to right, series by series in render order, and writes the ones `pointLabelBox` keeps
  * clear of the labels written before it and of the plot's edge, `always` writes every one. One component for
- * every render, so the labels of every series judge against each other.
+ * every render, so the labels of every series judge against each other. The labels the chart wrote before them,
+ * the bar value labels and the reference-line labels, are seeded into that set first, so a point label keeps
+ * clear of them too.
  */
-function PointLabels({ items, mode, horizontal, indexed }: { items: PointLabelItem[]; mode: 'always' | 'auto'; horizontal: boolean; indexed: boolean }) {
+function PointLabels({
+  items,
+  mode,
+  horizontal,
+  indexed,
+  barLabels,
+  referenceLabels,
+}: {
+  items: PointLabelItem[];
+  mode: 'always' | 'auto';
+  horizontal: boolean;
+  indexed: boolean;
+  barLabels: (LabelledTop & { x: string | number | null; row: number })[];
+  referenceLabels: { text: string; axis: 'primary' | 'secondary' | 'x'; value: string | number }[];
+}) {
   const plot = usePlotArea();
   // The x axis of an upright chart is the one without an id; a horizontal one draws its values on the value axes
   // and its categories on the category y axis.
@@ -337,16 +361,43 @@ function PointLabels({ items, mode, horizontal, indexed }: { items: PointLabelIt
   const valueY = { primary: useYAxisScale('primary'), secondary: useYAxisScale('secondary') };
   const categories = useYAxisScale(CATEGORY_AXIS);
   if (!plot) return null;
+  // Where a point or a bar end stands: on a banded category axis of distinct x values, and on a value or time
+  // axis, the point stands where the axis maps its x value: in the middle of its band on the category one, as the
+  // tick does. An indexed category axis, whose rows repeat an x value, maps its points by row instead, as
+  // Recharts draws them.
+  const positionOf = (x: string | number | null, row: number, side: 'primary' | 'secondary', value: number) => {
+    const categoryX = () => (indexed ? xScale?.(row, { position: 'middle' }) : xScale?.(x, { position: 'middle' }));
+    const categoryY = () => (indexed ? categories?.(row, { position: 'middle' }) : categories?.(x, { position: 'middle' }));
+    return { x: horizontal ? valueX[side]?.(value) : categoryX(), y: horizontal ? categoryY() : valueY[side]?.(value) };
+  };
   const written: LabelBox[] = [];
+  // The bar value labels, at the drawn end of their bar: the box a point label is judged by is the one they cover.
+  // A bar that grows downwards writes its label under its end (`below`), so the box turns with it.
+  for (const item of barLabels) {
+    const { x, y } = positionOf(item.x, item.row, item.axis, item.value);
+    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    written.push(valueLabelBox(item.text, x, y, horizontal, item.below));
+  }
+  // The reference-line labels: a line across the plot writes its label just over the line, at the plot's right
+  // end (insideBottomRight anchors the foot of the text at the line); a line along it writes it from the top of
+  // the plot, beside the line (insideTopLeft), which stands at the middle of its band on a category axis, as
+  // ReferenceLine draws it.
+  for (const line of referenceLabels) {
+    const width = line.text.length * LABEL_CHAR_WIDTH + VALUE_LABEL_GAP;
+    const height = VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP;
+    if ((line.axis === 'x') === horizontal) {
+      const y = line.axis === 'x' ? categories?.(line.value, { position: 'middle' }) : valueY[line.axis]?.(line.value);
+      if (y === undefined || !Number.isFinite(y)) continue;
+      written.push({ left: plot.x + plot.width - width, right: plot.x + plot.width, top: y - height, bottom: y });
+    } else {
+      const x = line.axis === 'x' ? xScale?.(line.value, { position: 'middle' }) : valueX[line.axis]?.(line.value);
+      if (x === undefined || !Number.isFinite(x)) continue;
+      written.push({ left: x, right: x + width, top: plot.y, bottom: plot.y + height });
+    }
+  }
   const labels: { text: string; x: number; y: number }[] = [];
   for (const item of items) {
-    // On a banded category axis of distinct x values, and on a value or time axis, the point stands where the axis
-    // maps its x value: in the middle of its band on the category one, as the tick does. An indexed category axis,
-    // whose rows repeat an x value, maps its points by row instead, as Recharts draws them.
-    const categoryX = () => (indexed ? xScale?.(item.row, { position: 'middle' }) : xScale?.(item.x, { position: 'middle' }));
-    const categoryY = () => (indexed ? categories?.(item.row, { position: 'middle' }) : categories?.(item.x, { position: 'middle' }));
-    const x = horizontal ? valueX[item.side]?.(item.value) : categoryX();
-    const y = horizontal ? categoryY() : valueY[item.side]?.(item.value);
+    const { x, y } = positionOf(item.x, item.row, item.side, item.value);
     if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) continue;
     if (mode === 'auto') {
       const box = pointLabelBox(item.text, x, y, horizontal, plot, written);
@@ -1290,13 +1341,16 @@ export function CartesianChart({
       const top = stack === undefined ? value : (totals.get(stack) ?? 0) + value;
       if (stack !== undefined) totals.set(stack, top);
       if (stackTotals && stack !== undefined && typeof row[`t${index}`] !== 'number') return [];
-      // A label auto drops stands nowhere, so an end label keeps no box clear of it.
+      // A label auto drops stands nowhere, so an end label keeps no box clear of it. Neither does the chart keep
+      // one clear of a bar whose value is not a number: nothing is written there.
+      const shown = row[valueKeyOf(index)];
+      if (typeof shown !== 'number') return [];
       if (overFill(row, index)) return [];
-      return [{ axis, value: top, below: value < 0 } as LabelledTop];
+      return [{ axis, value: top, below: value < 0, text: formatSeries(index)(shown) } as LabelledTop];
     });
   };
   // A series' own extreme label at its last point is a box its end label keeps clear of too.
-  const extremeTops = (index: number, rowIndex: number): LabelledTop[] => {
+  const extremeTops = (index: number, rowIndex: number): LabelledTopBox[] => {
     const marks = extremesOf(index);
     const value = rows[rowIndex]?.[`s${index}`];
     if (typeof value !== 'number' || (marks.max !== rowIndex && marks.min !== rowIndex)) return [];
@@ -1357,6 +1411,21 @@ export function CartesianChart({
   // A chart with point labels keeps the room one needs over the plot of an upright chart, or right of the plot of a
   // horizontal one, as the value labels and the end label do.
   const hasPointLabels = pointLabelItems.length > 0;
+  // The labels the chart writes before its point labels, whose boxes a point label under auto keeps clear of: the
+  // bar value labels, at the drawn end of their bar (`labelledTops` names exactly the labels `writesValue` writes),
+  // and the reference-line labels.
+  const barLabelItems: (LabelledTop & { x: string | number | null; row: number })[] = !pointLabels
+    ? []
+    : showValues
+      ? rows.flatMap((row, at) => labelledTops(at).map((top) => ({ ...top, x: row.x ?? null, row: at })))
+      : [];
+  const referenceLabelItems = (render.reference_lines ?? []).flatMap((line) => {
+    if (!line.label) return [];
+    const on = line.axis ?? 'y';
+    // On a time x axis the line stands where a point with that x is drawn, at the epoch milliseconds.
+    const value = on === 'x' && axis === 'time' ? timeOf(line.value) : line.value;
+    return [{ text: line.label, axis: on === 'x' ? ('x' as const) : on === 'y_secondary' ? ('secondary' as const) : ('primary' as const), value }];
+  });
 
   // The value axes: upright on a vertical chart, along the bottom (and the top for the secondary one) on a horizontal chart.
   const valueAxis = (side: 'primary' | 'secondary') => {
@@ -1604,7 +1673,7 @@ export function CartesianChart({
                     );
                 }
               })}
-              {pointLabels ? <PointLabels items={pointLabelItems} mode={pointLabels} horizontal={horizontal} indexed={indexedCategory} /> : null}
+              {pointLabels ? <PointLabels items={pointLabelItems} mode={pointLabels} horizontal={horizontal} indexed={indexedCategory} barLabels={barLabelItems} referenceLabels={referenceLabelItems} /> : null}
             </ComposedChart>
           </ChartContainer>
         )}
