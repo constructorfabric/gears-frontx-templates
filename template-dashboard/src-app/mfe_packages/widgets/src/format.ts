@@ -11,10 +11,38 @@ type DurationPart = readonly [amount: number, unit: DurationUnit];
 /**
  * The unit of a value format that writes a compound duration, null when it does not: a compound duration rounds every
  * part to a whole unit, so a value axis that shows it draws whole ticks of this unit, as `max_decimals` 0 draws them.
+ * The unit is the one `compound_from` names when the format sets it, else the value's own unit.
  */
 export function compoundDurationUnitOf(format: ValueFormat | undefined): DurationUnit | null {
-  return format?.value_type === 'duration' && format.compound === true && Object.hasOwn(UNIT_MS, format.unit) ? format.unit : null;
+  if (format?.value_type !== 'duration' || format.compound !== true || !Object.hasOwn(UNIT_MS, format.unit)) return null;
+  const from = compoundFromOf(format);
+  return from ?? format.unit;
 }
+
+/** The unit a compound duration names its largest part by, null when the format does not set one. */
+function compoundFromOf(format: ValueFormat): DurationUnit | null {
+  const from = (format as { compound_from?: unknown }).compound_from;
+  return typeof from === 'string' && Object.hasOwn(UNIT_MS, from) ? (from as DurationUnit) : null;
+}
+
+/**
+ * The step a value axis draws a compound duration's whole ticks by, in the format's own unit, null when the format
+ * is not a compound duration: the unit its labels land on, which two whole ticks of it keep apart. With
+ * `compound_from` the labels carry the part after the named one (a value below the named unit shows in it alone),
+ * and on a millisecond axis without one they land on whole seconds from one second up, so the axis steps seconds
+ * rather than milliseconds. On an axis of the step's own unit the plain whole ticks already keep the labels apart.
+ */
+export function compoundTickSizeOf(format: ValueFormat | undefined): number | null {
+  if (format?.value_type !== 'duration' || compoundDurationUnitOf(format) === null) return null;
+  const from = compoundFromOf(format);
+  const step = from ? (NEXT_UNIT[from] ?? from) : format.unit === 'ms' ? 's' : format.unit;
+  return UNIT_MS[step] / UNIT_MS[format.unit];
+}
+
+// The unit one step smaller than a part, and the precision the part rounds at, the precision of the part after it:
+// the two orders the compound parts follow, `compound_from` included, whose next smaller unit is not in PARTS below.
+const NEXT_UNIT: Record<DurationUnit, DurationUnit | null> = { d: 'h', h: 'min', min: 's', s: 'ms', ms: null };
+const REACH: Record<DurationUnit, DurationUnit> = { d: 'min', h: 's', min: 's', s: 'ms', ms: 'ms' };
 
 // A part shows at the precision of the part after it, so a compound duration has at most two parts. A part is used
 // only when the value reaches it at `reach`, the precision of the smaller parts that would show it otherwise.
@@ -28,15 +56,31 @@ const PARTS: readonly (readonly [part: DurationUnit, next: DurationUnit | null, 
 /**
  * A duration in `unit` as its two largest whole parts, the first one signed: 52 h is 2 d and 4 h, and 59.6 s carries
  * to 1 min, while 23.5 h, short of a day in minutes, is 23 h and 30 min. Below one second it is whole milliseconds,
- * and a value that rounds to no millisecond is 0 in its own unit. Null when the value in milliseconds is beyond the
- * largest number.
+ * and a value that rounds to no millisecond is 0 in its own unit. `from` names the largest part (compound_from): the
+ * value shows in that unit and the next smaller one, and a value below the named unit shows in the next smaller unit
+ * only (0.5 h with from h is 30m). Null when the value in milliseconds is beyond the largest number.
  */
-function durationPartsOf(value: number, unit: DurationUnit): DurationPart[] | null {
+function durationPartsOf(value: number, unit: DurationUnit, from: DurationUnit | null = null): DurationPart[] | null {
   const ms = Math.abs(value) * UNIT_MS[unit];
   if (!Number.isFinite(ms)) return null;
-  if (Math.round(ms) === 0) return [[0, unit]];
-
+  // A value that shows as zero carries no sign, and with a named unit (compound_from) it keeps that unit's zero
+  // form, the one form a zero reads by on the axis: a tiny negative value would otherwise read -0m beside 0h.
+  if (Math.round(ms) === 0) return [[0, from ?? unit]];
   const sign = Math.sign(value);
+  if (from) {
+    const next = NEXT_UNIT[from];
+    // Below the named unit, at the precision the next smaller part would show it: that unit alone, whole.
+    if (next && Math.round(ms / UNIT_MS[REACH[next]]) * UNIT_MS[REACH[next]] < UNIT_MS[from]) {
+      const amount = Math.round(ms / UNIT_MS[next]);
+      return amount === 0 ? [[0, from]] : [[sign * amount, next]];
+    }
+    if (!next) return [[sign * Math.round(ms), 'ms']];
+    const step = UNIT_MS[next];
+    const rounded = Math.round(ms / step) * step;
+    const whole = Math.floor(rounded / UNIT_MS[from]);
+    const rest = Math.round((rounded - whole * UNIT_MS[from]) / step);
+    return rest > 0 ? [[sign * whole, from], [rest, next]] : [[sign * whole, from]];
+  }
   for (const [part, next, reach] of PARTS) {
     const size = UNIT_MS[part];
     if (Math.round(ms / UNIT_MS[reach]) * UNIT_MS[reach] < size) continue;
@@ -51,9 +95,10 @@ function durationPartsOf(value: number, unit: DurationUnit): DurationPart[] | nu
   return [[sign * Math.round(ms), 'ms']];
 }
 
-/** Duration parts as the host language lists units in their narrow form, such as 2d 4h in English. */
-function formatDurationParts(parts: DurationPart[], locale: string): string {
-  const texts = parts.map(([amount, unit]) => new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[unit], unitDisplay: 'narrow', useGrouping: false }).format(amount));
+/** Duration parts as the host language lists units in their narrow form, such as 2d 4h in English. The first part
+ * keeps its group separators when the format names the largest part (compound_from); the parts after it do not. */
+function formatDurationParts(parts: DurationPart[], locale: string, grouped = false): string {
+  const texts = parts.map(([amount, unit], index) => new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[unit], unitDisplay: 'narrow', useGrouping: grouped && index === 0 }).format(amount));
   return new Intl.ListFormat(locale, { type: 'unit', style: 'narrow' }).format(texts);
 }
 
@@ -143,8 +188,11 @@ export function formatShare(formatter: Intl.NumberFormat, share: number): string
 export function formatValue(value: number | null | undefined, format: ValueFormat | undefined, locale: string, notation?: 'standard' | 'compact'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '';
   const compoundUnit = compoundDurationUnitOf(format);
-  const parts = compoundUnit ? durationPartsOf(value, compoundUnit) : null;
-  if (parts) return formatDurationParts(parts, intlLocaleOf(locale));
+  if (compoundUnit && format?.value_type === 'duration') {
+    const from = compoundFromOf(format);
+    const parts = durationPartsOf(value, format.unit, from);
+    if (parts) return formatDurationParts(parts, intlLocaleOf(locale), from !== null);
+  }
   const formatter = new Intl.NumberFormat(intlLocaleOf(locale), { ...optionsOf(format), notation });
   const shown = format?.value_type === 'percent' ? formatShare(formatter, value) : formatter.format(value);
   const text = shown === formatter.format(-0) ? formatter.format(0) : shown;

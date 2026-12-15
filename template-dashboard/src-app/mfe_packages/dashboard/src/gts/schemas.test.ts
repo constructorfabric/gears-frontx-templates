@@ -254,6 +254,7 @@ describe('the render_widget action', () => {
     ['max_decimals on a duration', { value_format: { value_type: 'duration', unit: 'h', max_decimals: 1 } }],
     ['max_decimals on a currency', { value_format: { value_type: 'currency', currency: 'EUR', max_decimals: 2 } }],
     ['a compound duration', { value_format: { value_type: 'duration', unit: 'h', compound: true } }],
+    ['a compound duration with compound_from', { value_format: { value_type: 'duration', unit: 'h', compound: true, compound_from: 'h' } }],
     ['decimals on a duration that is not compound', { value_format: { value_type: 'duration', unit: 'h', compound: false, decimals: 1 } }],
     ['max_decimals on a duration that is not compound', { value_format: { value_type: 'duration', unit: 'h', compound: false, max_decimals: 1 } }],
     ['a title', { title: 'Open pull requests' }],
@@ -286,6 +287,11 @@ describe('the render_widget action', () => {
     ['decimals on a compound duration', { value_type: 'duration', unit: 'h', compound: true, decimals: 1 }, '/payload/value_format'],
     ['max_decimals on a compound duration', { value_type: 'duration', unit: 'h', compound: true, max_decimals: 1 }, '/payload/value_format'],
     ['a compound that is not a boolean', { value_type: 'duration', unit: 'h', compound: 'yes' }, '/payload/value_format/compound'],
+    ['compound_from with no compound', { value_type: 'duration', unit: 'h', compound_from: 'h' }, '/payload/value_format'],
+    ['compound_from on a duration that is not compound', { value_type: 'duration', unit: 'h', compound: false, compound_from: 'h' }, '/payload/value_format/compound'],
+    ['compound_from on a number', { value_type: 'number', compound_from: 'h' }, '/payload/value_format'],
+    ['compound_from on a percent', { value_type: 'percent', compound: true, compound_from: 'h' }, '/payload/value_format'],
+    ['a compound_from outside its values', { value_type: 'duration', unit: 'h', compound: true, compound_from: 'week' }, '/payload/value_format/compound_from'],
   ])('rejects a value_format with %s', (_name, valueFormat, path) => {
     let paths: string[] = [];
     try {

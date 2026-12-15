@@ -3,7 +3,7 @@ import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
-import { compoundDurationUnitOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
+import { compoundDurationUnitOf, compoundTickSizeOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { legendOf, seriesColor } from './legend';
 import { LABEL_CHAR_WIDTH, VALUE_LABEL_GAP, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, valueLabelBox, type LabelBox } from './labelBox';
 import { TONE_COLORS } from './palette';
@@ -595,14 +595,15 @@ function rangeOf(values: number[], referenceLines?: ReferenceLineOption[]): { lo
 /**
  * The tick count of a value axis with whole ticks: one per whole number from the floor of its lowest to the ceiling of
  * its highest value, from 2 to the Recharts default of 5. At 5 the whole ticks of a span below 4 step by 1 past its values
- * (0.2 and 0.6 would take 0 to 4); a wider span keeps the default. A compound duration in `ms` counts whole seconds
- * once its span reaches one (`msUnit`): its formatter writes anything from 1 s up in whole seconds, the coarsest part
- * it shows, so whole milliseconds step two ticks onto one label (0..2000 ms read 0ms 500ms 1s 2s 2s).
+ * (0.2 and 0.6 would take 0 to 4); a wider span keeps the default. A compound duration counts whole ticks of the unit its
+ * labels land on once the span reaches one of them (`step`, from `compoundTickSizeOf`, in the axis's values): its formatter
+ * writes nothing finer there, so finer ticks land two of them on one label (0..2400 ms with compound_from min read
+ * 0 1s 1s 2s 2s over whole-millisecond ticks).
  */
-function wholeTickCountOf(values: number[], referenceLines?: ReferenceLineOption[], msUnit = false): number {
+function wholeTickCountOf(values: number[], referenceLines?: ReferenceLineOption[], step = 1): number {
   const range = rangeOf(values, referenceLines);
   if (!range) return 5;
-  const scale = msUnit && range.high - range.low >= 1000 ? 1000 : 1;
+  const scale = step > 1 && range.high - range.low >= step ? step : 1;
   return Math.min(5, Math.max(2, Math.ceil(range.high / scale) - Math.floor(range.low / scale) + 1));
 }
 
@@ -611,21 +612,23 @@ const wholeTicksOf = (format: ValueFormat | undefined, unit = compoundDurationUn
   (format?.value_type !== 'percent' && (format?.decimals ?? format?.max_decimals) === 0) || unit !== null;
 
 /**
- * The whole-second ticks of a compound duration in `ms` whose span reaches a second, at their milliseconds: the axis
- * takes them explicitly, since ranging the span itself by the whole-tick count can still step inside a second
- * (0..2400 ms would take 0, 800, 1600, 2400, whose labels read 0ms 1s 2s 2s). Ranging the span in seconds, the
- * coarsest part the formatter shows, keeps every tick on its own second. Null below a second, where the axis ranges
- * its whole milliseconds itself from the whole-tick count. A tick can stand past the span's ends (1200..2300 ms
- * takes 1 s and 3 s), so every axis that takes the ticks takes their extent as its domain: the ticks then cover the
+ * The whole ticks of the unit a compound duration's labels land on, when the axis's span reaches one of them, at
+ * their values: the axis takes them explicitly, since ranging the span itself by the whole-tick count can still
+ * step inside that unit (0..2400 ms with compound_from min, whose labels land on whole seconds, would take 0, 800,
+ * 1600, 2400 ms, whose labels read 0 1s 1s 2s 2s). Ranging the span in the label unit (`step`, from
+ * `compoundTickSizeOf`, in the axis's values) keeps every tick on its own label. Null below one step, where the
+ * axis ranges its own unit from the whole-tick count. A tick can stand past the span's ends (1200..2300 ms takes
+ * 1 s and 3 s), so every axis that takes the ticks takes their extent as its domain: the ticks then cover the
  * values and none is drawn past the plot's edge. On the primary axis of a composed chart that is already so
  * (Recharts 3.10.1 takes a number axis's explicit ticks as its domain when no domain is set); the value x axis and
  * the scatter's axes are given the extent where the ticks are passed.
  */
-function wholeSecondTicksOf(values: number[], referenceLines?: ReferenceLineOption[]): number[] | null {
+function wholeUnitTicksOf(values: number[], step: number, referenceLines?: ReferenceLineOption[]): number[] | null {
   const range = rangeOf(values, referenceLines);
-  if (!range || range.high - range.low < 1000) return null;
-  const count = Math.min(5, Math.max(2, Math.ceil(range.high / 1000) - Math.floor(range.low / 1000) + 1));
-  return getNiceTickValues([range.low / 1000, range.high / 1000], count, false).map((tick) => tick * 1000);
+  if (!range || range.high - range.low < step) return null;
+  const count = Math.min(5, Math.max(2, Math.ceil(range.high / step) - Math.floor(range.low / step) + 1));
+  const ticks = getNiceTickValues([range.low / step, range.high / step], count, false).map((tick) => tick * step);
+  return ticks;
 }
 
 /** The sine of a tick angle: how much of a turned label's length runs along the axis it hangs under. */
@@ -663,11 +666,13 @@ export function CartesianChart({
   // axis, so no two labels round to one number.
   // A compound duration rounds every part to a whole unit, so a fractional tick would repeat a neighbour's label or
   // stand between whole units: its axis asks for whole ticks of its unit, which name a whole unit and read in the
-  // two largest parts, as a wide span's ticks do (a 25000 s tick reads 6h 57m). In `ms` the coarsest part the
-  // formatter shows is the second, so once the span reaches one the ticks are whole seconds
-  // (`wholeSecondTicksOf`); below it they are whole milliseconds. Labels stay apart while the span is wide against
-  // the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s all read 1d).
+  // two largest parts, as a wide span's ticks do (a 25000 s tick reads 6h 57m). The ticks step by the unit the
+  // labels land on (`compoundTickSizeOf`, which a compound_from moves off the axis's own unit): once the span
+  // reaches one of them the ticks are whole units of it (`wholeUnitTicksOf`); below it they are whole ticks of the
+  // axis's own unit. Labels stay apart while the span is wide against the smallest part shown; a narrow span far
+  // from zero can repeat (86400 to 86402 s all read 1d).
   const compoundUnit = compoundDurationUnitOf(value_format);
+  const compoundTickSize = compoundTickSizeOf(value_format) ?? 1;
   // `decimals` fixes the fraction digits at least as hard as `max_decimals` caps them, so 0 of either promises whole values.
   const wholeTicks = wholeTicksOf(value_format, compoundUnit);
   const [measure, { width, height }] = useElementSize();
@@ -743,7 +748,7 @@ export function CartesianChart({
   // format draws them on the primary y axis: a fractional tick would round onto a neighbour's label. In `ms` the
   // whole ticks are whole seconds once the span reaches one, as on the primary y axis.
   const xCompoundUnit = compoundDurationUnitOf(xFormat);
-  const xMsUnit = xCompoundUnit === 'ms';
+  const xTickSize = compoundTickSizeOf(xFormat) ?? 1;
   const xWholeTicks = axis === 'value' && wholeTicksOf(xFormat, xCompoundUnit);
   // A reference line on the value x axis extends it to hold the line, so its value counts for the ticks like a point's x.
   const xLineValues = (render.reference_lines ?? []).flatMap((line) => ((line.axis ?? 'y') === 'x' && typeof line.value === 'number' ? [line.value] : []));
@@ -829,11 +834,12 @@ export function CartesianChart({
     // The whole ticks the primary axis draws for max_decimals 0 or a compound duration, or the YAxis defaults of 5
     // and allowDecimals, so the width estimate is the width of the ticks the axis draws. The count comes from the
     // same values the axis counts them from (`primaryAxisValues`), not from the delivered values alone: the 0 a bar
-    // or an area starts at widens the span the ticks cover, and the axis counts them over it. The whole-second ticks
-    // of a compound duration in ms are computed once for the estimate and the axis (`primarySecondTicks`).
+    // or an area starts at widens the span the ticks cover, and the axis counts them over it. The whole ticks of
+    // the unit the compound duration's labels land on are computed once for the estimate and the axis
+    // (`primaryUnitTicks`), and the estimate takes them as the axis does.
     const whole = wholeTicks && side === 'primary' && !log;
-    const tickCount = whole ? wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms') : 5;
-    const secondTicks = side === 'primary' ? primarySecondTicks : null;
+    const tickCount = whole ? wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundTickSize) : 5;
+    const secondTicks = side === 'primary' ? primaryUnitTicks : null;
     // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
     const ticks = log ? [low, high] : (secondTicks ?? getNiceTickValues([low, high], tickCount, !whole));
     // The widest tick by glyph, not the longest by characters: a percent sign is wider than a digit, a fraction's dot
@@ -874,7 +880,7 @@ export function CartesianChart({
   // axis and in the texts the axis width is measured by: computed once here, so the estimate measures the ticks the
   // axis draws. A tick can stand past the data, so an axis that takes the ticks takes their extent as its domain
   // (the composed primary axis through the ticks themselves, the scatter's y axis where they are passed).
-  const primarySecondTicks = compoundUnit === 'ms' && primaryWhole() ? wholeSecondTicksOf(primaryAxisValues, render.reference_lines) : null;
+  const primaryUnitTicks = compoundTickSize > 1 && primaryWhole() ? wholeUnitTicksOf(primaryAxisValues, compoundTickSize, render.reference_lines) : null;
   const primaryWidth = valueAxisWidth('primary');
   const secondaryWidth = valueAxisWidth('secondary');
   const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
@@ -883,7 +889,7 @@ export function CartesianChart({
   // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, on the value x
   // axis and in the texts the room under the plot is measured by. A tick can stand past the data, so the axis takes
   // the ticks' extent as its domain where they are passed, and no tick is drawn past the plot's edge.
-  const xSecondTicks = xWholeTicks && xMsUnit ? wholeSecondTicksOf(xValues) : null;
+  const xSecondTicks = xWholeTicks && xTickSize > 1 ? wholeUnitTicksOf(xValues, xTickSize) : null;
   const secondary = data.series.some((_, index) => onSecondary(index));
   // The domain of a value x axis: the extent of the whole-second ticks it takes explicitly, so a tick past the data
   // is still inside the plot, and the data's own bounds without them.
@@ -964,7 +970,7 @@ export function CartesianChart({
             xSecondTicks ??
             getNiceTickValues(
               [xValues.reduce((min, x) => Math.min(min, x), Infinity), xValues.reduce((max, x) => Math.max(max, x), -Infinity)],
-              xWholeTicks ? wholeTickCountOf(xValues, undefined, xMsUnit) : 5,
+              xWholeTicks ? wholeTickCountOf(xValues, undefined, xTickSize) : 5,
               !xWholeTicks,
             )
           ).map((tick) => tickText(tick))
@@ -1008,7 +1014,7 @@ export function CartesianChart({
             <ChartContainer config={config} style={FILL}>
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
-                <XAxis type="number" dataKey="x" name={xLabel} domain={scatterXDomain} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xMsUnit), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(longestXText)} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                <XAxis type="number" dataKey="x" name={xLabel} domain={scatterXDomain} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xTickSize), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(longestXText)} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
                 {/* A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it. */}
                 <YAxis
                   yAxisId="primary"
@@ -1022,13 +1028,13 @@ export function CartesianChart({
                   label={titleOf(render.y_axis?.label, 'primary')}
                   scale={render.y_axis?.type === 'log' ? 'log' : 'auto'}
                   // The whole-second ticks the axis takes explicitly are its domain, so a tick past the data is still inside the plot.
-                  domain={primarySecondTicks ? [primarySecondTicks[0], primarySecondTicks[primarySecondTicks.length - 1]] : ['auto', 'auto']}
+                  domain={primaryUnitTicks ? [primaryUnitTicks[0], primaryUnitTicks[primaryUnitTicks.length - 1]] : ['auto', 'auto']}
                   padding={bubblePadding.y}
                   allowDecimals={!wholeTicks}
                   {...(wholeTicks && render.y_axis?.type !== 'log'
                     ? {
-                        tickCount: wholeTickCountOf(scatterPrimaryValues(), render.reference_lines, compoundUnit === 'ms'),
-                        ...(primarySecondTicks ? { ticks: primarySecondTicks } : {}),
+                        tickCount: wholeTickCountOf(scatterPrimaryValues(), render.reference_lines, compoundTickSize),
+                        ...(primaryUnitTicks ? { ticks: primaryUnitTicks } : {}),
                       }
                     : {})}
                   tickFormatter={valueTickText('primary')}
@@ -1435,12 +1441,12 @@ export function CartesianChart({
     const common = {
       allowDecimals: !whole,
       // A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it.
-      // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, the array the
-      // width estimate measures too (`primarySecondTicks`).
+      // A compound duration whose span reaches the unit its labels land on takes whole ticks of that unit
+      // explicitly, the array the width estimate measures too (`primaryUnitTicks`).
       ...(whole && !log
         ? {
-            tickCount: wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms'),
-            ...(primarySecondTicks ? { ticks: primarySecondTicks } : {}),
+            tickCount: wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundTickSize),
+            ...(primaryUnitTicks ? { ticks: primaryUnitTicks } : {}),
           }
         : {}),
       tick: TICK,
@@ -1534,7 +1540,7 @@ export function CartesianChart({
                   dataKey="x"
                   type={axis === 'category' ? 'category' : 'number'}
                   domain={axis === 'category' ? undefined : xDomain}
-                  {...(axis === 'value' ? { allowDecimals: !xWholeTicks, ...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xMsUnit), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {}) } : {})}
+                  {...(axis === 'value' ? { allowDecimals: !xWholeTicks, ...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xTickSize), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {}) } : {})}
                   tickFormatter={(value: string | number) => (categories ? cutLabel(tickText(value), labelChars) : tickText(value))}
                   label={titleOf(render.x_axis?.label, 'x')}
                   tickLine={false}
