@@ -1837,6 +1837,22 @@ describe('the grid data type', () => {
   it('takes a total_rows below the rows at the schema, which the widget cross-check fails the cell for', () => {
     expect(problemOf({ rows: rows(2), total_rows: 1 })).toBeNull();
   });
+
+  // A cell that shows one text and sorts by another value, beside the plain cells and the links that were
+  // the only forms before it.
+  it('takes a text and value cell, and the old cells: strings, numbers, nulls and links', () => {
+    expect(problemOf({ rows: [[{ text: '15 Sep 2026', value: '2026-09-15' }]] })).toBeNull();
+    expect(problemOf({ rows: [['plain', 3, null, { text: 'l', href: '/x' }]] })).toBeNull();
+  });
+
+  it.each([
+    ['a value that is not a string, a number or null', [{ text: '15 Sep 2026', value: true }]],
+    ['a text that is not a string', [{ text: 5, value: '2026-09-15' }]],
+    ['no value', [{ text: '15 Sep 2026' }]],
+    ['a field beside text and value', [{ text: 'x', value: 'y', note: 'z' }]],
+  ])('fails a text and value cell with %s', (_name, cell) => {
+    expect(problemOf({ rows: [cell] })).toMatch(/rows\/0\/0/);
+  });
 });
 
 // Why every catalog widget checks its numbers itself: a transform can compute NaN or an infinity (CEL `0.0/0.0`,

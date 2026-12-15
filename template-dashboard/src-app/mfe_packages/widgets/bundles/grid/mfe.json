@@ -70,6 +70,27 @@
                       }
                     },
                     {
+                      "type": "object",
+                      "required": [
+                        "text",
+                        "value"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A cell that shows one text and sorts by another value: text is what the cell shows and what the search matches; value (a string, a number or null) is what a sort orders the cell by, numbers first, then strings by the host language's collator, then nulls, which stay last. A date in words keeps the order of its dates: the text '15 Sep 2026' with the value '2026-09-15' sorts by its date. Text columns only: a progress column shows a percent of its own number and a sparkline column holds lists, and either fails the grid's own check with it.",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": [
+                            "string",
+                            "number",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    {
                       "type": "array",
                       "maxItems": 60,
                       "description": "A sparkline: one point per step, a null point being a gap. Allowed in a sparkline column only: in any other column it fails the grid's own check.",

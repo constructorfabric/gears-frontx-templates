@@ -159,8 +159,14 @@ export interface GridLink {
   href: string;
 }
 
-/** A grid value: text, a number, a link, or, in a sparkline column only, a list of at most 60 numbers or nulls. */
-export type GridValue = string | number | null | GridLink | (number | null)[];
+/** A grid cell that shows one text and sorts by another value: the cell and the search use the text, a sort orders by the value with the grid's usual rule. */
+export interface GridCell {
+  text: string;
+  value: string | number | null;
+}
+
+/** A grid value: text, a number, a link, a text and value cell, or, in a sparkline column only, a list of at most 60 numbers or nulls. */
+export type GridValue = string | number | null | GridLink | GridCell | (number | null)[];
 
 export interface GridData {
   rows: GridValue[][];
