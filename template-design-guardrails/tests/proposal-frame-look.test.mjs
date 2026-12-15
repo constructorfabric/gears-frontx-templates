@@ -192,7 +192,14 @@ describe('the restored page styles', () => {
   const FRAME_PIN = '3b27a14b26ae1044ebd6bfab99e6c600e905c1ac50e3b61722f5951f6de94796';
   // The draw pin moved when --d-surface took var(--d-bg) as its default (62c508c175c0..., from 67ff31bb2921...).
   // It moved again when the base pair came whole from the look or whole from the defaults (dfbf07a5efbc..., from 62c508c175c0...).
-  const DRAW_CSS_PIN = 'dfbf07a5efbc829d96c9808ce267799d60fe2bb597fc53d0b15af7cf9af81842';
+  // It moved again when the drawing kit took the icon rail of a side menu that keeps a collapsed width on a phone
+  // (2f996d30222d..., from dfbf07a5efbc...), again when the phone link row took the overflow fade the frame
+  // script marks (bef5f678afd2..., from 2f996d30222d...), and again when the phone header took the shrink rule
+  // that holds it to the window, so the row overflows itself and scrolls (7ca0b6ef2b45..., from bef5f678afd2...).
+  // It moved again when the rail phone window took its own main width, so a band bleeds inside the content
+  // column instead of over the rail (b42a8d462e63..., from 7ca0b6ef2b45...).
+  // It moved again when the rail phone window took its own main width (from the pin above).
+  const DRAW_CSS_PIN = 'b3356ac435849f9af4aff16a5875eee985f3df4094be03e29a0698980682c55d';
 
   it('keeps the skeleton\'s frame and draw style blocks and draw.css at their pinned rules (comments aside)', () => {
     // Fail loudly if the regex or the '{{' filter above matched nothing or the wrong blocks,
@@ -350,6 +357,14 @@ describe('the restored page styles', () => {
     // Every other reader takes the resolved pair: the inputs appear only inside the three gates.
     const inputs = [...css.matchAll(/var\(--d-(?:bg|text|surface)\)/g)].length;
     expect(inputs).toBe(5);
+  });
+
+  it('gives the rail phone window its own main width, so the bands bleed inside the content column, in draw.css', () => {
+    // The phone window's main width is the whole window (100cqw), which is right for a full-width
+    // header and wrong beside the 56 px rail: a band then works its bleed out of the window's width,
+    // reaches 28 px over the rail on the left and is clipped on the right.
+    const css = withoutComments(readFileSync(path.join(skill, 'templates/draw/draw.css'), 'utf8'));
+    expect(css).toMatch(/\.d-app--phone:has\(\.d-side--rail\) \{ grid-template-columns: auto 1fr; --d-main-w: calc\(100cqw - 56px\); \}/);
   });
 
   it('derives the drawing kit dependents from the kit base pair, in draw.css', () => {

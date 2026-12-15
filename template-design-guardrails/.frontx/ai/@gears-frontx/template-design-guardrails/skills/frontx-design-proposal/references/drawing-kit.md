@@ -59,6 +59,7 @@ The survey names the classes under `variants` in `survey.json`; the check fails 
 | Header links | `d-top--end` on `d-top` (else right after the brand) | links pushed to the far end |
 | Phone header, two rows | `d-top d-top--rows` with `d-toplinks` | the brand row, then a row of links that scrolls sideways inside itself; no menu button |
 | Phone header, menu button | `d-top` with `d-burger` | the menu folded into a button |
+| Phone header, icon rail | `d-side d-side--rail` on the phone window's nav, with the active-link variant | a side menu whose layout CSS keeps a collapsed width (at most 5 rem) below the phone breakpoint: the phone keeps the menu's rail of icons, no menu button |
 | Brand mark | `d-brand d-brand--logo` with `d-logo` (the app's own logo), `d-brand` (a square in the accent), `d-brand d-brand--initials` with `d-mark` | the app's logo inlined; the square when there is a logo the survey cannot use; a letter or initials when there is no logo |
 | Counters | `d-stats--plain` | counters without a card around each |
 | Selected | `d-card--selected`, `d-stat--selected` | a card or a counter that is the current choice or filter |
@@ -85,7 +86,7 @@ The right column is what a builder needs later: the kit component and the facts 
 |---|---|---|
 | App window, side menu | `d-app`, `d-side`, `d-brand`, `d-navlink`, `d-navlink--active`, `d-navlink--new`, `d-new`, `d-main` | The shell layout: left menu, then the screen. The new page is a screen extension with a menu label and order in its package's `mfe.json`; the shell draws the menu. |
 | App window, top header | `d-app d-app--top`, `d-top`, `d-topend` | The shell header; same extension facts. `d-topend` holds what sits at the far end (an avatar). |
-| Phone window | `d-app d-app--phone`, `d-burger` or `d-top--rows` with `d-toplinks` | The same screen at 390 px, with the app's own phone header; drawn for every option and screen, before the desktop window (`references/page-parts.md`, "Phone and desktop"). |
+| Phone window | `d-app d-app--phone`, `d-burger` or `d-top--rows` with `d-toplinks`, or `d-side d-side--rail` | The same screen at 390 px, with the app's own phone header; drawn for every option and screen, before the desktop window (`references/page-parts.md`, "Phone and desktop"). |
 | Short window | `d-app d-app--mini` | Any window without the minimum height: navigation and state drawings. |
 | Zoom | `d-app d-app--zoom` | A part already shown in a full drawing, larger or opened (an open select, a dense cell), without the navigation; only in a figure with `data-zoom-of`. Never a thumbnail. |
 | Page head | `d-pagehead`, `d-pagehead__text`, `d-h1`, `d-lead`, `d-muted` | The screen's title, the line under it and one primary `Button`; one primary action per view. |

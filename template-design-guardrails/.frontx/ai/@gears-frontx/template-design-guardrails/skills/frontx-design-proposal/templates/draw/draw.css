@@ -93,6 +93,13 @@
 .d-toplinks { display: flex; align-items: stretch; gap: var(--d-nav-gap); height: var(--d-navrow-h-phone); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .d-burger { width: 20px; height: 14px; border-top: 2px solid currentColor; border-bottom: 2px solid currentColor; position: relative; flex: none; }
 .d-burger::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 2px solid currentColor; }
+/* A phone window of a shell whose menu keeps a collapsed width draws the menu as an icon rail: the mark and
+   icon-only links in a narrow column, the content beside them. The words of the brand and the links are hidden
+   (font-size 0); a mark, initials or a new badge keep their own size. */
+.d-app--phone:has(.d-side--rail) { grid-template-columns: auto 1fr; --d-main-w: calc(100cqw - 56px); }
+.d-side--rail { width: 56px; align-items: center; padding: 14px 8px; }
+.d-side--rail .d-brand { font-size: 0; gap: 0; padding: 4px 0 14px; }
+.d-side--rail .d-navlink { font-size: 0; gap: 0; justify-content: center; padding: 7px; }
 /* The content column: the app's gutter, centred within the app's maximum width. */
 .d-main { padding: var(--d-top) max(var(--d-gutter), calc((100% - var(--d-max)) / 2)) 28px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
