@@ -148,12 +148,15 @@ export function Heatmap({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<HeatmapRender, HeatmapData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -427,17 +430,20 @@ export function Heatmap({
       ? { className: `${className} ${styles.heatCalendarFrame}`, style: { '--heat-under': (render.x_axis_label !== undefined ? 1 : 0) + (legend ? 1 : 0) } as CSSProperties }
       : { className };
 
+  // A tile with a delivered row picks, for the data view (drill_down) or for the host ("host") alike.
+  const pickable = render.drill_down === true || render.drill_down === 'host';
   return (
-    <div {...(render.drill_down === true ? { className: styles.heat } : framed(styles.heat))} role="figure" aria-label={label}>
-      {render.drill_down === true ? (
+    <div {...(pickable ? { className: styles.heat } : framed(styles.heat))} role="figure" aria-label={label}>
+      {pickable ? (
         <ChartShell
-          drillDown
+          drillDown={render.drill_down === 'host' ? 'host' : true}
           table={table}
           label={texts.dataOf(label)}
           texts={texts}
           format={format}
           locale={locale}
           container={container}
+          pickMark={pickMark}
           draw={(onPick) => (
             <div {...framed(styles.heatBody)}>
               {draw(onPick)}

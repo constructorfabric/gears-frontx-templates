@@ -2702,6 +2702,26 @@ describe('treemap_chart', () => {
     expect(container.querySelector('button[class*="treemapTile"]')).toBeNull();
   });
 
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): a tile hands its pick to the host, from a
+  // click and from the keyboard, and the widget draws no data view of its own.
+  it('hands the picked tile to the host from a click and from the keyboard when drill_down is "host"', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<TreemapChart payload={{ render: { drill_down: 'host' }, data: { items: ITEMS } }} label="Commits" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    await user.click(tiles(container)[1]);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['web-console', 260] });
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
+    // The focus stayed on the clicked tile; the arrows move the hold (the treemap is one Tab stop), and Enter picks
+    // the tile in the hold. The third tile lies under the second in a 600 by 300 px box.
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(tiles(container)[2]);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 2, values: ['mobile-app', 140] });
+  });
+
   it('gives a tile that is not a button a focus ring of its own', async () => {
     // jsdom applies no stylesheet, so the test reads widgets.module.css as text: a non-drill-down tile takes a Tab
     // stop and shows its tooltip on keyboard focus, so the focus itself needs a visible ring, as a tile button has.

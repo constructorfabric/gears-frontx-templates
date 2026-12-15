@@ -201,12 +201,15 @@ export function TreemapChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<TreemapRender, TreemapData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -471,7 +474,7 @@ export function TreemapChart({
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={render.drill_down ?? false}
         laidOut={isLaidOut(size)}
         table={table}
         label={texts.dataOf(label)}
@@ -479,6 +482,7 @@ export function TreemapChart({
         format={format}
         locale={locale}
         container={container}
+        pickMark={pickMark}
         draw={(onPick) =>
           noPositive ? (
             // The empty visual state of a treemap with no tile, inside the shell the data view switches away from.
