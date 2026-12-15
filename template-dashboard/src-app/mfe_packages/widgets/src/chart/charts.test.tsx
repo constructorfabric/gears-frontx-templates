@@ -954,6 +954,25 @@ describe('cartesian_chart', () => {
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('.clickable')).toBeNull();
   });
+
+  // The drill-down document contract, pinned before "host" joined the field: a document with true keeps the whole
+  // Show data path, and one with false keeps none of it, whatever the field's type grows into.
+  it('keeps the drill-down contract of the document: true shows the Show data path and opens the data view on a pick, false shows none', async () => {
+    const user = userEvent.setup();
+    const on = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: true }, data: DATA }} label="Orders per day" />);
+    expect(screen.getByRole('button', { name: 'Show data' })).toBeTruthy();
+    const bars = on.container.querySelectorAll('.recharts-bar-rectangle');
+    await user.click(bars[1].querySelector('path') ?? bars[1]);
+    const region = await screen.findByRole('region', { name: 'Data of Orders per day' });
+    expect(await within(region).findByText('Tue', { selector: '[aria-current="true"]' })).toBeTruthy();
+    on.unmount();
+    cleanup();
+    const off = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: false }, data: DATA }} label="Orders per day" />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(off.container.querySelector('.clickable')).toBeNull();
+    expect(off.container.querySelectorAll('.recharts-bar-rectangle path[tabindex="0"]')).toHaveLength(0);
+    expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+  });
 });
 
 describe('pie_chart', () => {

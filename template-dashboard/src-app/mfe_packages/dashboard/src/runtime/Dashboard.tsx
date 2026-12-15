@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 
-import { intlLocaleOf, kitScopeOf, type DashboardCell, type DashboardLayout, type FailureReport, type WidgetInstance } from '../contract';
+import { intlLocaleOf, kitScopeOf, type DashboardCell, type DashboardLayout, type FailureReport, type MarkPick, type WidgetInstance } from '../contract';
 import { DashboardArea, DEFAULT_DASHBOARD_TEXTS, type DashboardTexts } from '../DashboardArea';
 import { CellFrame, DEFAULT_FRAME_TEXTS, isIcon, isNoIcon, StateBody, useRetryFocus, type CellAction, type CellState, type FrameTexts } from '../frame/CellFrame';
 import { readValue, SharedRequests, UNREADABLE, variablesOfBinding, type VariableValues } from './binding';
@@ -82,6 +82,20 @@ export interface DashboardProps {
    * `onCaughtError` on its root.
    */
   cellActions?: (target: CellActionTarget) => readonly CellAction[];
+  /**
+   * Called each time a widget sends the `pick_mark` action to the widgets domain: one mark of one widget whose render
+   * carries `drill_down: "host"`, activated with a pointer or from the keyboard. The pick names the cell
+   * (`dashboardId`, `widgetId`, `role`, the same identity a `CellActionTarget` carries) and the mark: the `row` of the
+   * widget's values table, the `series` index when the widget knows one for the mark, and the row's delivered
+   * `values`. The host opens its own view of the rows behind the mark; such a cell draws no "Show data" button and no
+   * data view of its own. A pick reaches only the view showing the dashboard that mounted the claimed cell, so a root
+   * that shows several dashboards at once hands each pick to that one view's `onMarkPick`; a pick whose claimed
+   * extension id names no cell this root mounted is refused before it reaches here. A call that throws, or returns a
+   * promise that rejects, writes one console line and changes nothing else; a new function on every render re-runs
+   * nothing, and the newest one is called. Picks that arrive while the prop is absent are dropped, not kept: nothing
+   * is queued and nothing is repeated.
+   */
+  onMarkPick?: (pick: MarkPick) => void;
 }
 
 /** What the host's `cellActions` is asked about: one framed cell, or one open larger view. */
@@ -132,7 +146,7 @@ function callHost(name: string, call: () => unknown): void {
   }
 }
 
-export function Dashboard({ root, dashboardId, theme, language, texts, variables, overlayContainer, onFailure, cellActions }: DashboardProps) {
+export function Dashboard({ root, dashboardId, theme, language, texts, variables, overlayContainer, onFailure, cellActions, onMarkPick }: DashboardProps) {
   // The values are on the domain before any cell mounts: a layout effect runs before the cells' own effects.
   useLayoutEffect(() => root.publish(theme, language), [root, theme, language]);
   // On unmount the root keeps no element of a page the host may remove, unless another view on the root published its
@@ -197,6 +211,25 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
     if (call) callHost('onFailure', () => call(failure));
     else pendingReports.current.set(key ?? keyOfReport(failure), failure);
   }, []);
+  // The newest `onMarkPick`, read the same way: the root calls the dispatcher registered below, which reads this ref,
+  // so a new function on every render re-runs nothing. A pick is delivered as it arrives; nothing is kept for a
+  // function the host passes later.
+  const onMarkPickNow = useRef(onMarkPick);
+  useLayoutEffect(() => {
+    onMarkPickNow.current = onMarkPick;
+  });
+  // One dispatcher per view, stable across renders: the guard lives here (`callHost`), so the root calls its handler
+  // plain. The view keeps its dispatcher on the root for the dashboard it shows, keyed by that id: one root serves
+  // several shown views, and a pick of a cell reaches every view showing the dashboard that mounted it. Several views
+  // may show one dashboard id at once, so the root keeps a dispatcher per view and the disposer the effect returns
+  // removes that view's dispatcher alone: a view that leaves, or moves to another dashboard, clears only its own
+  // entry, and the views that stay keep theirs. A pick that arrives while the host passes no `onMarkPick` is
+  // dropped, not kept.
+  const dispatchPick = useCallback((pick: MarkPick) => {
+    const handler = onMarkPickNow.current;
+    if (handler) callHost('onMarkPick', () => handler(pick));
+  }, []);
+  useLayoutEffect(() => root.setPickHandler(dashboardId, dispatchPick), [root, dashboardId, dispatchPick]);
   // A failed layout check is reported once per loaded outcome, per dashboard the view shows. The loaded dashboard
   // mounts again, with a new area, when the host returns to its id while the load in between has not settled, and the
   // same outcome fails the same check, which is not reported again; once the view has shown another dashboard, the
