@@ -29,12 +29,12 @@ export interface PlotBox {
 }
 
 /**
- * The box a micro label covers, without judging it: the text is estimated as its characters by LABEL_CHAR_WIDTH
- * wide and VALUE_LABEL_HEIGHT high, plus VALUE_LABEL_GAP of room, standing over its anchor on an upright chart,
- * its foot VALUE_LABEL_OFFSET over the anchor, and right of it on a horizontal one. `below` turns the box to the
- * side a bar that grows the other way writes its value label on: under its anchor on an upright chart, and left of
- * it on a horizontal one, ending VALUE_LABEL_OFFSET left of the anchor where Recharts ends the text. The shape a point label and a bar value label share, so the chart seeds the
- * labels written before its point labels with the same boxes.
+ * The box a micro label covers, without judging it: the text is estimated as its characters by LABEL_CHAR_WIDTH wide
+ * and VALUE_LABEL_HEIGHT high, plus VALUE_LABEL_GAP of room, standing over its anchor on an upright chart, its foot
+ * VALUE_LABEL_OFFSET over the anchor, and right of it on a horizontal one. `below` turns the box to the side a bar
+ * that grows the other way writes its value label on: under its anchor on an upright chart, and left of it on a
+ * horizontal one, ending VALUE_LABEL_OFFSET left of the anchor where Recharts ends the text. The shape a point label
+ * and a bar value label share, so the chart seeds the labels written before its point labels with the same boxes.
  */
 export function valueLabelBox(text: string, x: number, y: number, horizontal: boolean, below = false): LabelBox {
   const width = text.length * LABEL_CHAR_WIDTH + VALUE_LABEL_GAP;
