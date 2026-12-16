@@ -846,8 +846,9 @@ function parseCssRules(css, file = '', full = null) {
           // condition holds at the 390 px phone window. Outside its parentheses the condition may name only the
           // screen or all media type, with and or only: a print or other media type, a not or an or can keep it
           // false on the phone's screen, so its max-width is left unread. A max-width beside a min-width is left
-          // unread too. A nested @media adds a condition of its own the outer max-width says nothing about, so a rule
-          // inside it carries no max (a nested max-width is not read either); a rule-holding block at-rule inside a
+          // unread too. A nested @media adds a condition of its own: when its max-width reads under the same rule,
+          // both hold only up to the smaller of the two, so a rule inside it carries that as max; when it does not
+          // read, or the frame outside carries no max, the rule carries none. A rule-holding block at-rule inside a
           // max-width @media keeps the max of the frame outside.
           let outside = f.selector.replace(/^@media/i, '');
           for (let previous = null; previous !== outside; ) {
@@ -855,10 +856,13 @@ function parseCssRules(css, file = '', full = null) {
             outside = outside.replace(/\([^()]*\)/g, ' ');
           }
           const onScreen = (outside.toLowerCase().match(/[a-z-]+/g) ?? []).every((word) => word === 'screen' || word === 'all' || word === 'and' || word === 'only');
-          const maxMatch = atMedia && f.media === null && onScreen && !/min-width/i.test(f.selector)
+          const maxMatch = atMedia && onScreen && !/min-width/i.test(f.selector)
             ? /max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/i.exec(f.selector)
             : null;
-          const max = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : atMedia ? undefined : f.max;
+          const ownMax = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : undefined;
+          const max = !atMedia ? f.max
+            : f.media === null ? ownMax
+            : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
           f.depth = 1;
           frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
           continue;
