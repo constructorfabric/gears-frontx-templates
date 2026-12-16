@@ -1612,10 +1612,14 @@ describe('funnel_chart', () => {
     const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
     const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
     const boxOf = (container: HTMLElement) => [...container.querySelectorAll('button[data-stage]')].map((stage) => stage.className);
-    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" />);
+    // The host branch draws stage buttons only with a pick function: without one it draws the plain items, and an
+    // empty list of classes would pass every class check.
+    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={() => {}} />);
+    expect(boxOf(host.container)).toHaveLength(STAGES.length);
     expect(boxOf(host.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
     host.unmount();
     const drill = draw(STAGES, { drill_down: true });
+    expect(boxOf(drill.container)).toHaveLength(STAGES.length);
     expect(boxOf(drill.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
     drill.unmount();
     const stageRule = /\.funnelStage\s*\{([^}]*)\}/.exec(css)?.[1];
@@ -1632,8 +1636,11 @@ describe('funnel_chart', () => {
     const wrapperOf = (container: HTMLElement) => container.querySelector('[role="figure"] > :first-child')!;
     const plain = draw(STAGES);
     const plainBox = { tag: wrapperOf(plain.container).tagName, className: wrapperOf(plain.container).className };
+    expect(wrapperOf(plain.container).querySelectorAll('button[data-stage]')).toHaveLength(0);
     plain.unmount();
-    const host = draw(STAGES, { drill_down: 'host' });
+    // With a pick function the host branch is the interactive one: its wrapper holds a stage button per stage.
+    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={() => {}} />);
+    expect(wrapperOf(host.container).querySelectorAll('button[data-stage]')).toHaveLength(STAGES.length);
     const hostBox = { tag: wrapperOf(host.container).tagName, className: wrapperOf(host.container).className };
     host.unmount();
     expect(hostBox).toEqual(plainBox);
