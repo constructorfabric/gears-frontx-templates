@@ -127,7 +127,7 @@ const TIE = 1e-6;
  * The tile a key moves the roving index to, from the tile it holds. Left and Right step to the previous and the next
  * tile of the roving set, the order the tiles are drawn and read in (delivered order, or group by group), and hold
  * at its first and last tile. Up and Down move to the nearest tile whose centre lies above or below the focused
- * tile's centre, judged by how far the move runs along the vertical axis plus how far it runs across it, so a tile
+ * tile's centre by more than rounding (a tile beside it in the same row lies neither), judged by how far the move runs along the vertical axis plus how far it runs across it, so a tile
  * beside the focused one wins over one far past it; of two tiles as near, the one less far across wins, then the one
  * less far along. Home and End take the first and the last tile.
  *
@@ -155,7 +155,8 @@ export function tileTowards(boxes: TileBox[], from: number, key: string): number
   boxes.forEach((box, at) => {
     if (at === from) return;
     const run = box.y + box.height / 2 - centreY;
-    if (forward ? run <= 0 : run >= 0) return;
+    // A tile beside the focused one in the same row has the same centre height up to rounding: not above or below.
+    if (forward ? run <= TIE : run >= -TIE) return;
     const along = Math.abs(run);
     const aside = Math.abs(box.x + box.width / 2 - centreX);
     const cost = along + aside;
