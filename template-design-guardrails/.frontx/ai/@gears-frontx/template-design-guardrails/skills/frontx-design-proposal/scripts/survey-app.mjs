@@ -737,11 +737,14 @@ export const MEDIA_DEPTH_CAP = 32;
 const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@scope', '@starting-style', '@document']);
 
 /** One (max-width: N unit) of a condition the survey reads: N with digits on at least one side of an optional point,
- * the unit px, rem or em. No quantifier nests or overlaps another, so a match stays linear. */
-const MAX_WIDTH_BOUND_SOURCE = String.raw`\(\s*max-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(px|rem|em)\s*\)`;
+ * the unit px, rem or em right after N with no white space between them (`800 px` is not a CSS length, so the
+ * browser never applies the rule). No quantifier nests or overlaps another, so a match stays linear. */
+const MAX_WIDTH_BOUND_SOURCE = String.raw`\(\s*max-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\s*\)`;
 const MAX_WIDTH_BOUND = new RegExp(MAX_WIDTH_BOUND_SOURCE, 'gi');
-/** The only @media condition whose max-width the survey reads, matched against the whole text after @media. */
-const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)\s+and\s+)?${MAX_WIDTH_BOUND_SOURCE}(?:\s+and\s+${MAX_WIDTH_BOUND_SOURCE})*$`, 'i');
+/** The only @media condition whose max-width the survey reads, matched against the whole text after @media. Between
+ * two bounds the white space before and is optional and the white space after it is required: CSS reads `and(` as
+ * a function. The media type joiner keeps white space on both sides, since `screenand` is one word in CSS. */
+const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)\s+and\s+)?${MAX_WIDTH_BOUND_SOURCE}(?:\s*and\s+${MAX_WIDTH_BOUND_SOURCE})*$`, 'i');
 
 /**
  * Rules of a CSS file: { selector, media, decls }. media is null for a top
@@ -852,7 +855,8 @@ function parseCssRules(css, file = '', full = null) {
           }
           // The max-width in px an @media condition holds below, read only when the whole condition after @media
           // matches MAX_WIDTH_CONDITION: an optional screen or all (with an optional only) and then one or more
-          // (max-width: N px, rem or em) joined by and, rem and em read as N * 16 px, the smallest bound read.
+          // (max-width: N px, rem or em, the unit right after N) joined by and (white space after it, optional
+          // before it), rem and em read as N * 16 px, the smallest bound read.
           // Everything else (a comma list, or, not, another media type, min-width, range syntax, another feature, any
           // other value) is unread, so the survey keeps the stock menu button. A nested @media keeps the smaller of
           // the outer and inner widths when both read, and none when either does not; a rule-holding block at-rule
