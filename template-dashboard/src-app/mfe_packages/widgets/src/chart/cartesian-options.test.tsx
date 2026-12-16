@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CartesianData, CartesianRender, CartesianSeriesOption } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
-import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, valueLabelBox } from './labelBox';
 import { seriesColor } from './legend';
 
 /*
@@ -1281,6 +1281,18 @@ describe('cartesian_chart point_labels', () => {
     const labels = labelsOf(container);
     expect(labels.map((label) => label.text)).toEqual(['-19', '-20', '-40']);
     expect(labels[1].x, 'the bar label is left of the point label').toBeLessThan(labels[0].x);
+  });
+
+  it('judges a point label against the box of the value label a negative horizontal bar writes, which ends where its text ends', () => {
+    // Measured in Chromium on Recharts 3.10.1: a `position="right"` label with offset 4 on a bar that grows left
+    // ends its text 4 px left of the bar end (text-anchor end). The bar ends at x 200, so its label covers up to 196.
+    const plot = { x: 100, y: 50, width: 400, height: 200 };
+    const barLabel = valueLabelBox('-40', 200, 150, true, true);
+    expect(barLabel).toEqual({ left: 174, right: 196, top: 142, bottom: 158 });
+    // A point label starts two offsets right of its point: from 196 on it is clear of the bar label, and kept.
+    expect(pointLabelBox('1', 188, 150, true, plot, [barLabel])).not.toBeNull();
+    // A pixel further left it runs into the bar label, and is dropped.
+    expect(pointLabelBox('1', 187, 150, true, plot, [barLabel])).toBeNull();
   });
 
   it('auto skips a point label that would cross a reference-line label', () => {
