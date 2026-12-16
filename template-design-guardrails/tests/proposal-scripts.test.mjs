@@ -149,11 +149,13 @@ describe('survey-app.mjs', () => {
 
   // A max-width condition counts toward the phone only where it holds on a screen at the 390 px window: a media
   // type other than screen or all, or a not, can keep it false there, and a nested @media adds a condition of its
-  // own that the outer max-width says nothing about.
+  // own: both max-widths hold only up to the smaller one, and a nested condition read no further holds nowhere known.
   it.each([
     ['a max-width of the print media type', '@media print and (max-width: 800px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['a max-width the not turns over', '@media not screen and (max-width: 800px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['a nested max-width false at the phone width', '@media (max-width: 800px) {\n  @media (max-width: 300px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+    ['a nested print max-width', '@media (max-width: 800px) {\n  @media print and (max-width: 600px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+    ['a nested condition with no max-width', '@media (max-width: 800px) {\n  @media (orientation: landscape) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
   ])('keeps the menu button when the narrow menu rule stands under %s', (what, css) => {
     const app = writeProposalApp(tempDir());
     writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);
@@ -167,6 +169,15 @@ describe('survey-app.mjs', () => {
   ])('draws the icon rail when the narrow menu rule stands under %s', (condition, what) => {
     const rail = writeProposalApp(tempDir());
     writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), `${condition} {\n  .menuSlot { width: 3.5rem; }\n}\n`);
+    expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
+  });
+
+  it.each([
+    ['a nested max-width that holds at the phone width', '@media (max-width: 800px) {\n  @media (max-width: 600px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+    ['a nested max-width wider than the outer one', '@media (max-width: 600px) {\n  @media screen and (max-width: 800px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+  ])('draws the icon rail when the narrow menu rule stands under %s', (what, css) => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), css);
     expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
   });
 
