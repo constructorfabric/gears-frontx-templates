@@ -845,11 +845,11 @@ function parseCssRules(css, file = '', full = null) {
           }
           // The max-width in px of a top-level @media (max-width: N px, or N rem or N em read as N * 16 px) that names
           // no min-width and holds on a screen: a rule inside it carries it as max, so a caller can tell the widths a
-          // condition holds at the 390 px phone window. A condition that names several max-widths holds only up to
-          // the smallest of them, so that one is read. Outside its parentheses the condition may name only the
-          // screen or all media type, with and or only: a print or other media type, a not or an or can keep it
-          // false on the phone's screen, so its max-width is left unread. A max-width beside a min-width is left
-          // unread too. A nested @media adds a condition of its own: when its max-width reads under the same rule,
+          // condition holds at the 390 px phone window. The max is read only from a condition read with certainty: one
+          // query (no comma) joined only by and, with an optional screen, all or only, no or, no not (bare or
+          // grouped), no range syntax, and every max-width parsed; there every max-width holds, so the smallest is
+          // read. Any other condition, or a max-width beside a min-width, leaves it unread, and the survey keeps the
+          // stock menu button. A nested @media adds a condition of its own: when its max-width reads under the same rule,
           // both hold only up to the smaller of the two, so a rule inside it carries that as max; when it does not
           // read, or the frame outside carries no max, the rule carries none. A rule-holding block at-rule inside a
           // max-width @media keeps the max of the frame outside.
@@ -859,11 +859,13 @@ function parseCssRules(css, file = '', full = null) {
             outside = outside.replace(/\([^()]*\)/g, ' ');
           }
           const onScreen = (outside.toLowerCase().match(/[a-z-]+/g) ?? []).every((word) => word === 'screen' || word === 'all' || word === 'and' || word === 'only');
-          const maxWidths = atMedia && onScreen && !/min-width/i.test(f.selector)
-            ? [...f.selector.matchAll(/max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/gi)]
+          const certain = onScreen && !/,|\bor\b|\bnot\b|[<>]|min-width/i.test(f.selector);
+          const maxWidths = atMedia && certain
+            ? [...f.selector.matchAll(/max-width\s*:\s*(?:(\d*\.?\d+)px|(\d*\.?\d+)r?em)\b/gi)]
               .map((m) => Number(m[1] ?? Number(m[2]) * 16))
             : [];
-          const ownMax = maxWidths.length ? Math.min(...maxWidths) : undefined;
+          const ownMax = maxWidths.length && maxWidths.length === f.selector.match(/max-width/gi).length
+            ? Math.min(...maxWidths) : undefined;
           const max = !atMedia ? f.max
             : f.media === null ? ownMax
             : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
