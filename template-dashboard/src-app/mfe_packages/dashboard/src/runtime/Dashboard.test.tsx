@@ -4486,6 +4486,17 @@ describe('pick_mark from a widget extension', () => {
 describe('the chart bundles on the root of the previous release', () => {
   const HOST_PICKS_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~9a5c3e1f-2b4d-4f6a-8c8e-1d3f5a7b9c1e';
   const CHART_TYPES = ['cartesian_chart', 'funnel_chart', 'heatmap', 'pie_chart', 'radar_chart', 'treemap_chart', 'waterfall_chart'];
+  /** The marks each widget type of the host picks dashboard draws for its data: its seven charts and one markdown card. */
+  const CELL_MARKS: Record<string, string> = {
+    markdown_card: '[class*="markdown"]',
+    cartesian_chart: '.recharts-bar-rectangle',
+    funnel_chart: '[class*="funnelStage"]',
+    heatmap: '[class*="heatCell"]',
+    pie_chart: '.recharts-pie-sector',
+    radar_chart: '.recharts-radar-polygon',
+    treemap_chart: '[class*="treemapTile"]',
+    waterfall_chart: '.recharts-bar-rectangle',
+  };
   /** The widgets domain the previous release's root registers, as that release ships it. */
   const PREVIOUS_WIDGETS_DOMAIN = {
     id: 'gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1',
@@ -4520,16 +4531,37 @@ describe('the chart bundles on the root of the previous release', () => {
       );
     }
   }
-  /** Every root built in the test registers the previous release's widgets domain in place of its own. */
-  const onPreviousDomain = () => {
+  /** The registry method's own owner on the prototype chain, so a spy replaces it for every root the test builds. */
+  const registryOwnerOf = <K extends string>(method: K) => {
     let owner: object | null = Object.getPrototypeOf(createMfeRegistryFactory().build({ typeSystem: new GtsPlugin({ isolated: true }) }));
-    while (owner && !Object.hasOwn(owner, 'registerDomain')) owner = Object.getPrototypeOf(owner);
-    const prototype = owner as { registerDomain: (domain: unknown, factory: ExtensionDomainImplementationFactory) => void };
-    const original = prototype.registerDomain;
-    const spy = vi.spyOn(prototype, 'registerDomain').mockImplementation(function (this: unknown, _domain, factory) {
-      return original.call(this, PREVIOUS_WIDGETS_DOMAIN, new PreviousWidgetsDomainFactory(factory));
+    while (owner && !Object.hasOwn(owner, method)) owner = Object.getPrototypeOf(owner);
+    return owner as Record<K, (...args: never[]) => unknown>;
+  };
+  /**
+   * Every root built in the test registers the previous release's widgets domain in place of its own, and sends
+   * `render_widget` the way that root did: its payload carried no `role`.
+   */
+  const onPreviousDomain = () => {
+    const domains = registryOwnerOf('registerDomain') as unknown as { registerDomain: (domain: unknown, factory: ExtensionDomainImplementationFactory) => void };
+    const register = domains.registerDomain;
+    const domainSpy = vi.spyOn(domains, 'registerDomain').mockImplementation(function (this: unknown, _domain, factory) {
+      return register.call(this, PREVIOUS_WIDGETS_DOMAIN, new PreviousWidgetsDomainFactory(factory));
     });
-    onTestFinished(() => spy.mockRestore());
+    type Chain = { action: { type: string; target: string; payload?: Record<string, unknown> } };
+    const chains = registryOwnerOf('executeActionsChain') as unknown as { executeActionsChain: (chain: Chain) => Promise<unknown> };
+    const execute = chains.executeActionsChain;
+    const chainSpy = vi.spyOn(chains, 'executeActionsChain').mockImplementation(function (this: unknown, chain) {
+      if (chain.action.type !== RENDER_WIDGET_ACTION_ID || chain.action.payload === undefined) return execute.call(this, chain);
+      const { role, ...payload } = chain.action.payload;
+      if (role !== undefined) roleless.push(chain.action.target);
+      return execute.call(this, { ...chain, action: { ...chain.action, payload } });
+    });
+    const roleless: string[] = [];
+    onTestFinished(() => {
+      domainSpy.mockRestore();
+      chainSpy.mockRestore();
+    });
+    return roleless;
   };
   const shadowOf = (container: HTMLElement, type: string) =>
     [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].find((host) => host.shadowRoot?.querySelector(`[class*="${type}"]`))?.shadowRoot;
@@ -4540,8 +4572,8 @@ describe('the chart bundles on the root of the previous release', () => {
     for (const entry of entries) expect(entry.domainActions, String(entry.id)).toEqual([]);
   });
 
-  it('registers and draws every chart cell of the host picks dashboard on the previous domain, and drops a pick there quietly', async () => {
-    onPreviousDomain();
+  it('registers and draws every chart cell of the host picks dashboard on the previous domain, and sends no pick there', async () => {
+    const roleless = onPreviousDomain();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: DEMO_SERVED_FILE }), entries: WIDGET_ENTRIES, origin: 'http://localhost' });
@@ -4553,13 +4585,27 @@ describe('the chart bundles on the root of the previous release', () => {
     await waitFor(() => expect(shadowOf(container, 'treemapTile')?.querySelector('[class*="treemapTile"]')).toBeTruthy(), { timeout: 10_000 });
     expect(screen.queryAllByText('This widget cannot be shown')).toEqual([]);
     expect(errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('[dashboard]'))).toEqual([]);
+    // Each cell drew its own content, inside its own shadow root, and none shows the cannot-be-shown state there,
+    // though the root sent each render_widget without the role its release did not know.
+    expect(new Set(roleless), 'every cell got its render_widget without role').toEqual(new Set([...container.querySelectorAll('[data-widget-extension]')].map((host) => host.getAttribute('data-widget-extension'))));
+    const types = new Set<string>();
+    for (const host of container.querySelectorAll<HTMLElement>('[data-widget-extension]')) {
+      const id = host.getAttribute('data-widget-extension')!;
+      const type = String(root.registry!.getExtension(id)?.entry).split('.').at(-2)!;
+      types.add(type);
+      expect(CELL_MARKS[type], `${id} (${type}) is a known cell`).toBeDefined();
+      expect(host.shadowRoot!.querySelectorAll(CELL_MARKS[type]).length, `${id} (${type}) draws its ${CELL_MARKS[type]} marks`).toBeGreaterThan(0);
+      expect(host.shadowRoot!.textContent, `${id} (${type}) shows no cannot-be-shown state`).not.toContain('This widget cannot be shown');
+    }
+    expect([...types].sort(), 'every chart type has a cell').toEqual(['markdown_card', ...CHART_TYPES].sort());
 
-    // A tile pick of the treemap under drill_down "host": the previous domain handles no pick_mark, so the runtime
-    // drops the chain with its own warning, the host hears nothing and the cell keeps its tiles.
+    // A tile click of the treemap under drill_down "host": the previous root names no role, so the widget has no
+    // pick to send and sends none; the host hears nothing, no pick_mark reaches the runtime, and the cell keeps its
+    // tiles.
     fireEvent.click(shadowOf(container, 'treemapTile')!.querySelector<HTMLElement>('[class*="treemapTile"]')!);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(onMarkPick).not.toHaveBeenCalled();
-    expect(warnings.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('pick_mark'))).toHaveLength(1);
+    expect(warnings.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('pick_mark'))).toEqual([]);
     expect(shadowOf(container, 'treemapTile')?.querySelector('[class*="treemapTile"]')).toBeTruthy();
     expect(screen.queryAllByText('This widget cannot be shown')).toEqual([]);
     expect(errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('[dashboard]'))).toEqual([]);

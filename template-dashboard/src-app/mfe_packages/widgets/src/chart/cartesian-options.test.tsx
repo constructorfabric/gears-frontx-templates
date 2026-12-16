@@ -1429,6 +1429,10 @@ describe('cartesian_chart point_labels', () => {
     );
     // The bar stacks on the area, so it ends at 15 and writes its value there. The line's points at 5.5 stand far
     // under that label, clear of it, so auto writes their labels.
+    const yOf = valueYOf(container);
+    expect(labelsOf(container).filter((label) => label.text === '5').map((label) => label.y), 'the bar writes its own 5 over its stacked end at 15').toEqual(
+      rows.map(() => yOf(15) - VALUE_LABEL_OFFSET),
+    );
     expect(labelsOf(container).filter((label) => label.text === '5.5')).toHaveLength(3);
   });
 
