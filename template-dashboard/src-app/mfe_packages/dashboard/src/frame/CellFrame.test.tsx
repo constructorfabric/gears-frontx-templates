@@ -226,6 +226,39 @@ describe('CellFrame', () => {
     }
   });
 
+  it('reads the selection of a drag inside a shadow root from that root, not from the retargeted document', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    const host = document.body.appendChild(document.createElement('div'));
+    onTestFinished(() => host.remove());
+    try {
+      const shadow = host.attachShadow({ mode: 'open' });
+      const container = shadow.appendChild(document.createElement('div'));
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />, { container });
+      const toggle = within(container).getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      // jsdom keeps no selection inside a shadow root and has no ShadowRoot.getSelection: the two answers stand in for
+      // Chromium's, where the root's own selection holds the dragged text and the document's is retargeted to the host.
+      const selected = { isCollapsed: false, anchorNode: node, focusNode: node };
+      let dragged = true;
+      Object.defineProperty(shadow, 'getSelection', { configurable: true, value: () => (dragged ? selected : { isCollapsed: true, anchorNode: null, focusNode: null }) });
+      const retargeted = vi
+        .spyOn(document, 'getSelection')
+        .mockImplementation(() => (dragged ? { isCollapsed: false, anchorNode: host, focusNode: host } : { isCollapsed: true, anchorNode: null, focusNode: null }) as unknown as Selection);
+      onTestFinished(() => retargeted.mockRestore());
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // A plain click inside the shadow root still toggles.
+      dragged = false;
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
