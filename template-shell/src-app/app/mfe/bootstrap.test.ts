@@ -184,7 +184,7 @@ describe('bootstrapMFE (host-app)', () => {
 
   it('registers the screen domain and the screen extension type before fetching the boot file', async () => {
     serve('[]', { status: 200 });
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
 
     const { bootstrapMFE } = await loadBootstrap();
     const { extensionScreenSchema } = await import('../../../src/index');
@@ -197,7 +197,7 @@ describe('bootstrapMFE (host-app)', () => {
     expect(registerSchema.mock.invocationCallOrder[0]).toBeLessThan(registerDomain.mock.invocationCallOrder[0]);
     expect(registerDomain.mock.invocationCallOrder[0]).toBeLessThan(fetchSpy.mock.invocationCallOrder[0]);
     expect(updateSharedProperty.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(warnSpy).toHaveBeenCalled();
+    expect(infoSpy).toHaveBeenCalled();
   });
 
   it('starts the menu icons fetch beside the boot file fetch and never waits for it', async () => {

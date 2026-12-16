@@ -502,8 +502,8 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
   const records = await loadBootFile();
 
   if (records.length === 0) {
-    console.warn(
-      `[MFE Bootstrap] No MFE package records found in ${BOOT_FILE}. Run \`npm run packages:publish\` to write them.`,
+    console.info(
+      `[MFE Bootstrap] ${BOOT_FILE} lists no MFE packages: this project has no screen package yet. Add one, then restart \`npm run dev:all\`.`,
     );
     return;
   }

@@ -216,11 +216,11 @@ export const Menu: React.FC<MenuProps> = ({ children }) => {
             // children are <li> (axe: list, impact serious).
             <li className={styles.emptyHint}>
               No screens yet. If this project has no{' '}
-              <code className={styles.hintCode}>src-app/mfe_packages/</code> directory, run{' '}
-              <code className={styles.hintCode}>frontx add frontx-template-mfe</code> and{' '}
-              <code className={styles.hintCode}>npm install</code> to get it. Then add a package by
-              copying the <code className={styles.hintCode}>_blank-mfe</code> scaffold, and delete{' '}
-              <code className={styles.hintCode}>templateExample</code> from the copy&rsquo;s{' '}
+              <code className={styles.hintCode}>src-app/mfe_packages/</code> directory, apply the
+              microfrontend template first:{' '}
+              <code className={styles.hintCode}>AGENTS.md</code> lists the three commands. Then add a
+              package by copying the <code className={styles.hintCode}>_blank-mfe</code> scaffold, and
+              delete <code className={styles.hintCode}>templateExample</code> from the copy&rsquo;s{' '}
               <code className={styles.hintCode}>mfe.json</code> so it reaches this menu.
             </li>
           ) : (

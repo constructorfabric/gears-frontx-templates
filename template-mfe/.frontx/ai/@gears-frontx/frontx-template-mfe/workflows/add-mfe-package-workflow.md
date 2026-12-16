@@ -87,7 +87,9 @@ each step names the concrete command or file template-mfe ships.
      Plan before markup: map every visible UI pattern to a concrete kit
      component or approved composition from that inventory, and record the
      screen's grid columns, alignment anchors, and responsive breakpoints; a
-     pattern with no kit mapping is reported as a gap, never guessed at.
+     pattern the kit has none for (a video or audio player, a canvas, a map, a
+     chart of an unusual kind) is built inside the screen from native elements
+     styled with the kit's semantic tokens.
      Hand-rolling a look-alike of an existing kit component is a defect.
    - If a design-contract bundle is installed (any AI bundle that ships a
      `frontx-design` skill; check for

@@ -189,8 +189,11 @@ opens from the menu.
    markup, produce an explicit plan: map every visible UI pattern on the
    screen to a concrete kit component or approved composition from the
    inventory, and record the screen's grid columns, alignment anchors, and
-   responsive breakpoints. A pattern with no kit mapping is reported in the
-   plan as a gap — never guessed at or recreated locally. Then compose from
+   responsive breakpoints. A pattern the kit has a component for is built from
+   that component. A pattern the kit has none for (a video or audio player, a
+   canvas, a map, a chart of an unusual kind) is the project's own feature, not
+   a reason to stop: name it in the plan, and build it inside the screen from
+   native elements styled only with the kit's semantic tokens. Then compose from
    kit components and semantic tokens; hand-rolling a
    look-alike of an existing kit component is a defect, not a style choice. If a
    design-contract bundle is installed in the project (any AI bundle that ships a

@@ -1,0 +1,40 @@
+# For coding agents
+
+This is a FrontX application: a host shell (`src-app/app/`) that mounts screens from microfrontend packages (`src-app/mfe_packages/<name>/`). A screen is a package of its own. Read this file first, then the one document the task needs.
+
+## Run it
+
+- `npm install`
+- `npm run dev:all` builds the packages, starts the host and one preview server per screen package, and prints the host address.
+
+A fresh project has no screens yet: the menu says so. That is the starting state, not an error.
+
+## Add a screen
+
+Follow `.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md` from its first step to its last. It covers the copy of the `_blank-mfe` scaffold, the ids, the menu item, the checks.
+
+If the project has no `src-app/mfe_packages/` directory, the microfrontend template is not applied yet. Apply it once:
+
+- `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`
+- `frontx add @gears-frontx/frontx-template-mfe .`
+- `npm install`
+
+## Components
+
+The UI kit `@gears-frontx/ui-kit` is the component source; its inventory is `node_modules/@gears-frontx/ui-kit/llms.txt`. Where the kit has a component for a pattern, use it. Where the kit has none (a video or audio player, a canvas, a map, a chart of an unusual kind), build that part inside the screen from native elements, styled only with the kit's tokens, and say in the plan what was built that way.
+
+## Sign-in
+
+A project has no sign-in until it asks for one. Add it only when the requested result needs people to sign in. How: `.frontx/ai/@gears-frontx/frontx-template-shell/guidelines/sign-in.md`, section "Turning sign-in on".
+
+## Done means
+
+- The screen opens from the menu and does what was asked.
+- The browser console shows no errors.
+- `npm run type-check` and `npm run test:unit` pass.
+
+## More
+
+- `.frontx/ai/@gears-frontx/frontx-template-shell/guidelines/` - the package contract, navigation, sign-in.
+- `.frontx/ai/@gears-frontx/frontx-template-mfe/` - the skill, its workflows, id conventions, an API quick reference.
+- `README.md` and `QUICK_START.md` - the project layout and every script.
