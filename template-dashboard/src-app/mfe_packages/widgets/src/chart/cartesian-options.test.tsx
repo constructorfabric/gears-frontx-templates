@@ -1260,6 +1260,29 @@ describe('cartesian_chart point_labels', () => {
     expect(labels.map((label) => label.text)).toEqual(['-12', '-20', '-30', '-30', '-30']);
   });
 
+  it('auto keeps a point label clear of the value label a negative bar of a horizontal chart writes left of its end', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'delta', points: [{ x: 'Mon', y: -20 }, { x: 'Tue', y: -40 }] },
+        { name: 'use', points: [{ x: 'Mon', y: -19 }, { x: 'Tue', y: 0 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { orientation: 'horizontal', series: [{ name: 'delta', type: 'bar' }, { name: 'use', type: 'line' }], value_labels: 'always', point_labels: 'auto' },
+          data,
+        }}
+      />,
+    );
+    // Recharts writes the right label of a negative horizontal bar left of the bar end. The point at Mon, just right
+    // of that end, writes its label right of the point, clear of the bar's, so auto keeps it. The point at 0 stands
+    // on the plot's right edge, where its label would cross it.
+    const labels = labelsOf(container);
+    expect(labels.map((label) => label.text)).toEqual(['-19', '-20', '-40']);
+    expect(labels[1].x, 'the bar label is left of the point label').toBeLessThan(labels[0].x);
+  });
+
   it('auto skips a point label that would cross a reference-line label', () => {
     const data: CartesianData = {
       series: [
