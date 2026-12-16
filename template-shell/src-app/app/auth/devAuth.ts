@@ -9,7 +9,7 @@
  * without the cookie credentials and CSRF header.
  *
  * A project edits this file alone: the provider, its `frontxApi` config and
- * the `import.meta.env.DEV` condition are the one place a real provider
+ * the condition on `devAuthConfig` are the one place a real provider
  * replaces the development one.
  */
 
@@ -23,17 +23,20 @@ import { createDevMockAuthProvider } from './devMockAuthProvider';
 import { removeSignInEntryAtPageLoad, wireSignInTriggers } from './signInTriggers';
 
 /**
- * The development auth provider: on in development, like mock mode, and the
- * only auth the template ships. A production build passes no auth config, so
- * the auth plugin and the trigger wiring are both absent
- * from it, and the one sign-in thing it still does is remove a sign-in entry
- * the page-load address named (`removeSignInEntryAtPageLoad`). A project with
- * a cookie session adds `frontxApi` (cookie origins and the CSRF header name)
- * to this one config; the auth plugin publishes it for the whole page.
+ * The development auth provider, the only auth the template ships. It is
+ * absent unless the project asks for sign-in: a development run started with
+ * `VITE_FRONTX_AUTH=1` (in `.env.local` or on the command line) gets it, and
+ * any other run passes no auth config, so the auth plugin and the trigger
+ * wiring are both absent and the page never starts a sign-in. The one sign-in
+ * thing such a run still does is remove a sign-in entry the page-load address
+ * named (`removeSignInEntryAtPageLoad`). A project with a cookie session adds
+ * `frontxApi` (cookie origins and the CSRF header name) to this one config;
+ * the auth plugin publishes it for the whole page.
  */
-export const devAuthConfig: AuthPluginConfig | undefined = import.meta.env.DEV
-  ? { provider: createDevMockAuthProvider() }
-  : undefined;
+export const devAuthConfig: AuthPluginConfig | undefined =
+  import.meta.env.DEV && import.meta.env.VITE_FRONTX_AUTH === '1'
+    ? { provider: createDevMockAuthProvider() }
+    : undefined;
 
 /**
  * The auth plugin the shell adds, or an empty list when the build has no auth

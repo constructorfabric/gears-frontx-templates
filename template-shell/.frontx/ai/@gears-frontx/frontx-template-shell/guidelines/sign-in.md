@@ -290,26 +290,54 @@ that lands while a confirmation is running is dropped whole, and so is any
 401 after the chain went out; only a host without an auth runtime confirms at
 once, with nothing to ask.
 
+## Turning sign-in on
+
+A project has no sign-in until it asks for one. A fresh project starts with no
+auth plugin, no sign-in trigger and no sign-in screen, and nothing in it waits
+for a session. Leave it that way unless the result the person asked for needs
+people to sign in: a login screen, per-user data, a protected area, a backend
+that answers 401. A dashboard, a form, a file page or any other screen that
+works the same for everyone needs no sign-in.
+
+To turn it on in development, both of these are needed:
+
+1. The sign-in extension. `SIGN_IN_EXTENSION_ID` in `src-app/app/auth/signIn.ts`
+   names an extension of the shell's modal domain. The template ships one only
+   inside the example package `demo-mfe` (`src/screens/signin/`), and example
+   packages are not part of a project by default. Add the project's own sign-in
+   extension to one of its packages, working from that example, and point
+   `SIGN_IN_EXTENSION_ID` and `SIGN_IN_ROUTE_NAME` at it.
+2. The switch. Put `VITE_FRONTX_AUTH=1` into `.env.local` in the project root
+   (or start with `VITE_FRONTX_AUTH=1 npm run dev:all`). Only the value `1`
+   turns it on.
+
+With the switch on and no sign-in extension, the page reloads once and prints
+`[automaticReload] the sign-in chain failed`: the chain had nowhere to open
+the sign-in. That error always means step 1 is missing.
+
+To look at the shipped example flow without writing anything, start with both
+example packages and the switch:
+`FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1 VITE_FRONTX_AUTH=1 npm run dev:all`.
+
 ## The development provider
 
 `src-app/app/auth/devMockAuthProvider.ts` is development only, like mock
-mode. `src-app/app/auth/devAuth.ts` holds it behind `import.meta.env.DEV`
-together with the plugin list and the trigger wiring, and both entries call
-that one module, so a production build carries no provider and no auth
-plugin, and it wires no trigger; the one thing it still does
-there is remove a sign-in entry the page-load address named
+mode. `src-app/app/auth/devAuth.ts` holds it behind `import.meta.env.DEV` and
+the `VITE_FRONTX_AUTH=1` switch together with the plugin list and the trigger
+wiring, and both entries call that one module, so a production build carries
+no provider and no auth plugin, and it wires no trigger; the one thing it
+still does there is remove a sign-in entry the page-load address named
 (`removeSignInEntryAtPageLoad`), since the modal that entry mounts has no
 `sign_in` behind it to close it. It accepts any non-empty credentials and
 keeps a bearer session in `sessionStorage`, enough to walk the flow without a
 backend. A project replaces it with its own `AuthProvider` in that module and
-drops the `import.meta.env.DEV` condition there, which is what also turns the
-triggers on in a production build: they are wired whenever an auth config
-exists.
+drops that condition there, which is what also turns the triggers on in a
+production build: they are wired whenever an auth config exists.
 
 The mock REST plugin answers 200 to every request its mock map matches, and a
-request no key matches passes through to the network, so in development the
-signed-out start is the one way the flow is reached. A 401 in a project with
-its own backend is the other.
+request no key matches passes through to the network, so in development, with
+the switch on, the signed-out start is the one way the flow is reached. A 401
+in a project with its own backend is the other.
 
 ## Known gap: the Back button
 
@@ -330,11 +358,11 @@ expected, and none is needed for the flow itself to work.
   `SIGN_IN_ACTION_TIMEOUT_MS` changes when a sign-in legitimately takes longer
   than five minutes.
 - the auth config: in `src-app/app/auth/devAuth.ts`, `createDevMockAuthProvider()`
-  is replaced by the project's own `AuthProvider`, and the `import.meta.env.DEV`
-  condition on that line goes with it, so a production build carries the
-  provider and wires the triggers too. A project whose provider keeps a cookie
-  session adds `frontxApi` (the cookie origins and the CSRF header name) to that
-  same config object.
+  is replaced by the project's own `AuthProvider`, and the condition on that
+  line (`import.meta.env.DEV` and the `VITE_FRONTX_AUTH` switch) goes with it,
+  so a production build carries the provider and wires the triggers too. A
+  project whose provider keeps a cookie session adds `frontxApi` (the cookie
+  origins and the CSRF header name) to that same config object.
 
 `auth(authConfig)` reads that one config: it builds the shell's own REST
 transport from it and publishes the same `frontxApi` (and a custom

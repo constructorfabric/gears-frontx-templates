@@ -31,7 +31,10 @@ routed to the sign-in extension of the host shell's modal domain (the
 template's popup domain), which the shell already mounts from its own actions
 chain: add no screen, no menu item and no domain for it, and work from the
 `sign-in` guideline in the template-shell bundle and from `demo-mfe`'s sign-in
-modal (`src/screens/signin/`). This skill covers only what a signed-in user
+modal (`src/screens/signin/`). A project has no sign-in until it turns it on
+(the "Turning sign-in on" section of that guideline): add it only when the
+requested result needs people to sign in, and never for a screen that works
+the same for everyone. This skill covers only what a signed-in user
 opens from the menu.
 
 ## What template-mfe provides
