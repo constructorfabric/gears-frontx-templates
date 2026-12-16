@@ -1,9 +1,8 @@
 /**
  * The development auth provider of the shell.
  *
- * Development only, like mock mode: `main.tsx` and `main.no-uikit.tsx` pass it
- * to `presets.full({ auth })` behind `import.meta.env.DEV`, and a production
- * build carries neither it nor the auth plugin. A project replaces it with its
+ * Development only, like mock mode: `devAuth.ts` passes it to `auth()` only in
+ * a development run with `VITE_FRONTX_AUTH=1`. A project replaces it with its
  * own provider - the template only needs a session that exists, so the
  * sign-in flow can be walked without a backend.
  *

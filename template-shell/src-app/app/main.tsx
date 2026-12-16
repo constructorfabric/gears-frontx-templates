@@ -94,8 +94,8 @@ const app = createFrontX()
   .useAll(presets.full())
   .use(layout())
   // The development auth plugin (`app/auth/devAuth.ts`): that module passes
-  // no auth config outside development, so a production build carries no
-  // auth() plugin.
+  // no auth config unless a development run sets `VITE_FRONTX_AUTH=1`, so a
+  // production build and a default development start carry no `auth()` plugin.
   .use(devAuthPlugins())
   .use(microfrontends({
     typeSystem: gtsPlugin,

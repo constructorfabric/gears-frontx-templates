@@ -234,19 +234,14 @@ export function getMFEPackages(mfePackagesDir: string = MFE_PACKAGES_DIR): MfeDi
     const pkgJsonPath = join(mfePackagesDir, entry.name, 'package.json');
     if (!existsSync(pkgJsonPath)) continue;
 
-    try {
-      const pkgJson: unknown = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'));
-      const portMatch = portSourceScript(pkgJson).match(/--port\s+(\d+)/);
+    const port = declaredPreviewPort(join(mfePackagesDir, entry.name));
 
-      if (!portMatch) {
-        console.warn(`⚠️  Could not find --port in scripts for ${entry.name}, skipping`);
-        continue;
-      }
-
-      packages.push({ name: entry.name, port: parseInt(portMatch[1], 10) });
-    } catch (e) {
-      console.warn(`⚠️  Failed to read package.json for ${entry.name}:`, e);
+    if (port === undefined) {
+      console.warn(`⚠️  Could not find --port in scripts for ${entry.name}, skipping`);
+      continue;
     }
+
+    packages.push({ name: entry.name, port });
   }
 
   return { packages, skippedExamples };

@@ -22,6 +22,10 @@ import type { RawEnrichedMfeJson } from './types.js';
  *   4. The package's own preview server: localhost at the `--port` its preview
  *      (or dev) script declares
  *   5. "/" for a package that declares no port
+ *
+ * An authored remoteEntry wins over the preview port, so a package that authors
+ * one must keep its port equal to the `--port` of its preview script: `dev:all`
+ * serves the package at the script's port.
  */
 export function resolvePublicPath(
   mfeJson: RawEnrichedMfeJson,

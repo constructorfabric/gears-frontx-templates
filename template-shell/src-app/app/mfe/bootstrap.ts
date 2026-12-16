@@ -503,7 +503,7 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
 
   if (records.length === 0) {
     console.info(
-      `[MFE Bootstrap] ${BOOT_FILE} lists no MFE packages: this project has no screen package yet. Add one, then restart \`npm run dev:all\`.`,
+      `[MFE Bootstrap] ${BOOT_FILE} lists no MFE packages: this project has no screen package yet.`,
     );
     return;
   }

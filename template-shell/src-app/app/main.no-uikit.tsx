@@ -32,8 +32,9 @@ const app = createFrontX()
   .useAll(presets.full())
   .use(layout())
   // The development auth plugin (`app/auth/devAuth.ts`): that module passes
-  // no auth config outside development, so a production build carries no
-  // auth() plugin. The trigger only becomes observable
+  // no auth config unless a development run sets `VITE_FRONTX_AUTH=1`, so a
+  // production build and a default development start carry no `auth()` plugin.
+  // The trigger only becomes observable
   // once the project adds the microfrontends plugin, since the chain needs the
   // domains it registers; until then both triggers are wired and simply send
   // nothing.

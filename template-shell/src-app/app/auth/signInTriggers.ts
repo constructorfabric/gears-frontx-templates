@@ -8,7 +8,8 @@
  * when the chain is sent.
  *
  * Both triggers exist only where the development auth provider is wired
- * (`main.tsx`, `main.no-uikit.tsx`, behind `import.meta.env.DEV`). A production
+ * (`main.tsx`, `main.no-uikit.tsx`, behind `import.meta.env.DEV` and
+ * `VITE_FRONTX_AUTH=1` (`devAuth.ts`)). A production
  * build passes no provider and wires no trigger; the one thing it still runs
  * here is `removeSignInEntryAtPageLoad`, which removes a sign-in entry the
  * page-load address named.
