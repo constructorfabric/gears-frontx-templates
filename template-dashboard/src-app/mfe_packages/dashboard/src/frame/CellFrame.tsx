@@ -468,11 +468,13 @@ function DescriptionLine({ text }: { text: string }) {
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
   // A drag that started on the line to select part of its text ends in a click on it: that click has selected, and
-  // does not also toggle the line. Any other click toggles, and Enter and Space stay the keyboard path.
+  // does not also toggle the line. Any other click toggles, and Enter and Space stay the keyboard path. Inside a shadow
+  // root the document's selection is retargeted to the shadow host, so the line's own root answers when it can.
   const onClick = () => {
     const element = line.current;
-    const selection = element?.ownerDocument.getSelection();
     if (!element) return toggle();
+    const root = element.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
+    const selection = typeof root.getSelection === 'function' ? root.getSelection() : element.ownerDocument.getSelection();
     if (selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode)) return;
     toggle();
   };
