@@ -144,7 +144,7 @@ Pass `cellActions` to put the product's own buttons on a cell and on its larger 
 import { TableIcon } from 'lucide-react';
 import { Dashboard, DashboardRoot, fetchHost, type CellAction, type CellActionTarget } from '@gears-frontx/frontx-dashboard-root';
 
-const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json' }) });
+const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json', widgetList: '/widgets/widgets.json' }) });
 
 declare function openRows(widgetId: string): void;
 
@@ -175,7 +175,7 @@ Pass `onMarkPick` to receive the marks a viewer activates on a chart whose `dril
 ```tsx
 import { Dashboard, DashboardRoot, fetchHost, type MarkPick } from '@gears-frontx/frontx-dashboard-root';
 
-const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json' }) });
+const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json', widgetList: '/widgets/widgets.json' }) });
 
 declare function openRow(widgetId: string, row: number): void;
 
