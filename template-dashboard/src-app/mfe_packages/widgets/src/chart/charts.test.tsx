@@ -2353,6 +2353,25 @@ describe('treemap_chart', () => {
     }
   });
 
+  it('takes no tile beside the focused one in the same row for Up or Down, whose centre differs from it only by rounding', () => {
+    // The values 2, 1, 3, 3, 6, 2 in 419 by 414 draw the second and the sixth tile side by side along the bottom
+    // edge, as high as each other: their centres differ only in the last bits of the sums that place them. Neither
+    // lies below or above the other. Down from either goes to the third tile, whose centre lies lower, and Up from
+    // either to the first, the nearest tile above.
+    sized(419, 414);
+    const { container } = draw([2, 1, 3, 3, 6, 2].map((value, at) => ({ label: `v${at}`, value, group: null })));
+    const list = tiles(container);
+    const press = (from: number, key: string) => {
+      list[from].focus();
+      fireEvent.keyDown(list[from], { key });
+      return list.indexOf(document.activeElement as HTMLElement);
+    };
+    expect(press(1, 'ArrowDown'), 'Down from the second tile').toBe(2);
+    expect(press(5, 'ArrowDown'), 'Down from the sixth tile').toBe(2);
+    expect(press(1, 'ArrowUp'), 'Up from the second tile').toBe(0);
+    expect(press(5, 'ArrowUp'), 'Up from the sixth tile').toBe(0);
+  });
+
   // The sweep draws each layout once and walks the arrow keys over the drawn tile boxes with the key rule the
   // treemap's own key handler runs, so a few thousand layouts stay quick; the layouts above walk the keys in the DOM.
   // Right and Left are also held to the tiles as the DOM draws them, the order a screen reader reads: from each
