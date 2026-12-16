@@ -169,6 +169,9 @@ describe('survey-app.mjs', () => {
     ['a max-width beside an orientation', '@media (max-width : 800px) and (orientation: landscape) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['a max-width with text after its unit', '@media (max-width : 800px-extra) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['two max-widths joined by or', '@media ((max-width: 800px) or (max-width: 600px)) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['a max-width with white space between its number and unit', '@media (max-width: 800 px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['a second max-width after an and with no white space on either side', '@media (max-width: 800px)and(max-width: 600px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['two ungrouped max-widths joined by or', '@media (max-width: 800px) or (max-width: 600px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
   ])('keeps the menu button when the narrow menu rule stands under %s', (what, css) => {
     const app = writeProposalApp(tempDir());
     writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);
@@ -191,6 +194,7 @@ describe('survey-app.mjs', () => {
     ['a nested max-width that holds at the phone width', '@media (max-width: 800px) {\n  @media (max-width: 600px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
     ['a nested max-width wider than the outer one', '@media (max-width: 600px) {\n  @media screen and (max-width: 800px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
     ['two max-widths that both hold at the phone width', '@media (max-width: 600px) and (max-width: 800px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['two max-widths with no white space before their and', '@media (max-width:800px)and (max-width:600px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
   ])('draws the icon rail when the narrow menu rule stands under %s', (what, css) => {
     const rail = writeProposalApp(tempDir());
     writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), css);
