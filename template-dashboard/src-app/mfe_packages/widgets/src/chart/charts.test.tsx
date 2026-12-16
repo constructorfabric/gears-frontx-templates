@@ -2355,7 +2355,9 @@ describe('treemap_chart', () => {
 
   // The sweep draws each layout once and walks the arrow keys over the drawn tile boxes with the key rule the
   // treemap's own key handler runs, so a few thousand layouts stay quick; the layouts above walk the keys in the DOM.
-  it('reaches every tile from every tile by the arrows over a seeded sweep of flat and grouped layouts', () => {
+  // Right and Left are also held to the tiles as the DOM draws them, the order a screen reader reads: from each
+  // drawn tile, Right names the next drawn tile and Left the one before, held at the two ends.
+  it('reaches every tile from every tile by the arrows over a seeded sweep of flat and grouped layouts, Right and Left in drawn order', () => {
     let seed = 20261216;
     const random = () => {
       seed = (seed + 0x6d2b79f5) >>> 0;
@@ -2372,14 +2374,24 @@ describe('treemap_chart', () => {
       const height = 200 + Math.floor(random() * 400);
       sized(width, height);
       const { container, unmount } = draw(items);
-      const boxes = tiles(container)
+      const drawn = tiles(container);
+      const boxes = [...drawn]
         .sort((one, other) => Number(one.getAttribute('data-tile')) - Number(other.getAttribute('data-tile')))
         .map((tile) => {
           const [x, y, w, h] = boxOf(tile);
           return { x, y, width: w, height: h };
         });
+      // The key handler reads the focused tile's data-tile and focuses the tile that carries the index it gets back.
+      const drawnAt = drawn.map((tile) => Number(tile.getAttribute('data-tile')));
       unmount();
       if (boxes.length !== count) failures.push(`${count} items drew ${boxes.length} tiles`);
+      const name = () => `${items.map((item) => `${item.value}${item.group ? `:${item.group}` : ''}`).join(', ')} in ${width} by ${height}`;
+      for (const [place, at] of drawnAt.entries()) {
+        const right = drawnAt.indexOf(tileTowards(boxes, at, 'ArrowRight'));
+        const left = drawnAt.indexOf(tileTowards(boxes, at, 'ArrowLeft'));
+        if (right !== Math.min(place + 1, drawnAt.length - 1)) failures.push(`${name()}: Right from drawn tile ${place} goes to drawn tile ${right}`);
+        if (left !== Math.max(place - 1, 0)) failures.push(`${name()}: Left from drawn tile ${place} goes to drawn tile ${left}`);
+      }
       for (const start of boxes.keys()) {
         const reached = new Set([start]);
         const queue = [start];
@@ -2390,7 +2402,7 @@ describe('treemap_chart', () => {
             if (!reached.has(to)) reached.add(to) && queue.push(to);
           }
         }
-        if (reached.size < boxes.length) failures.push(`${items.map((item) => `${item.value}${item.group ? `:${item.group}` : ''}`).join(', ')} in ${width} by ${height}: ${reached.size} of ${boxes.length} from ${start}`);
+        if (reached.size < boxes.length) failures.push(`${name()}: ${reached.size} of ${boxes.length} from ${start}`);
       }
     }
     expect(failures).toEqual([]);
