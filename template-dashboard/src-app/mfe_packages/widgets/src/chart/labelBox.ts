@@ -33,17 +33,18 @@ export interface PlotBox {
  * wide and VALUE_LABEL_HEIGHT high, plus VALUE_LABEL_GAP of room, standing over its anchor on an upright chart,
  * its foot VALUE_LABEL_OFFSET over the anchor, and right of it on a horizontal one. `below` turns the box to the
  * side a bar that grows the other way writes its value label on: under its anchor on an upright chart, and left of
- * it, as far off, on a horizontal one. The shape a point label and a bar value label share, so the chart seeds the
+ * it on a horizontal one, ending VALUE_LABEL_OFFSET left of the anchor where Recharts ends the text. The shape a point label and a bar value label share, so the chart seeds the
  * labels written before its point labels with the same boxes.
  */
 export function valueLabelBox(text: string, x: number, y: number, horizontal: boolean, below = false): LabelBox {
   const width = text.length * LABEL_CHAR_WIDTH + VALUE_LABEL_GAP;
   const height = VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP;
-  // The end label of a horizontal chart stands this far right of its point, and so does a point label; a negative
-  // bar's right label stands as far left of its end, where Recharts turns it over.
+  // The end label of a horizontal chart stands this far right of its point, and so does a point label. A negative
+  // bar's right label is turned over by Recharts: its text ends one offset left of the bar end (text-anchor end,
+  // measured in Chromium on Recharts 3.10.1), so the box ends there and reaches the text's width to the left.
   if (horizontal) {
     return below
-      ? { left: x - 2 * VALUE_LABEL_OFFSET - width, right: x - 2 * VALUE_LABEL_OFFSET, top: y - height / 2, bottom: y + height / 2 }
+      ? { left: x - VALUE_LABEL_OFFSET - width, right: x - VALUE_LABEL_OFFSET, top: y - height / 2, bottom: y + height / 2 }
       : { left: x + 2 * VALUE_LABEL_OFFSET, right: x + 2 * VALUE_LABEL_OFFSET + width, top: y - height / 2, bottom: y + height / 2 };
   }
   return below
