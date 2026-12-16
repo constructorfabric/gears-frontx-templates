@@ -732,9 +732,15 @@ function parseKitCss(full) {
 
 /** The deepest nesting of @media rules the survey reads; past it the rest of the file is skipped. */
 export const MEDIA_DEPTH_CAP = 32;
+/** The unconditional block at-rules that hold style rules: they apply wherever the frame outside them applies, so
+ * their rules keep the max-width of that frame. */
+const UNCONDITIONAL_AT_RULES = new Set(['@layer', '@scope', '@starting-style']);
+/** The conditional block at-rules that hold style rules: their condition may be false on the phone, so their rules
+ * hold no max-width the survey knows. */
+const CONDITIONAL_AT_RULES = new Set(['@supports', '@container', '@document']);
 /** The block at-rules that hold style rules: each opens a frame like a non-min-width @media does, with media
  * 'other'; for @layer too, because the survey does not model the cascade layers. */
-const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@scope', '@starting-style', '@document']);
+const RULE_HOLDING_AT_RULES = new Set([...UNCONDITIONAL_AT_RULES, ...CONDITIONAL_AT_RULES]);
 
 /** One (max-width: N unit) of a condition the survey reads: N with digits on at least one side of an optional point,
  * the unit px, rem or em right after N with no white space between them (`800 px` is not a CSS length, so the
@@ -859,13 +865,14 @@ function parseCssRules(css, file = '', full = null) {
           // before it), rem and em read as N * 16 px, the smallest bound read.
           // Everything else (a comma list, or, not, another media type, min-width, range syntax, another feature, any
           // other value) is unread, so the survey keeps the stock menu button. A nested @media keeps the smaller of
-          // the outer and inner widths when both read, and none when either does not; a rule-holding block at-rule
-          // keeps the max of the frame outside.
+          // the outer and inner widths when both read, and none when either does not. An unconditional block at-rule
+          // (UNCONDITIONAL_AT_RULES) keeps the max of the frame outside; a conditional one (CONDITIONAL_AT_RULES), whose
+          // condition may be false, and any at-rule named in neither list hold none.
           const condition = f.selector.slice(name.length).trim();
           const ownMax = atMedia && MAX_WIDTH_CONDITION.test(condition)
             ? Math.min(...[...condition.matchAll(MAX_WIDTH_BOUND)].map((m) => Number(m[1]) * (m[2].toLowerCase() === 'px' ? 1 : 16)))
             : undefined;
-          const max = !atMedia ? f.max
+          const max = !atMedia ? (UNCONDITIONAL_AT_RULES.has(name) ? f.max : undefined)
             : f.media === null ? ownMax
             : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
           f.depth = 1;
@@ -1789,22 +1796,27 @@ function selectorList(selector) {
   return selectors.filter(Boolean);
 }
 
-/** The selector without its attribute selectors and functional pseudo-classes: what a combinator is read from, since a space or a combinator character inside one names no second element, and a state of the menu itself (an attribute, a :not) is no second element. The innermost arguments go first and the pass repeats until the string stops changing, so an argument that holds a functional pseudo-class of its own (`:not(:is(.a) .b)`) goes in its turn and leaves no outer argument behind. */
+/** The selector without its attribute selectors and functional pseudo-classes: what a combinator is read from, since a space or a combinator character inside one names no second element, and a state of the menu itself (an attribute, a :not) is no second element. One pass drops every parenthesized argument, nested ones included (`:not(:is(.a) .b)` goes whole), and keeps the text outside: each "(" records where the kept text stood, and its matching ")" cuts the kept text back there. A ")" with no "(" open stays, and so does a "(" never closed, with the text after it less any argument closed inside it. The pass is linear in the selector's length, whatever its nesting depth. */
 const ownSelector = (selector) => {
-  let own = selector.replace(/\[[^\]]*\]/g, '');
-  for (let previous = null; previous !== own; ) {
-    previous = own;
-    own = own.replace(/\([^()]*\)/g, '');
+  const kept = [];
+  const opens = [];
+  for (const ch of selector.replace(/\[[^\]]*\]/g, '')) {
+    if (ch === '(') { opens.push(kept.length); kept.push(ch); }
+    else if (ch === ')' && opens.length > 0) kept.length = opens.pop();
+    else kept.push(ch);
   }
-  return own.trim();
+  return kept.join('').trim();
 };
 
 /** A pseudo-element of the selector's subject: any double-colon pseudo-element, or the legacy single-colon before, after, first-line or first-letter. Such a pseudo-element draws no element box of its own in the layout, so a rule that styles it is no rail of the menu. */
 const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
 
 function railRuleOf(root, layoutDir) {
+  // Every rule of the layout CSS that holds on the phone and names the menu, in file order: the rail and the rules
+  // that may compete with it.
+  const phoneMenuRules = [];
   for (const file of walk(layoutDir, (f) => /\.css$/i.test(f))) {
-    const hit = cssRules(file, rel(root, file)).flatMap((r) => {
+    phoneMenuRules.push(...cssRules(file, rel(root, file)).flatMap((r) => {
       if (r.max === undefined || r.max < PHONE_WIDTH) return [];
       // The selector of the list that names the menu by itself, if any: that
       // is the one the text names, whether it stands first or later.
@@ -1819,11 +1831,16 @@ function railRuleOf(root, layoutDir) {
       });
       if (named === undefined) return [];
       const width = toPx(r.decls.get('width') ?? '');
-      return width !== null && width > 0 && width <= RAIL_MAX_PX ? [{ rule: r, named }] : [];
-    })[0];
-    if (hit) return `${rel(root, file)} ${hit.named} width ${hit.rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${hit.rule.max} px`;
+      return [{ rule: r, named, file, rail: width !== null && width > 0 && width <= RAIL_MAX_PX }];
+    }));
   }
-  return null;
+  const hit = phoneMenuRules.find((m) => m.rail);
+  if (!hit) return null;
+  // This is a conservative rule: any other phone rule for the same menu selector that sets a width no rail has (one
+  // the survey cannot read, 0, or above RAIL_MAX_PX) may win the cascade, so the survey draws no rail, without
+  // weighing specificity or the order of the rules across files.
+  if (phoneMenuRules.some((m) => m !== hit && m.named === hit.named && m.rule.decls.has('width') && !m.rail)) return null;
+  return `${rel(root, hit.file)} ${hit.named} width ${hit.rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${hit.rule.max} px`;
 }
 
 /**

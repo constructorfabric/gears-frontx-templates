@@ -201,6 +201,55 @@ describe('survey-app.mjs', () => {
     expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
   });
 
+  // A conditional block at-rule (@supports, @container) inside a max-width @media may be false on the phone, so its
+  // rules hold no max-width the survey knows; an at-rule the survey does not name holds none either. An unconditional
+  // one (@layer) keeps the max-width of the @media outside it.
+  it.each([
+    ['a @supports whose condition may be false', '@media (max-width: 800px) {\n  @supports (display: nonexistent) {\n    .menuSlot { width: 56px; }\n  }\n}\n'],
+    ['a @container whose condition may be false', '@media (max-width: 800px) {\n  @container (min-width: 2000px) {\n    .menuSlot { width: 56px; }\n  }\n}\n'],
+    ['an at-rule the survey does not name', '@media (max-width: 800px) {\n  @foo {\n    .menuSlot { width: 56px; }\n  }\n}\n'],
+  ])('keeps the menu button when the narrow menu rule stands in %s inside a max-width @media', (what, css) => {
+    const app = writeProposalApp(tempDir());
+    writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);
+    expect(survey.survey(app).chrome.phone, what).toBe('menu-button');
+  });
+
+  it('draws the icon rail when the narrow menu rule stands in a @layer inside a max-width @media', () => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 800px) {\n  @layer base {\n    .menuSlot { width: 56px; }\n  }\n}\n');
+    expect(survey.survey(rail).chrome.phone).toBe('icon-rail');
+  });
+
+  // Another rule for the same menu selector that holds on the phone and sets a width no rail has may win the cascade,
+  // so the survey draws no rail, in either order. One rail rule alone still draws it.
+  it.each([
+    ['the rail width first', '@media (max-width: 800px) {\n  .menuSlot { width: 56px; }\n  .menuSlot { width: 240px; }\n}\n'],
+    ['the wide width first', '@media (max-width: 800px) {\n  .menuSlot { width: 240px; }\n  .menuSlot { width: 56px; }\n}\n'],
+  ])('keeps the menu button when two phone rules set the menu width, %s', (what, css) => {
+    const app = writeProposalApp(tempDir());
+    writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);
+    expect(survey.survey(app).chrome.phone, what).toBe('menu-button');
+  });
+
+  it('draws the icon rail from one phone rule that sets the menu width to 56px', () => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), '@media (max-width: 800px) {\n  .menuSlot { width: 56px; }\n}\n');
+    expect(survey.survey(rail).chrome.phone).toBe('icon-rail');
+  });
+
+  // The selector's functional arguments go in one pass, so a selector nested 16000 levels deep is read at once. The
+  // bar is far above a normal run, which takes a few milliseconds.
+  it('reads a menu selector with 16000 nested :is() levels quickly', () => {
+    const app = writeProposalApp(tempDir());
+    const deep = `.menuSlot${':is('.repeat(16000)}.open${')'.repeat(16000)}`;
+    writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), `@media (max-width: 800px) {\n  ${deep} { width: 56px; }\n}\n`);
+    const started = performance.now();
+    const result = survey.survey(app);
+    const took = performance.now() - started;
+    expect(result.chrome.phone).toBe('icon-rail');
+    expect(took, 'milliseconds for the survey').toBeLessThan(500);
+  });
+
   it('draws the icon rail from the stock template-shell layout CSS', () => {
     const rail = writeProposalApp(tempDir());
     const stock = readFileSync(path.join(here, '../../template-shell/src-app/app/layout/Layout.module.css'), 'utf8');
