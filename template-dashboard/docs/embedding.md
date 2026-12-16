@@ -321,7 +321,7 @@ Pass `onFailure` to hear of each failure the viewer sees, for example to count t
 ```tsx
 import { Dashboard, DashboardRoot, fetchHost, type FailureReport } from '@gears-frontx/frontx-dashboard-root';
 
-const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json' }) });
+const dashboards = new DashboardRoot({ host: fetchHost({ fileUrl: '/analytics/dashboards.gts.json', widgetList: '/widgets/widgets.json' }) });
 
 declare function track(event: string, fields: Record<string, string | boolean>): void;
 

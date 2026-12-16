@@ -122,10 +122,10 @@ export function mock(config?: MockPluginConfig): FrontXPlugin {
         // `enabledByDefault: false` is a decision, not a gap), while services
         // with mock plugins registered would answer nothing but network
         // requests. One line at start tells the visit, naming the host and
-        // the option that turns mock mode on (issue 113, point 31). A plugin
-        // whose onInit ran earlier may have turned mock mode on in the store,
-        // which the mock effects synced the plugins from: then it is on, and
-        // the line stays out.
+        // the option that turns mock mode on. A plugin whose onInit ran
+        // earlier may have turned mock mode on in the store, which the mock
+        // effects synced the plugins from: then it is on, and the line stays
+        // out.
         console.warn(
           `[mock] Mock mode is off on this host (${window.location.hostname}): mock mode is on by default only on local hosts (localhost, 127.0.0.1, *.local), and services with mock plugins are registered. Pass mock({ enabledByDefault: true }) to turn mock mode on here.`,
         );
