@@ -31,15 +31,21 @@ export interface PlotBox {
 /**
  * The box a micro label covers, without judging it: the text is estimated as its characters by LABEL_CHAR_WIDTH
  * wide and VALUE_LABEL_HEIGHT high, plus VALUE_LABEL_GAP of room, standing over its anchor on an upright chart,
- * its foot VALUE_LABEL_OFFSET over the anchor, and right of it on a horizontal one. `below` turns an upright box
- * under its anchor instead, where a bar that grows downwards writes its value label. The shape a point label and
- * a bar value label share, so the chart seeds the labels written before its point labels with the same boxes.
+ * its foot VALUE_LABEL_OFFSET over the anchor, and right of it on a horizontal one. `below` turns the box to the
+ * side a bar that grows the other way writes its value label on: under its anchor on an upright chart, and left of
+ * it, as far off, on a horizontal one. The shape a point label and a bar value label share, so the chart seeds the
+ * labels written before its point labels with the same boxes.
  */
 export function valueLabelBox(text: string, x: number, y: number, horizontal: boolean, below = false): LabelBox {
   const width = text.length * LABEL_CHAR_WIDTH + VALUE_LABEL_GAP;
   const height = VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP;
-  // The end label of a horizontal chart stands this far right of its point, and so does a point label.
-  if (horizontal) return { left: x + 2 * VALUE_LABEL_OFFSET, right: x + 2 * VALUE_LABEL_OFFSET + width, top: y - height / 2, bottom: y + height / 2 };
+  // The end label of a horizontal chart stands this far right of its point, and so does a point label; a negative
+  // bar's right label stands as far left of its end, where Recharts turns it over.
+  if (horizontal) {
+    return below
+      ? { left: x - 2 * VALUE_LABEL_OFFSET - width, right: x - 2 * VALUE_LABEL_OFFSET, top: y - height / 2, bottom: y + height / 2 }
+      : { left: x + 2 * VALUE_LABEL_OFFSET, right: x + 2 * VALUE_LABEL_OFFSET + width, top: y - height / 2, bottom: y + height / 2 };
+  }
   return below
     ? { left: x - width / 2, right: x + width / 2, top: y + VALUE_LABEL_OFFSET, bottom: y + VALUE_LABEL_OFFSET + height }
     : { left: x - width / 2, right: x + width / 2, top: y - VALUE_LABEL_OFFSET - height, bottom: y - VALUE_LABEL_OFFSET };
