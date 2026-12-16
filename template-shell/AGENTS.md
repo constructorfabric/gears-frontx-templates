@@ -1,13 +1,13 @@
 # For coding agents
 
-This is a FrontX application: a host shell (`src-app/app/`) that mounts screens from microfrontend packages (`src-app/mfe_packages/<name>/`). A screen is a package of its own. Read this file first, then the one document the task needs.
+This is a FrontX application: a host shell (`src-app/app/`) that mounts screens from microfrontend packages (`src-app/mfe_packages/<name>/`). A screen is a package of its own. Read this file first, then the documents the task needs.
 
 ## Run it
 
 - `npm install`
 - `npm run dev:all` builds the packages, starts the host and one preview server per screen package, and prints the host address.
 
-A fresh project has no screens yet: the menu says so. That is the starting state, not an error.
+A fresh project has no screens yet: the menu says so. That is the starting state, not an error. The packages already under `src-app/mfe_packages/` (`_blank-mfe`, `demo-mfe` and the fixtures) are the template's examples: they are left out of the running application, and `_blank-mfe` is the scaffold a new screen is copied from.
 
 ## Add a screen
 

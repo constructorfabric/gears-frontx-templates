@@ -105,9 +105,11 @@ opens from the menu.
    `src-app/mfe_packages/*/package.json`, which `dev:all` also reads), and pick the
    next free port in the range the project already uses. Only when the project has
    no MFE package of its own yet (only the template's examples: `demo-mfe` on
-   `3001`, `_blank-mfe` on `3099`, the widgets fixtures on `3201`/`3202`), use the
+   `3001`, `_blank-mfe` on `3099`, `lazy-import-fixture` on `3301`, the widgets
+   fixtures on `3201`/`3202`), use the
    default slots `3010`, `3020`, and so on. Set it in both the `dev`
-   (`vite --port {port}`) and `preview` (`vite preview --port {port}`) scripts of the
+   (`vite build && vite preview --port {port}`) and `preview`
+   (`vite preview --port {port}`) scripts of the
    copied package's `package.json` (the `_blank-mfe` copy ships `3099`). `mfe.json`
    carries no port. `dev:all` needs `--port <N>` literally in those scripts.
 3. **Check the federation identity**: the Module Federation name derives from
@@ -176,7 +178,11 @@ opens from the menu.
    joins the host's shared `QueryClient` without owning a second one. Each API
    service gets one service-level test beside its mock-map test, modelled on
    `_blank-mfe/src/api/_BlankApiService.test.ts`: `attachRegisteredRestMocks(service)`,
-   then each endpoint's `fetch()`, asserting the mocked payload. A map test only
+   then each endpoint's `fetch()`, asserting the mocked payload. Mock mode is on
+   by default when the app runs on localhost, so a screen with a mock for each
+   call works with no backend. A screen that uses `useApiMutation` needs that
+   hook mocked in the scaffold's `HomeScreen.test.tsx` and `lifecycle.test.tsx`
+   beside the existing `useApiQuery` mock. A map test only
    calls the factory, so a key that misses the URL the service really sends
    passes it while the screen renders empty.
 
@@ -312,7 +318,10 @@ opens from the menu.
    after steps 1-4, so the copy, its rename and the install are complete before
    it starts: a copy that lands during this build is a duplicate workspace and
    the build exits 1 with `EDUPLICATEWORKSPACE`.
-9. **Publish the package list** - run `npm run packages:publish` so the host's
+9. **Publish the package list** - `npm run dev:all` builds the package and
+   publishes the list itself, so with `dev:all` this step needs nothing. To
+   publish without starting the servers, run `npm run build:mfes` and then
+   `npm run packages:publish`, so the host's
    `public/generated-packages.json` picks up the new package (dev mode, `publicPath`
    = the MFE's preview address, `localhost` at the port the package's `preview`
    script declares); this step is mandatory before the new MFE is
