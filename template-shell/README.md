@@ -229,7 +229,8 @@ fetches the manifest of the package list it booted with. The file served there i
 bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
 `units`, `lists`; no wrapper keys), written with the corrected
 `metaData.publicPath`: in `dist/` it is `mfe/<package>/`; in the dev `public/` it
-is the MFE's preview-server address, `localhost` at the port the package's
+is the MFE's preview-server address: the origin of `manifest.remoteEntry` when
+its `mfe.json` authors one, otherwise `localhost` at the port the package's
 `preview` script declares. A menu-label dictionary is never resolved
 from an MFE's location, manifest or `publicPath`: each dictionary is listed as
 `{ language, url }` with an explicit address written next to the package list

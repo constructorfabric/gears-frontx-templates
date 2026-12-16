@@ -87,13 +87,16 @@ function portSourceScript(packageJson: unknown): string {
 
 /** The `--port` the package's preview (or dev) script declares, read as `dev:all` reads it. */
 export function declaredPreviewPort(packagePath: string): number | undefined {
+  let text: string;
   try {
-    const packageJson: unknown = JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf-8'));
-    const match = /--port\s+(\d+)/.exec(portSourceScript(packageJson));
-    return match ? Number.parseInt(match[1], 10) : undefined;
-  } catch {
-    return undefined;
+    text = readFileSync(join(packagePath, 'package.json'), 'utf-8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
   }
+  const packageJson: unknown = JSON.parse(text);
+  const match = /--port\s+(\d+)/.exec(portSourceScript(packageJson));
+  return match ? Number.parseInt(match[1], 10) : undefined;
 }
 
 /**
@@ -234,7 +237,13 @@ export function getMFEPackages(mfePackagesDir: string = MFE_PACKAGES_DIR): MfeDi
     const pkgJsonPath = join(mfePackagesDir, entry.name, 'package.json');
     if (!existsSync(pkgJsonPath)) continue;
 
-    const port = declaredPreviewPort(join(mfePackagesDir, entry.name));
+    let port: number | undefined;
+    try {
+      port = declaredPreviewPort(join(mfePackagesDir, entry.name));
+    } catch (e) {
+      console.warn(`⚠️  Failed to read package.json for ${entry.name}:`, e);
+      continue;
+    }
 
     if (port === undefined) {
       console.warn(`⚠️  Could not find --port in scripts for ${entry.name}, skipping`);

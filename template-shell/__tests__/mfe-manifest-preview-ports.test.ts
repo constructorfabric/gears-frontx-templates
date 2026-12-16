@@ -22,7 +22,7 @@
  * script with its command line, as `dev:all` does.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -173,6 +173,26 @@ describe('the dev package list for a package without an authored address', () =>
     expect(publicPaths()).toEqual(['http://localhost:3457/']);
   });
 
+  it('addresses a package whose authored remoteEntry does not parse at the port its preview script declares', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    builtPackage('billing-mfe', 'not a url', 'billing_mfe', 'auto', { preview: 'vite preview --port 3456' });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['http://localhost:3456/']);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0][0]).toContain('Cannot parse remoteEntry URL');
+  });
+
+  it('keeps the "/" fallback for a package whose package.json does not parse', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto');
+    writeFileSync(join(mfePackagesDir, 'billing-mfe', 'package.json'), '{ not json');
+
+    generate();
+
+    expect(publicPaths()).toEqual(['/']);
+  });
+
   it('keeps the "/" fallback for a package whose scripts declare no port', () => {
     builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', { preview: 'vite preview', dev: 'vite dev' });
 
@@ -193,6 +213,14 @@ describe('the dev package list for a package without an authored address', () =>
 });
 
 describe('the dev package list with a moved preview', () => {
+  it('moves the port of a package addressed at the port its preview script declares', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', { preview: 'vite preview --port 3456' });
+
+    generate(new Map([['billing-mfe', 51234]]));
+
+    expect(publicPaths()).toEqual(['http://localhost:51234/']);
+  });
+
   it('moves only the port of the named package and leaves every other byte as it was', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
     builtPackage('orders-mfe', 'http://localhost:3011/assets/remoteEntry.js');

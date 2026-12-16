@@ -71,14 +71,20 @@ export function resolvePublicPath(
       return `${new URL(remoteEntry).origin}/`;
     } catch {
       console.warn(
-        `[${packageDir}] Cannot parse remoteEntry URL "${remoteEntry}", defaulting publicPath to "/"`
+        `[${packageDir}] Cannot parse remoteEntry URL "${remoteEntry}", falling back to the --port of its preview script, or "/" when it declares none`
       );
     }
   }
 
   // No authored address: the package's own preview server, at the port its
   // preview script declares, which is where `dev:all` serves it.
-  const port = declaredPreviewPort(pkgPath);
+  let port: number | undefined;
+  try {
+    port = declaredPreviewPort(pkgPath);
+  } catch {
+    console.warn(`[${packageDir}] Cannot read the preview port from its package.json, defaulting publicPath to "/"`);
+    return '/';
+  }
   if (port !== undefined) return `http://${PREVIEW_HOST}:${port}/`;
 
   return '/';

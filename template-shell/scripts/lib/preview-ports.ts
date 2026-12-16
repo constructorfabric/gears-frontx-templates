@@ -82,7 +82,7 @@ export function sharedPreviewPortsMessage(shared: ReadonlyArray<{ port: number; 
   return [
     'Preview ports declared by more than one package:',
     ...shared.map(({ port, names }) => `  - port ${port}: ${names.join(', ')}`),
-    "Give each package its own --port in its preview script and run dev:all again.",
+    "Give each package its own --port in its preview script (and the same port in manifest.remoteEntry of its mfe.json, if it sets one) and run dev:all again.",
   ].join('\n');
 }
 
