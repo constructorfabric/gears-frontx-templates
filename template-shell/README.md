@@ -9,8 +9,11 @@ You are (typically) reading this inside a project that was scaffolded from this
 template with the FrontX CLI:
 
 ```bash
-frontx seed frontx-template-shell ./my-app
+frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
+frontx seed @gears-frontx/frontx-template-shell ./my-app
 ```
+
+Coding agents: start from [AGENTS.md](AGENTS.md).
 
 From here on, this repository is **your application**. This template gives you a
 working starting point; what you build on top is yours.
@@ -23,7 +26,7 @@ working starting point; what you build on top is yours.
 - **The MFE runtime, pre-wired** — screens are contributed by microfrontends and
   appear in the menu automatically; no central screen registry to maintain.
 - **Demo microfrontends** (`src-app/mfe_packages`, added separately via
-  [`frontx-template-mfe`](../template-mfe/README.md)) — `demo-mfe` (Hello World,
+  [`frontx-template-mfe`](src-app/mfe_packages/README.md)) - `demo-mfe` (Hello World,
   Profile, Current Theme, UIKit Elements, Widgets Host), a minimal `_blank-mfe`
   to copy from, and two widget fixtures. A shell-only seed has zero MFEs; the
   host, build, and package-list pipeline all work with none present. These ship to be
@@ -119,12 +122,13 @@ A shell-only seed has no MFEs yet, so `dev:all` just runs the host (it runs
 `packages:publish` after the MFE builds; restart `dev` or `dev:all` to pick up a
 rebuilt MFE), and
 `generated-packages.json` lists no packages — both expected, not
-errors. Add MFE packages with `frontx add frontx-template-mfe` (see
-[`template-mfe`](../template-mfe/README.md)), then run `npm install` again —
+errors. Add MFE packages with `frontx add @gears-frontx/frontx-template-mfe`
+(after `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`;
+see [`template-mfe`](src-app/mfe_packages/README.md)), then run `npm install` again -
 `add` changes what the workspace glob matches, so the lock must be
 regenerated — before their preview ports (`:3001` demo, `:3099` blank,
 `:3201`/`:3202` widget fixtures) come up alongside the host. Each preview
-server runs on exactly the port its package declares, because the dev manifest
+server runs on exactly the port its package's `preview` script declares, and the dev manifest
 `publicPath` points the host there: when two packages declare the same port or a declared
 port is taken, `dev:all` stops before building any screen package and names the
 port and the packages.
@@ -133,7 +137,10 @@ The FrontX ecosystem packages (`@gears-frontx/mfes`, `@gears-frontx/gts-plugin`,
 `@gears-frontx/api`) resolve from the npm registry at exact pinned versions.
 
 See **[QUICK_START.md](QUICK_START.md)** for the hands-on development workflow —
-creating screens and microfrontends, layout, state, styling, and commands.
+creating screens and microfrontends, layout, state, styling, and commands. A
+project starts with no sign-in;
+`.frontx/ai/@gears-frontx/frontx-template-shell/guidelines/sign-in.md` says how
+to turn it on when the project needs one.
 
 ## Project structure
 
@@ -147,8 +154,8 @@ my-app/
 │   │   ├── themes/          # Themes over the ui-kit palette
 │   │   ├── font.css         # Registers the kit's Inter face
 │   │   └── globals.css      # Base reset and global styles
-│   └── mfe_packages/        # Microfrontends (empty until `frontx add frontx-template-mfe`)
-├── src/                     # Shared solution lib (api, build, gts)
+│   └── mfe_packages/        # Microfrontends (empty until `frontx add @gears-frontx/frontx-template-mfe`)
+├── src/                     # Shared solution lib (api, gts, index.ts, layout-domain.ts)
 ├── packages/                # Solution packages: react, framework, state, i18n, studio, auth
 ├── public/                  # Static assets + generated-packages.json (dev), generated-menu-icons.json
 ├── scripts/                 # dev-all, build-mfes, packages:publish, menu icons
@@ -222,7 +229,8 @@ fetches the manifest of the package list it booted with. The file served there i
 bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
 `units`, `lists`; no wrapper keys), written with the corrected
 `metaData.publicPath`: in `dist/` it is `mfe/<package>/`; in the dev `public/` it
-is the MFE's preview-server address. A menu-label dictionary is never resolved
+is the MFE's preview-server address, `localhost` at the port the package's
+`preview` script declares. A menu-label dictionary is never resolved
 from an MFE's location, manifest or `publicPath`: each dictionary is listed as
 `{ language, url }` with an explicit address written next to the package list
 (production `mfe/<package>/<file>` relative to the boot file, dev the absolute
@@ -582,6 +590,6 @@ frontx upgrade . <targetVersion>
 ```
 
 > **Multi-template repositories.** `frontx upgrade` is not yet supported once a
-> second template has been added (e.g. after `frontx add frontx-template-mfe`) —
+> second template has been added (e.g. after `frontx add @gears-frontx/frontx-template-mfe`) -
 > it currently reads a single provenance record. Upgrading a shell+mfe project
 > is not supported in this release.

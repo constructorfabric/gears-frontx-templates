@@ -11,7 +11,7 @@ standard template. For an overview of what the template contains, see
 
 ```bash
 npm install
-npm run build:packages   # solution packages; the lib builds first via prebuild:packages
+npm run build:packages   # the solution workspace packages, built one after another
 npm run dev:all          # host + all MFE dev servers
 ```
 
@@ -20,7 +20,7 @@ Open **http://localhost:5173**. The host shell boots, fetches the package list
 are present under `src-app/mfe_packages/`. Until you add one the menu stays
 empty and `generated-packages.json` lists no packages - both expected.
 
-The packages [`frontx-template-mfe`](../template-mfe/README.md) contributes -
+The packages [`frontx-template-mfe`](src-app/mfe_packages/README.md) contributes -
 `demo-mfe` `:3001`, `_blank-mfe` `:3099`, widget fixtures `:3201` / `:3202` - do
 not change that: they are that template's own examples and stay out of your app,
 per `src-app/mfe_packages/README.md`.
@@ -28,6 +28,8 @@ per `src-app/mfe_packages/README.md`.
 > First paint may briefly show an empty menu - the MFE system registers screens
 > asynchronously after the package list loads, then the menu populates. An MFE's
 > manifest is fetched later, when the entry's package has no registered manifest, on a mount or on `load_ext`.
+
+Coding agents: start from [AGENTS.md](AGENTS.md).
 
 ## Project structure
 
@@ -46,7 +48,7 @@ src-app/
     ├── _blank-mfe/           # Minimal MFE - copy this to start a new one
     └── widgets-fixture-a|b/  # Widgets that mount into demo-mfe's widgets domain
 packages/                     # Solution packages: react, framework, state, i18n, studio, auth
-src/                          # Shared solution lib (api, build, gts)
+src/                          # Shared solution lib (api, gts, index.ts, layout-domain.ts)
 ```
 
 The `@` import alias resolves to `src-app/` (e.g. `@/app/components/ui/...`).
@@ -193,8 +195,10 @@ scaffold step deletes it.
 ## Add a microfrontend
 
 MFEs are the unit of composition. `_blank-mfe` (the copy-from scaffold) ships
-with [`frontx-template-mfe`](../template-mfe/README.md), not the shell - run
-`frontx add frontx-template-mfe` first if `src-app/mfe_packages/_blank-mfe`
+with [`frontx-template-mfe`](src-app/mfe_packages/README.md), not the shell - run
+`frontx add @gears-frontx/frontx-template-mfe` (after
+`frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`)
+first if `src-app/mfe_packages/_blank-mfe`
 isn't there yet, then `npm install` (the workspace glob picks up the new
 packages, so the lock must be regenerated). Start from the blank MFE:
 

@@ -29,8 +29,10 @@ Without an applied shell there is no host to mount into,
 even though `npm install` alone would succeed.
 
 ```bash
-frontx seed frontx-template-shell ./my-app
-frontx add frontx-template-mfe ./my-app
+frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
+frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main
+frontx seed @gears-frontx/frontx-template-shell ./my-app
+frontx add @gears-frontx/frontx-template-mfe ./my-app
 cd my-app && npm install   # required after every `add` — the workspace glob
                             # picks up the new packages, so the lock must be
                             # regenerated

@@ -40,8 +40,8 @@ each step names the concrete command or file template-mfe ships.
 
 3. **Edit package metadata**
    - `src-app/mfe_packages/{screenset}-mfe/package.json`:
-     - `dev`: `vite --port {port}`
-     - `preview`: `vite preview --port {port}`
+     - `dev`: `vite build && vite preview --port {port}` (as the scaffold ships it, with the new port)
+     - `preview`: `vite preview --port {port}` - the `preview` port is the one that addresses the package in development
    - `src-app/mfe_packages/{screenset}-mfe/vite.config.ts`:
      - No federation `name` to set — `vitePluginMfeGts` derives it from
        `package.json`'s `name` (`@gears-frontx/{screenset}-mfe` → `{screenset}Mfe`).
@@ -135,7 +135,8 @@ each step names the concrete command or file template-mfe ships.
    Without `--dist` this is the dev mode: it writes `public/generated-packages.json`
    (one record per MFE package, with a `manifestUrl` and no manifest) and each
    package's bare manifest to `public/mfe/<package>/mfe-manifest.<hash>.json`, with
-   `publicPath` the MFE's preview address; `dev` and `dev:all` run it after the MFE
+   `publicPath` the MFE's preview address, `localhost` at the port the package's
+   `preview` script declares; `dev` and `dev:all` run it after the MFE
    builds, so restart them to pick up a rebuilt MFE. To add the MFE to an
    already-built shell, run `npm run packages:publish -- --dist <shell dist>`
    instead; no shell rebuild is required. The shell fetches the MFE's manifest

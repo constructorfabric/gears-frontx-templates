@@ -312,7 +312,8 @@ opens from the menu.
    the build exits 1 with `EDUPLICATEWORKSPACE`.
 9. **Publish the package list** - run `npm run packages:publish` so the host's
    `public/generated-packages.json` picks up the new package (dev mode, `publicPath`
-   = the MFE's preview address); this step is mandatory before the new MFE is
+   = the MFE's preview address, `localhost` at the port the package's `preview`
+   script declares); this step is mandatory before the new MFE is
    discoverable at runtime. Menu icons are written by the separate
    `generate:menu-icons` script from the installed `@iconify-json` sets, which
    `build`, `dev` and `dev:all` run. To add the MFE to an already-built shell,
