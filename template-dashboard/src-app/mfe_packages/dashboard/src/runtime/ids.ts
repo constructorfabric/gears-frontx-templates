@@ -5,14 +5,13 @@
  * is persisted.
  */
 
-import { WIDGET_EXT_TYPE_ID } from '../contract';
+import { WIDGET_EXT_TYPE_ID, type Role } from '../contract';
 
 /** The template's own UUIDv5 namespace, used for extension ids and stamped data ids. */
 export const UUID_NAMESPACE = 'b3f7a1c2-4d6e-4f8a-9c1b-3e5d7f9a2b04';
 
 /** The role a widget instance plays in its cell. */
 export type { Role } from '../contract';
-import type { Role } from '../contract';
 
 function sha1(bytes: Uint8Array): Uint8Array {
   const words: number[] = [];
