@@ -1394,6 +1394,32 @@ describe('cartesian_chart point_labels', () => {
     expect(at('5')).toEqual(at('15'));
   });
 
+  it('auto judges a point label against a stacked bar value label at the running total an area under it starts', () => {
+    const rows = ['Mon', 'Tue', 'Wed'];
+    const data: CartesianData = {
+      series: [
+        { name: 'base', points: rows.map((x) => ({ x, y: 10 })) },
+        { name: 'extra', points: rows.map((x) => ({ x, y: 5 })) },
+        { name: 'use', points: rows.map((x) => ({ x, y: 5.5 })) },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'base', type: 'area', stack_group: 'all' }, { name: 'extra', type: 'bar', stack_group: 'all' }, { name: 'use', type: 'line' }],
+            value_labels: 'always',
+            point_labels: 'auto',
+          },
+          data,
+        }}
+      />,
+    );
+    // The bar stacks on the area, so it ends at 15 and writes its value there. The line's points at 5.5 stand far
+    // under that label, clear of it, so auto writes their labels.
+    expect(labelsOf(container).filter((label) => label.text === '5.5')).toHaveLength(3);
+  });
+
   /** The rows the composed chart draws from, which Recharts keeps out of the DOM: read from the React tree. */
   type FiberLike = { memoizedProps?: { data?: unknown }; return?: FiberLike };
   const chartRowsOf = (container: HTMLElement): Record<string, unknown>[] => {
