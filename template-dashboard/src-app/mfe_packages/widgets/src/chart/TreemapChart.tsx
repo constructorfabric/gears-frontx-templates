@@ -124,20 +124,27 @@ function squarified(values: number[], box: TileBox): TileBox[] {
 const TIE = 1e-6;
 
 /**
- * The tile an arrow key moves the roving index to, from the tile it holds: the nearest tile whose centre lies in
- * the key's direction from the focused tile's centre, judged by how far the move runs along the key's axis plus
- * how far it runs across it, so a tile beside the focused one wins over one far past it. Of two tiles as near, the
- * one less far across the axis wins, then the one less far along it, so an equal cost does not always fall to the
- * earlier tile and leave a tile no key reaches. Home and End take the first and the last tile of the treemap. The
- * tile is held when no tile lies in the direction.
+ * The tile a key moves the roving index to, from the tile it holds. Left and Right step to the previous and the next
+ * tile of the roving set, the order the tiles are drawn and read in (delivered order, or group by group), and hold
+ * at its first and last tile. Up and Down move to the nearest tile whose centre lies above or below the focused
+ * tile's centre, judged by how far the move runs along the vertical axis plus how far it runs across it, so a tile
+ * beside the focused one wins over one far past it; of two tiles as near, the one less far across wins, then the one
+ * less far along. Home and End take the first and the last tile.
+ *
+ * Left and Right do not move spatially, because a nearest-tile rule cannot promise that every tile is reached: in a
+ * squarified layout a tile can be the nearest one in no direction from any other tile, without a tie (the
+ * values 2, 1, 3, 3, 6, 2 in a 419 by 414 box leave the fifth tile so). Stepping through the roving set reaches
+ * every tile from every tile by construction, in the same order a screen reader reads them, while Up and Down keep
+ * the spatial move where the layout has rows above and below. The tile is held when no tile lies in the direction.
  */
-function tileTowards(boxes: TileBox[], from: number, key: string): number {
+export function tileTowards(boxes: TileBox[], from: number, key: string): number {
   if (boxes.length === 0) return from;
   if (key === 'Home') return 0;
   if (key === 'End') return boxes.length - 1;
-  if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown') return from;
-  const vertical = key === 'ArrowUp' || key === 'ArrowDown';
-  const forward = key === 'ArrowRight' || key === 'ArrowDown';
+  if (key === 'ArrowLeft') return Math.max(0, from - 1);
+  if (key === 'ArrowRight') return Math.min(boxes.length - 1, from + 1);
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return from;
+  const forward = key === 'ArrowDown';
   const here = boxes[Math.min(from, boxes.length - 1)];
   const centreX = here.x + here.width / 2;
   const centreY = here.y + here.height / 2;
@@ -147,12 +154,10 @@ function tileTowards(boxes: TileBox[], from: number, key: string): number {
   let bestAlong = Infinity;
   boxes.forEach((box, at) => {
     if (at === from) return;
-    const dx = box.x + box.width / 2 - centreX;
-    const dy = box.y + box.height / 2 - centreY;
-    const run = vertical ? dy : dx;
+    const run = box.y + box.height / 2 - centreY;
     if (forward ? run <= 0 : run >= 0) return;
     const along = Math.abs(run);
-    const aside = Math.abs(vertical ? dx : dy);
+    const aside = Math.abs(box.x + box.width / 2 - centreX);
     const cost = along + aside;
     const better =
       Math.abs(cost - bestCost) >= TIE ? cost < bestCost : Math.abs(aside - bestAside) >= TIE ? aside < bestAside : along < bestAlong - TIE;
@@ -377,8 +382,9 @@ export function TreemapChart({
   // group. Only the tiles with room are drawn, so only they are in the set; the group faces and headers stay out
   // of it, as they take no focus.
   const roving = (grouped ? groups.flatMap((group) => group.tiles) : flat).filter((tile) => hasRoom(tile.box));
-  // An arrow key moves the hold to the nearest tile in its direction, Home and End to the first and the last, and
-  // the focus follows the hold, which opens the tile's tooltip.
+  // Left and Right move the hold to the previous and the next tile of the set, Up and Down to the nearest tile
+  // above and below, Home and End to the first and the last, and the focus follows the hold, which opens the
+  // tile's tooltip.
   const onTileKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const key = event.key;
     if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
