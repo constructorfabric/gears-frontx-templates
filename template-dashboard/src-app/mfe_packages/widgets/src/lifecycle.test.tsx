@@ -3,7 +3,7 @@ import type { ActionHandler, ChildMfeBridge } from '@gears-frontx/mfes';
 import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGETS_DOMAIN_ID } from '@gears-frontx/frontx-dashboard-root/contract';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Popover, PopoverContent, PopoverTrigger } from '@gears-frontx/ui-kit';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { formatValue } from './format';
 import { createWidgetLifecycle } from './lifecycle';
@@ -182,6 +182,41 @@ describe('the pick_mark the widget sends', () => {
     // The second mount's own pick function sends through the second bridge.
     await act(async () => picks.at(-1)?.({ row: 1, values: ['y', 3] }));
     expect(chains).toEqual([['second', { action: { type: PICK_MARK_ACTION_ID, target: WIDGETS_DOMAIN_ID, payload: { extension: 'ext-9', role: 'cell', row: 1, values: ['y', 3] } } }]]);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it.each([
+    ['a mount again with no unmount between, as after a failed mount', 'mount'],
+    ['the unmount', 'unmount'],
+  ] as const)('sends nothing from a pick the widget makes in its own effect cleanup during %s', async (_name, teardown) => {
+    const chains: unknown[] = [];
+    // A widget that picks while React tears it down: its cleanup calls the pick function of its last render.
+    function PicksOnCleanup({ pick }: { pick: ((pick: { row: number; values: unknown[] }) => void) | undefined }) {
+      const latest = useRef(pick);
+      latest.current = pick;
+      useEffect(() => () => latest.current?.({ row: 0, values: ['x', 1] }), []);
+      return <output>drawn</output>;
+    }
+    const lifecycle = createWidgetLifecycle((_payload, context) => <PicksOnCleanup pick={context.pickMark} />);
+    const { shadow } = mountPoint();
+    const first = bridge();
+    (first.child as ChildMfeBridge & { executeActionsChain: (chain: unknown) => void }).executeActionsChain = (chain: unknown) => {
+      chains.push(['first', chain]);
+    };
+    await act(async () => lifecycle.mount(shadow, first.child, { extensionId: 'ext-9', domainId: 'domain-9' }));
+    await first.send({ render: {}, role: 'cell' });
+    expect(shadow.querySelector('output')?.textContent).toBe('drawn');
+    if (teardown === 'mount') {
+      const second = bridge();
+      (second.child as ChildMfeBridge & { executeActionsChain: (chain: unknown) => void }).executeActionsChain = (chain: unknown) => {
+        chains.push(['second', chain]);
+      };
+      await act(async () => lifecycle.mount(shadow, second.child, { extensionId: 'ext-9', domainId: 'domain-9' }));
+    } else {
+      await act(async () => lifecycle.unmount(shadow));
+    }
+    // The earlier mount's widget is gone by now: a pick it makes while it leaves is no pick of the cell.
+    expect(chains).toEqual([]);
     await act(async () => lifecycle.unmount(shadow));
   });
 
