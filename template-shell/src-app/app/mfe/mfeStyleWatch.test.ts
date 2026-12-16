@@ -1486,6 +1486,33 @@ describe('what the watch ends in the failed state', () => {
     expect(popover.matches(':popover-open')).toBe(false);
   });
 
+  it('still reports the failure and ends the rest when closing a dialog or hiding a popover throws', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const stuckDialog = modalDialogIn(host);
+    const dialog = modalDialogIn(host);
+    const stuck = shownPopoverIn(host);
+    const popover = shownPopoverIn(host);
+    // A browser throws NotSupportedError from hidePopover when a beforetoggle handler of the fragment removed the
+    // popover attribute, and a fragment's own close can throw too: neither may leave the failure unreported.
+    stuckDialog.close = () => {
+      throw new DOMException('closing failed', 'InvalidStateError');
+    };
+    stuck.hidePopover = () => {
+      throw new DOMException('Not a popover', 'NotSupportedError');
+    };
+
+    links[1].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    expect(dialog.matches(':modal')).toBe(false);
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
   it('leaves a dialog a failed fragment opened without modality open', async () => {
     const { slot, stop, lastState } = setup();
     stopWatch = stop;
