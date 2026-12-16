@@ -12,7 +12,7 @@ import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
-import { TreemapChart } from './TreemapChart';
+import { TreemapChart, tileTowards } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
 import { PlotTooltip } from './tooltip';
 import { seriesColor } from './palette';
@@ -2311,39 +2311,90 @@ describe('treemap_chart', () => {
     expect(tiles(container).map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
   });
 
-  // Only the tile the roving index holds takes the Tab stop, so a tile the arrows, Home and End never reach is out of
-  // the keyboard's reach. A walk over every key from every tile reached must reach them all, also where two tiles
-  // in a key's direction are as near as each other.
-  it('reaches every tile from the first by the arrows, Home and End', () => {
-    sized(350, 400);
-    const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
-    for (const values of [
-      [6, 2, 5, 7, 7, 1],
-      [1, 1, 1, 1, 1, 1, 1, 1, 1],
-      [9, 1, 1, 1, 1, 1, 1],
-      [5, 5, 3, 3, 2, 2, 1, 1],
-      [8, 4, 4, 2, 2, 2, 1],
-    ]) {
+  // Only the tile the roving index holds takes the Tab stop, so a tile the arrow keys never reach is out of the
+  // keyboard's reach. From every tile, the arrows alone must reach every other tile, whatever the layout: a
+  // nearest-tile rule can leave a tile no key leads to without any tie, so these layouts left one out before.
+  const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+  const unreachedOf = (container: HTMLElement) => {
+    const list = tiles(container);
+    const next = list.map((tile) =>
+      ARROWS.map((key) => {
+        tile.focus();
+        fireEvent.keyDown(tile, { key });
+        return list.indexOf(document.activeElement as HTMLElement);
+      }),
+    );
+    const unreached: string[] = [];
+    for (const start of list.keys()) {
+      const reached = new Set([start]);
+      const queue = [start];
+      while (queue.length > 0) for (const to of next[queue.shift()!]) if (to >= 0 && !reached.has(to)) reached.add(to) && queue.push(to);
+      for (const at of list.keys()) if (!reached.has(at)) unreached.push(`${at} from ${start}`);
+    }
+    return unreached;
+  };
+
+  it('reaches every tile from every tile by the arrows, in the layouts a nearest-tile rule left a tile out of', () => {
+    for (const [values, width, height] of [
+      [[6, 2, 5, 7, 7, 1], 350, 400],
+      [[2, 1, 3, 3, 6, 2], 419, 414],
+      [[6, 1, 1, 7, 1, 3, 4, 2, 6, 1, 1], 362, 593],
+      [[7, 2, 2, 2, 9, 9, 1, 1, 2], 390, 372],
+      [[2, 2, 7, 1, 2, 2, 8, 7, 4, 2], 224, 222],
+      [[1, 7, 7, 6, 1, 3, 3, 1, 3], 395, 249],
+      [[8, 1, 1, 2, 7, 7, 3, 4, 2, 2], 222, 220],
+      [[3, 1, 2, 9, 1, 6, 9, 2, 1, 2, 6, 7], 577, 368],
+    ] as [number[], number, number][]) {
+      sized(width, height);
       const { container, unmount } = draw(values.map((value, at) => ({ label: `v${at}`, value, group: null })));
-      const list = tiles(container);
-      const reached = new Set([0]);
-      const queue = [0];
-      while (queue.length > 0) {
-        const from = queue.shift()!;
-        for (const key of keys) {
-          list[from].focus();
-          fireEvent.keyDown(list[from], { key });
-          const to = list.indexOf(document.activeElement as HTMLElement);
-          if (to >= 0 && !reached.has(to)) {
-            reached.add(to);
-            queue.push(to);
-          }
-        }
-      }
-      expect([...reached].sort((one, other) => one - other), `tiles reached of ${values.join(', ')}`).toEqual(list.map((_, at) => at));
+      expect(tiles(container)).toHaveLength(values.length);
+      expect(unreachedOf(container), `${values.join(', ')} in ${width} by ${height}`).toEqual([]);
       unmount();
     }
   });
+
+  // The sweep draws each layout once and walks the arrow keys over the drawn tile boxes with the key rule the
+  // treemap's own key handler runs, so a few thousand layouts stay quick; the layouts above walk the keys in the DOM.
+  it('reaches every tile from every tile by the arrows over a seeded sweep of flat and grouped layouts', () => {
+    let seed = 20261216;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+    const failures: string[] = [];
+    for (let layout = 0; layout < 3000; layout += 1) {
+      const count = 2 + Math.floor(random() * 11);
+      const grouped = layout % 3 === 2;
+      const items = Array.from({ length: count }, (_, at) => ({ label: `v${at}`, value: 1 + Math.floor(random() * 9), group: grouped ? ['Web', 'Data', null][Math.floor(random() * 3)] : null }));
+      const width = 200 + Math.floor(random() * 400);
+      const height = 200 + Math.floor(random() * 400);
+      sized(width, height);
+      const { container, unmount } = draw(items);
+      const boxes = tiles(container)
+        .sort((one, other) => Number(one.getAttribute('data-tile')) - Number(other.getAttribute('data-tile')))
+        .map((tile) => {
+          const [x, y, w, h] = boxOf(tile);
+          return { x, y, width: w, height: h };
+        });
+      unmount();
+      if (boxes.length !== count) failures.push(`${count} items drew ${boxes.length} tiles`);
+      for (const start of boxes.keys()) {
+        const reached = new Set([start]);
+        const queue = [start];
+        while (queue.length > 0) {
+          const from = queue.shift()!;
+          for (const key of ARROWS) {
+            const to = tileTowards(boxes, from, key);
+            if (!reached.has(to)) reached.add(to) && queue.push(to);
+          }
+        }
+        if (reached.size < boxes.length) failures.push(`${items.map((item) => `${item.value}${item.group ? `:${item.group}` : ''}`).join(', ')} in ${width} by ${height}: ${reached.size} of ${boxes.length} from ${start}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
 
   it('keeps the drill-down tiles one Tab stop of buttons that the arrows move between', async () => {
     const user = userEvent.setup();
