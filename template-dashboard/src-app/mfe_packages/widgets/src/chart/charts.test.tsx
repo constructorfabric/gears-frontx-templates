@@ -2311,6 +2311,40 @@ describe('treemap_chart', () => {
     expect(tiles(container).map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
   });
 
+  // Only the tile the roving index holds takes the Tab stop, so a tile the arrows, Home and End never reach is out of
+  // the keyboard's reach. A walk over every key from every tile reached must reach them all, also where two tiles
+  // in a key's direction are as near as each other.
+  it('reaches every tile from the first by the arrows, Home and End', () => {
+    sized(350, 400);
+    const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+    for (const values of [
+      [6, 2, 5, 7, 7, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [9, 1, 1, 1, 1, 1, 1],
+      [5, 5, 3, 3, 2, 2, 1, 1],
+      [8, 4, 4, 2, 2, 2, 1],
+    ]) {
+      const { container, unmount } = draw(values.map((value, at) => ({ label: `v${at}`, value, group: null })));
+      const list = tiles(container);
+      const reached = new Set([0]);
+      const queue = [0];
+      while (queue.length > 0) {
+        const from = queue.shift()!;
+        for (const key of keys) {
+          list[from].focus();
+          fireEvent.keyDown(list[from], { key });
+          const to = list.indexOf(document.activeElement as HTMLElement);
+          if (to >= 0 && !reached.has(to)) {
+            reached.add(to);
+            queue.push(to);
+          }
+        }
+      }
+      expect([...reached].sort((one, other) => one - other), `tiles reached of ${values.join(', ')}`).toEqual(list.map((_, at) => at));
+      unmount();
+    }
+  });
+
   it('keeps the drill-down tiles one Tab stop of buttons that the arrows move between', async () => {
     const user = userEvent.setup();
     sized(100, 100);

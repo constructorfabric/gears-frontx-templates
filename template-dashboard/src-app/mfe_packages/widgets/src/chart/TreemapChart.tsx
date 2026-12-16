@@ -120,11 +120,16 @@ function squarified(values: number[], box: TileBox): TileBox[] {
   return tiles;
 }
 
+// Two move costs this close are one cost: the tile edges are sums of fractions.
+const TIE = 1e-6;
+
 /**
  * The tile an arrow key moves the roving index to, from the tile it holds: the nearest tile whose centre lies in
  * the key's direction from the focused tile's centre, judged by how far the move runs along the key's axis plus
- * how far it runs across it, so a tile beside the focused one wins over one far past it. Home and End take the
- * first and the last tile of the treemap. The tile is held when no tile lies in the direction.
+ * how far it runs across it, so a tile beside the focused one wins over one far past it. Of two tiles as near, the
+ * one less far across the axis wins, then the one less far along it, so an equal cost does not always fall to the
+ * earlier tile and leave a tile no key reaches. Home and End take the first and the last tile of the treemap. The
+ * tile is held when no tile lies in the direction.
  */
 function tileTowards(boxes: TileBox[], from: number, key: string): number {
   if (boxes.length === 0) return from;
@@ -138,16 +143,23 @@ function tileTowards(boxes: TileBox[], from: number, key: string): number {
   const centreY = here.y + here.height / 2;
   let best = from;
   let bestCost = Infinity;
+  let bestAside = Infinity;
+  let bestAlong = Infinity;
   boxes.forEach((box, at) => {
     if (at === from) return;
     const dx = box.x + box.width / 2 - centreX;
     const dy = box.y + box.height / 2 - centreY;
-    const along = vertical ? dy : dx;
-    const aside = vertical ? dx : dy;
-    if (forward ? along <= 0 : along >= 0) return;
-    const cost = Math.abs(along) + Math.abs(aside);
-    if (cost < bestCost) {
+    const run = vertical ? dy : dx;
+    if (forward ? run <= 0 : run >= 0) return;
+    const along = Math.abs(run);
+    const aside = Math.abs(vertical ? dx : dy);
+    const cost = along + aside;
+    const better =
+      Math.abs(cost - bestCost) >= TIE ? cost < bestCost : Math.abs(aside - bestAside) >= TIE ? aside < bestAside : along < bestAlong - TIE;
+    if (better) {
       bestCost = cost;
+      bestAside = aside;
+      bestAlong = along;
       best = at;
     }
   });
