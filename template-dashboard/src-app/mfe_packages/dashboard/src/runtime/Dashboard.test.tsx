@@ -1,7 +1,8 @@
 import { StrictMode, useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ActionHandler, MfeHandlerMF, type ChildMfeBridge, type MfeEntryLifecycle } from '@gears-frontx/mfes';
+import { GtsPlugin } from '@gears-frontx/gts-plugin';
+import { ActionHandler, createMfeRegistryFactory, ExtensionDomainImplementationFactory, MfeHandlerMF, type ChildMfeBridge, type DomainContext, type MfeEntryLifecycle } from '@gears-frontx/mfes';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { CellAction } from '../frame/CellFrame';
@@ -4475,4 +4476,107 @@ describe('pick_mark from a widget extension', () => {
     expect(dashboardLines(errors), 'the pick of the view that stays is not refused').toEqual([]);
     firstView.unmount();
   }, 15_000);
+});
+
+// The chart bundles of this release on a root of the previous one: that root's widgets domain declares only
+// mount_ext and unmount_ext and handles no pick_mark. The FrontX 0.9.0 runtime checks an entry's domainActions
+// against the domain's actions when the extension registers, so a chart entry that declared pick_mark there would
+// fail every cell of its type. The tests run the real registry, the real widget entries and the catalog bundles'
+// own mfe.json entries.
+describe('the chart bundles on the root of the previous release', () => {
+  const HOST_PICKS_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~9a5c3e1f-2b4d-4f6a-8c8e-1d3f5a7b9c1e';
+  const CHART_TYPES = ['cartesian_chart', 'funnel_chart', 'heatmap', 'pie_chart', 'radar_chart', 'treemap_chart', 'waterfall_chart'];
+  /** The widgets domain the previous release's root registers, as that release ships it. */
+  const PREVIOUS_WIDGETS_DOMAIN = {
+    id: 'gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1',
+    sharedProperties: [
+      'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~',
+      'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~',
+      'gts.frontx.mfes.comm.shared_property.v1~frontx.dashboard.mfe.overlay_container.v1~',
+    ],
+    actions: ['gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~', 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~'],
+    extensionsActions: ['gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~'],
+    extensionsTypeId: 'gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~',
+    defaultActionTimeout: 30000,
+    lifecycleStages: [],
+    extensionsLifecycleStages: [],
+  };
+  /** The domain factory of the previous release: the root's own, without a pick_mark handler. */
+  class PreviousWidgetsDomainFactory extends ExtensionDomainImplementationFactory {
+    constructor(private readonly current: ExtensionDomainImplementationFactory) {
+      super();
+    }
+    build(ctx: DomainContext) {
+      return this.current.build(
+        new Proxy(ctx, {
+          get: (target, key) => {
+            if (key === 'registerHandler') return (type: string, handler: ActionHandler) => (type === PICK_MARK_ACTION_ID ? undefined : target.registerHandler(type, handler));
+            const value = target[key as keyof DomainContext];
+            return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+          },
+        }),
+      );
+    }
+  }
+  /** Every root built in the test registers the previous release's widgets domain in place of its own. */
+  const onPreviousDomain = () => {
+    let owner: object | null = Object.getPrototypeOf(createMfeRegistryFactory().build({ typeSystem: new GtsPlugin({ isolated: true }) }));
+    while (owner && !Object.hasOwn(owner, 'registerDomain')) owner = Object.getPrototypeOf(owner);
+    const prototype = owner as { registerDomain: (domain: unknown, factory: ExtensionDomainImplementationFactory) => void };
+    const original = prototype.registerDomain;
+    const spy = vi.spyOn(prototype, 'registerDomain').mockImplementation(function (this: unknown, _domain, factory) {
+      return original.call(this, PREVIOUS_WIDGETS_DOMAIN, new PreviousWidgetsDomainFactory(factory));
+    });
+    onTestFinished(() => spy.mockRestore());
+  };
+  const shadowOf = (container: HTMLElement, type: string) =>
+    [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].find((host) => host.shadowRoot?.querySelector(`[class*="${type}"]`))?.shadowRoot;
+
+  it('declares no domain action in the entry of any chart bundle, so the entry fits the domain of every release', () => {
+    const entries = IN_BUNDLE_PARTS.instances.filter((instance) => CHART_TYPES.some((type) => String(instance.id).endsWith(`.mfe.${type}.v1`)));
+    expect(entries.map((entry) => String(entry.id).split('.').at(-2)).sort()).toEqual(CHART_TYPES);
+    for (const entry of entries) expect(entry.domainActions, String(entry.id)).toEqual([]);
+  });
+
+  it('registers and draws every chart cell of the host picks dashboard on the previous domain, and drops a pick there quietly', async () => {
+    onPreviousDomain();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: DEMO_SERVED_FILE }), entries: WIDGET_ENTRIES, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    expect(root.registry, 'the previous domain registers').toBeDefined();
+    const onMarkPick = vi.fn();
+    const { container } = render(<Dashboard root={root} dashboardId={HOST_PICKS_ID} theme="light" language="en" variables={DEMO_VARIABLES} onMarkPick={onMarkPick} />);
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')).toHaveLength(8), { timeout: 10_000 });
+    await waitFor(() => expect(shadowOf(container, 'treemapTile')?.querySelector('[class*="treemapTile"]')).toBeTruthy(), { timeout: 10_000 });
+    expect(screen.queryAllByText('This widget cannot be shown')).toEqual([]);
+    expect(errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('[dashboard]'))).toEqual([]);
+
+    // A tile pick of the treemap under drill_down "host": the previous domain handles no pick_mark, so the runtime
+    // drops the chain with its own warning, the host hears nothing and the cell keeps its tiles.
+    fireEvent.click(shadowOf(container, 'treemapTile')!.querySelector<HTMLElement>('[class*="treemapTile"]')!);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(onMarkPick).not.toHaveBeenCalled();
+    expect(warnings.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('pick_mark'))).toHaveLength(1);
+    expect(shadowOf(container, 'treemapTile')?.querySelector('[class*="treemapTile"]')).toBeTruthy();
+    expect(screen.queryAllByText('This widget cannot be shown')).toEqual([]);
+    expect(errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('[dashboard]'))).toEqual([]);
+  }, 20_000);
+
+  it('hands a tile pick of a chart bundle entry with no domain action declared through the runtime to onMarkPick on the current domain', async () => {
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: DEMO_SERVED_FILE }), entries: WIDGET_ENTRIES, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onMarkPick = vi.fn();
+    const { container } = render(<Dashboard root={root} dashboardId={HOST_PICKS_ID} theme="light" language="en" variables={DEMO_VARIABLES} onMarkPick={onMarkPick} />);
+    await waitFor(() => expect(shadowOf(container, 'treemapTile')?.querySelector('[class*="treemapTile"]')).toBeTruthy(), { timeout: 10_000 });
+    const host = [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].find((element) => element.shadowRoot?.querySelector('[class*="treemapTile"]'))!;
+    // The entry the runtime registered the extension with, as the served file carries it.
+    const entryId = root.registry!.getExtension(host.getAttribute('data-widget-extension')!)?.entry;
+    expect(entryId).toMatch(/\.treemap_chart\.v1$/);
+    const entry = DEMO_SERVED_FILE.instances.find((instance) => instance.id === entryId) as { domainActions?: unknown } | undefined;
+    expect(entry?.domainActions, 'the registered entry declares no domain action').toEqual([]);
+    fireEvent.click(host.shadowRoot!.querySelector<HTMLElement>('[class*="treemapTile"]')!);
+    await waitFor(() => expect(onMarkPick).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onMarkPick.mock.calls[0][0]).toMatchObject({ dashboardId: HOST_PICKS_ID, role: 'cell', row: 0 });
+  }, 20_000);
 });
