@@ -153,15 +153,28 @@ function carriesPseudoState(element: Element, pseudoClass: string): boolean {
  * The state is read through `matches`, one element at a time, so an
  * environment that implements neither feature answers "not shown" per
  * element and ends nothing, the same as an element that was already ended.
+ * Each element is ended on its own, and a throw ends only that element's
+ * turn: `hidePopover` throws NotSupportedError when a `beforetoggle` handler
+ * of the fragment removed the popover attribute, and a fragment may replace
+ * `close` with its own. The rest are still ended, and the failure that called
+ * this is still reported, so the error card and its Retry show.
  */
 function closeTopLayerContent(root: ShadowRoot): void {
   for (const dialog of Array.from(root.querySelectorAll('dialog'))) {
     if (!carriesPseudoState(dialog, ':modal')) continue;
-    dialog.close();
+    try {
+      dialog.close();
+    } catch {
+      // Left to the fragment; the next element is ended all the same.
+    }
   }
   for (const popover of Array.from(root.querySelectorAll<HTMLElement>('[popover]'))) {
     if (!carriesPseudoState(popover, ':popover-open')) continue;
-    popover.hidePopover();
+    try {
+      popover.hidePopover();
+    } catch {
+      // Left to the fragment; the next element is ended all the same.
+    }
   }
 }
 
