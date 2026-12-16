@@ -156,6 +156,9 @@ describe('survey-app.mjs', () => {
     ['a nested max-width false at the phone width', '@media (max-width: 800px) {\n  @media (max-width: 300px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
     ['a nested print max-width', '@media (max-width: 800px) {\n  @media print and (max-width: 600px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
     ['a nested condition with no max-width', '@media (max-width: 800px) {\n  @media (orientation: landscape) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+    ['a nested condition whose second max-width is false at the phone width', '@media (max-width: 800px) {\n  @media (max-width: 600px) and (max-width: 300px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
+    ['a condition whose second max-width is false at the phone width', '@media (max-width: 800px) and (max-width: 300px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['an outer max-width false at the phone width around a wider one', '@media (max-width: 300px) {\n  @media (max-width: 800px) {\n    .menuSlot { width: 3.5rem; }\n  }\n}\n'],
   ])('keeps the menu button when the narrow menu rule stands under %s', (what, css) => {
     const app = writeProposalApp(tempDir());
     writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);

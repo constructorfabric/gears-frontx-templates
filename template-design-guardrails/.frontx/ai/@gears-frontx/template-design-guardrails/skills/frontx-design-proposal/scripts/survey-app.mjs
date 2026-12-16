@@ -747,10 +747,12 @@ const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@sc
  * with media 'other' gets media 'other' too, whatever its own condition says,
  * so a min-width @media inside one of those blocks or inside a non-min-width
  * @media never feeds the look; a min-width @media inside a min-width @media
- * takes the innermost min-width. A rule inside a top-level @media
+ * takes the innermost min-width. A rule inside a screen @media
  * (max-width: N px) that names no min-width also carries max, the width in
- * px the condition holds below (read as N * 16 px for rem or em), for a
- * caller that needs the phone widths; every other rule has no max. A rule
+ * px the condition holds below (read as N * 16 px for rem or em): the
+ * smallest max-width of the condition, and inside a nested one of the same
+ * kind the smaller of the two widths, for a caller that needs the phone
+ * widths; every other rule has no max. A rule
  * inside any other at-rule is not
  * kept and the file is read on. One pass:
  * each open @media body is a frame with its own brace depth, start and
@@ -843,7 +845,8 @@ function parseCssRules(css, file = '', full = null) {
           }
           // The max-width in px of a top-level @media (max-width: N px, or N rem or N em read as N * 16 px) that names
           // no min-width and holds on a screen: a rule inside it carries it as max, so a caller can tell the widths a
-          // condition holds at the 390 px phone window. Outside its parentheses the condition may name only the
+          // condition holds at the 390 px phone window. A condition that names several max-widths holds only up to
+          // the smallest of them, so that one is read. Outside its parentheses the condition may name only the
           // screen or all media type, with and or only: a print or other media type, a not or an or can keep it
           // false on the phone's screen, so its max-width is left unread. A max-width beside a min-width is left
           // unread too. A nested @media adds a condition of its own: when its max-width reads under the same rule,
@@ -856,10 +859,11 @@ function parseCssRules(css, file = '', full = null) {
             outside = outside.replace(/\([^()]*\)/g, ' ');
           }
           const onScreen = (outside.toLowerCase().match(/[a-z-]+/g) ?? []).every((word) => word === 'screen' || word === 'all' || word === 'and' || word === 'only');
-          const maxMatch = atMedia && onScreen && !/min-width/i.test(f.selector)
-            ? /max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/i.exec(f.selector)
-            : null;
-          const ownMax = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : undefined;
+          const maxWidths = atMedia && onScreen && !/min-width/i.test(f.selector)
+            ? [...f.selector.matchAll(/max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/gi)]
+              .map((m) => Number(m[1] ?? Number(m[2]) * 16))
+            : [];
+          const ownMax = maxWidths.length ? Math.min(...maxWidths) : undefined;
           const max = !atMedia ? f.max
             : f.media === null ? ownMax
             : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
@@ -1747,8 +1751,9 @@ const LINK_CHAR_PX = 8, LINK_PAD_PX = 10, LINK_GAP_PX = 16;
 const RAIL_MAX_PX = 80;
 
 /**
- * The rule that keeps the side menu at a collapsed width on a phone, or null: a top-level @media (max-width: N px)
- * with N at or above the 390 px phone window, whose selector names the menu and whose width is a rail's (above 0, at
+ * The rule that keeps the side menu at a collapsed width on a phone, or null: an @media (max-width: N px), top-level or
+ * nested in another, with N at or above the 390 px phone window, N being the smallest max-width of the conditions that
+ * hold the rule, whose selector names the menu and whose width is a rail's (above 0, at
  * most 5 rem). The selector list counts when any selector of it names the menu element itself: one class token of the
  * menu's own (a navLink, a menuIcon, a navBadge or the stock shell's sidebar, the right-hand panel, is none of it), no
  * descendant, child or sibling combinator, which would name another element instead, and no whitespace, which a
