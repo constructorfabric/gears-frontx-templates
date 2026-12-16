@@ -1345,20 +1345,23 @@ export function CartesianChart({
   };
   const hasMaxMark = data.series.some((_, index) => extremesOf(index).max !== undefined);
   // The tops of the value labels at a row, where an end label there must not be drawn: a stacked bar's label sits at its stack's running total.
-  // The drawn value counts: under a percent stack, a bar stands at its share.
+  // Bars and areas of one stack group on one axis stack together, so an area adds to the running total a later bar
+  // stands on, though only a bar writes a value label. The drawn value counts: under a percent stack, a bar stands at its share.
   const labelledTops = (rowIndex: number): LabelledTop[] => {
     if (!writesValue(rowIndex)) return [];
     const row = rows[rowIndex];
     const totals = new Map<string, number>();
     return data.series.flatMap((series, index) => {
       const value = row?.[`s${index}`];
-      // A zero-height bar has no value label.
-      if (typeOf(series.name) !== 'bar' || typeof value !== 'number' || value === 0) return [];
+      const type = typeOf(series.name);
+      // A zero-height bar has no value label, and a zero adds nothing to its stack.
+      if ((type !== 'bar' && type !== 'area') || typeof value !== 'number' || value === 0) return [];
       const option = optionOf(series.name);
       const axis = option?.y_axis === 'secondary' ? 'secondary' : 'primary';
       const stack = option?.stack_group === undefined ? undefined : `${axis}:${option.stack_group}`;
       const top = stack === undefined ? value : (totals.get(stack) ?? 0) + value;
       if (stack !== undefined) totals.set(stack, top);
+      if (type !== 'bar') return [];
       if (stackTotals && stack !== undefined && typeof row[`t${index}`] !== 'number') return [];
       // A label auto drops stands nowhere, so an end label keeps no box clear of it. Neither does the chart keep
       // one clear of a bar whose value is not a number: nothing is written there.
