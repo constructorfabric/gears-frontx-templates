@@ -253,6 +253,8 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       language.set(bridge.getProperty(LANGUAGE_PROPERTY_ID)?.value as string | undefined);
       overlayContainer.set(elementOf(bridge.getProperty(OVERLAY_CONTAINER_PROPERTY_ID)?.value, container.ownerDocument));
       // A mount after a failed one comes with no unmount between them: drop the earlier subscriptions and React root first.
+      // The earlier mount's token goes before its root, so a pick its widget makes in an effect cleanup sends nothing.
+      mounted = undefined;
       for (const stop of unsubscribe) stop();
       root?.unmount();
       payload.set(undefined);
@@ -279,6 +281,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       // A remount shows nothing until the root sends its next render_widget, never the last mount's payload.
       payload.set(undefined);
       extension.set(undefined);
+      // Before the root goes, as in mount: a pick the widget makes in an effect cleanup sends nothing.
       mounted = undefined;
       for (const stop of unsubscribe) stop();
       unsubscribe = [];
