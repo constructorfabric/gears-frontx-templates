@@ -85,6 +85,17 @@ function portSourceScript(packageJson: unknown): string {
   return '';
 }
 
+/** The `--port` the package's preview (or dev) script declares, read as `dev:all` reads it. */
+export function declaredPreviewPort(packagePath: string): number | undefined {
+  try {
+    const packageJson: unknown = JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf-8'));
+    const match = /--port\s+(\d+)/.exec(portSourceScript(packageJson));
+    return match ? Number.parseInt(match[1], 10) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Whether the MFE package at `packagePath` declares itself template example
  * content via `"templateExample": true` in its `mfe.json`.

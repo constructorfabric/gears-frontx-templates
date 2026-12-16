@@ -258,8 +258,8 @@ function dictionaryUrl(target: PublishOptions['target'], packageDir: string, pub
   } catch {
     throw new Error(
       `[${packageDir}] its label dictionary ${file} is served by the preview server, but the package's publicPath ` +
-        `"${publicPath}" is not an absolute URL. Set manifest.remoteEntry in its mfe.json to the address of its ` +
-        `preview server.`
+        `"${publicPath}" is not an absolute URL. Give its package.json preview script a --port, or set ` +
+        `manifest.remoteEntry in its mfe.json to the address of its preview server.`
     );
   }
 }

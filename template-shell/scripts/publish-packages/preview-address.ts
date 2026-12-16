@@ -8,17 +8,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { declaredPreviewPort } from '../lib/mfe-tools.js';
+import { PREVIEW_HOST } from '../lib/preview-ports.js';
 import type { RawEnrichedMfeJson } from './types.js';
 
 /**
  * Resolve publicPath for this MFE.
  * Priority:
  *   1. --base-url CLI flag (global override for all packages)
- *   2. publicPath from enriched mfe-manifest.json manifest.metaData (set by plugin) —
+ *   2. publicPath from enriched mfe-manifest.json manifest.metaData (set by plugin) -
  *      ONLY when it is a concrete, already-resolved value
- *   3. Origin of the package's authored mfe.json manifest.remoteEntry (the
- *      authoring input; the served manifest never carries it)
- *   4. "/" as final fallback
+ *   3. Origin of the package's authored mfe.json manifest.remoteEntry, when it has one
+ *   4. The package's own preview server: localhost at the `--port` its preview
+ *      (or dev) script declares
+ *   5. "/" for a package that declares no port
  */
 export function resolvePublicPath(
   mfeJson: RawEnrichedMfeJson,
@@ -69,6 +72,11 @@ export function resolvePublicPath(
     }
   }
 
+  // No authored address: the package's own preview server, at the port its
+  // preview script declares, which is where `dev:all` serves it.
+  const port = declaredPreviewPort(pkgPath);
+  if (port !== undefined) return `http://${PREVIEW_HOST}:${port}/`;
+
   return '/';
 }
 
@@ -106,13 +114,15 @@ export function atPreviewPort(
   try {
     url = new URL(publicPath);
   } catch {
-    // Name the field resolvePublicPath took the address from: only "/" is
-    // its fallback for a package without a usable manifest.remoteEntry.
+    // Name the field resolvePublicPath took the address from: "/" is its
+    // fallback for a package with neither a usable manifest.remoteEntry nor a
+    // declared preview port.
     const fix =
       globalBaseUrl !== null
         ? 'It comes from --base-url: pass the absolute address of the preview server there.'
         : publicPath === '/'
-          ? 'Set manifest.remoteEntry in its mfe.json to the address of its preview server.'
+          ? 'Give its package.json preview script a --port, or set manifest.remoteEntry in its mfe.json ' +
+            'to the address of its preview server.'
           : `It comes from metaData.publicPath in its built ${mfeManifestPath}, which wins over ` +
             `manifest.remoteEntry: make it the absolute address of the preview server, or leave it "auto" ` +
             `so the origin of manifest.remoteEntry in its mfe.json is used.`;

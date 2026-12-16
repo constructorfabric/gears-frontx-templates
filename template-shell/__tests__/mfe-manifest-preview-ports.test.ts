@@ -13,6 +13,9 @@
  * built publicPath left at Module Federation's "auto" placeholder, as the
  * template's own packages build today. The address then comes from the
  * remoteEntry origin, whichever of the two files the publish step reads it from.
+ * The block for a package without an authored address is the exception: those
+ * fixtures carry no `manifest.remoteEntry`, and the address comes from the
+ * `--port` the package's own `preview` (or `dev`) script declares.
  *
  * The fixture is laid out as a project (`src-app/mfe_packages/<name>`,
  * `public/`), so the same packages also serve the cases that run the real
@@ -53,16 +56,21 @@ afterEach(() => {
 /**
  * One built package addressed at `remoteEntry`, named `<token>` (by default
  * `<name>`) in every id, whose built manifest names `publicPath` (by default
- * the build's "auto").
+ * the build's "auto"), and whose `package.json` carries `scripts` when given
+ * (by default none is written).
  */
 function builtPackage(
   name: string,
   remoteEntry: string | undefined,
   token = name.replace(/-/g, '_'),
   publicPath = 'auto',
+  scripts?: Record<string, string>,
 ): void {
   const packagePath = join(mfePackagesDir, name);
   mkdirSync(join(packagePath, 'dist'), { recursive: true });
+  if (scripts !== undefined) {
+    writeFileSync(join(packagePath, 'package.json'), JSON.stringify({ scripts }));
+  }
   const manifestId = `gts.frontx.mfes.mfe.mf_manifest.v1~fixture.${token}.mfe.manifest.v1`;
   const entryId = `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~fixture.${token}.mfe.home.v1`;
   writeFileSync(
@@ -146,6 +154,44 @@ describe('the dev package list without a moved preview', () => {
   });
 });
 
+describe('the dev package list for a package without an authored address', () => {
+  it('addresses a package whose preview script declares a port at that preview server', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', { preview: 'vite preview --port 3456' });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['http://localhost:3456/']);
+  });
+
+  it('falls back to the port a dev script declares when there is no preview script', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', {
+      dev: 'vite build && vite preview --port 3457',
+    });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['http://localhost:3457/']);
+  });
+
+  it('keeps the "/" fallback for a package whose scripts declare no port', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', { preview: 'vite preview', dev: 'vite dev' });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['/']);
+  });
+
+  it('prefers the origin of a remoteEntry over the port a preview script declares', () => {
+    builtPackage('billing-mfe', 'http://localhost:3001/assets/remoteEntry.js', 'billing_mfe', 'auto', {
+      preview: 'vite preview --port 3999',
+    });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['http://localhost:3001/']);
+  });
+});
+
 describe('the dev package list with a moved preview', () => {
   it('moves only the port of the named package and leaves every other byte as it was', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
@@ -219,7 +265,8 @@ describe('the dev package list with a moved preview', () => {
 
     expect(() => generate(new Map([['billing-mfe', 51234]]))).toThrow(
       '[billing-mfe] --preview-port 51234 was given, but the package\'s publicPath "/" is not an absolute URL, ' +
-        'so it names no port to move. Set manifest.remoteEntry in its mfe.json to the address of its preview server.',
+        'so it names no port to move. Give its package.json preview script a --port, or set manifest.remoteEntry ' +
+        'in its mfe.json to the address of its preview server.',
     );
     expect(existsSync(outputFile)).toBe(false);
   });
