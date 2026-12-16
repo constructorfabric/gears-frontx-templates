@@ -151,6 +151,40 @@ describe('the pick_mark the widget sends', () => {
     expect(chains).toHaveLength(1);
   });
 
+  it('sends nothing from a pick function an earlier mount handed out, after the lifecycle mounts again', async () => {
+    const chains: unknown[] = [];
+    const picks: Array<((pick: { row: number; series?: number; values: unknown[] }) => void) | undefined> = [];
+    const lifecycle = createWidgetLifecycle((_payload, context) => {
+      picks.push(context.pickMark);
+      return <output>drawn</output>;
+    });
+    const { shadow } = mountPoint();
+    const first = bridge();
+    (first.child as ChildMfeBridge & { executeActionsChain: (chain: unknown) => void }).executeActionsChain = (chain: unknown) => {
+      chains.push(['first', chain]);
+    };
+    await act(async () => lifecycle.mount(shadow, first.child, { extensionId: 'ext-9', domainId: 'domain-9' }));
+    await first.send({ render: {}, role: 'cell' });
+    const kept = picks.at(-1);
+    expect(kept).toBeTypeOf('function');
+    await act(async () => lifecycle.unmount(shadow));
+    // The FrontX MF handler keeps one lifecycle per extension id: the dashboard opened again mounts it again, with a
+    // new bridge, and sets the extension id once more.
+    const second = bridge();
+    (second.child as ChildMfeBridge & { executeActionsChain: (chain: unknown) => void }).executeActionsChain = (chain: unknown) => {
+      chains.push(['second', chain]);
+    };
+    await act(async () => lifecycle.mount(shadow, second.child, { extensionId: 'ext-9', domainId: 'domain-9' }));
+    await second.send({ render: {}, role: 'cell' });
+    // A renderer that kept the first mount's pick function sends nothing through it, on either bridge.
+    await act(async () => kept?.({ row: 2, values: ['x', 7] }));
+    expect(chains).toEqual([]);
+    // The second mount's own pick function sends through the second bridge.
+    await act(async () => picks.at(-1)?.({ row: 1, values: ['y', 3] }));
+    expect(chains).toEqual([['second', { action: { type: PICK_MARK_ACTION_ID, target: WIDGETS_DOMAIN_ID, payload: { extension: 'ext-9', role: 'cell', row: 1, values: ['y', 3] } } }]]);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
   it('gives the widget no pick function when the mount carries no extension id, as a direct mount outside the runtime', async () => {
     const picked: unknown[] = [];
     const { child, send } = bridge();

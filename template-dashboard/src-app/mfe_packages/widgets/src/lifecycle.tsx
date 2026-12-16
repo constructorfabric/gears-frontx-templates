@@ -159,6 +159,7 @@ function WidgetHost({
   render,
   bridge,
   extension,
+  live,
 }: {
   payload: Store<RenderWidgetPayload | undefined>;
   theme: Store<string | undefined>;
@@ -168,6 +169,8 @@ function WidgetHost({
   render: WidgetRenderer;
   bridge: ChildMfeBridge | undefined;
   extension: Store<string | undefined>;
+  /** Whether the mount that drew this host is still the lifecycle's current one. */
+  live: () => boolean;
 }) {
   const current = useSyncExternalStore(payload.subscribe, payload.get);
   const scope = kitScopeOf(useSyncExternalStore(theme.subscribe, theme.get));
@@ -186,9 +189,10 @@ function WidgetHost({
     sender === undefined || bridge === undefined || role === undefined
       ? undefined
       : (pick: Pick<MarkPick, 'row' | 'series' | 'values'>) => {
-          // The frame's own liveness, read when the pick fires rather than when the frame drew: the unmount
-          // empties the extension store, so a pick of a widget still drawn (a stale frame) sends nothing.
-          if (extension.get() === undefined) return;
+          // The frame's own liveness, read when the pick fires rather than when the frame drew: a pick of a widget
+          // still drawn (a stale frame) sends nothing after the unmount, and neither does a pick function an earlier
+          // mount handed out once the lifecycle mounts again, which sets the extension store anew.
+          if (!live()) return;
           bridge.executeActionsChain({
             action: {
               type: PICK_MARK_ACTION_ID,
@@ -229,6 +233,9 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   // life, and an extension registered again (a dashboard left and opened again) comes with a new bridge.
   let registeredOn: ChildMfeBridge | undefined;
   let unsubscribe: (() => void)[] = [];
+  // The current mount's own token: the unmount and the next mount replace it, so a pick function keeps working only
+  // for the mount that handed it out.
+  let mounted: object | undefined;
 
   return {
     mount(container: Element | ShadowRoot, bridge: ChildMfeBridge, mountContext?: MfeMountContext) {
@@ -261,13 +268,18 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         tokens.textContent = KIT_TOKENS;
         container.prepend(tokens);
       }
+      const token = {};
+      mounted = token;
       root = createRoot(container);
-      root.render(<WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} />);
+      root.render(
+        <WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} live={() => mounted === token} />,
+      );
     },
     unmount() {
       // A remount shows nothing until the root sends its next render_widget, never the last mount's payload.
       payload.set(undefined);
       extension.set(undefined);
+      mounted = undefined;
       for (const stop of unsubscribe) stop();
       unsubscribe = [];
       root?.unmount();
