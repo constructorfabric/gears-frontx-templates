@@ -122,12 +122,13 @@ A shell-only seed has no MFEs yet, so `dev:all` just runs the host (it runs
 `packages:publish` after the MFE builds; restart `dev` or `dev:all` to pick up a
 rebuilt MFE), and
 `generated-packages.json` lists no packages — both expected, not
-errors. Add MFE packages with `frontx add @gears-frontx/frontx-template-mfe`
+errors. Add MFE packages with `frontx add @gears-frontx/frontx-template-mfe .`
 (after `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`;
 see [`template-mfe`](src-app/mfe_packages/README.md)), then run `npm install` again -
 `add` changes what the workspace glob matches, so the lock must be
-regenerated — before their preview ports (`:3001` demo, `:3099` blank,
-`:3201`/`:3202` widget fixtures, `:3301` lazy-import fixture) come up alongside the host. Each preview
+regenerated — before the preview ports of its packages come up alongside the host (the example
+packages, started only with `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`, use `:3001` demo, `:3099` blank,
+`:3201`/`:3202` widget fixtures, `:3301` lazy-import fixture). Each preview
 server runs on exactly the port its package's `preview` script declares, and the dev manifest
 `publicPath` points the host there: when two packages declare the same port or a declared
 port is taken, `dev:all` stops before building any screen package and names the
@@ -229,9 +230,10 @@ fetches the manifest of the package list it booted with. The file served there i
 bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
 `units`, `lists`; no wrapper keys), written with the corrected
 `metaData.publicPath`: in `dist/` it is `mfe/<package>/`; in the dev `public/` it
-is the MFE's preview-server address: the origin of `manifest.remoteEntry` when
-its `mfe.json` authors one, otherwise `localhost` at the port the package's
-`preview` script declares. A menu-label dictionary is never resolved
+is the MFE's preview-server address, taken in this order: `--base-url` when
+given, a concrete `publicPath` the build wrote, the origin of
+`manifest.remoteEntry` when its `mfe.json` authors one, otherwise `localhost`
+at the port the package's `preview` script declares. A menu-label dictionary is never resolved
 from an MFE's location, manifest or `publicPath`: each dictionary is listed as
 `{ language, url }` with an explicit address written next to the package list
 (production `mfe/<package>/<file>` relative to the boot file, dev the absolute

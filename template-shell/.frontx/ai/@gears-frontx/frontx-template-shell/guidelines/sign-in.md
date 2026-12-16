@@ -317,8 +317,9 @@ the sign-in. Most often this means step 1 is missing; otherwise the package
 that holds the sign-in extension did not load (check its preview server and
 the Network tab).
 
-To look at the shipped example flow without writing anything, start with both
-example packages and the switch:
+To look at the shipped example flow without writing anything, in a project
+that has the microfrontend template applied, start with both example packages
+and the switch:
 `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1 VITE_FRONTX_AUTH=1 npm run dev:all`.
 
 ## The development provider

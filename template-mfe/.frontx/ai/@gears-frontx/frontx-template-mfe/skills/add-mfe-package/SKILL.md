@@ -34,8 +34,8 @@ chain: add no screen, no menu item and no domain for it, and work from the
 modal (`src/screens/signin/`). A project has no sign-in until it turns it on
 (the "Turning sign-in on" section of that guideline): add it only when the
 requested result needs people to sign in, and never for a screen that works
-the same for everyone. This skill covers only what a signed-in user
-opens from the menu.
+the same for everyone. This skill covers the screens people open from the
+menu.
 
 ## What template-mfe provides
 
