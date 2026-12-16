@@ -13,6 +13,7 @@ import type { FrontXPlugin } from '../types';
 import { mockSlice } from '../slices/mockSlice';
 import { initMockEffects, toggleMockMode } from '../effects/mockEffects';
 import { apiRegistry, isMockPlugin } from '@gears-frontx/api';
+import { getStore } from '@gears-frontx/state';
 
 /**
  * Detect if running in development environment.
@@ -41,6 +42,14 @@ function hasRegisteredMockPlugins(): boolean {
     }
   }
   return false;
+}
+
+/** Whether the store's mock state is on now, as the mock effects read it to sync the mock plugins. */
+function mockEnabledInStore(): boolean {
+  const state: unknown = getStore().getState();
+  if (!state || typeof state !== 'object' || !('mock' in state)) return false;
+  const mockState: unknown = state.mock;
+  return !!mockState && typeof mockState === 'object' && 'enabled' in mockState && mockState.enabled === true;
 }
 
 /**
@@ -106,13 +115,17 @@ export function mock(config?: MockPluginConfig): FrontXPlugin {
       } else if (
         config?.enabledByDefault === undefined
         && typeof window !== 'undefined'
+        && !mockEnabledInStore()
         && hasRegisteredMockPlugins()
       ) {
         // Mock mode stays off because of the host name alone (an explicit
         // `enabledByDefault: false` is a decision, not a gap), while services
         // with mock plugins registered would answer nothing but network
         // requests. One line at start tells the visit, naming the host and
-        // the option that turns mock mode on (issue 113, point 31).
+        // the option that turns mock mode on (issue 113, point 31). A plugin
+        // whose onInit ran earlier may have turned mock mode on in the store,
+        // which the mock effects synced the plugins from: then it is on, and
+        // the line stays out.
         console.warn(
           `[mock] Mock mode is off on this host (${window.location.hostname}): mock mode is on by default only on local hosts (localhost, 127.0.0.1, *.local), and services with mock plugins are registered. Pass mock({ enabledByDefault: true }) to turn mock mode on here.`,
         );
