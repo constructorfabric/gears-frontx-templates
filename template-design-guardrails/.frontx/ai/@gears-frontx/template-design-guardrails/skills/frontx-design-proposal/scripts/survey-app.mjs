@@ -842,14 +842,23 @@ function parseCssRules(css, file = '', full = null) {
             return rules;
           }
           // The max-width in px of a top-level @media (max-width: N px, or N rem or N em read as N * 16 px) that names
-          // no min-width: a rule inside it carries it as max, so a caller can tell the widths a condition holds at the
-          // 390 px phone window. A max-width beside a min-width, a max-width inside another frame, and a max-width
-          // inside a rule-holding block at-rule are left unread (max undefined, inherited from the frame outside).
-          const maxMatch = atMedia && f.media === null && !/min-width/i.test(f.selector)
+          // no min-width and holds on a screen: a rule inside it carries it as max, so a caller can tell the widths a
+          // condition holds at the 390 px phone window. Outside its parentheses the condition may name only the
+          // screen or all media type, with and or only: a print or other media type, a not or an or can keep it
+          // false on the phone's screen, so its max-width is left unread. A max-width beside a min-width is left
+          // unread too. A nested @media adds a condition of its own the outer max-width says nothing about, so a rule
+          // inside it carries no max (a nested max-width is not read either); a rule-holding block at-rule inside a
+          // max-width @media keeps the max of the frame outside.
+          let outside = f.selector.replace(/^@media/i, '');
+          for (let previous = null; previous !== outside; ) {
+            previous = outside;
+            outside = outside.replace(/\([^()]*\)/g, ' ');
+          }
+          const onScreen = (outside.toLowerCase().match(/[a-z-]+/g) ?? []).every((word) => word === 'screen' || word === 'all' || word === 'and' || word === 'only');
+          const maxMatch = atMedia && f.media === null && onScreen && !/min-width/i.test(f.selector)
             ? /max-width:\s*(?:(\d+(?:\.\d+)?)px|(\d+(?:\.\d+)?)r?em\b)/i.exec(f.selector)
             : null;
-          // A min-width @media inside a max-width one may be false at the phone width, so it resets an inherited max.
-          const max = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : atMedia && min ? undefined : f.max;
+          const max = maxMatch ? Number(maxMatch[1] ?? Number(maxMatch[2]) * 16) : atMedia ? undefined : f.max;
           f.depth = 1;
           frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
           continue;
