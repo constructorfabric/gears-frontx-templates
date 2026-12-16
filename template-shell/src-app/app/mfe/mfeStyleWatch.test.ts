@@ -1486,7 +1486,7 @@ describe('what the watch ends in the failed state', () => {
     expect(popover.matches(':popover-open')).toBe(false);
   });
 
-  it('still reports the failure and ends the rest when closing a dialog or hiding a popover throws', async () => {
+  it('still reports the failure and ends the rest when the native close of a dialog or hiding of a popover throws', async () => {
     const { slot, stop, lastState } = setup();
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
@@ -1498,17 +1498,53 @@ describe('what the watch ends in the failed state', () => {
     const stuck = shownPopoverIn(host);
     const popover = shownPopoverIn(host);
     // A browser throws NotSupportedError from hidePopover when a beforetoggle handler of the fragment removed the
-    // popover attribute, and a fragment's own close can throw too: neither may leave the failure unreported.
-    stuckDialog.close = () => {
-      throw new DOMException('closing failed', 'InvalidStateError');
+    // popover attribute: one element the platform refuses to end may leave neither the failure unreported nor
+    // the next element open.
+    const nativeClose = HTMLDialogElement.prototype.close;
+    const nativeHide = HTMLElement.prototype.hidePopover;
+    const closeSpy = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+      if (this === stuckDialog) throw new DOMException('closing failed', 'InvalidStateError');
+      nativeClose.call(this);
+    });
+    const hideSpy = vi.spyOn(HTMLElement.prototype, 'hidePopover').mockImplementation(function (this: HTMLElement) {
+      if (this === stuck) throw new DOMException('Not a popover', 'NotSupportedError');
+      nativeHide.call(this);
+    });
+
+    try {
+      links[1].dispatchEvent(new Event('error'));
+    } finally {
+      closeSpy.mockRestore();
+      hideSpy.mockRestore();
+    }
+    expect(lastState()).toBe('failed');
+
+    expect(dialog.matches(':modal')).toBe(false);
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
+  it('closes a dialog and hides a popover whose own close or hidePopover the fragment replaced with one that throws', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    // The fragment's own methods may not keep its modal over the error card:
+    // the page, Retry included, would stay inert under it.
+    dialog.close = () => {
+      throw new Error('the fragment keeps its dialog');
     };
-    stuck.hidePopover = () => {
-      throw new DOMException('Not a popover', 'NotSupportedError');
+    popover.hidePopover = () => {
+      throw new Error('the fragment keeps its popover');
     };
 
     links[1].dispatchEvent(new Event('error'));
     expect(lastState()).toBe('failed');
 
+    expect(dialog.open).toBe(false);
     expect(dialog.matches(':modal')).toBe(false);
     expect(popover.matches(':popover-open')).toBe(false);
   });
