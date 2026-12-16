@@ -1812,35 +1812,34 @@ const ownSelector = (selector) => {
 const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
 
 function railRuleOf(root, layoutDir) {
-  // Every rule of the layout CSS that holds on the phone and names the menu, in file order: the rail and the rules
-  // that may compete with it.
-  const phoneMenuRules = [];
+  // A conservative rule per CSS file, with no cascade model: a menu selector draws the rail when a phone rule of
+  // its file sets it to a rail width and no phone rule of the same file sets it to any other width. A CSS Module
+  // class is local to its file, so files never compete, and specificity and rule order are not weighed.
   for (const file of walk(layoutDir, (f) => /\.css$/i.test(f))) {
-    phoneMenuRules.push(...cssRules(file, rel(root, file)).flatMap((r) => {
-      if (r.max === undefined || r.max < PHONE_WIDTH) return [];
-      // The selector of the list that names the menu by itself, if any: that
-      // is the one the text names, whether it stands first or later.
-      const named = selectorList(r.selector).find((selector) => {
-        // A pseudo-element of any element of the selector draws no element box,
-        // so the rule is no rail: rejected before the menu itself is matched.
-        // Read without the attribute selectors: a value of an attribute may
-        // hold a colon or a pseudo-element name, and it names no pseudo-element.
-        if (PSEUDO_ELEMENT.test(selector.replace(/\[[^\]]*\]/g, ''))) return undefined;
+    // Per selector, by its own text as written: its first rail width with the rule, and whether any phone rule sets
+    // another width.
+    const railWidth = new Map();
+    const wide = new Set();
+    for (const r of cssRules(file, rel(root, file))) {
+      if (r.max === undefined || r.max < PHONE_WIDTH || !r.decls.has('width')) continue;
+      const width = toPx(r.decls.get('width'));
+      const rail = width !== null && width > 0 && width <= RAIL_MAX_PX;
+      for (const selector of selectorList(r.selector)) {
+        // A pseudo-element of any element of the selector draws no element box, so it names no menu. Read without
+        // the attribute selectors: a value of an attribute may hold a colon or a pseudo-element name.
+        if (PSEUDO_ELEMENT.test(selector.replace(/\[[^\]]*\]/g, ''))) continue;
         const own = ownSelector(selector);
-        return !/[\s>+~]/.test(own) && MENU_SELF.test(own) ? own : undefined;
-      });
-      if (named === undefined) return [];
-      const width = toPx(r.decls.get('width') ?? '');
-      return [{ rule: r, named, file, rail: width !== null && width > 0 && width <= RAIL_MAX_PX }];
-    }));
+        if (/[\s>+~]/.test(own) || !MENU_SELF.test(own)) continue;
+        if (!rail) wide.add(selector);
+        else if (!railWidth.has(selector)) railWidth.set(selector, r);
+      }
+    }
+    // The first selector with a rail width, in rule order, that no other phone width of this file competes with.
+    for (const [named, rule] of railWidth) {
+      if (!wide.has(named)) return `${rel(root, file)} ${named} width ${rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${rule.max} px`;
+    }
   }
-  const hit = phoneMenuRules.find((m) => m.rail);
-  if (!hit) return null;
-  // This is a conservative rule: any other phone rule for the same menu selector that sets a width no rail has (one
-  // the survey cannot read, 0, or above RAIL_MAX_PX) may win the cascade, so the survey draws no rail, without
-  // weighing specificity or the order of the rules across files.
-  if (phoneMenuRules.some((m) => m !== hit && m.named === hit.named && m.rule.decls.has('width') && !m.rail)) return null;
-  return `${rel(root, hit.file)} ${hit.named} width ${hit.rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${hit.rule.max} px`;
+  return null;
 }
 
 /**
