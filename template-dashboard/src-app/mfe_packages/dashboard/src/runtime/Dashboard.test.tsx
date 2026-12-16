@@ -4503,8 +4503,10 @@ describe('the chart bundles on the root of the previous release', () => {
   };
   /** The domain factory of the previous release: the root's own, without a pick_mark handler. */
   class PreviousWidgetsDomainFactory extends ExtensionDomainImplementationFactory {
-    constructor(private readonly current: ExtensionDomainImplementationFactory) {
+    private readonly current: ExtensionDomainImplementationFactory;
+    constructor(current: ExtensionDomainImplementationFactory) {
       super();
+      this.current = current;
     }
     build(ctx: DomainContext) {
       return this.current.build(
