@@ -385,7 +385,7 @@ Every schema is a full JSON block with `$schema` `https://json-schema.org/draft/
 
 ### MFE entries
 
-One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). The bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
+One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). `domainActions` stays empty for the charts too: it lists the domain actions an entry cannot work without, and a chart sends `pick_mark` only under `drill_down: "host"`, so its entry also registers on a root whose `widgets` domain has no `pick_mark` (widget contract FEATURE, the widget entry). The bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
 
 **Entry instances:**
 
