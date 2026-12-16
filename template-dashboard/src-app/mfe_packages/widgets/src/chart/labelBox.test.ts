@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { LABEL_CHAR_WIDTH, VALUE_LABEL_GAP, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_GAP, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, valueLabelBox } from './labelBox';
 
 const PLOT = { x: 100, y: 50, width: 400, height: 200 };
 
@@ -14,6 +14,17 @@ describe('pointLabelBox', () => {
   it('builds the box of a label standing right of its point on a horizontal chart, centred on it', () => {
     // Literal pixels again: the box starts two offsets right of the point and stands centred on it.
     expect(pointLabelBox('12', 200, 150, true, PLOT, [])).toEqual({ left: 208, right: 224, top: 142, bottom: 158 });
+  });
+
+  it('judges a point label against the value label a negative bar of a horizontal chart writes left of its end', () => {
+    // Measured in Chromium on Recharts 3.10.1: a `position="right"` label with offset 4 on a bar that grows left
+    // ends its text 4 px left of the bar end (text-anchor end). The bar ends at x 200, so its label covers up to 196.
+    const barLabel = valueLabelBox('-40', 200, 150, true, true);
+    expect(barLabel).toEqual({ left: 174, right: 196, top: 142, bottom: 158 });
+    // A point label starts two offsets right of its point: from 196 on it is clear of the bar label, and kept.
+    expect(pointLabelBox('1', 188, 150, true, PLOT, [barLabel])).not.toBeNull();
+    // A pixel further left it runs into the bar label, and is dropped.
+    expect(pointLabelBox('1', 187, 150, true, PLOT, [barLabel])).toBeNull();
   });
 
   it('refuses a box that crosses an edge of the plot', () => {
