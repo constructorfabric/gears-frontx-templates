@@ -12,10 +12,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eventBus, createStore, registerSlice, resetStore } from '@gears-frontx/state';
+import { eventBus, createStore, getStore, registerSlice, resetStore } from '@gears-frontx/state';
 import { apiRegistry, BaseApiService, MOCK_PLUGIN, RestPlugin, RestProtocol } from '@gears-frontx/api';
 
-import { mockSlice } from '../src/slices/mockSlice';
+import { mockSlice, setMockEnabled } from '../src/slices/mockSlice';
 import { mock } from '../src/plugins/mock';
 
 /**
@@ -144,6 +144,19 @@ describe('mock plugin host gating', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     initPlugin({ enabledByDefault: false });
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not warn on a non-local host when an earlier plugin already turned mock mode on in the store', () => {
+    stubHost('trial.example.com');
+    apiRegistry.register(TestMockService);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A plugin whose onInit runs before this one's dispatched the mock state on: the mock effects sync the mock
+    // plugins on from that state, so mock mode is on and the line would tell the visit otherwise.
+    getStore().dispatch(setMockEnabled(true));
+
+    initPlugin();
 
     expect(warnSpy).not.toHaveBeenCalled();
   });
