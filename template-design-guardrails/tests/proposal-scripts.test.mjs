@@ -165,6 +165,10 @@ describe('survey-app.mjs', () => {
     ['a second max-width with white space before its colon', '@media (max-width: 800px) and (max-width : 300px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['a second max-width in rem with no leading zero', '@media (max-width: 800px) and (max-width: .5rem) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
     ['a smaller max-width before a wider one', '@media (max-width: 300px) and (max-width: 800px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['a max-width beside a width range', '@media (max-width : 800px) and (width = 320px) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['a max-width beside an orientation', '@media (max-width : 800px) and (orientation: landscape) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['a max-width with text after its unit', '@media (max-width : 800px-extra) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
+    ['two max-widths joined by or', '@media ((max-width: 800px) or (max-width: 600px)) {\n  .menuSlot { width: 3.5rem; }\n}\n'],
   ])('keeps the menu button when the narrow menu rule stands under %s', (what, css) => {
     const app = writeProposalApp(tempDir());
     writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), css);
@@ -175,6 +179,8 @@ describe('survey-app.mjs', () => {
     ['@media screen and (max-width: 767.98px)', 'the screen media type'],
     ['@media only screen and (max-width: 767.98px)', 'only screen'],
     ['@media all and (max-width: 767.98px)', 'the all media type'],
+    ['@media (max-width : 800px)', 'white space before the colon'],
+    ['@media only screen and (max-width: 47.99rem)', 'only screen and a width in rem'],
   ])('draws the icon rail when the narrow menu rule stands under %s', (condition, what) => {
     const rail = writeProposalApp(tempDir());
     writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), `${condition} {\n  .menuSlot { width: 3.5rem; }\n}\n`);
@@ -189,6 +195,28 @@ describe('survey-app.mjs', () => {
     const rail = writeProposalApp(tempDir());
     writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), css);
     expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
+  });
+
+  it('draws the icon rail from the stock template-shell layout CSS', () => {
+    const rail = writeProposalApp(tempDir());
+    const stock = readFileSync(path.join(here, '../../template-shell/src-app/app/layout/Layout.module.css'), 'utf8');
+    expect(stock).toContain('@media (max-width: 767.98px)');
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), stock);
+    const result = survey.survey(rail);
+    expect(result.chrome.phone).toBe('icon-rail');
+    expect(result.chrome.sources.phone).toContain('below 767.98 px');
+  });
+
+  // The bound is matched by one anchored pattern with no nested quantifier, so a long run of digits before a unit the
+  // survey does not read fails at once. The bar is far above a normal run, which takes a few milliseconds.
+  it('rejects a max-width of 20000 digits before an unsupported unit quickly', () => {
+    const app = writeProposalApp(tempDir());
+    writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), `@media (max-width: ${'9'.repeat(20000)}vw) {\n  .menuSlot { width: 3.5rem; }\n}\n`);
+    const started = performance.now();
+    const result = survey.survey(app);
+    const took = performance.now() - started;
+    expect(result.chrome.phone).toBe('menu-button');
+    expect(took, 'milliseconds for the survey').toBeLessThan(200);
   });
 
   it('keeps the menu button for a side menu with no collapsed width of its own below the phone breakpoint', () => {

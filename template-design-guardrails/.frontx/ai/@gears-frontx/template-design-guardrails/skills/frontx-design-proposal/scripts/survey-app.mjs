@@ -736,6 +736,13 @@ export const MEDIA_DEPTH_CAP = 32;
  * 'other'; for @layer too, because the survey does not model the cascade layers. */
 const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@scope', '@starting-style', '@document']);
 
+/** One (max-width: N unit) of a condition the survey reads: N with digits on at least one side of an optional point,
+ * the unit px, rem or em. No quantifier nests or overlaps another, so a match stays linear. */
+const MAX_WIDTH_BOUND_SOURCE = String.raw`\(\s*max-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(px|rem|em)\s*\)`;
+const MAX_WIDTH_BOUND = new RegExp(MAX_WIDTH_BOUND_SOURCE, 'gi');
+/** The only @media condition whose max-width the survey reads, matched against the whole text after @media. */
+const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)\s+and\s+)?${MAX_WIDTH_BOUND_SOURCE}(?:\s+and\s+${MAX_WIDTH_BOUND_SOURCE})*$`, 'i');
+
 /**
  * Rules of a CSS file: { selector, media, decls }. media is null for a top
  * level rule, the min-width in px of the innermost @media (min-width: N px,
@@ -747,12 +754,12 @@ const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@sc
  * with media 'other' gets media 'other' too, whatever its own condition says,
  * so a min-width @media inside one of those blocks or inside a non-min-width
  * @media never feeds the look; a min-width @media inside a min-width @media
- * takes the innermost min-width. A rule inside a screen @media
- * (max-width: N px) that names no min-width also carries max, the width in
- * px the condition holds below (read as N * 16 px for rem or em): the
- * smallest max-width of the condition, and inside a nested one of the same
- * kind the smaller of the two widths, for a caller that needs the phone
- * widths; every other rule has no max. A rule
+ * takes the innermost min-width. A rule inside an @media whose condition
+ * matches MAX_WIDTH_CONDITION also carries max, the width in px the
+ * condition holds below (read as N * 16 px for rem or em): the smallest
+ * max-width of the condition, and inside a nested one that matches too the
+ * smaller of the two widths, for a caller that needs the phone widths; every
+ * other rule has no max. A rule
  * inside any other at-rule is not
  * kept and the file is read on. One pass:
  * each open @media body is a frame with its own brace depth, start and
@@ -843,29 +850,17 @@ function parseCssRules(css, file = '', full = null) {
             if (full) skip(full, `block at-rules (@media, @supports, @layer, ...) nested more than ${MEDIA_DEPTH_CAP} deep: the rest of the file is not read${linkNote(full)}`);
             return rules;
           }
-          // The max-width in px of a top-level @media (max-width: N px, or N rem or N em read as N * 16 px) that names
-          // no min-width and holds on a screen: a rule inside it carries it as max, so a caller can tell the widths a
-          // condition holds at the 390 px phone window. The max is read only from a condition read with certainty: one
-          // query (no comma) joined only by and, with an optional screen, all or only, no or, no not (bare or
-          // grouped), no range syntax, and every max-width parsed; there every max-width holds, so the smallest is
-          // read. Any other condition, or a max-width beside a min-width, leaves it unread, and the survey keeps the
-          // stock menu button. A nested @media adds a condition of its own: when its max-width reads under the same rule,
-          // both hold only up to the smaller of the two, so a rule inside it carries that as max; when it does not
-          // read, or the frame outside carries no max, the rule carries none. A rule-holding block at-rule inside a
-          // max-width @media keeps the max of the frame outside.
-          let outside = f.selector.replace(/^@media/i, '');
-          for (let previous = null; previous !== outside; ) {
-            previous = outside;
-            outside = outside.replace(/\([^()]*\)/g, ' ');
-          }
-          const onScreen = (outside.toLowerCase().match(/[a-z-]+/g) ?? []).every((word) => word === 'screen' || word === 'all' || word === 'and' || word === 'only');
-          const certain = onScreen && !/,|\bor\b|\bnot\b|[<>]|min-width/i.test(f.selector);
-          const maxWidths = atMedia && certain
-            ? [...f.selector.matchAll(/max-width\s*:\s*(?:(\d*\.?\d+)px|(\d*\.?\d+)r?em)\b/gi)]
-              .map((m) => Number(m[1] ?? Number(m[2]) * 16))
-            : [];
-          const ownMax = maxWidths.length && maxWidths.length === f.selector.match(/max-width/gi).length
-            ? Math.min(...maxWidths) : undefined;
+          // The max-width in px an @media condition holds below, read only when the whole condition after @media
+          // matches MAX_WIDTH_CONDITION: an optional screen or all (with an optional only) and then one or more
+          // (max-width: N px, rem or em) joined by and, rem and em read as N * 16 px, the smallest bound read.
+          // Everything else (a comma list, or, not, another media type, min-width, range syntax, another feature, any
+          // other value) is unread, so the survey keeps the stock menu button. A nested @media keeps the smaller of
+          // the outer and inner widths when both read, and none when either does not; a rule-holding block at-rule
+          // keeps the max of the frame outside.
+          const condition = f.selector.slice(name.length).trim();
+          const ownMax = atMedia && MAX_WIDTH_CONDITION.test(condition)
+            ? Math.min(...[...condition.matchAll(MAX_WIDTH_BOUND)].map((m) => Number(m[1]) * (m[2].toLowerCase() === 'px' ? 1 : 16)))
+            : undefined;
           const max = !atMedia ? f.max
             : f.media === null ? ownMax
             : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
