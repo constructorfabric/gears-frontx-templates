@@ -179,6 +179,8 @@ opens from the menu.
    then each endpoint's `fetch()`, asserting the mocked payload. A map test only
    calls the factory, so a key that misses the URL the service really sends
    passes it while the screen renders empty.
+
+   A file the person picks stays in the browser unless the task names a backend: read it with the File API, and show a video or audio file with a native `<video>` or `<audio>` element and `URL.createObjectURL` (revoke the address on unmount). Mock only JSON endpoints in the mock map: a mock cannot hold a file body.
 7. **Build the screen's UI from `@gears-frontx/ui-kit`**: the shell installs the
    kit, and its installed `llms.txt` is the component inventory. The kit is the
    only component source: no other component library, and no shadcn components
@@ -192,7 +194,7 @@ opens from the menu.
    responsive breakpoints. A pattern the kit has a component for is built from
    that component. A pattern the kit has none for (a video or audio player, a
    canvas, a map, a chart of an unusual kind) is the project's own feature, not
-   a reason to stop: name it in the plan, and build it inside the screen from
+   a reason to stop: name it in the plan as a kit gap, and build it inside the screen from
    native elements styled only with the kit's semantic tokens. Then compose from
    kit components and semantic tokens; hand-rolling a
    look-alike of an existing kit component is a defect, not a style choice. If a

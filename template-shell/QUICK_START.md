@@ -21,7 +21,8 @@ are present under `src-app/mfe_packages/`. Until you add one the menu stays
 empty and `generated-packages.json` lists no packages - both expected.
 
 The packages [`frontx-template-mfe`](src-app/mfe_packages/README.md) contributes -
-`demo-mfe` `:3001`, `_blank-mfe` `:3099`, widget fixtures `:3201` / `:3202` - do
+`demo-mfe` `:3001`, `_blank-mfe` `:3099`, widget fixtures `:3201` / `:3202`,
+`lazy-import-fixture` `:3301` - do
 not change that: they are that template's own examples and stay out of your app,
 per `src-app/mfe_packages/README.md`.
 

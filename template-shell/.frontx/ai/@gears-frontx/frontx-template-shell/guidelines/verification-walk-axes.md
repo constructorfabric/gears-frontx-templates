@@ -1,5 +1,10 @@
 # Guideline: The Verification Axes This Shell Declares
 
+This walk needs the kit's `verify-walk.mjs` driver. A project that does not
+have it does the visual review of the add-a-screen skill's last step instead:
+open the screen, look at it at its target widths and themes, and read the
+browser console.
+
 The kit's verification walk is shaped by two caller-declared axes and assumes
 neither: a **checkpoint axis** naming the points the walk visits and how each one
 is reached, and a **variant axis** naming one UI dimension the coverage is

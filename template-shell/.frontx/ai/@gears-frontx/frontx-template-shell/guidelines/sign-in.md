@@ -313,7 +313,9 @@ To turn it on in development, both of these are needed:
 
 With the switch on and no sign-in extension, the page reloads once and prints
 `[automaticReload] the sign-in chain failed`: the chain had nowhere to open
-the sign-in. That error always means step 1 is missing.
+the sign-in. Most often this means step 1 is missing; otherwise the package
+that holds the sign-in extension did not load (check its preview server and
+the Network tab).
 
 To look at the shipped example flow without writing anything, start with both
 example packages and the switch:

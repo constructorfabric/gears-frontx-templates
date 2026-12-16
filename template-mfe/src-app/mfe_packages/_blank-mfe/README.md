@@ -81,7 +81,7 @@ gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~my_org.my_ap
   ]
 }
 ```
-The entries in `entries[]` are plain GTS entities that name no module. An entry bound by no expose, or by two, fails the build, and so does an `exposes` key naming an entry that `entries[]` does not declare. The build writes `exposes[K] = { entries, module, css }` into the served manifest from this config. `mfe.json` carries no port: the port is set in the `dev` and `preview` scripts of `package.json`. The port lives in the `preview` and `dev` scripts of the package's `package.json`, and that port is the address the host loads the package from in development, so each package needs its own.
+The entries in `entries[]` are plain GTS entities that name no module. An entry bound by no expose, or by two, fails the build, and so does an `exposes` key naming an entry that `entries[]` does not declare. The build writes `exposes[K] = { entries, module, css }` into the served manifest from this config. `mfe.json` carries no port: the `--port` in the `preview` script of `package.json` (and the same one in `dev`) is where the host loads the package from in development, so each package needs its own.
 
 **Update the route and presentation metadata:**
 ```json

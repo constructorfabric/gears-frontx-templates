@@ -89,7 +89,7 @@ each step names the concrete command or file template-mfe ships.
      screen's grid columns, alignment anchors, and responsive breakpoints; a
      pattern the kit has none for (a video or audio player, a canvas, a map, a
      chart of an unusual kind) is built inside the screen from native elements
-     styled with the kit's semantic tokens.
+     styled with the kit's semantic tokens, and named in the plan as a kit gap.
      Hand-rolling a look-alike of an existing kit component is a defect.
    - If a design-contract bundle is installed (any AI bundle that ships a
      `frontx-design` skill; check for

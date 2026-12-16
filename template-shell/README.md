@@ -127,7 +127,7 @@ errors. Add MFE packages with `frontx add @gears-frontx/frontx-template-mfe`
 see [`template-mfe`](src-app/mfe_packages/README.md)), then run `npm install` again -
 `add` changes what the workspace glob matches, so the lock must be
 regenerated — before their preview ports (`:3001` demo, `:3099` blank,
-`:3201`/`:3202` widget fixtures) come up alongside the host. Each preview
+`:3201`/`:3202` widget fixtures, `:3301` lazy-import fixture) come up alongside the host. Each preview
 server runs on exactly the port its package's `preview` script declares, and the dev manifest
 `publicPath` points the host there: when two packages declare the same port or a declared
 port is taken, `dev:all` stops before building any screen package and names the

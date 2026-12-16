@@ -11,17 +11,21 @@ A fresh project has no screens yet: the menu says so. That is the starting state
 
 ## Add a screen
 
-Follow `.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md` from its first step to its last. It covers the copy of the `_blank-mfe` scaffold, the ids, the menu item, the checks.
-
 If the project has no `src-app/mfe_packages/` directory, the microfrontend template is not applied yet. Apply it once:
 
 - `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`
 - `frontx add @gears-frontx/frontx-template-mfe .`
 - `npm install`
 
+Follow `.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md` from its first step to its last. It covers the copy of the `_blank-mfe` scaffold, the ids, the menu item, the checks.
+
 ## Components
 
-The UI kit `@gears-frontx/ui-kit` is the component source; its inventory is `node_modules/@gears-frontx/ui-kit/llms.txt`. Where the kit has a component for a pattern, use it. Where the kit has none (a video or audio player, a canvas, a map, a chart of an unusual kind), build that part inside the screen from native elements, styled only with the kit's tokens, and say in the plan what was built that way.
+The UI kit `@gears-frontx/ui-kit` is the component source; its inventory is `node_modules/@gears-frontx/ui-kit/llms.txt`. Where the kit has a component for a pattern, use it. Where the kit has none (a video or audio player, a canvas, a map, a chart of an unusual kind), build that part inside the screen from native elements, styled only with the kit's tokens, and name it in the plan as a kit gap.
+
+## Files and media
+
+A file the person picks stays in the browser unless the task names a backend: read it with the File API, list it in a kit table, show a video or audio file with a native `<video>` or `<audio>` element and `URL.createObjectURL` (revoke the address on unmount). Mock only JSON endpoints in the screen's mock map; a mock cannot hold a file body.
 
 ## Sign-in
 
@@ -31,7 +35,7 @@ A project has no sign-in until it asks for one. Add it only when the requested r
 
 - The screen opens from the menu and does what was asked.
 - The browser console shows no errors.
-- `npm run type-check` and `npm run test:unit` pass.
+- `npm run type-check`, `npm run test:unit` and `npm run arch:deps` pass.
 
 ## More
 

@@ -20,9 +20,14 @@ Each template directory carries a `frontx-template.json` manifest - that is what
 The FrontX CLI addresses a template here by subtree, not by cloning the whole repo (ADR-0017, subtree addressing):
 
 ```
-frontx seed shell --source github:constructorfabric/gears-frontx-templates//template-shell@<ref>
-frontx add mfe    --source github:constructorfabric/gears-frontx-templates//template-mfe@<ref>
+frontx install github:constructorfabric/gears-frontx-templates//template-shell@<ref>
+frontx install github:constructorfabric/gears-frontx-templates//template-mfe@<ref>
+frontx seed @gears-frontx/frontx-template-shell ./my-app
+frontx add @gears-frontx/frontx-template-mfe ./my-app
+cd my-app && npm install
 ```
+
+Then follow `my-app/AGENTS.md`.
 
 `<ref>` is a tag, branch, or commit. Pin it in anything meant to be reproducible - a floating branch ref (`@main`) will move under you.
 

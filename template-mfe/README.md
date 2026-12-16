@@ -78,8 +78,10 @@ on its own (`type-check`, `test:unit` or `build` of that workspace).
 they need no separate step.
 
 ```bash
-frontx seed frontx-template-shell ./my-app
-frontx add frontx-template-mfe ./my-app
+frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
+frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main
+frontx seed @gears-frontx/frontx-template-shell ./my-app
+frontx add @gears-frontx/frontx-template-mfe ./my-app
 cd my-app && npm install    # required after every `add` - the shell's lock is
                             # regenerated without MFE workspaces (see the
                             # shell's own README)

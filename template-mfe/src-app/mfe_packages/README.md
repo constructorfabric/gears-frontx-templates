@@ -104,8 +104,9 @@ package list (`packages:publish`) and the final gate.
 
 Existing packages here for reference: `demo-mfe` (`:3001`, a full worked
 example — Hello World, Profile, Theme, UIKit, Widgets Host), `_blank-mfe`
-(`:3099`, the copy-from scaffold), and `widgets-fixture-a` / `widgets-fixture-b`
-(`:3201` / `:3202`, widgets mounting into `demo-mfe`'s widgets domain).
+(`:3099`, the copy-from scaffold), `widgets-fixture-a` / `widgets-fixture-b`
+(`:3201` / `:3202`, widgets mounting into `demo-mfe`'s widgets domain), and
+`lazy-import-fixture` (`:3301`, lazy bare imports of shared packages).
 
 ## Reference packages do not run in your application
 
