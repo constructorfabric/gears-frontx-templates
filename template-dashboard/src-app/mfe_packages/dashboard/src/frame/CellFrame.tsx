@@ -1,4 +1,4 @@
-import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -502,19 +502,18 @@ function DescriptionLine({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
-  // The selection that lay on the line when the press began; null when none did.
-  const pressed = useRef<SelectedSpan | null>(null);
-  const onMouseDown = () => {
-    pressed.current = line.current ? selectedSpan(line.current) : null;
+  // The press on the line, with the selection that lay on it then. A click on the line always toggles it, except when
+  // the press began on this line and, at the click, a non-collapsed selection on the line differs from the one noted at
+  // the press, so a click with no press on the line (a screen reader's) always toggles.
+  const pressed = useRef<{ span: SelectedSpan | null } | null>(null);
+  const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    pressed.current = { span: selectedSpan(event.currentTarget) };
   };
-  // A drag that started on the line to select part of its text ends in a click on it: that click has selected, and
-  // does not also toggle the line. A click inside text selected before the press made no selection: the browser may
-  // fire it before it clears the old one, so it toggles like any other click. Enter and Space stay the keyboard path.
-  const onClick = () => {
-    const span = line.current ? selectedSpan(line.current) : null;
-    const before = pressed.current;
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const span = selectedSpan(event.currentTarget);
+    const press = pressed.current;
     pressed.current = null;
-    if (span && !(before && span.every((part, at) => part === before[at]))) return;
+    if (press && span && !span.every((part, at) => part === press.span?.[at])) return;
     toggle();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
