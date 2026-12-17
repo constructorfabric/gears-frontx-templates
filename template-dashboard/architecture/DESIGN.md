@@ -634,7 +634,7 @@ sequenceDiagram
         else static binding
             R->>R: CEL(params) + stamp + register
         end
-        R->>W: render_widget {render, role, title?, value_format?, empty_text?, data}
+        R->>W: render_widget {render, role, title?, value_format?, empty_text?, data?}
     end
 ```
 
