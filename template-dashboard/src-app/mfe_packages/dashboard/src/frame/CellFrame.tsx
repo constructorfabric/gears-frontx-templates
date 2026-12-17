@@ -469,13 +469,24 @@ function DescriptionLine({ text }: { text: string }) {
   const toggle = () => setExpanded((open) => !open);
   // A drag that started on the line to select part of its text ends in a click on it: that click has selected, and
   // does not also toggle the line. Any other click toggles, and Enter and Space stay the keyboard path. Inside a shadow
-  // root the document's selection is retargeted to the shadow host, so the line's own root answers when it can.
+  // root the document's selection is retargeted to the shadow host, so the line's own root answers when it can. Where a
+  // root has no getSelection (WebKit), the document's composed ranges, asked with that root, hold the dragged text.
   const onClick = () => {
     const element = line.current;
     if (!element) return toggle();
+    const within = (start: Node | null, end: Node | null) => element.contains(start) && element.contains(end);
     const root = element.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
     const selection = typeof root.getSelection === 'function' ? root.getSelection() : element.ownerDocument.getSelection();
-    if (selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode)) return;
+    if (selection && !selection.isCollapsed && within(selection.anchorNode, selection.focusNode)) return;
+    if (root !== element.ownerDocument) {
+      const composed = element.ownerDocument.getSelection() as
+        | (Selection & { getComposedRanges?: (options: { shadowRoots: ShadowRoot[] }) => StaticRange[] })
+        | null;
+      if (typeof composed?.getComposedRanges === 'function') {
+        const range = composed.getComposedRanges({ shadowRoots: [root as ShadowRoot] })[0];
+        if (range && !range.collapsed && within(range.startContainer, range.endContainer)) return;
+      }
+    }
     toggle();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
