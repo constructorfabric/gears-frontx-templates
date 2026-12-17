@@ -480,10 +480,20 @@ function DescriptionLine({ text }: { text: string }) {
     if (selection && !selection.isCollapsed && within(selection.anchorNode, selection.focusNode)) return;
     if (root !== element.ownerDocument) {
       const composed = element.ownerDocument.getSelection() as
-        | (Selection & { getComposedRanges?: (options: { shadowRoots: ShadowRoot[] }) => StaticRange[] })
+        | (Selection & { getComposedRanges?: (...roots: unknown[]) => StaticRange[] })
         | null;
       if (typeof composed?.getComposedRanges === 'function') {
-        const range = composed.getComposedRanges({ shadowRoots: [root as ShadowRoot] })[0];
+        let range: StaticRange | undefined;
+        try {
+          range = composed.getComposedRanges({ shadowRoots: [root] })[0];
+        } catch {
+          // Older engines (Safari 17) take the shadow roots as arguments, not in an options object.
+          try {
+            range = composed.getComposedRanges(root)[0];
+          } catch {
+            range = undefined;
+          }
+        }
         if (range && !range.collapsed && within(range.startContainer, range.endContainer)) return;
       }
     }
