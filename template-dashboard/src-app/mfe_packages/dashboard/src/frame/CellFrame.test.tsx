@@ -226,6 +226,38 @@ describe('CellFrame', () => {
     }
   });
 
+  it('toggles on a click inside text selected before the press, and not on the click that ends a fresh drag', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      const selection = document.getSelection()!;
+      // A drag selected part of the text earlier; the viewer then presses and releases inside it without moving, and
+      // the browser fires the click before it clears that selection.
+      selection.setBaseAndExtent(node, 2, node, 20);
+      fireEvent.mouseDown(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      // A fresh drag: nothing on the line at the press, the dragged text at the click.
+      selection.removeAllRanges();
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 4, node, 12);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      // A plain press and release with nothing selected.
+      selection.removeAllRanges();
+      fireEvent.mouseDown(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('reads the selection of a drag inside a shadow root from that root, not from the retargeted document', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
@@ -306,6 +338,33 @@ describe('CellFrame', () => {
       state.range = null;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('toggles on a click inside text selected before the press in a shadow root with no getSelection, and not after a fresh drag', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const { toggle, state } = webkitShadow((line) => ({ start: line, end: line }));
+      const line = state.range;
+      // The composed range already held the text at the press, and still holds it at the click.
+      fireEvent.mouseDown(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      // A fresh drag: no composed range at the press, the dragged text at the click.
+      state.range = null;
+      fireEvent.mouseDown(toggle);
+      state.range = line;
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      // A plain press and release with nothing selected.
+      state.range = null;
+      fireEvent.mouseDown(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
     } finally {
       scroll.mockRestore();
       client.mockRestore();
