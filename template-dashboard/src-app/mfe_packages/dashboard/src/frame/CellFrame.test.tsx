@@ -258,6 +258,28 @@ describe('CellFrame', () => {
     }
   });
 
+  it('does not toggle on the click that ends a drag replacing an earlier selection in the same text node', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      const selection = document.getSelection()!;
+      // Part of the text was selected at the press; the drag selects other text of the same node before the click.
+      selection.setBaseAndExtent(node, 2, node, 20);
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 30, node, 45);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('reads the selection of a drag inside a shadow root from that root, not from the retargeted document', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
