@@ -405,6 +405,41 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
   );
 }
 
+/** The two ends of a selection, each as its node and offset. */
+type SelectedSpan = readonly [Node | null, number, Node | null, number];
+
+/**
+ * The non-collapsed selection that starts and ends inside the element, as its two ends, or null. Inside a shadow root
+ * the document's selection is retargeted to the shadow host, so the element's own root answers when it can. Where a
+ * root has no getSelection (WebKit), the document's composed ranges, asked with that root, hold the selected text.
+ */
+function selectedSpan(element: HTMLElement): SelectedSpan | null {
+  const within = (start: Node | null, end: Node | null) => element.contains(start) && element.contains(end);
+  const root = element.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
+  const selection = typeof root.getSelection === 'function' ? root.getSelection() : element.ownerDocument.getSelection();
+  if (selection && !selection.isCollapsed && within(selection.anchorNode, selection.focusNode)) {
+    return [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+  }
+  if (root === element.ownerDocument) return null;
+  const composed = element.ownerDocument.getSelection() as
+    | (Selection & { getComposedRanges?: (...roots: unknown[]) => StaticRange[] })
+    | null;
+  if (typeof composed?.getComposedRanges !== 'function') return null;
+  let range: StaticRange | undefined;
+  try {
+    range = composed.getComposedRanges({ shadowRoots: [root] })[0];
+  } catch {
+    // Older engines (Safari 17) take the shadow roots as arguments, not in an options object.
+    try {
+      range = composed.getComposedRanges(root)[0];
+    } catch {
+      range = undefined;
+    }
+  }
+  if (!range || range.collapsed || !within(range.startContainer, range.endContainer)) return null;
+  return [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+}
+
 // @cpt-dod:cpt-frontx-dashboard-dod-dashboard-runtime-frame:p1
 /**
  * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
@@ -467,36 +502,19 @@ function DescriptionLine({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
+  // The selection that lay on the line when the press began; null when none did.
+  const pressed = useRef<SelectedSpan | null>(null);
+  const onMouseDown = () => {
+    pressed.current = line.current ? selectedSpan(line.current) : null;
+  };
   // A drag that started on the line to select part of its text ends in a click on it: that click has selected, and
-  // does not also toggle the line. Any other click toggles, and Enter and Space stay the keyboard path. Inside a shadow
-  // root the document's selection is retargeted to the shadow host, so the line's own root answers when it can. Where a
-  // root has no getSelection (WebKit), the document's composed ranges, asked with that root, hold the dragged text.
+  // does not also toggle the line. A click inside text selected before the press made no selection: the browser may
+  // fire it before it clears the old one, so it toggles like any other click. Enter and Space stay the keyboard path.
   const onClick = () => {
-    const element = line.current;
-    if (!element) return toggle();
-    const within = (start: Node | null, end: Node | null) => element.contains(start) && element.contains(end);
-    const root = element.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
-    const selection = typeof root.getSelection === 'function' ? root.getSelection() : element.ownerDocument.getSelection();
-    if (selection && !selection.isCollapsed && within(selection.anchorNode, selection.focusNode)) return;
-    if (root !== element.ownerDocument) {
-      const composed = element.ownerDocument.getSelection() as
-        | (Selection & { getComposedRanges?: (...roots: unknown[]) => StaticRange[] })
-        | null;
-      if (typeof composed?.getComposedRanges === 'function') {
-        let range: StaticRange | undefined;
-        try {
-          range = composed.getComposedRanges({ shadowRoots: [root] })[0];
-        } catch {
-          // Older engines (Safari 17) take the shadow roots as arguments, not in an options object.
-          try {
-            range = composed.getComposedRanges(root)[0];
-          } catch {
-            range = undefined;
-          }
-        }
-        if (range && !range.collapsed && within(range.startContainer, range.endContainer)) return;
-      }
-    }
+    const span = line.current ? selectedSpan(line.current) : null;
+    const before = pressed.current;
+    pressed.current = null;
+    if (span && !(before && span.every((part, at) => part === before[at]))) return;
     toggle();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -514,7 +532,7 @@ function DescriptionLine({ text }: { text: string }) {
     if (element && !expanded) setCut(element.scrollHeight > element.clientHeight);
   };
   // The clamped line itself takes the button role: a <button> does not take the line clamp in every browser.
-  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick, onKeyDown } : {};
+  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onMouseDown, onClick, onKeyDown } : {};
   // While expanded the room the card leaves caps the line further than the stylesheet's six lines, inside the two
   // collapsed lines as the floor; collapsed, the stylesheet's own cap applies unchanged.
   const capped = expanded && room !== null
