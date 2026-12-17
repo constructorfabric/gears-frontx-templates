@@ -155,7 +155,7 @@ check (`checkAuth()` says signed out) counts as signed out instead, so it
 fetches no header user, since the mock API answers the current-user request
 whether a session exists or not, and takes none from `app/user/loaded`
 either. The reload after a sign-in fetches the user again. An app built
-without `auth()` keeps the plain user block and offers no sign-out.
+without `auth()` shows no user block in its header: nobody is signed in.
 
 ## Who performs the sign-in
 

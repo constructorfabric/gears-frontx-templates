@@ -128,8 +128,9 @@ export const Header: React.FC<HeaderProps> = ({ children, languageControl = 'kit
   const userLabel = useShellWord('shell:header.user', 'User');
   const signOutLabel = useShellWord('shell:header.signOut', 'Sign out');
 
-  // An app built without `auth()` has no session to end, so its header keeps
-  // the plain user block and offers no sign-out.
+  // An app built without `auth()` has nobody signed in, so its header shows
+  // no user block at all: a name there would be an account the project never
+  // asked for.
   const { auth } = useFrontX();
 
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -223,7 +224,7 @@ export const Header: React.FC<HeaderProps> = ({ children, languageControl = 'kit
 
   let userControl: React.ReactNode;
   if (!auth) {
-    userControl = <div className={styles.signedIn}>{userBlock}</div>;
+    userControl = null;
   } else if (languageControl === 'plain') {
     // Without the kit: a native disclosure, keyboard-operable as it is, that
     // closes on Escape and on a pointer down outside it (the effect above),
@@ -287,16 +288,18 @@ export const Header: React.FC<HeaderProps> = ({ children, languageControl = 'kit
       )}
       {children}
       <LanguageControl plain={languageControl === 'plain'} />
-      <div>
-        {loading ? (
-          <div className={styles.userRow}>
-            <Skeleton className={styles.avatarSkeleton} />
-            <Skeleton className={styles.nameSkeleton} />
-          </div>
-        ) : (
-          userControl
-        )}
-      </div>
+      {auth ? (
+        <div>
+          {loading ? (
+            <div className={styles.userRow}>
+              <Skeleton className={styles.avatarSkeleton} />
+              <Skeleton className={styles.nameSkeleton} />
+            </div>
+          ) : (
+            userControl
+          )}
+        </div>
+      ) : null}
     </header>
   );
 };

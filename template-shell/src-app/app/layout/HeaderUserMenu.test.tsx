@@ -80,10 +80,10 @@ describe.each([
     await flush();
   };
 
-  it('offers no sign-out to an app without an auth runtime', () => {
+  it('shows no user block and no sign-out in an app without an auth runtime', () => {
     render(<Header languageControl={languageControl} />);
 
-    expect(screen.getByText('Alex Rivera')).toBeTruthy();
+    expect(screen.queryByText('Alex Rivera')).toBeNull();
     expect(screen.queryByLabelText('Alex Rivera')).toBeNull();
     expect(screen.queryByText('Sign out')).toBeNull();
   });
