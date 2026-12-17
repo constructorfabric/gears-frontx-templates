@@ -261,7 +261,11 @@ describe('CellFrame', () => {
 
   // WebKit has no ShadowRoot.getSelection, and after a drag inside a shadow root the document's selection is collapsed
   // by the time the click fires; its composed ranges, asked with that root, still hold the dragged text.
-  const webkitShadow = (pick: (line: Node, title: Node) => { start: Node; end: Node } | null) => {
+  // takes says which call form getComposedRanges accepts: Safari 17 takes the shadow roots only as arguments.
+  const webkitShadow = (
+    pick: (line: Node, title: Node) => { start: Node; end: Node } | null,
+    takes: 'options' | 'arguments' | 'neither' = 'options',
+  ) => {
     const host = document.body.appendChild(document.createElement('div'));
     onTestFinished(() => host.remove());
     const shadow = host.attachShadow({ mode: 'open' });
@@ -277,8 +281,10 @@ describe('CellFrame', () => {
       isCollapsed: true,
       anchorNode: document.body,
       focusNode: document.body,
-      getComposedRanges: (options: unknown) => {
-        asked.push(options);
+      getComposedRanges: (...args: unknown[]) => {
+        asked.push(args[0]);
+        const form = args[0] instanceof ShadowRoot ? 'arguments' : 'options';
+        if (takes !== form) throw new TypeError('getComposedRanges: argument is not a ShadowRoot');
         const range = state.range;
         return range ? [{ collapsed: false, startContainer: range.start, startOffset: 2, endContainer: range.end, endOffset: 4 }] : [];
       },
@@ -311,6 +317,36 @@ describe('CellFrame', () => {
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
     try {
       const { toggle } = webkitShadow((line, title) => ({ start: title, end: line }));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('reads a drag from the shadow roots passed as arguments where getComposedRanges throws on an options object', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const { toggle, shadow, state, asked } = webkitShadow((line) => ({ start: line, end: line }), 'arguments');
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(asked).toEqual([{ shadowRoots: [shadow] }, shadow]);
+      state.range = null;
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('toggles on a click inside a shadow root where getComposedRanges throws on both call forms', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const { toggle } = webkitShadow(() => null, 'neither');
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     } finally {
