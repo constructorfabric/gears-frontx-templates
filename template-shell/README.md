@@ -9,6 +9,7 @@ You are (typically) reading this inside a project that was scaffolded from this
 template with the FrontX CLI:
 
 ```bash
+npm install -g @gears-frontx/cli
 frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
 frontx seed @gears-frontx/frontx-template-shell ./my-app
 ```

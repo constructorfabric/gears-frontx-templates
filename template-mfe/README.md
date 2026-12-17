@@ -78,6 +78,7 @@ on its own (`type-check`, `test:unit` or `build` of that workspace).
 they need no separate step.
 
 ```bash
+npm install -g @gears-frontx/cli
 frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
 frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main
 frontx seed @gears-frontx/frontx-template-shell ./my-app

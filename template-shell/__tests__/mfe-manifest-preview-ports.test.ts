@@ -50,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(workspace, { recursive: true, force: true });
 });
 
@@ -182,6 +183,14 @@ describe('the dev package list for a package without an authored address', () =>
     expect(publicPaths()).toEqual(['http://localhost:3456/']);
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0][0]).toContain('Cannot parse remoteEntry URL');
+  });
+
+  it('reads a port written as --port=<n>', () => {
+    builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto', { preview: 'vite preview --port=3456' });
+
+    generate();
+
+    expect(publicPaths()).toEqual(['http://localhost:3456/']);
   });
 
   it('keeps the "/" fallback, with a warning, for a package whose package.json does not parse', () => {

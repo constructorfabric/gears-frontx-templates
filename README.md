@@ -20,6 +20,7 @@ Each template directory carries a `frontx-template.json` manifest - that is what
 The FrontX CLI addresses a template here by subtree, not by cloning the whole repo (ADR-0017, subtree addressing):
 
 ```
+npm install -g @gears-frontx/cli
 frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
 frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main
 frontx seed @gears-frontx/frontx-template-shell ./my-app

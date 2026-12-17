@@ -95,7 +95,7 @@ export function declaredPreviewPort(packagePath: string): number | undefined {
     throw error;
   }
   const packageJson: unknown = JSON.parse(text);
-  const match = /--port\s+(\d+)/.exec(portSourceScript(packageJson));
+  const match = /--port[=\s]+(\d+)/.exec(portSourceScript(packageJson));
   return match ? Number.parseInt(match[1], 10) : undefined;
 }
 

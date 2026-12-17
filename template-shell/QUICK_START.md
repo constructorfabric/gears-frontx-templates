@@ -198,7 +198,8 @@ scaffold step deletes it.
 MFEs are the unit of composition. `_blank-mfe` (the copy-from scaffold) ships
 with [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe), not the shell - run
 `frontx add @gears-frontx/frontx-template-mfe .` (after
-`frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`)
+`frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`;
+the `frontx` command comes from `npm install -g @gears-frontx/cli`)
 first if `src-app/mfe_packages/_blank-mfe`
 isn't there yet, then `npm install` (the workspace glob picks up the new
 packages, so the lock must be regenerated). Start from the blank MFE:
