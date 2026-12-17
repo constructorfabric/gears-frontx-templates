@@ -43,7 +43,7 @@ Drivers in priority order:
 * FrontX keeps per-extension state by id, so loading the same dashboard again must reuse the same ids.
 * FrontX requires a generated extension id to be a GTS instance id of an extension type.
 * Every listed action has a handler; if the domain is rejected, the dashboard can't be shown.
-* The domain shares theme and language, published by the root ([ADR-0006](0006-theme-distribution-v1.md)).
+* The domain shares theme, language and overlay container, published by the root; [ADR-0006](0006-theme-distribution-v1.md) covers theme and language.
 
 ## Considered Options
 
@@ -59,7 +59,7 @@ Chosen option: "One `widgets` domain with a single `render_widget` action", beca
 
 The domain declaration fields (the concrete FrontX domain-declaration call is an implementation detail of the runtime FEATURE, `cpt-frontx-dashboard-algo-dashboard-runtime-register-domain`):
 
-* `sharedProperties`: theme and language;
+* `sharedProperties`: theme, language and overlay container;
 * `actions`: [`mount_ext`, `unmount_ext`, `pick_mark`], the lifecycle actions and `pick_mark`, which carries a mark pick from a widget to the host under `drill_down: "host"`;
 * `extensionsActions`: [`render_widget`];
 * `extensionsTypeId`: the `widgets` extension type `gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~`;
