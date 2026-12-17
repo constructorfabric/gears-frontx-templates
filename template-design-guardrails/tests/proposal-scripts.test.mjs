@@ -221,6 +221,20 @@ describe('survey-app.mjs', () => {
     expect(survey.survey(rail).chrome.phone).toBe('icon-rail');
   });
 
+  // Starting styles do not apply to the after-change style (CSS Transitions Level 2, section 3.3), so a width inside
+  // @starting-style neither draws the rail nor competes with one.
+  it('draws the icon rail when a wider menu width stands only in a @starting-style inside the max-width @media', () => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), '@media(max-width:800px){.menuSlot{width:56px}@starting-style{.menuSlot{width:240px}}}');
+    expect(survey.survey(rail).chrome.phone).toBe('icon-rail');
+  });
+
+  it('keeps the menu button when the only narrow menu width stands in a @starting-style inside the max-width @media', () => {
+    const app = writeProposalApp(tempDir());
+    writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), '@media(max-width:800px){@starting-style{.menuSlot{width:56px}}}');
+    expect(survey.survey(app).chrome.phone).toBe('menu-button');
+  });
+
   // Another rule for the same menu selector that holds on the phone and sets a width no rail has may win the cascade,
   // so the survey draws no rail, in either order. One rail rule alone still draws it.
   it.each([

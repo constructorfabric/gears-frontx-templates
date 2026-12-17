@@ -734,10 +734,11 @@ function parseKitCss(full) {
 export const MEDIA_DEPTH_CAP = 32;
 /** The unconditional block at-rules that hold style rules: they apply wherever the frame outside them applies, so
  * their rules keep the max-width of that frame. */
-const UNCONDITIONAL_AT_RULES = new Set(['@layer', '@scope', '@starting-style']);
-/** The conditional block at-rules that hold style rules: their condition may be false on the phone, so their rules
- * hold no max-width the survey knows. */
-const CONDITIONAL_AT_RULES = new Set(['@supports', '@container', '@document']);
+const UNCONDITIONAL_AT_RULES = new Set(['@layer', '@scope']);
+/** The block at-rules that hold style rules which may not apply on the phone, so their rules hold no max-width the
+ * survey knows: a conditional one, whose condition may be false, and @starting-style, whose rules never apply to the
+ * after-change style (CSS Transitions Level 2, section 3.3). */
+const CONDITIONAL_AT_RULES = new Set(['@supports', '@container', '@document', '@starting-style']);
 /** The block at-rules that hold style rules: each opens a frame like a non-min-width @media does, with media
  * 'other'; for @layer too, because the survey does not model the cascade layers. */
 const RULE_HOLDING_AT_RULES = new Set([...UNCONDITIONAL_AT_RULES, ...CONDITIONAL_AT_RULES]);
@@ -866,8 +867,8 @@ function parseCssRules(css, file = '', full = null) {
           // Everything else (a comma list, or, not, another media type, min-width, range syntax, another feature, any
           // other value) is unread, so the survey keeps the stock menu button. A nested @media keeps the smaller of
           // the outer and inner widths when both read, and none when either does not. An unconditional block at-rule
-          // (UNCONDITIONAL_AT_RULES) keeps the max of the frame outside; a conditional one (CONDITIONAL_AT_RULES), whose
-          // condition may be false, and any at-rule named in neither list hold none.
+          // (UNCONDITIONAL_AT_RULES) keeps the max of the frame outside; one in CONDITIONAL_AT_RULES (a condition that
+          // may be false, or @starting-style) and any at-rule named in neither list hold none.
           const condition = f.selector.slice(name.length).trim();
           const ownMax = atMedia && MAX_WIDTH_CONDITION.test(condition)
             ? Math.min(...[...condition.matchAll(MAX_WIDTH_BOUND)].map((m) => Number(m[1]) * (m[2].toLowerCase() === 'px' ? 1 : 16)))
