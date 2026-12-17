@@ -184,13 +184,15 @@ describe('the dev package list for a package without an authored address', () =>
     expect(warnSpy.mock.calls[0][0]).toContain('Cannot parse remoteEntry URL');
   });
 
-  it('keeps the "/" fallback for a package whose package.json does not parse', () => {
+  it('keeps the "/" fallback, with a warning, for a package whose package.json does not parse', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     builtPackage('billing-mfe', undefined, 'billing_mfe', 'auto');
     writeFileSync(join(mfePackagesDir, 'billing-mfe', 'package.json'), '{ not json');
 
     generate();
 
     expect(publicPaths()).toEqual(['/']);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Cannot read the preview port'));
   });
 
   it('keeps the "/" fallback for a package whose scripts declare no port', () => {

@@ -222,10 +222,8 @@ export const Header: React.FC<HeaderProps> = ({ children, languageControl = 'kit
     }, failed);
   };
 
-  let userControl: React.ReactNode;
-  if (!auth) {
-    userControl = null;
-  } else if (languageControl === 'plain') {
+  let userControl: React.ReactNode = null;
+  if (auth && languageControl === 'plain') {
     // Without the kit: a native disclosure, keyboard-operable as it is, that
     // closes on Escape and on a pointer down outside it (the effect above),
     // and when focus moves to an element outside it (Tab out), as the kit
@@ -261,7 +259,7 @@ export const Header: React.FC<HeaderProps> = ({ children, languageControl = 'kit
         </button>
       </details>
     );
-  } else {
+  } else if (auth) {
     userControl = (
       <DropdownMenu>
         <DropdownMenuTrigger className={styles.userTrigger} aria-label={userName}>
