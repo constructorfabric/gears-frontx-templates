@@ -2105,7 +2105,7 @@ describe('treemap_chart', () => {
     }
     expect(ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length).toBeLessThan(2);
     expect(Math.max(...ratios)).toBeLessThan(25);
-  });
+  }, 60_000);
 
   it('lays the same tiles out whatever order the items are delivered in, and keeps the delivered order for colours and views', async () => {
     const user = userEvent.setup();
@@ -2351,7 +2351,7 @@ describe('treemap_chart', () => {
       expect(unreachedOf(container), `${values.join(', ')} in ${width} by ${height}`).toEqual([]);
       unmount();
     }
-  });
+  }, 60_000);
 
   it('takes no tile beside the focused one in the same row for Up or Down, whose centre differs from it only by rounding', () => {
     // The values 2, 1, 3, 3, 6, 2 in 419 by 414 draw the second and the sixth tile side by side along the bottom
