@@ -212,6 +212,7 @@ describe('CellFrame', () => {
       // A drag that started on the line leaves part of its text selected, and the click that ends the drag lands on it.
       const node = toggle.firstChild!;
       const selection = document.getSelection()!;
+      fireEvent.mouseDown(toggle);
       selection.setBaseAndExtent(node, 2, node, 20);
       expect(selection.isCollapsed).toBe(false);
       fireEvent.click(toggle);
@@ -221,6 +222,27 @@ describe('CellFrame', () => {
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('toggles on a click with no press while part of the text is selected, as a screen reader activates the line', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      // A drag selected part of the text earlier; a screen reader then fires a click with no mousedown.
+      document.getSelection()!.setBaseAndExtent(node, 2, node, 20);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      document.getSelection()?.removeAllRanges();
       scroll.mockRestore();
       client.mockRestore();
     }
@@ -295,12 +317,14 @@ describe('CellFrame', () => {
       // jsdom keeps no selection inside a shadow root and has no ShadowRoot.getSelection: the two answers stand in for
       // Chromium's, where the root's own selection holds the dragged text and the document's is retargeted to the host.
       const selected = { isCollapsed: false, anchorNode: node, focusNode: node };
-      let dragged = true;
+      let dragged = false;
       Object.defineProperty(shadow, 'getSelection', { configurable: true, value: () => (dragged ? selected : { isCollapsed: true, anchorNode: null, focusNode: null }) });
       const retargeted = vi
         .spyOn(document, 'getSelection')
         .mockImplementation(() => (dragged ? { isCollapsed: false, anchorNode: host, focusNode: host } : { isCollapsed: true, anchorNode: null, focusNode: null }) as unknown as Selection);
       onTestFinished(() => retargeted.mockRestore());
+      fireEvent.mouseDown(toggle);
+      dragged = true;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       // A plain click inside the shadow root still toggles.
@@ -353,9 +377,13 @@ describe('CellFrame', () => {
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
     try {
       const { toggle, shadow, state, asked } = webkitShadow((line) => ({ start: line, end: line }));
+      const line = state.range;
+      state.range = null;
+      fireEvent.mouseDown(toggle);
+      state.range = line;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(asked).toEqual([{ shadowRoots: [shadow] }]);
+      expect(asked).toEqual([{ shadowRoots: [shadow] }, { shadowRoots: [shadow] }]);
       // A plain click inside the shadow root, with nothing selected, still toggles.
       state.range = null;
       fireEvent.click(toggle);
@@ -397,7 +425,11 @@ describe('CellFrame', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
     try {
-      const { toggle } = webkitShadow((line, title) => ({ start: title, end: line }));
+      const { toggle, state } = webkitShadow((line, title) => ({ start: title, end: line }));
+      const crossing = state.range;
+      state.range = null;
+      fireEvent.mouseDown(toggle);
+      state.range = crossing;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     } finally {
@@ -411,9 +443,13 @@ describe('CellFrame', () => {
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
     try {
       const { toggle, shadow, state, asked } = webkitShadow((line) => ({ start: line, end: line }), 'arguments');
+      const line = state.range;
+      state.range = null;
+      fireEvent.mouseDown(toggle);
+      state.range = line;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(asked).toEqual([{ shadowRoots: [shadow] }, shadow]);
+      expect(asked).toEqual([{ shadowRoots: [shadow] }, shadow, { shadowRoots: [shadow] }, shadow]);
       state.range = null;
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
