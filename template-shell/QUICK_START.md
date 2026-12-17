@@ -20,7 +20,7 @@ Open **http://localhost:5173**. The host shell boots, fetches the package list
 are present under `src-app/mfe_packages/`. Until you add one the menu stays
 empty and `generated-packages.json` lists no packages - both expected.
 
-The packages [`frontx-template-mfe`](src-app/mfe_packages/README.md) contributes -
+The packages [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe) contributes -
 `demo-mfe` `:3001`, `_blank-mfe` `:3099`, widget fixtures `:3201` / `:3202`,
 `lazy-import-fixture` `:3301` - do
 not change that: they are that template's own examples and stay out of your app,
@@ -196,7 +196,7 @@ scaffold step deletes it.
 ## Add a microfrontend
 
 MFEs are the unit of composition. `_blank-mfe` (the copy-from scaffold) ships
-with [`frontx-template-mfe`](src-app/mfe_packages/README.md), not the shell - run
+with [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe), not the shell - run
 `frontx add @gears-frontx/frontx-template-mfe .` (after
 `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`)
 first if `src-app/mfe_packages/_blank-mfe`

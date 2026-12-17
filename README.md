@@ -20,16 +20,16 @@ Each template directory carries a `frontx-template.json` manifest - that is what
 The FrontX CLI addresses a template here by subtree, not by cloning the whole repo (ADR-0017, subtree addressing):
 
 ```
-frontx install github:constructorfabric/gears-frontx-templates//template-shell@<ref>
-frontx install github:constructorfabric/gears-frontx-templates//template-mfe@<ref>
+frontx install github:constructorfabric/gears-frontx-templates//template-shell@main
+frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main
 frontx seed @gears-frontx/frontx-template-shell ./my-app
 frontx add @gears-frontx/frontx-template-mfe ./my-app
 cd my-app && npm install
 ```
 
-Then follow `my-app/AGENTS.md`.
+Then follow `AGENTS.md` in the project root.
 
-`<ref>` is a tag, branch, or commit. Pin it in anything meant to be reproducible - a floating branch ref (`@main`) will move under you.
+The part after `@` is a tag, branch, or commit. Pin it in anything meant to be reproducible - a floating branch ref (`@main`) will move under you.
 
 ## Relationship to the FrontX ecosystem
 

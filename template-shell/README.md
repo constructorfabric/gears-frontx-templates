@@ -26,7 +26,7 @@ working starting point; what you build on top is yours.
 - **The MFE runtime, pre-wired** — screens are contributed by microfrontends and
   appear in the menu automatically; no central screen registry to maintain.
 - **Demo microfrontends** (`src-app/mfe_packages`, added separately via
-  [`frontx-template-mfe`](src-app/mfe_packages/README.md)) - `demo-mfe` (Hello World,
+  [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe)) - `demo-mfe` (Hello World,
   Profile, Current Theme, UIKit Elements, Widgets Host), a minimal `_blank-mfe`
   to copy from, and two widget fixtures. A shell-only seed has zero MFEs; the
   host, build, and package-list pipeline all work with none present. These ship to be
@@ -124,7 +124,7 @@ rebuilt MFE), and
 `generated-packages.json` lists no packages — both expected, not
 errors. Add MFE packages with `frontx add @gears-frontx/frontx-template-mfe .`
 (after `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`;
-see [`template-mfe`](src-app/mfe_packages/README.md)), then run `npm install` again -
+see [`template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe)), then run `npm install` again -
 `add` changes what the workspace glob matches, so the lock must be
 regenerated — before the preview ports of its packages come up alongside the host (the example
 packages, started only with `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`, use `:3001` demo, `:3099` blank,
@@ -233,7 +233,8 @@ bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
 is the MFE's preview-server address. Its base is taken in this order:
 `--base-url` when given, a concrete `publicPath` the build wrote, the origin of
 `manifest.remoteEntry` when its `mfe.json` authors one, otherwise `localhost`
-at the port the package's `preview` script declares; `--preview-port
+at the port the package's `preview` script declares (its `dev` script when it
+has no `preview`), and `/` when neither declares a port; `--preview-port
 <package>=<port>` then replaces the port in the address of the package it names,
 and fails when that address is not an absolute URL. A menu-label dictionary is never resolved
 from an MFE's location, manifest or `publicPath`: each dictionary is listed as

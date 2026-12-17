@@ -11,7 +11,7 @@ A fresh project has no screens yet: the menu says so. That is the starting state
 
 ## Add a screen
 
-If the project has no `src-app/mfe_packages/` directory, the microfrontend template is not applied yet. Apply it once:
+If the project has no `src-app/mfe_packages/` directory, the microfrontend template is not applied yet. Apply it once (the `frontx` command comes from `npm install -g @gears-frontx/cli`):
 
 - `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`
 - `frontx add @gears-frontx/frontx-template-mfe .`
