@@ -259,6 +259,66 @@ describe('CellFrame', () => {
     }
   });
 
+  // WebKit has no ShadowRoot.getSelection, and after a drag inside a shadow root the document's selection is collapsed
+  // by the time the click fires; its composed ranges, asked with that root, still hold the dragged text.
+  const webkitShadow = (pick: (line: Node, title: Node) => { start: Node; end: Node } | null) => {
+    const host = document.body.appendChild(document.createElement('div'));
+    onTestFinished(() => host.remove());
+    const shadow = host.attachShadow({ mode: 'open' });
+    expect('getSelection' in shadow).toBe(false);
+    const container = shadow.appendChild(document.createElement('div'));
+    const long = 'Merge commits are left out, and a repository counts from its first sync';
+    render(<CellFrame title="Orders" description={long} state="shown" />, { container });
+    const toggle = within(container).getByRole('button', { name: long, expanded: false });
+    const title = within(container).getByText('Orders').firstChild!;
+    const state = { range: pick(toggle.firstChild!, title) };
+    const asked: unknown[] = [];
+    const collapsed = {
+      isCollapsed: true,
+      anchorNode: document.body,
+      focusNode: document.body,
+      getComposedRanges: (options: unknown) => {
+        asked.push(options);
+        const range = state.range;
+        return range ? [{ collapsed: false, startContainer: range.start, startOffset: 2, endContainer: range.end, endOffset: 4 }] : [];
+      },
+    };
+    const selection = vi.spyOn(document, 'getSelection').mockImplementation(() => collapsed as unknown as Selection);
+    onTestFinished(() => selection.mockRestore());
+    return { toggle, shadow, state, asked };
+  };
+
+  it('reads a drag inside a shadow root with no getSelection from the composed ranges of the document selection', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const { toggle, shadow, state, asked } = webkitShadow((line) => ({ start: line, end: line }));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(asked).toEqual([{ shadowRoots: [shadow] }]);
+      // A plain click inside the shadow root, with nothing selected, still toggles.
+      state.range = null;
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('toggles on a click inside a shadow root when the composed range lies outside the line', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const { toggle } = webkitShadow((line, title) => ({ start: title, end: line }));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
