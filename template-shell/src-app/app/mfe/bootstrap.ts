@@ -34,6 +34,7 @@ import type {
   MfeEntryMF,
   MfeRegistry,
 } from '@gears-frontx/react/mfe';
+import { SIGN_IN_EXTENSION_ID } from '@/app/auth/signIn';
 import { menuLabels, type LabelDictionaryLocation } from './menuLabels';
 import { rememberReleaseList, rememberReleaseManifest } from './releaseRecovery';
 import { startMenuIconsFetch } from '../layout/menuIcons';
@@ -396,12 +397,18 @@ function registerMfePackageEntities(
 
 /** Registers one package's extensions, after every package's entities. */
 async function registerMfePackageExtensions(
+  app: FrontXApp,
   registry: MfeRegistry,
   config: PackageRecord,
   run: BootstrapRun,
 ): Promise<void> {
   for (const extension of config.extensions ?? []) {
     const extensionId = extension?.id ?? 'unknown';
+    // A host without an auth runtime has no sign-in: the sign-in modal is
+    // left unregistered, so no address and no action can mount a modal whose
+    // only closer is a session nothing here can create. It is not a failure
+    // and is not listed among the disabled.
+    if (extensionId === SIGN_IN_EXTENSION_ID && !app.auth) continue;
     try {
       // An extension of an enabled package may still name an entry or a
       // domain a disabled package declared: what a disabled package
@@ -523,7 +530,7 @@ export async function bootstrapMFE(app: FrontXApp, domains: readonly DomainRegis
   );
   enabledRecords = enabled;
   for (const config of enabled) {
-    await registerMfePackageExtensions(registry, config, run);
+    await registerMfePackageExtensions(app, registry, config, run);
   }
   if (run.disabled.length > 0) {
     console.warn(`[MFE Bootstrap] Disabled ${run.disabled.length}: ${run.disabled.join(', ')}`);

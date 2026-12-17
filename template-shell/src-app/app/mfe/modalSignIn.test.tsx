@@ -279,14 +279,16 @@ describe('the sign-in chain through the real runtime', () => {
     expect(reloadPage).toHaveBeenCalledTimes(1);
   });
 
-  it('an auth-less host cannot wait for a session: the modal stays and nothing reloads', async () => {
+  it('an auth-less host has no sign-in modal: a mount of it opens nothing and nothing reloads', async () => {
     const built = await buildApp();
     registry = built.registry;
     const { modalState } = await import('./modalDomain');
-    const { CHROME_SIGN_IN } = await import('./chrome-actions');
     await renderContainer(built.react, built.app);
     await act(async () => {});
 
+    // The bootstrap leaves the sign-in extension unregistered without an auth
+    // runtime, so the mount names nothing this host knows: the mediator
+    // swallows the failure and no modal opens that no session could close.
     act(() => {
       registry?.executeActionsChain({
         action: {
@@ -296,22 +298,13 @@ describe('the sign-in chain through the real runtime', () => {
         },
       });
     });
-    await screen.findByRole('dialog', { name: 'Sign in' });
-
-    // No auth runtime exists to report a session, so the handler fails the
-    // action at once instead of burning the timeout; the mediator swallows the
-    // failure (no fallback on this one-action chain) and the page carries on.
-    act(() => {
-      registry?.executeActionsChain({
-        action: { type: CHROME_SIGN_IN, target: POPUP_DOMAIN, timeout: 5000 },
-      });
-    });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
-    expect(screen.getByRole('dialog', { name: 'Sign in' })).not.toBeNull();
-    expect(modalState.getSnapshot()).toBe(SIGN_IN_EXTENSION_ID);
+    expect(registry.getExtension(SIGN_IN_EXTENSION_ID)).toBeUndefined();
+    expect(screen.queryByRole('dialog', { name: 'Sign in' })).toBeNull();
+    expect(modalState.getSnapshot()).not.toBe(SIGN_IN_EXTENSION_ID);
     expect(reloadPage).not.toHaveBeenCalled();
   });
 

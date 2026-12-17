@@ -574,6 +574,33 @@ describe('bootstrapMFE (host-app)', () => {
     expect(registerExtension).toHaveBeenCalledWith(extB);
   });
 
+  it('leaves the sign-in modal unregistered on a host without an auth runtime, and registers it on one with it', async () => {
+    const { SIGN_IN_EXTENSION_ID } = await import('@/app/auth/signIn');
+    const signIn = { id: SIGN_IN_EXTENSION_ID, domain: 'screen-domain' };
+    const other = { id: 'ext.other', domain: 'screen-domain' };
+    getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
+    const boot = JSON.stringify([
+      { manifestUrl: 'mfe/demo/mfe-manifest.json', entries: [], extensions: [signIn, other] },
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { bootstrapMFE } = await loadBootstrap();
+
+    serve(boot, { status: 200 });
+    await expect(bootstrapMFE(app)).resolves.toBeUndefined();
+    expect(registerExtension).toHaveBeenCalledWith(other);
+    expect(registerExtension).not.toHaveBeenCalledWith(signIn);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Disabled'));
+
+    Object.defineProperty(app, 'auth', { value: {}, configurable: true });
+    try {
+      serve(boot, { status: 200 });
+      await bootstrapMFE(app);
+      expect(registerExtension).toHaveBeenCalledWith(signIn);
+    } finally {
+      Reflect.deleteProperty(app, 'auth');
+    }
+  });
+
   it("registers every package's schemas before any entity, and every domain before any extension", async () => {
     // The widget package comes first, the package declaring its domain and the
     // action type its entry names second. The real store refuses a reference to
