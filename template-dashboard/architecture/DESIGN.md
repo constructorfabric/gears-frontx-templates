@@ -404,7 +404,7 @@ It does not run bindings, does not own the cell frame, and does not define new t
 
 ### 3.3 API Contracts
 
-The template exposes one public surface, the dashboard and widget contract (`cpt-frontx-dashboard-interface-contract`), and one action, `render_widget`. The binding is the data contract a dashboard author writes; the `render_widget` action is the runtime contract between the root and a widget. The template also requires one interface from the host: the host interface below.
+The template exposes one public surface, the dashboard and widget contract (`cpt-frontx-dashboard-interface-contract`), and two actions: `render_widget`, from the root to a widget, and `pick_mark`, from a widget to the host. The binding is the data contract a dashboard author writes; the `render_widget` action is the runtime contract between the root and a widget. The template also requires one interface from the host: the host interface below.
 
 #### Binding
 
