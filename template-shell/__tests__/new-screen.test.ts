@@ -477,15 +477,16 @@ describe('precondition: the scaffold path entries', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
-  it('refuses a scaffold that contains a symbolic link, naming the path', async () => {
+  it('refuses a scaffold that contains a symbolic link, naming the path inside the scaffold', async () => {
     writeSyntheticScaffold(workspace);
     const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
-    symlinkSync(join(scaffoldDir, 'package.json'), join(scaffoldDir, 'linked.ts'));
+    mkdirSync(join(scaffoldDir, 'src/a'), { recursive: true });
+    symlinkSync(join(scaffoldDir, 'package.json'), join(scaffoldDir, 'src/a/linked.ts'));
     const before = snapshotTree(workspace);
     const error = await runRefused('files', 'Files');
     expect(error.kind).toBe('precondition');
     expect(error.message).toContain('symbolic link');
-    expect(error.message).toContain('linked.ts');
+    expect(error.message).toContain('src/a/linked.ts');
     expect(snapshotTree(workspace)).toEqual(before);
   });
 });
@@ -589,6 +590,27 @@ describe('precondition: existing packages', () => {
     expect(error.kind).toBe('precondition');
     expect(error.message).toContain('@gears-frontx/files-mfe');
     expect(error.message).toContain('packages/files-mfe');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a package name an explicit workspace path already uses', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({ name: 'fixture-project', workspaces: ['tools/cli', 'packages/*'] }),
+      'utf8'
+    );
+    mkdirSync(join(workspace, 'tools/cli'), { recursive: true });
+    writeFileSync(
+      join(workspace, 'tools/cli/package.json'),
+      JSON.stringify({ name: '@gears-frontx/files-mfe' }),
+      'utf8'
+    );
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('@gears-frontx/files-mfe');
+    expect(error.message).toContain('tools/cli/package.json');
     expect(snapshotTree(workspace)).toEqual(before);
   });
 });
@@ -725,17 +747,17 @@ async function portTheChooserWouldTakeNow(): Promise<number> {
 
 describe('port choice', () => {
   it('skips ports the project packages declare and takes the next in the sequence', async () => {
-    writeExistingPackage('one', { port: 3010 });
-    writeExistingPackage('two', { port: 3020 });
+    // The port the chooser would take on this machine right now, written as
+    // an existing package's declaration: every port before it is busy, so
+    // the only port the chooser can skip here is this declared one, whatever
+    // else the machine holds.
+    const free = await portTheChooserWouldTakeNow();
+    writeExistingPackage('one', { port: free });
 
     expect(declaredPreviewPorts(join(workspace, 'src-app/mfe_packages'))).toEqual(
-      new Map([
-        ['one', 3010],
-        ['two', 3020],
-      ])
+      new Map([['one', free]])
     );
 
-    const free = await portTheChooserWouldTakeNow();
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
       hostPort: 5173,
@@ -743,15 +765,7 @@ describe('port choice', () => {
     expect(choice.ok).toBe(true);
     if (!choice.ok) return;
     expect(isInPreviewPortSequence(choice.port)).toBe(true);
-    if (free === 3010 || free === 3020) {
-      // The port the empty project would take is one of the declared ones, so
-      // all this run still proves is that no declared port is taken.
-      expect([3010, 3020]).not.toContain(choice.port);
-      return;
-    }
-    // Every port before `free` is busy on this machine, so the only ports the
-    // chooser can skip here are the declared ones: it must land on `free`.
-    expect(choice.port).toBe(free);
+    expect(choice.port).toBeGreaterThan(free);
   });
 
   it('skips a busy port by really opening a listener on it', async () => {
@@ -781,16 +795,18 @@ describe('port choice', () => {
   });
 
   it('never takes the host dev port', async () => {
+    // The port the chooser would take with no host port in the way, passed as
+    // the host port: every port before it is busy, so the only port the
+    // chooser can skip here is the host's, whatever else the machine holds.
     const free = await portTheChooserWouldTakeNow();
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
-      hostPort: 3010,
+      hostPort: free,
     });
     expect(choice.ok).toBe(true);
     if (!choice.ok) return;
     expect(isInPreviewPortSequence(choice.port)).toBe(true);
-    expect(choice.port).not.toBe(3010);
-    if (free !== 3010) expect(choice.port).toBe(free);
+    expect(choice.port).toBeGreaterThan(free);
   });
 
   it('refuses when every port of the sequence is unavailable', async () => {
@@ -1365,5 +1381,30 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
         expect(keysOf(name)).toEqual(referenceKeys);
       }
     }
+  });
+
+  it('refuses a slug that produces a value the scaffold reserves, and writes nothing', async () => {
+    copyRealScaffold(workspace);
+    const before = snapshotTree(workspace);
+
+    // `blank-homepage` produces values the find "/blank-home" is a leftover
+    // of; the package name is the first value checked that carries it.
+    const homepage = await runRefused('blank-homepage', 'Homepage');
+    expect(homepage.kind).toBe('precondition');
+    expect(homepage.message).toBe(
+      'The slug "blank-homepage" produces "@gears-frontx/blank-homepage-mfe", ' +
+        'which contains "/blank-home", a value the scaffold reserves. Choose another slug.'
+    );
+
+    // `blank-mfe-foo` turns the package-name find "@gears-frontx/blank-mfe"
+    // into a leftover.
+    const foo = await runRefused('blank-mfe-foo', 'Homepage');
+    expect(foo.kind).toBe('precondition');
+    expect(foo.message).toBe(
+      'The slug "blank-mfe-foo" produces "@gears-frontx/blank-mfe-foo-mfe", ' +
+        'which contains "@gears-frontx/blank-mfe", a value the scaffold reserves. Choose another slug.'
+    );
+
+    expect(snapshotTree(workspace)).toEqual(before);
   });
 });

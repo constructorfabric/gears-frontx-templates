@@ -113,20 +113,6 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
   if (!loaded.ok) throw new ScreenError('precondition', loaded.reason);
   const scaffold = loaded.scaffold;
 
-  // A title that carries a `find` string would be written back into the copy
-  // and then read as a leftover the scaffold failed to substitute, blaming a
-  // scaffold that is fine. Refuse the title instead, before anything is staged.
-  for (const substitution of scaffold.substitutions) {
-    if (substitution.find === undefined) continue;
-    if (title.includes(substitution.find)) {
-      throw new ScreenError(
-        'precondition',
-        `The title "${title}" contains "${substitution.find}", a value the scaffold reserves. ` +
-          `Choose another title.`
-      );
-    }
-  }
-
   const missingFind = firstMissingFind(scaffoldDir, scaffold);
   if (missingFind !== undefined) {
     throw new ScreenError(
@@ -153,6 +139,7 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
   if (!portChoice.ok) throw new ScreenError('precondition', portChoice.reason);
 
   const values = computeScreenValues(slug, title, portChoice.port, identity.identity);
+  assertNoReservedValues(slug, scaffold, values, title);
   assertNoConflicts(mfePackagesDir, values);
   assertNoWorkspaceNameConflict(projectRoot, values.packageName);
 
@@ -276,6 +263,51 @@ function errnoCode(error: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * A value the substitutions write that carries a `find` string would be
+ * written back into the copy and then read by the staged-copy check as a
+ * leftover the scaffold failed to substitute, blaming a scaffold that is
+ * fine. Refuse such a value instead, before anything is staged: the title
+ * (which the keyed kind also writes) as the title's, every other value as
+ * the slug's.
+ */
+function assertNoReservedValues(
+  slug: string,
+  scaffold: ScreenScaffold,
+  values: ScreenValues,
+  title: string
+): void {
+  const finds = scaffold.substitutions
+    .map((substitution) => substitution.find)
+    .filter((find): find is string => find !== undefined);
+  for (const find of finds) {
+    if (title.includes(find)) {
+      throw new ScreenError(
+        'precondition',
+        `The title "${title}" contains "${find}", a value the scaffold reserves. ` +
+          `Choose another title.`
+      );
+    }
+  }
+  for (const substitution of scaffold.substitutions) {
+    // The keyed kind writes the title itself, which the loop above covers;
+    // a value equal to the title (the labels, the html title) is covered by
+    // it too, so the title's message names those.
+    if (substitution.find === undefined) continue;
+    const value = substitutionValue(substitution.kind, values);
+    if (value === undefined || value === title) continue;
+    for (const find of finds) {
+      if (value.includes(find)) {
+        throw new ScreenError(
+          'precondition',
+          `The slug "${slug}" produces "${value}", which contains "${find}", ` +
+            `a value the scaffold reserves. Choose another slug.`
+        );
+      }
+    }
+  }
+}
+
 /** Whether the identity file on disk holds exactly the pair the run built on. */
 function identityFileHolds(identityPath: string, identity: { vendor: string; package: string }): boolean {
   let parsed: unknown;
@@ -293,15 +325,31 @@ function identityFileHolds(identityPath: string, identity: { vendor: string; pac
  * Moves the verified staged copy into `src-app/mfe_packages`. A plain rename
  * covers the normal case; when the staging root and the target live on
  * different mounts (a Docker volume, a dev container) the rename throws
- * `EXDEV` and the copy is moved file by file instead. Any other failure is
- * reported as a reason, not as a raw stack.
+ * `EXDEV` and the copy is moved file by file instead. A fallback copy that
+ * fails removes the partial target it wrote, so the project stays as it was;
+ * any other failure is reported as a reason, not as a raw stack.
  */
 function moveStagedCopy(stagingDir: string, targetDir: string, slug: string): void {
   try {
     renameSync(stagingDir, targetDir);
   } catch (error) {
     if (errnoCode(error) === 'EXDEV') {
-      cpSync(stagingDir, targetDir, { recursive: true, errorOnExist: true, force: false });
+      try {
+        cpSync(stagingDir, targetDir, { recursive: true, errorOnExist: true, force: false });
+      } catch (copyError) {
+        // The copy may already have written part of the target: remove what
+        // this run wrote so no half-copied package stays behind. A target
+        // another run created (the copy refuses it with EEXIST) is not this
+        // run's to remove.
+        if (errnoCode(copyError) !== 'EEXIST') {
+          rmSync(targetDir, { recursive: true, force: true });
+        }
+        const reason = copyError instanceof Error ? copyError.message : String(copyError);
+        throw new ScreenError(
+          'precondition',
+          `Could not copy the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
+        );
+      }
       rmSync(stagingDir, { recursive: true, force: true });
       return;
     }
@@ -416,12 +464,14 @@ function assertNoConflicts(
 
 /**
  * Refuses a package name the project already uses in a workspace folder
- * outside `src-app/mfe_packages`: every `<dir>/*` entry of the root
- * `package.json`'s `workspaces` is scanned for a package.json whose `name`
- * the new screen would take, so a collision surfaces as a refusal instead of
- * as a failed `npm install` after the package is already in place. The route
- * and GTS id checks stay on `src-app/mfe_packages`, whose manifests carry
- * them.
+ * outside `src-app/mfe_packages`: every entry of the root `package.json`'s
+ * `workspaces` is scanned for a package.json whose `name` the new screen
+ * would take, so a collision surfaces as a refusal instead of as a failed
+ * `npm install` after the package is already in place. A `<dir>/*` entry is
+ * scanned through every package folder under `dir`, and an entry without a
+ * star is one package folder; entries with any other glob shape stay
+ * unscanned. The route and GTS id checks stay on `src-app/mfe_packages`,
+ * whose manifests carry them.
  */
 function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string): void {
   const rootPackageJsonPath = join(projectRoot, 'package.json');
@@ -441,38 +491,61 @@ function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string)
   if (!Array.isArray(workspaces)) return;
 
   for (const raw of workspaces) {
-    if (typeof raw !== 'string' || !raw.endsWith('/*')) continue;
-    const directory = raw.slice(0, -2);
-    if (directory === '') continue;
-    let names: string[];
-    try {
-      names = readdirSync(join(projectRoot, directory)).sort();
-    } catch {
-      // A workspace glob with no folder on disk holds no package either.
+    if (typeof raw !== 'string' || raw === '') continue;
+    if (raw.endsWith('/*')) {
+      const directory = raw.slice(0, -2);
+      if (directory === '') continue;
+      let names: string[];
+      try {
+        names = readdirSync(join(projectRoot, directory)).sort();
+      } catch {
+        // A workspace glob with no folder on disk holds no package either.
+        continue;
+      }
+      for (const name of names) {
+        refuseTakenWorkspaceName(
+          join(projectRoot, directory, name, 'package.json'),
+          `${directory}/${name}/package.json`,
+          packageName
+        );
+      }
       continue;
     }
-    for (const name of names) {
-      const packageJsonPath = join(projectRoot, directory, name, 'package.json');
-      if (!existsSync(packageJsonPath)) continue;
-      try {
-        const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
-        if (
-          typeof parsed === 'object' &&
-          parsed !== null &&
-          (parsed as Record<string, unknown>).name === packageName
-        ) {
-          throw new ScreenError(
-            'precondition',
-            `The package name ${packageName} is already taken by ${directory}/${name}/package.json. ` +
-              `Choose another slug.`
-          );
-        }
-      } catch (error) {
-        if (error instanceof ScreenError) throw error;
-        // An unparseable package.json carries a name nobody can match; the
-        // build scanners report it on their own terms.
-      }
+    if (!raw.includes('*')) {
+      // A plain entry is one package folder, not a glob.
+      refuseTakenWorkspaceName(
+        join(projectRoot, raw, 'package.json'),
+        `${raw}/package.json`,
+        packageName
+      );
     }
+    // Any other glob shape stays unscanned.
+  }
+}
+
+/** Refuses when one workspace `package.json` already carries the new name. */
+function refuseTakenWorkspaceName(
+  packageJsonPath: string,
+  displayPath: string,
+  packageName: string
+): void {
+  if (!existsSync(packageJsonPath)) return;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      (parsed as Record<string, unknown>).name === packageName
+    ) {
+      throw new ScreenError(
+        'precondition',
+        `The package name ${packageName} is already taken by ${displayPath}. Choose another slug.`
+      );
+    }
+  } catch (error) {
+    if (error instanceof ScreenError) throw error;
+    // An unparseable package.json carries a name nobody can match; the
+    // build scanners report it on their own terms.
   }
 }
 
@@ -483,10 +556,15 @@ function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string)
 function stageScaffoldCopy(scaffoldDir: string, scaffold: ScreenScaffold, stagingDir: string): void {
   const omitted = scaffoldOmittedPaths(scaffoldDir, scaffold);
   mkdirSync(stagingDir, { recursive: true });
-  copyTree(scaffoldDir, stagingDir, omitted);
+  copyTree(scaffoldDir, scaffoldDir, stagingDir, omitted);
 }
 
-function copyTree(sourceDir: string, targetDir: string, omitted: ReadonlySet<string>): void {
+function copyTree(
+  sourceDir: string,
+  scaffoldRoot: string,
+  targetDir: string,
+  omitted: ReadonlySet<string>
+): void {
   for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
     const source = join(sourceDir, entry.name);
     if (omitted.has(source)) continue;
@@ -495,7 +573,7 @@ function copyTree(sourceDir: string, targetDir: string, omitted: ReadonlySet<str
     if (entry.isSymbolicLink()) {
       throw new ScreenError(
         'precondition',
-        `The screen scaffold contains a symbolic link at ${relative(sourceDir, source)}. ` +
+        `The screen scaffold contains a symbolic link at ${relative(scaffoldRoot, source)}. ` +
           `Replace it with a real file in the scaffold and its scaffold.json.`
       );
     }
@@ -503,7 +581,7 @@ function copyTree(sourceDir: string, targetDir: string, omitted: ReadonlySet<str
       if (entry.name === 'node_modules' || entry.name === 'dist') continue;
       const target = join(targetDir, entry.name);
       mkdirSync(target, { recursive: true });
-      copyTree(source, target, omitted);
+      copyTree(source, scaffoldRoot, target, omitted);
       continue;
     }
     copyFileSync(source, join(targetDir, entry.name));

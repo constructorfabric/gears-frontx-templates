@@ -92,6 +92,12 @@ describe('_blank-mfe scaffold.json', () => {
     ];
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries) {
+      // The command refuses an entry that is absolute or leaves the scaffold
+      // folder; the guard refuses the same entries, so both readers accept
+      // exactly the same manifests.
+      expect(path.isAbsolute(entry), `path ${entry} is absolute`).toBe(false);
+      const relativeToScaffold = path.relative(SCAFFOLD_DIR, path.join(SCAFFOLD_DIR, entry));
+      expect(relativeToScaffold.startsWith('..'), `path ${entry} leaves the scaffold folder`).toBe(false);
       const resolved = resolveEntry(entry);
       expect(resolved, `path ${entry} resolves to no file`).not.toHaveLength(0);
     }
