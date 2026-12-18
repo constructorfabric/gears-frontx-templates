@@ -9,7 +9,9 @@
  * stops when two packages declare the same port or when a declared port is
  * taken on a loopback address, naming the port and the packages, and it starts
  * each preview with `--strictPort` so a port taken in between still fails the
- * run instead of moving.
+ * run instead of moving. It also stops when a package declares the host dev
+ * port the run resolved as its preview port: the host and that preview would
+ * take one port between them.
  *
  * A verification run beside another project may opt in to moving instead
  * (`FRONTX_VERIFY_MOVE_PREVIEW_PORTS=1`): a taken declared port is replaced by
@@ -86,6 +88,23 @@ export function sharedPreviewPortsMessage(shared: ReadonlyArray<{ port: number; 
   ].join('\n');
 }
 
+/** The packages whose declared preview port equals the host dev port. */
+export function findHostPreviewPortClashes(packages: readonly MfeInfo[], hostPort: number): MfeInfo[] {
+  return packages.filter((mfe) => mfe.port === hostPort);
+}
+
+/** The message `dev:all` stops with when a package declares the host dev port as its preview port. */
+export function hostPreviewPortClashMessage(clashes: readonly MfeInfo[], hostPort: number): string {
+  const lines = clashes.map(
+    (mfe) => `  - port ${mfe.port}: ${mfe.name} (src-app/mfe_packages/${mfe.name}/package.json)`,
+  );
+  const closing =
+    clashes.length === 1
+      ? "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts (and the same port in manifest.remoteEntry of its mfe.json, if it sets one) and run dev:all again."
+      : "The host and those previews would take the same port. Change the --port in those packages' dev and preview scripts (and the same port in manifest.remoteEntry of their mfe.json, if they set one) and run dev:all again.";
+  return [`Preview port equal to the host dev port ${hostPort}:`, ...lines, closing].join('\n');
+}
+
 /** The message `dev:all` stops with when declared preview ports are taken. */
 export function takenPreviewPortsMessage(taken: readonly MfeInfo[]): string {
   const lines = taken.map(
@@ -96,7 +115,8 @@ export function takenPreviewPortsMessage(taken: readonly MfeInfo[]): string {
     ...lines,
     'The dev manifest points every screen at the port its package declares, so dev:all does not move',
     'a preview to another port. Stop the process that holds the port, or change the --port in that',
-    "package's preview script and run dev:all again.",
+    "package's preview script (and the same port in manifest.remoteEntry of its mfe.json, if it sets",
+    'one) and run dev:all again.',
   ].join('\n');
 }
 

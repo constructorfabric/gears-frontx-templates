@@ -206,22 +206,21 @@ export const Menu: React.FC<MenuProps> = ({ children }) => {
         <SidebarMenu>
           {/* Before bootstrap settles `screens` is undefined and the menu stays blank. */}
           {screens?.length === 0 ? (
-            // Reached from two different states, so the hint names the step that
-            // tells them apart: a shell-only seed has no `src-app/mfe_packages/`
-            // at all until the MFE template is added, and pointing such a
-            // project at a scaffold it does not carry is a dead end.
+            // Reached from two different states, so the hint covers both in one
+            // static text: a project with the scaffold present adds a screen by
+            // the command, and a shell-only seed has no `src-app/mfe_packages/`
+            // at all until the MFE template is applied.
             // Developer guidance for an empty project, kept in English on
             // purpose: it only ever shows before any screen exists.
             // An <li>: SidebarMenu renders a <ul>, whose only valid direct
             // children are <li> (axe: list, impact serious).
             <li className={styles.emptyHint}>
-              No screens yet. If this project has no{' '}
+              No screens yet. Add a screen with{' '}
+              <code className={styles.hintCode}>npm run new:screen -- &lt;slug&gt; &quot;&lt;Title&gt;&quot;</code>{' '}
+              from the project root; if the project has no{' '}
               <code className={styles.hintCode}>src-app/mfe_packages/</code> directory, apply the
-              microfrontend template first:{' '}
-              <code className={styles.hintCode}>AGENTS.md</code> lists the three commands. Then add a
-              package by copying the <code className={styles.hintCode}>_blank-mfe</code> scaffold, and
-              delete <code className={styles.hintCode}>templateExample</code> from the copy&rsquo;s{' '}
-              <code className={styles.hintCode}>mfe.json</code> so it reaches this menu.
+              microfrontend template first (<code className={styles.hintCode}>AGENTS.md</code> lists the
+              commands).
             </li>
           ) : (
             screens?.map((ext) => {

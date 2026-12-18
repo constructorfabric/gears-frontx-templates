@@ -1,0 +1,26 @@
+{
+  "formatVersion": 1,
+  "omit": ["scaffold.json", "README.md"],
+  "removeJsonKeys": [{ "file": "mfe.json", "key": "templateExample" }],
+  "substitutions": [
+    { "kind": "package-name", "find": "@gears-frontx/blank-mfe", "files": ["package.json"] },
+    { "kind": "preview-port", "find": "--port 3099", "files": ["package.json"] },
+    { "kind": "gts-manifest-instance", "find": "frontx.blank.mfe.manifest.v1", "files": ["mfe.json"] },
+    { "kind": "gts-entry-instance", "find": "frontx.blank.mfe.home.v1", "files": ["mfe.json"] },
+    { "kind": "gts-extension-instance", "find": "frontx.blank.screens.home.v1", "files": ["mfe.json"] },
+    { "kind": "route", "find": "/blank-home", "files": ["mfe.json"] },
+    { "kind": "menu-label", "find": "Blank Home", "files": ["mfe.json"] },
+    { "kind": "html-title", "find": "Blank MFE Remote", "files": ["index.html"] },
+    {
+      "kind": "slice-name",
+      "find": "_blank/home",
+      "files": ["src/slices/homeSlice.ts", "src/init.test.ts", "src/homeFlux.test.ts"]
+    },
+    {
+      "kind": "app-id",
+      "find": "blank-mfe-app",
+      "files": ["src/init.test.ts", "src/lifecycle.test.tsx"]
+    },
+    { "kind": "screen-title", "jsonKey": "title", "files": ["src/screens/home/i18n/*.json"] }
+  ]
+}

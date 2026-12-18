@@ -46,61 +46,17 @@ lands.
 
 ## Add your own MFE
 
-Copy the blank scaffold, rename the copy and adjust it. There is no registry
-file to edit; `packages:publish` / `dev:all` (shell scripts) discover
-packages by scanning this directory. The copy, the rename and the strip of the
-scaffold's example flag are one move, since a copy that keeps the flag is
-invisible to the shell and nothing fails to tell you so:
+To add a screen, run from the project root:
 
 ```bash
-NEW=src-app/mfe_packages/my-mfe
-cp -r src-app/mfe_packages/_blank-mfe "$NEW"
-node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));m.name="@gears-frontx/my-mfe";fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/package.json"
-node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.templateExample;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/mfe.json"
+npm run new:screen -- <slug> "<Title>"
 ```
 
-The rename runs directly after the copy, with no npm command at the project
-root in between. Until the name changes the copy is a second workspace still
-called `@gears-frontx/blank-mfe`, and any npm workspace command there exits 1
-with `EDUPLICATEWORKSPACE`.
+Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`.
 
-Then link the new workspace with one install at the project root:
+The command copies the `_blank-mfe` scaffold to `src-app/mfe_packages/<slug>-mfe`, names the package `@gears-frontx/<slug>-mfe`, strips the scaffold's `"templateExample": true` flag, sets the route `/<slug>`, the menu label, a free preview port and the GTS instance ids, and runs `npm install`, so the package is a linked workspace and `package-lock.json` carries it. There is no registry file to edit; `packages:publish` / `dev:all` (shell scripts) discover packages by scanning this directory.
 
-```bash
-npm install
-```
-
-Only that install creates the link under `node_modules/@gears-frontx/` and
-records the package in `package-lock.json`; a scoped `type-check`, `test:unit`
-or `build` exits 0 on an unlinked workspace, so it proves nothing about the
-link. Commit the `package-lock.json` change with the package.
-
-Then, inside `my-mfe/`:
-
-1. **`package.json`**: point the `dev` and `preview` scripts at a port no other
-   package here already uses (the copy above already set `name`).
-2. **`mfe.json`** — declare your entries and extensions (screen, sidebar, popup,
-   or overlay) with GTS IDs following this template's ID conventions guideline,
-   and bind every entry to an exposed module in its top-level `exposes` build
-   config (`"./lifecycle": ["<entry id>"]`); an entry bound by no expose fails
-   the build.
-3. **`vite.config.ts`** — keep the `vitePluginMfeGts` build plugin wired, and add
-   your lifecycle modules to its `exposes` map (module name to module path) so
-   the shell can load them at runtime. Module Federation itself is the
-   plugin's: the federation name derives from `package.json`'s `name`,
-   `remoteEntry.js`, `shared: {}` and the manifest are fixed, and the
-   `build.target`/`modulePreload`/`minify`/`cssCodeSplit` settings are
-   enforced — wiring `federation()` by hand is a build error. Sharing
-   follows the build graph: every bare package the code imports, whichever
-   `package.json` section declares it, is shared — emitted as
-   content-addressed units the enriched manifest lists. Keep
-   `@gears-frontx/routing` pinned in `package.json`, as the scaffold has it.
-   An MFE that uses `<ExtensionRouter>` or `navigation()` adds
-   `@gears-frontx/routing-tanstack` there too, under `dependencies`. Opt out per package with `share.exclude`
-   in `mfe.json` (never by hand-editing an externals list — there is none).
-
-The `add-mfe-package` skill carries the full list, from the port through the
-package list (`packages:publish`) and the final gate.
+The `add-mfe-package` skill carries the full list, from the screen's implementation through the package list (`packages:publish`) and the final gate.
 
 Existing packages here for reference: `demo-mfe` (`:3001`, a full worked
 example — Hello World, Profile, Theme, UIKit, Widgets Host), `_blank-mfe`
@@ -137,8 +93,9 @@ To run them anyway - to watch a worked example rather than read it - set
 FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1 npm run dev:all
 ```
 
-That flag is why the copy command above strips it, and a copy that keeps
-it still installs and still runs its own tests, because it is the thing new
+That flag is why the `new:screen` command strips it from the copy it creates,
+and a scaffold that keeps it still installs and still runs its own tests,
+because it is the thing new
 packages are copied from and has to stay usable. Type-checking is the
 exception: `type-check:mfe` skips a flagged package by default, the same as
 the other two scanners, so it type-checks only when the run sets

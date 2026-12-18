@@ -1,4 +1,3 @@
-// @cpt-dod:cpt-frontx-dod-unit-test-generation-and-agent-verification-blank-mfe-tests:p1
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   type ChildMfeBridge,
@@ -457,7 +456,7 @@ describe('useScreenTranslations', () => {
   });
 
   /*
-   * A failed switch may not blank the screen: the dictionary already shown is
+   * A failed switch may not wipe the screen: the dictionary already shown is
    * the only words the user has, so it stays, with no loading frame, until a
    * later import for some language actually lands.
    */
@@ -506,7 +505,7 @@ describe('useScreenTranslations', () => {
     });
 
     // The English words are still on screen and no render ever showed the
-    // loading branch: the failure ended the load, it did not blank it.
+    // loading branch: the failure ended the load, it did not wipe it.
     expect(result.current.t('greeting')).toBe('Hello');
     expect(result.current.loading).toBe(false);
     expect(renderLog.length).toBeGreaterThan(0);

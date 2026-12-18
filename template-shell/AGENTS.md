@@ -11,13 +11,21 @@ A fresh project has no screens yet: the menu says so. That is the starting state
 
 ## Add a screen
 
+A project made by the standard start has no screen yet, so the first step for any task that needs a page is this command. To add a screen, run from the project root:
+
+```bash
+npm run new:screen -- <slug> "<Title>"
+```
+
+Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`. To check the result, open the host address `npm run dev:all` prints (with one screen it opens at once; otherwise choose the screen in the menu or open the printed `/?screen=<slug>` address) and check that the browser console shows no errors.
+
 If the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet. Apply it once (the `frontx` command comes from `npm install -g @gears-frontx/cli`; `main` is the current templates: when the project was created from another ref, use that ref here too):
 
 - `frontx install github:constructorfabric/gears-frontx-templates//template-mfe@main`
 - `frontx add @gears-frontx/frontx-template-mfe .`
 - `npm install`
 
-Follow `.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md` from its first step to its last. It covers the copy of the `_blank-mfe` scaffold, the ids, the menu item, the checks.
+Then run the command above. Read `.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md` for how to build the screen's content.
 
 ## Components
 

@@ -50,8 +50,9 @@ three, on one shared predicate per rule rather than a copy each.
    `--port <N>` flag (e.g. `"preview": "vite preview --port 3010"`).
    `scripts/lib/mfe-tools.ts`'s `getMFEPackages()` (used by `dev-all.ts` and
    `build-mfes.ts`) tries `preview` first, falls back to `dev`, and extracts the
-   port with `/--port\s+(\d+)/` — a differently-spelled flag (`--port=3010`, no
-   space) will not match and the package is silently skipped with a warning.
+   port with `/--port[=\s]+(\d+)/`, so both spellings match: `--port 3010` and
+   `--port=3010`. A script that carries neither is silently skipped with a
+   warning.
    The port is strict and the package's own: the dev manifest's `publicPath` addresses the
    package at it, so `dev:all` stops before building any screen package when two
    packages declare the same port or the port is taken on a loopback address,

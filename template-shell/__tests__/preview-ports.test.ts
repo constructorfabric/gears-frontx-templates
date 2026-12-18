@@ -1,8 +1,9 @@
 /**
  * Tests for the strict preview ports of `dev:all` (`scripts/lib/preview-ports.ts`)
  * and for the Step 0 port checks `dev-all.ts` runs before it builds anything:
- * two packages on one port, a taken preview port, and a host port the
- * environment names that is taken or is not a port.
+ * two packages on one port, a taken preview port, a package that declares the
+ * host dev port the environment names, and a host port that is taken or is
+ * not a port.
  *
  * The probe runs against a real listening socket, and one case runs the real
  * `dev-all.ts` over a fixture project whose package declares a taken port: the
@@ -21,6 +22,8 @@ import {
   PREVIEW_HOST,
   choosePreviewPorts,
   choosePreviewPortsBesideHost,
+  findHostPreviewPortClashes,
+  hostPreviewPortClashMessage,
   isPortFree,
   movedPreviewPortsMessage,
   previewCommand,
@@ -194,6 +197,56 @@ describe('choosePreviewPorts', () => {
   });
 });
 
+describe('host preview port clashes', () => {
+  it('finds a package whose declared preview port equals the host dev port and reports it with the package and the port', () => {
+    const clashes = findHostPreviewPortClashes(
+      [
+        { name: 'orders-mfe', port: 3010 },
+        { name: 'reports-mfe', port: 5173 },
+      ],
+      5173,
+    );
+
+    expect(clashes).toEqual([{ name: 'reports-mfe', port: 5173 }]);
+    const message = hostPreviewPortClashMessage(clashes, 5173);
+    expect(message).toContain('Preview port equal to the host dev port 5173:');
+    expect(message).toContain('reports-mfe');
+    expect(message).toContain('port 5173');
+    expect(message).toContain("Change the --port in that package's dev and preview scripts");
+    expect(message).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets one)');
+  });
+
+  it('addresses one clashing package in the singular and several in the plural', () => {
+    const one = hostPreviewPortClashMessage([{ name: 'orders-mfe', port: 5173 }], 5173);
+    expect(one).toContain('Preview port equal to the host dev port 5173:');
+    expect(one).toContain("Change the --port in that package's dev and preview scripts");
+    expect(one).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets one)');
+
+    const several = hostPreviewPortClashMessage(
+      [
+        { name: 'orders-mfe', port: 5173 },
+        { name: 'reports-mfe', port: 5173 },
+      ],
+      5173,
+    );
+    expect(several).toContain('Preview port equal to the host dev port 5173:');
+    expect(several).toContain("Change the --port in those packages' dev and preview scripts");
+    expect(several).toContain('(and the same port in manifest.remoteEntry of their mfe.json, if they set one)');
+  });
+
+  it('returns no clash when every declared preview port differs from the host dev port', () => {
+    expect(
+      findHostPreviewPortClashes(
+        [
+          { name: 'orders-mfe', port: 3010 },
+          { name: 'reports-mfe', port: 3020 },
+        ],
+        5173,
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe('dev:all Step 0 port checks', () => {
   let project: string;
 
@@ -271,6 +324,21 @@ describe('dev:all Step 0 port checks', () => {
     expect(run.stdout).not.toContain('Building MFE packages');
   });
 
+  it('stops before building when a package declares the host dev port of FRONTX_VERIFY_HOST_PORT, naming the package and the port', async () => {
+    // A port that was free a moment ago, so the clash with the host port is
+    // the only reason the run can stop: the gate, not a taken port.
+    const hostPort = await holdPort();
+    await release(holders.pop()!);
+    previewPackage('orders-mfe', hostPort);
+
+    const run = runDevAll({ FRONTX_VERIFY_HOST_PORT: String(hostPort) });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`port ${hostPort}: orders-mfe`);
+    expect(run.stderr).toContain('Preview port equal to the host dev port');
+    expect(run.stdout).not.toContain('Building MFE packages');
+  });
+
   it('stops before building, naming every taken port with its package and no free one', async () => {
     const ordersPort = await holdPort();
     const reportsPort = await holdPort();
@@ -299,6 +367,7 @@ describe('dev:all Step 0 port checks', () => {
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('Preview port already in use:');
     expect(run.stderr).toContain(`port ${ordersPort} (orders-mfe, src-app/mfe_packages/orders-mfe/package.json)`);
+    expect(run.stderr).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets');
     expect(run.stdout).not.toContain('moved');
     expect(run.stdout).not.toContain('Building MFE packages');
   });

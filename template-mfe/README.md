@@ -1,8 +1,9 @@
 # FrontX MFE Packages
 
 Microfrontend (MFE) packages for a FrontX application: `demo-mfe` (Hello World,
-Profile, Current Theme, UIKit Elements, Widgets Host), `_blank-mfe` (a minimal
-scaffold to copy for a new MFE), a lazy-import fixture (`lazy-import-fixture`),
+Profile, Current Theme, UIKit Elements, Widgets Host), `_blank-mfe` (the minimal
+scaffold the shell's `npm run new:screen` command copies for a new MFE), a
+lazy-import fixture (`lazy-import-fixture`),
 and two widget fixtures (`widgets-fixture-a`, `widgets-fixture-b`).
 
 All five declare `"templateExample": true` and so stay out of the application a

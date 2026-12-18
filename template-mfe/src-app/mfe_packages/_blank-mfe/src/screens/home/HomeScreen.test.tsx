@@ -1,35 +1,10 @@
-// The add-mfe-package skill (step 7) lists which cases here go with the example screen and which must keep passing.
-import { act, render, screen, within } from '@testing-library/react';
+// The add-mfe-package skill (step 7) lists which cases here go with the screen and which must keep passing.
+import { act, render, screen } from '@testing-library/react';
 import { createMfeBridgeFixture } from '@frontx-test-utils/createMfeBridgeFixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const {
-  getServiceMock,
-  useApiQueryMock,
-  useScreenTranslationsMock,
-} = vi.hoisted(() => ({
-  getServiceMock: vi.fn(),
-  useApiQueryMock: vi.fn(),
+const { useScreenTranslationsMock } = vi.hoisted(() => ({
   useScreenTranslationsMock: vi.fn(),
-}));
-
-vi.mock('@gears-frontx/react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@gears-frontx/react')>();
-  return {
-    ...actual,
-    apiRegistry: {
-      getService: getServiceMock,
-    },
-    useApiQuery: useApiQueryMock,
-  };
-});
-
-vi.mock('../../api/_BlankApiService', () => ({
-  _BlankApiService: class MockBlankApiService {
-    static {
-      void 0;
-    }
-  },
 }));
 
 vi.mock('../../shared/useScreenTranslations', () => ({
@@ -39,30 +14,34 @@ vi.mock('../../shared/useScreenTranslations', () => ({
 import { HomeScreen } from './HomeScreen';
 import { FRONTX_SHARED_PROPERTY_LANGUAGE, FRONTX_SHARED_PROPERTY_THEME } from '../../shellContract';
 
-// Neutral fixture values — test-controlled, not tied to any template placeholder.
+// Neutral fixture values - test-controlled, not tied to any template placeholder.
 const TEST_THEME = 'smoke-theme';
 const TEST_LANGUAGE = 'en';
 const TEST_DOMAIN_ID = 'smoke-domain';
 const TEST_INSTANCE_ID = 'smoke-instance';
 
-const testStatusData = {
-  message: 'test-status-ok',
-  generatedAt: '2024-01-01T00:00:00.000Z',
-  capabilities: ['cap-a'],
+// What the mock dictionary answers, so the assertions read the rendered text
+// rather than the keys passed to t().
+const TRANSLATIONS: Record<string, string> = {
+  title: 'Home',
+  empty_state: 'This screen has no content yet.',
+};
+
+const translationsMockValue = {
+  t: (key: string) => TRANSLATIONS[key] ?? key,
+  loading: false,
 };
 
 describe('HomeScreen', () => {
   beforeEach(() => {
-    getServiceMock.mockReturnValue({ getStatus: { type: 'status' } });
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
-    useApiQueryMock.mockReturnValue({ data: testStatusData, isLoading: false, isError: false, error: null });
+    useScreenTranslationsMock.mockReturnValue(translationsMockValue);
   });
 
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  it('renders bridge-provided values and API status data', async () => {
+  it('renders the translated title and the empty state text', () => {
     const { bridge } = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
@@ -75,53 +54,14 @@ describe('HomeScreen', () => {
     render(<HomeScreen bridge={bridge} />);
 
     // Addressed through the testids the scaffold publishes as its verification
-    // API rather than by text, which also pins which value reaches which slot:
-    // a plain text query cannot tell the theme cell from the language one, and
-    // both carry values a browser run reads back after switching them.
-    expect((await screen.findByTestId('screen-domain-id')).textContent).toBe(TEST_DOMAIN_ID);
-    expect(screen.getByTestId('screen-instance-id').textContent).toBe(TEST_INSTANCE_ID);
-    expect(screen.getByTestId('screen-theme').textContent).toBe(TEST_THEME);
-    expect(screen.getByTestId('screen-language').textContent).toBe(TEST_LANGUAGE);
-
+    // API rather than by text alone, which also pins which value reaches which
+    // slot.
     expect(screen.getByTestId('screen-root')).toBeTruthy();
-    expect(screen.getByTestId('screen-title')).toBeTruthy();
-
-    // API response content is rendered (JSON-serialized blob contains the message field).
-    expect(screen.getByTestId('screen-status-payload').textContent).toContain(
-      testStatusData.message
-    );
-    // The card around it is published too, and it is what a browser run waits on
-    // to know the status section arrived at all: it is the one testid present on
-    // every branch of that section, whether the payload, the error or the
-    // skeleton is inside.
-    expect(screen.getByTestId('screen-status')).toBeTruthy();
+    expect(screen.getByTestId('screen-title').textContent).toBe(TRANSLATIONS.title);
+    expect(screen.getByTestId('screen-empty-state').textContent).toBe(TRANSLATIONS.empty_state);
   });
 
-  it('renders the API error message when the status call fails', async () => {
-    useApiQueryMock.mockReturnValue({
-      data: null,
-      isLoading: false,
-      isError: true,
-      error: new Error('status fetch failed'),
-    });
-
-    const { bridge } = createMfeBridgeFixture({
-      extDomainId: TEST_DOMAIN_ID,
-      extensionId: TEST_INSTANCE_ID,
-      initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
-      },
-    });
-
-    render(<HomeScreen bridge={bridge} />);
-
-    expect((await screen.findByTestId('screen-status-error')).textContent).toBe(
-      'status fetch failed'
-    );
-  });
-
-  it('announces a busy region instead of bridge values before translations are ready', () => {
+  it('announces a busy region instead of content before translations are ready', () => {
     useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
 
     const { bridge } = createMfeBridgeFixture({
@@ -136,7 +76,7 @@ describe('HomeScreen', () => {
     render(<HomeScreen bridge={bridge} />);
 
     expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
-    expect(screen.queryByText(TEST_DOMAIN_ID)).toBeNull();
+    expect(screen.queryByTestId('screen-title')).toBeNull();
 
     // `screen-root` is on both branches on purpose, so a run has one node to
     // wait for; `screen-loading` beside it is what says which branch rendered.
@@ -174,36 +114,12 @@ describe('HomeScreen', () => {
     }
   );
 
-  it('announces a busy region beside the bridge values while the API request is pending', async () => {
-    useApiQueryMock.mockReturnValue({
-      data: null,
-      isLoading: true,
-      isError: false,
-      error: null,
-    });
-
-    const { bridge } = createMfeBridgeFixture({
-      extDomainId: TEST_DOMAIN_ID,
-      extensionId: TEST_INSTANCE_ID,
-      initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
-      },
-    });
-
-    render(<HomeScreen bridge={bridge} />);
-
-    expect(await screen.findByText(TEST_DOMAIN_ID)).toBeTruthy();
-    expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByTestId('screen-status-loading')).toBeTruthy();
-  });
-
   // Every dark palette the host registers has to reach the kit's dark scope:
   // the screen paints its own surface from those tokens, so a miss puts a light
-  // card on dark host chrome. An unrecognised identifier falls back to the light
-  // scope rather than to no scope, which would inherit whatever
+  // surface on dark host chrome. An unrecognised identifier falls back to the
+  // light scope rather than to no scope, which would inherit whatever
   // prefers-color-scheme resolved on the shadow host.
-  it('scopes the screen to the kit dark tokens for every dark host theme and to light otherwise', async () => {
+  it('scopes the screen to the kit dark tokens for every dark host theme and to light otherwise', () => {
     const bridgeFixture = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
@@ -216,7 +132,7 @@ describe('HomeScreen', () => {
     const { container } = render(<HomeScreen bridge={bridgeFixture.bridge} />);
 
     // TEST_THEME is an identifier the host never registers.
-    expect(await screen.findByText(TEST_DOMAIN_ID)).toBeTruthy();
+    expect(container.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
     expect(container.firstElementChild?.getAttribute('data-theme')).toBe('light');
 
     for (const darkTheme of ['dark', 'dracula', 'dracula-large']) {
@@ -236,12 +152,12 @@ describe('HomeScreen', () => {
     }
   });
 
-  it('re-reads current properties when the host swaps the bridge instance', async () => {
+  it('re-reads current properties when the host swaps the bridge instance', () => {
     const first = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
+        [FRONTX_SHARED_PROPERTY_THEME]: 'light',
         [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'en',
       },
     });
@@ -249,7 +165,7 @@ describe('HomeScreen', () => {
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: 'swapped-theme',
+        [FRONTX_SHARED_PROPERTY_THEME]: 'dark',
         [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'ar',
       },
     });
@@ -258,21 +174,22 @@ describe('HomeScreen', () => {
     const mountNode = document.createElement('div');
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
-    const shadowQueries = within(mountNode);
 
     const { rerender } = render(<HomeScreen bridge={first.bridge} />, {
       container: mountNode,
     });
 
-    expect((await shadowQueries.findByTestId('screen-theme')).textContent).toBe(TEST_THEME);
+    // The screen root carries the theme scope the first bridge handed over,
+    // and the language subtag drives the host direction.
+    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
+    expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('light');
     expect(host.dir).toBe('ltr');
 
     rerender(<HomeScreen bridge={second.bridge} />);
 
-    // The new bridge's current values are re-read during render — its
+    // The new bridge's current values are re-read during render - its
     // subscriptions only deliver future changes and never fire here.
-    expect(shadowQueries.getByTestId('screen-theme').textContent).toBe('swapped-theme');
-    expect(shadowQueries.getByTestId('screen-language').textContent).toBe('ar');
+    expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('dark');
     expect(host.dir).toBe('rtl');
 
     // The old bridge's subscriptions were torn down and re-registered on the
@@ -286,12 +203,12 @@ describe('HomeScreen', () => {
     host.remove();
   });
 
-  it('reacts to bridge property updates and unsubscribes on unmount', async () => {
+  it('reacts to bridge property updates and unsubscribes on unmount', () => {
     const bridgeFixture = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
+        [FRONTX_SHARED_PROPERTY_THEME]: 'light',
         [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
       },
     });
@@ -300,29 +217,26 @@ describe('HomeScreen', () => {
     const mountNode = document.createElement('div');
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
-    const shadowQueries = within(mountNode);
 
     const { unmount } = render(<HomeScreen bridge={bridgeFixture.bridge} />, {
       container: mountNode,
     });
 
-    expect(await shadowQueries.findByText(TEST_THEME)).toBeTruthy();
-    expect(shadowQueries.getByText(TEST_LANGUAGE)).toBeTruthy();
+    expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('light');
+    expect(host.dir).toBe('ltr');
 
     act(() => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_THEME, 'updated-theme');
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_THEME, 'dark');
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
 
-    expect(shadowQueries.getByText('updated-theme')).toBeTruthy();
-    expect(shadowQueries.getByText('ar')).toBeTruthy();
+    expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('dark');
     expect(host.dir).toBe('rtl');
 
     act(() => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'en');
     });
 
-    expect(shadowQueries.getByText('en')).toBeTruthy();
     expect(host.dir).toBe('ltr');
 
     unmount();
@@ -335,7 +249,7 @@ describe('HomeScreen', () => {
     host.remove();
   });
 
-  it('sets the host direction from the primary subtag of a region-tagged language', async () => {
+  it('sets the host direction from the primary subtag of a region-tagged language', () => {
     const bridgeFixture = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
@@ -349,11 +263,10 @@ describe('HomeScreen', () => {
     const mountNode = document.createElement('div');
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
-    const shadowQueries = within(mountNode);
 
     render(<HomeScreen bridge={bridgeFixture.bridge} />, { container: mountNode });
 
-    expect((await shadowQueries.findByTestId('screen-language')).textContent).toBe('ar-EG');
+    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
     expect(host.dir).toBe('rtl');
 
     act(() => {
@@ -365,7 +278,7 @@ describe('HomeScreen', () => {
     host.remove();
   });
 
-  it('keeps the fallback language when the host sends a non-string one', async () => {
+  it('keeps the fallback language when the host sends a non-string one', () => {
     const bridgeFixture = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
@@ -379,23 +292,20 @@ describe('HomeScreen', () => {
     const mountNode = document.createElement('div');
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
-    const shadowQueries = within(mountNode);
 
     render(<HomeScreen bridge={bridgeFixture.bridge} />, { container: mountNode });
 
-    expect((await shadowQueries.findByTestId('screen-language')).textContent).toBe('en');
+    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
     expect(host.dir).toBe('ltr');
 
     act(() => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
-    expect(shadowQueries.getByTestId('screen-language').textContent).toBe('ar');
     expect(host.dir).toBe('rtl');
 
     act(() => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 42);
     });
-    expect(shadowQueries.getByTestId('screen-language').textContent).toBe('en');
     expect(host.dir).toBe('ltr');
 
     host.remove();

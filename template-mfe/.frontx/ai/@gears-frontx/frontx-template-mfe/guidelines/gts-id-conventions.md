@@ -150,3 +150,5 @@ matters when this template is applied to a different host:
    `gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1`, and a
    widget-area extension targets one this template declares itself; against
    another host, both come from that host.
+
+The shell's `npm run new:screen -- <slug> "<Title>"` command writes the project's vendor and package pair once to `src-app/mfe_packages/project.json` and derives, from that pair and the slug, the three instance segments of every screen it creates: `<vendor>.<package>.mfe.<slug>_manifest.v1`, `<vendor>.<package>.mfe.<slug>.v1` and `<vendor>.<package>.screens.<slug>.v1` (the slug with hyphens as underscores). A project that wants its own names creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen is created.

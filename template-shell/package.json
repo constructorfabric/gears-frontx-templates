@@ -15,6 +15,7 @@
     "build:mfes": "npx tsx scripts/build-mfes.ts",
     "generate:menu-icons": "npx tsx scripts/generate-menu-icons.ts",
     "packages:publish": "npx tsx scripts/publish-packages.ts",
+    "new:screen": "npx tsx scripts/new-screen.ts",
     "dev": "npm run build:mfes && npm run generate:menu-icons && npm run packages:publish && vite",
     "predev:all": "npm run build:packages",
     "dev:all": "npx tsx scripts/dev-all.ts",

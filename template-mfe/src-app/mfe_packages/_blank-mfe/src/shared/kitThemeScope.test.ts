@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { kitThemeScopeFor } from './kitThemeScope';
 
 /*
- * This file is duplicated into `_blank-mfe/src/shared/` verbatim, exactly as the
+ * This file is duplicated into this package's src/shared/ verbatim, exactly as the
  * module it covers is: an MFE package imports nothing from a sibling, so each
  * copy of the mapping needs its own copy of the coverage. A screen test that
  * happens to switch themes covers whichever package it lives in and no other,

@@ -1,132 +1,53 @@
 # Blank MFE Template
 
-This is a template for creating new FrontX Microfrontend packages. It provides a complete, working MFE structure with:
+This is a template for creating new FrontX Microfrontend packages. It provides a minimal, working screen package with:
 
 - Shadow DOM isolation
 - Bridge communication with the host
 - Theme and language property subscriptions
 - MFE-local i18n with 36 language files
-- Components from `@gears-frontx/ui-kit`, styled from its design tokens
+- A kit-styled screen component (`@gears-frontx/ui-kit`, styled from its design tokens)
 - TypeScript strict mode
 - Module Federation setup
 
-## How to Use This Template
+The screen it ships is deliberately minimal: one heading and one empty-state
+paragraph inside the lifecycle's theme and translation wiring. A worked API
+example (service, endpoint types, mocks and screens) lives in `demo-mfe`.
+`scaffold.json` beside this file lists, in machine-readable form, the values
+that change in a copy (the package name, the port, the GTS id instances, the
+route, the menu label, the html title, the slice name, the app id and the
+screen title).
 
-### 1. Copy the Template
+## How a Copy Is Made
 
-Copy the entire `_blank-mfe` directory to a new name:
+This package is the source the shell's `new:screen` command copies from; in a project it is not edited by hand. To add a screen, run from the project root:
 
 ```bash
-cp -r src-app/mfe_packages/_blank-mfe src-app/mfe_packages/your-mfe-name
+npm run new:screen -- <slug> "<Title>"
 ```
 
-Then remove `templateExample` from the copy's `mfe.json`; while the flag stays,
-the copy is left out of the menu:
+Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`.
 
-```bash
-node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.templateExample;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' src-app/mfe_packages/your-mfe-name/mfe.json
-```
+The copy omits this README and `scaffold.json`. The command replaces the values `scaffold.json` lists (the package name, the port, the GTS id instances, the route, the menu label, the html title, the slice name, the app id and the screen title), removes `templateExample` from the copy's `mfe.json` (the flag that would otherwise keep the screen out of the menu), and runs `npm install`, so the package is a linked workspace and `package-lock.json` carries it. No registration step is needed beyond that: the root `package.json` globs `src-app/mfe_packages/*` as workspaces, and the shell's dev orchestrator discovers every package under that directory and reads its port from the package's own `preview` script. Once the flag is dropped, the shell registers the package's `mfe.json` declarations through its package list (`npm run packages:publish`, which `dev:all` runs; its record in `generated-packages.json` carries a `manifestUrl`, and the MFE's manifest is fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`); no shell code names the package.
 
-### 2. Update Package Metadata
+What the command leaves to the screen's implementation: the menu icon (`presentation.icon` in the copy's `mfe.json`, an Iconify name such as `lucide:home`, whose data is bundled at build time from the installed `@iconify-json/<prefix>` packages), and the screen component and translations below. The screen opens at `/?screen=<slug>`, the route without its leading slash (for the slug `files`, whose route is `/files`: `/?screen=files`); the pathname (`<route>`, for example `/files`) selects no screen.
 
-Edit `package.json`:
-- Change `"name"` from `"@gears-frontx/blank-mfe"` to `"@gears-frontx/your-mfe-name"`
-- Change the port in the `"dev"` and `"preview"` scripts (e.g., from `3099` to your chosen port). The `preview` script serves the built remote for a shell to load; it is not a standalone view of the MFE
+### Customize the Screen Component
 
-Edit `vite.config.ts`:
-- No federation `name` to change: `vitePluginMfeGts` derives it from `package.json`'s `name` (`@gears-frontx/your-mfe-name` → `yourMfeName`, camelCase)
-- Add your lifecycle modules to the `exposes` map passed to `vitePluginMfeGts({ exposes })` (each key is the exposed module's name; the `exposes` build config of `mfe.json` binds it to the entries it serves)
-- Update the port in the dev server config if needed
-- Keep `@gears-frontx/routing` declared in `package.json` at its exact pin. Every bare package the MFE's code imports is emitted as shared units, whichever `package.json` section declares it; list a package in `mfe.json`'s `share.exclude` to keep it in the MFE's own chunks instead. If the MFE renders `<ExtensionRouter>` or calls `navigation()` (both from `@gears-frontx/routing-tanstack`), declare `@gears-frontx/routing-tanstack` under `dependencies` too
-
-### 3. Update GTS IDs in mfe.json
-
-`mfe.json` ships with the template's own `frontx.blank` IDs. Replace them with your actual GTS IDs, following the patterns below: `[YOUR_ORG]` and `[YOUR_APP]` stand for the `frontx` and `blank` tokens, and `[YOUR_SCREEN_NAME]` for the `home` token.
-
-**Manifest ID Pattern:**
-```
-gts.frontx.mfes.mfe.mf_manifest.v1~[YOUR_ORG].[YOUR_APP].mfe.manifest.v1
-```
-
-Example:
-```
-gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.manifest.v1
-```
-
-**Entry ID Pattern:**
-```
-gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~[YOUR_ORG].[YOUR_APP].mfe.[YOUR_SCREEN_NAME].v1
-```
-
-Example:
-```
-gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~my_org.my_app.mfe.customer_details.v1
-```
-
-**Extension ID Pattern:**
-```
-gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~[YOUR_ORG].[YOUR_APP].screens.[YOUR_SCREEN_NAME].v1
-```
-
-Example:
-```
-gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~my_org.my_app.screens.customer_details.v1
-```
-
-**Bind each entry to an exposed module** in the top-level `exposes` build config. Each key is an exposed module name (the name used in the `exposes` map of `vite.config.ts`) and its value lists the IDs of the entries that module serves:
-```json
-"exposes": {
-  "./lifecycle": [
-    "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~[YOUR_ORG].[YOUR_APP].mfe.[YOUR_SCREEN_NAME].v1"
-  ]
-}
-```
-The entries in `entries[]` are plain GTS entities that name no module. An entry bound by no expose, or by two, fails the build, and so does an `exposes` key naming an entry that `entries[]` does not declare. The build writes `exposes[K] = { entries, module, css }` into the served manifest from this config. `mfe.json` carries no port: the `--port` in the `preview` script of `package.json` (and the same one in `dev`) is where the host loads the package from in development, so each package needs its own.
-
-**Update the route and presentation metadata:**
-```json
-"route": "/your-route",
-"presentation": {
-  "label": "Your Screen Label",
-  "icon": "lucide:your-icon",
-  "order": 100
-}
-```
-
-The screen opens at `/?screen=your-route`; the pathname (`/your-route`) selects no screen.
-
-### 4. Customize the Screen Component
-
-Edit `src/screens/home/HomeScreen.tsx`:
+Edit the created package's `src/screens/home/HomeScreen.tsx`:
 - Rename the component if needed
-- Add your business logic
+- Replace the heading and the empty-state paragraph with your business logic
 - Compose the UI from `@gears-frontx/ui-kit` components, and put screen-local
   layout in `HomeScreen.module.css` using the kit's tokens (see
   [Styling](#styling))
 
-### 5. Update Translations
+### Update Translations
 
-Edit the i18n files in `src/screens/home/i18n/`:
-- Update the `title` and `description` keys for all 36 language files
+Edit the i18n files in `src/screens/home/i18n/` of the created package:
+- The `title` key already carries the screen title the command wrote, in every language file
+- Replace the `empty_state` placeholder text for all 36 language files
 - Add any additional translation keys your screen needs
 - Ensure all keys used in `t()` calls exist in the translation files
-
-### 6. Install Dependencies
-
-```bash
-npm install
-```
-
-No registration step is needed to make the package buildable or runnable: the
-root `package.json` globs `src-app/mfe_packages/*` as workspaces, and the
-shell's dev orchestrator discovers every package under that directory and
-reads its port from the package's own `preview` script. A copied directory is
-picked up by both as soon as it exists. Once the flag is dropped, the shell registers the package's
-`mfe.json` declarations through its package list
-(`npm run packages:publish`, which `dev:all` runs; its record in
-`generated-packages.json` carries a `manifestUrl`, and the MFE's manifest is
-fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`); no shell code names
-the package.
 
 ## Project Structure
 
@@ -137,12 +58,13 @@ _blank-mfe/
 ├── vite.config.ts            # Framework plugin + vitePluginMfeGts (federation and build settings are the plugin's; exposes are declared here)
 ├── vitest.config.ts          # Test config, on the shell's shared MFE base
 ├── mfe.json                  # MFE manifest, entries, and extensions
+├── scaffold.json             # The values that change in a copy of this scaffold
 ├── README.md                 # This file
 └── src/
     ├── lifecycle.tsx         # MFE lifecycle: shadow-root styling + screen render
-    ├── init.ts               # MFE app composition (services, slices, effects)
+    ├── init.ts               # MFE app composition (slices, effects)
     ├── shellContract.ts      # Shell contract ids this MFE uses, declared locally (an MFE never imports shell code)
-    ├── api/                  # MFE-local API service, endpoint types, mocks, own RestMockPlugin copy
+    ├── api/                  # Own RestMockPlugin copy, for the service a real screen adds (a worked API example lives in demo-mfe)
     ├── actions/              # Action creators
     ├── events/               # Event definitions
     ├── effects/              # Effect handlers

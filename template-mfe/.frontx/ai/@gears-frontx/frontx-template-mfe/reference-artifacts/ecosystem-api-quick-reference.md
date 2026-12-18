@@ -3,8 +3,8 @@
 Signatures a screen actually needs, so a run does not re-derive them from
 `node_modules/@gears-frontx/*/dist/*.d.ts`. Each signature is copied from the package
 that declares it. A snippet is either quoted from a shipped file, which is then named,
-or it is a `BillingApiService`-shaped illustration of the pattern `_blank-mfe` and
-`demo-mfe` ship - a name that appears in no template is an illustration. Read the
+or it is a `BillingApiService`-shaped illustration of the pattern `demo-mfe`
+ships - a name that appears in no template is an illustration. Read the
 skeleton for anything not listed here. An MFE imports the ecosystem from
 `@gears-frontx/react`, which re-exports the framework and SDK surfaces, and from its
 subpath `@gears-frontx/react/mfe` for the MFE surface (`ThemeAwareReactLifecycle`,
@@ -208,18 +208,16 @@ parameter. Annotate each factory's RETURN, narrow the request body once inside i
 assert the response type at the test's call site:
 
 ```ts
-// _blank-mfe/src/api/mocks.ts - one entry, a query, no request body to narrow:
-export const blankMockMap: MockMap = {
-  'GET /api/blank/status': (): GetBlankStatusResponse => ({ message: '...', generatedAt: '...', capabilities: [] }),
+// demo-mfe/src/api/mocks.ts - one entry, a query, no request body to narrow:
+export const accountsMockMap: MockMap = {
+  'GET /api/accounts/user/current': (): GetCurrentUserResponse => ({ user: readCurrentAccountsMockUser() }),
 };
-const response = blankMockMap['GET /api/blank/status']() as GetBlankStatusResponse;  // mocks.test.ts
+const response = accountsMockMap['GET /api/accounts/user/current']() as GetCurrentUserResponse;  // mocks.test.ts
 
-// _BlankApiService.test.ts - one per service, beside the map test: it sends the
+// AccountsApiService.test.ts - one per service, beside the map test: it sends the
 // request the service really builds, so a key that misses that URL fails here,
-// while the map test above still passes.
-const service = new _BlankApiService() as ApiServiceWithRegisteredMocks;
-attachRegisteredRestMocks(service);
-expect(await service.getStatus.fetch()).toEqual(expect.objectContaining({ message: expect.any(String) }));
+// while the map test above still passes. demo-mfe drives its service test through
+// the shared describeAccountsApiServiceContract helper (@frontx-test-utils).
 
 // demo-mfe/src/api/mocks.ts is where a mutation mock ships, and it narrows the body
 // once, at the top of the factory:
@@ -229,14 +227,17 @@ expect(await service.getStatus.fetch()).toEqual(expect.objectContaining({ messag
 },
 ```
 
-Which template ships which: `_blank-mfe` is the query-only starting point - one `GET`
-descriptor, one mock entry, and no mutation anywhere. The mutation path shown through
-this document - a `PUT` descriptor, its mock, the optimistic-update callbacks - ships in
-`demo-mfe` as `updateProfile` over `/api/accounts/user/profile`, and `BillingApiService`
-here is that shape with the names changed.
+Which template ships which: both the query-only shape and the mutation path shown
+through this document - a `PUT` descriptor, its mock, the optimistic-update
+callbacks - ship in `demo-mfe` (`accountsMockMap` over `/api/accounts/user/current`
+and `/api/accounts/user/profile`, the mutation as `updateProfile`); `BillingApiService`
+here is that shape with the names changed. The `_blank-mfe` scaffold ships no API
+service at all: a real screen's service is written against the `RestMockPlugin` copy
+in its own `src/api/`.
 
-Screens never hit this: `useApiQuery(service.getStatus)` takes `TData` from the descriptor,
-so `data` is `GetBlankStatusResponse | undefined` - narrow with `isLoading`/`isError`.
+Screens never hit this: `useApiQuery(service.getCurrentUser)` takes `TData` from the
+descriptor, so `data` is `GetCurrentUserResponse | undefined` - narrow with
+`isLoading`/`isError`.
 
 **2. `Array.prototype.at` is not in the lib target - TS2550.** An MFE's `tsconfig.json`
 sets `"lib": ["ES2020", "DOM", "DOM.Iterable"]` and `at` arrived in ES2022. Index instead
@@ -253,8 +254,8 @@ decision, not a test file's. Use plain Vitest matchers, as the shipped tests do:
 
 ```ts
 // _blank-mfe/src/screens/home/HomeScreen.test.tsx
-expect(await screen.findByText(TEST_DOMAIN_ID)).toBeTruthy();   // not toBeInTheDocument()
-expect(screen.getByText((content) => content.includes(status.message))).toBeTruthy();
+expect(await screen.findByTestId('screen-empty-state')).toBeTruthy();   // not toBeInTheDocument()
+expect(screen.getByText((content) => content.includes('no content yet'))).toBeTruthy();
 // demo-mfe/src/screens/profile/ProfileScreen.test.tsx drives a field by its label:
 fireEvent.change(screen.getByLabelText('first_name_label'), { target: { value: 'Grace' } });
 ```
