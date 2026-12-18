@@ -953,10 +953,40 @@
   flex-direction: column;
   /* The component's LINE_GAP. */
   gap: 2px;
+  /* The stage box is the full line: as a list item it stretches, and a button keeps its content width even as a
+     flex box, so the pick button takes the same inline size by declaration and its bar spans the cell alike. */
+  inline-size: 100%;
 }
 
+/* A stage that opens the data view or picks for the host: the stage itself, as a button. The stage class beside this
+   one gives the button the li's block flex box (a button alone is inline-block, shrinks to its content, centres its
+   text and sets its own font); this rule only strips the button's own face. */
 .funnelPick {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: start;
+  min-inline-size: 0;
+  min-block-size: 0;
   cursor: pointer;
+}
+
+/* The ring draws inside the stage: the list scrolls (`overflow-y: auto`), which clips anything outside its box,
+   so a ring over the edge would lose its sides at the list's edges and over the first stage, as the treemap's
+   ring does inside its clipping box. */
+.funnelPick:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* The list item that only holds a stage button in the list: the stage's own flex layout sits on the button. */
+.funnelItem {
+  flex: none;
+  min-inline-size: 0;
 }
 
 /* A stage too low for its text line over its bar: the line takes the first 40% of the width (the component's

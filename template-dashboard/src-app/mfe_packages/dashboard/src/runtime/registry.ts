@@ -19,7 +19,7 @@ import {
   type TypeSystemPlugin,
 } from '@gears-frontx/mfes';
 
-import { ENTRY_MF_TYPE_ID } from '../contract';
+import { PICK_MARK_ACTION_ID, ENTRY_MF_TYPE_ID } from '../contract';
 
 /** The manifest type the widget bundles' served manifests are registered under. */
 const MANIFEST_TYPE_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
@@ -137,10 +137,12 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 }
 
-/** What the root observes of the domain: a mount settling, and an unmount of an extension it did not ask to leave. */
+/** What the root observes of the domain: a mount settling, an unmount of an extension it did not ask to leave, and a widget's `pick_mark`. */
 export interface DomainEvents {
   mounted(extensionId: string, error?: unknown): void;
   unmounted(extensionId: string): void;
+  /** A widget extension sent `pick_mark` to the domain: the payload as it carried it, its `extension` naming the sender. */
+  picked(extensionId: string, payload: Record<string, unknown>): void;
 }
 
 class WidgetsDomain extends ExtensionDomainImplementation {
@@ -180,6 +182,18 @@ class WidgetsDomain extends ExtensionDomainImplementation {
       ActionHandler.fromFunction(async (_type, payload) => {
         await this.strategy.unmount(payload as ActionPayload);
         events.unmounted((payload as ActionPayload).subject);
+      }),
+    );
+    // A widget's `pick_mark` (widget contract FEATURE, "Host pick of a mark"):
+    // the extension names itself in the payload's `extension`, the mirror of
+    // the `target` a `render_widget` action names. The runtime hands the
+    // handler only the action's payload, so that field is the sender the root
+    // reads the cell identity from and checks against the cells it mounted.
+    ctx.registerHandler(
+      PICK_MARK_ACTION_ID,
+      ActionHandler.fromFunction(async (_type, payload) => {
+        const extension = (payload as { extension?: unknown } | undefined)?.extension;
+        events.picked(typeof extension === 'string' ? extension : '', (payload ?? {}) as Record<string, unknown>);
       }),
     );
   }

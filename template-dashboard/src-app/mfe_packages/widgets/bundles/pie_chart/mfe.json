@@ -104,9 +104,13 @@
               "description": "none hides the legend. Without it, bottom."
             },
             "drill_down": {
-              "type": "boolean",
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a segment. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a segment, or hands each segment pick to the host: true offers the data view and opens it from a click on a segment; \"host\" makes the segments pick for the host, sending the widgets domain a pick_mark action for the picked row, and draws no data view; false, the default, draws no clickable marks.",
+              "enum": [
+                false,
+                true,
+                "host"
+              ]
             },
             "center": {
               "enum": [

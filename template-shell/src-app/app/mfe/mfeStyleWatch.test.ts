@@ -73,6 +73,79 @@ function fireLoad(link: HTMLLinkElement): void {
   link.dispatchEvent(new Event('load'));
 }
 
+/**
+ * jsdom implements neither the dialog modality nor the popover API: a dialog
+ * has no `showModal` or `close`, an element has no `showPopover` or
+ * `hidePopover`, and no `:modal` or `:popover-open` selector ever matches.
+ * The shims below give the platform surface the watch reads the same way the
+ * shared test setup installs the `PointerEvent` jsdom leaves missing:
+ * opening tracks what it opened, ending tracks what it ended, and the two
+ * pseudo-classes answer from that tracking, so a test sets up a native modal
+ * or a shown popover and reads it back the way a browser would.
+ */
+const modalDialogs = new WeakSet<HTMLDialogElement>();
+const shownPopovers = new WeakSet<Element>();
+
+if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal !== 'function') {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement): void {
+      modalDialogs.add(this);
+      this.setAttribute('open', '');
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    value(this: HTMLDialogElement): void {
+      modalDialogs.delete(this);
+      this.removeAttribute('open');
+    },
+    configurable: true,
+    writable: true,
+  });
+}
+
+if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.show !== 'function') {
+  Object.defineProperty(HTMLDialogElement.prototype, 'show', {
+    // Opening without modality is the `open` mark alone: no `:modal` state,
+    // no top layer, so the dialog is not tracked with the modal ones.
+    value(this: HTMLDialogElement): void {
+      this.setAttribute('open', '');
+    },
+    configurable: true,
+    writable: true,
+  });
+}
+
+if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover !== 'function') {
+  Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+    value(this: HTMLElement): void {
+      shownPopovers.add(this);
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
+    value(this: HTMLElement): void {
+      shownPopovers.delete(this);
+    },
+    configurable: true,
+    writable: true,
+  });
+}
+
+const originalMatches = Element.prototype.matches;
+Element.prototype.matches = function matchesWithTopLayerState(
+  this: Element,
+  selector: string,
+): boolean {
+  if (selector === ':modal') {
+    return this instanceof HTMLDialogElement && modalDialogs.has(this);
+  }
+  if (selector === ':popover-open') return shownPopovers.has(this);
+  return originalMatches.call(this, selector);
+};
+
 function setup(boundMs?: number) {
   const gate = document.createElement('div');
   const slot = document.createElement('div');
@@ -1374,5 +1447,199 @@ describe('what the watch adds while the gate is closed', () => {
     await flushObservers();
     await flushObservers();
     expect(gateQueries.mock.calls.length).toBe(1);
+  });
+});
+
+describe('what the watch ends in the failed state', () => {
+  /** A dialog in the host's shadow root that the screen opened modally. */
+  function modalDialogIn(host: HTMLElement): HTMLDialogElement {
+    const dialog = document.createElement('dialog');
+    (host.shadowRoot as ShadowRoot).appendChild(dialog);
+    dialog.showModal();
+    return dialog;
+  }
+
+  /** A popover in the host's shadow root that the screen opened. */
+  function shownPopoverIn(host: HTMLElement): HTMLElement {
+    const popover = document.createElement('div');
+    popover.setAttribute('popover', 'auto');
+    (host.shadowRoot as ShadowRoot).appendChild(popover);
+    popover.showPopover();
+    return popover;
+  }
+
+  it('closes the modal dialog and hides the open popover a failed fragment left behind', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+
+    links[1].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    expect(dialog.open).toBe(false);
+    expect(dialog.matches(':modal')).toBe(false);
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
+  it('still reports the failure and ends the rest when the native close of a dialog or hiding of a popover throws', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const stuckDialog = modalDialogIn(host);
+    const dialog = modalDialogIn(host);
+    const stuck = shownPopoverIn(host);
+    const popover = shownPopoverIn(host);
+    // A browser throws NotSupportedError from hidePopover when a beforetoggle handler of the fragment removed the
+    // popover attribute: one element the platform refuses to end may leave neither the failure unreported nor
+    // the next element open.
+    const nativeClose = HTMLDialogElement.prototype.close;
+    const nativeHide = HTMLElement.prototype.hidePopover;
+    const closeSpy = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+      if (this === stuckDialog) throw new DOMException('closing failed', 'InvalidStateError');
+      nativeClose.call(this);
+    });
+    const hideSpy = vi.spyOn(HTMLElement.prototype, 'hidePopover').mockImplementation(function (this: HTMLElement) {
+      if (this === stuck) throw new DOMException('Not a popover', 'NotSupportedError');
+      nativeHide.call(this);
+    });
+
+    try {
+      links[1].dispatchEvent(new Event('error'));
+    } finally {
+      closeSpy.mockRestore();
+      hideSpy.mockRestore();
+    }
+    expect(lastState()).toBe('failed');
+
+    expect(dialog.matches(':modal')).toBe(false);
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
+  it('closes a dialog and hides a popover whose own close or hidePopover the fragment replaced with one that throws', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    // The fragment's own methods may not keep its modal over the error card:
+    // the page, Retry included, would stay inert under it.
+    dialog.close = () => {
+      throw new Error('the fragment keeps its dialog');
+    };
+    popover.hidePopover = () => {
+      throw new Error('the fragment keeps its popover');
+    };
+
+    links[1].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    expect(dialog.open).toBe(false);
+    expect(dialog.matches(':modal')).toBe(false);
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
+  it('leaves a dialog a failed fragment opened without modality open', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const dialog = document.createElement('dialog');
+    (host.shadowRoot as ShadowRoot).appendChild(dialog);
+    dialog.show();
+
+    links[1].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    // The failure ends only what holds the page inert: a dialog of the top
+    // layer. One opened with `show` keeps neither, so the watch leaves it to
+    // the fragment.
+    expect(dialog.open).toBe(true);
+    expect(dialog.matches(':modal')).toBe(false);
+  });
+
+  it('leaves a modal dialog of the light DOM outside the guarded shadow roots open', async () => {
+    const { gate, slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    const dialog = document.createElement('dialog');
+    gate.appendChild(dialog);
+    dialog.showModal();
+
+    links[1].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    // The watch ends what it guards: the shadow roots it keeps its own sheet
+    // in. Whatever the shell itself holds in the light DOM beside the slot is
+    // not a fragment's leftover, so a modal dialog there stays open.
+    expect(dialog.open).toBe(true);
+    expect(dialog.matches(':modal')).toBe(true);
+  });
+
+  it('still reports the failure and throws nothing when :modal cannot be answered for a dialog', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css', '/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('pending');
+    const dialog = modalDialogIn(host);
+    vi.spyOn(dialog, 'matches').mockImplementation(() => {
+      throw new DOMException("':modal' is not a valid selector", 'SyntaxError');
+    });
+
+    expect(() => links[1].dispatchEvent(new Event('error'))).not.toThrow();
+    expect(lastState()).toBe('failed');
+    // An environment that cannot answer the pseudo-class reads as absent, the
+    // same as a dialog that was already ended: the failure is reported and
+    // the pass does not end with the thrown selector.
+    expect(dialog.open).toBe(true);
+  });
+
+  it('closes nothing while the stylesheets are still pending', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushObservers();
+
+    expect(lastState()).toBe('pending');
+    expect(dialog.open).toBe(true);
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  it('closes nothing once the stylesheets are applied', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+
+    fireLoad(links[0]);
+    expect(lastState()).toBe('applied');
+
+    expect(dialog.open).toBe(true);
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
   });
 });

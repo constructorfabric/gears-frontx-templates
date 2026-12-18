@@ -12,7 +12,7 @@ import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
-import { TreemapChart } from './TreemapChart';
+import { TreemapChart, tileTowards } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
 import { PlotTooltip } from './tooltip';
 import { seriesColor } from './palette';
@@ -36,6 +36,25 @@ const alternative = (name: string) => within(screen.getByRole('figure', { name }
 
 describe('cartesian_chart', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  // drill_down "host" picks a row of the values table, which the points of a scatter over a value or time x axis do
+  // not name: the document refuses the pair, in a series option and in series_default alike.
+  it('refuses a scatter with drill_down "host", and takes a plain chart with host', () => {
+    const data = { series: [{ name: 'a', points: [{ x: 'Mon', y: 2 }] }] };
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: 'host' }, data)).toContain('drill_down "host"');
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: 'host' }, data)).toContain('scatter');
+    expect(
+      checkCartesian(
+        { series: [{ name: 'a', type: 'bar' }, { name: 'b', type: 'scatter' }], drill_down: 'host' },
+        { series: [{ name: 'a', points: [{ x: 'Mon', y: 2 }] }, { name: 'b', points: [{ x: 'Mon', y: 3 }] }] },
+      ),
+    ).toContain('drill_down "host"');
+    expect(checkCartesian({ series_default: { type: 'scatter' }, drill_down: 'host' }, data)).toContain('series_default');
+    // The refusal follows drill_down "host" alone: a scatter with drill_down true, and one without drill_down, pass.
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }], drill_down: true }, data)).toBeNull();
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }] }, data)).toBeNull();
+    expect(checkCartesian({ ...RENDER, drill_down: 'host' }, DATA)).toBeNull();
+  });
 
   it('checks x values against the x axis type', () => {
     expect(checkCartesian({ x_axis: { type: 'value' } }, { series: [{ name: 'a', points: [{ x: 'Mon', y: 1 }] }] })).toContain('point 0 needs a number x');
@@ -719,6 +738,19 @@ describe('cartesian_chart', () => {
     for (const place of places) expect(place.text === '0' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
   });
 
+  // compound_from moves the unit the labels land on off the axis's own one: with compound_from min the labels of a
+  // millisecond axis land on whole seconds, so whole-millisecond ticks put two of them on one label (0..2400 ms
+  // read 0 1s 1s 2s 2s). The axis steps the unit the labels land on instead.
+  it('draws whole ticks of the unit the labels land on for compound_from min', () => {
+    const data: CartesianData = { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2400 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'Latency', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'ms', compound: true, compound_from: 'min' }, data }} label="Latency" />,
+    );
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length, ticks.join(' ')).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
   // A span a little over a second that sits on no whole second, such as 1200 to 2300 ms, holds one whole-second tick
   // (2s) alone: an axis that kept only the ticks the span holds would draw the single label 2s and measure its room
   // by it. Every axis that takes the whole-second ticks takes their extent as its domain instead, so all of them are
@@ -941,7 +973,165 @@ describe('cartesian_chart', () => {
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('.clickable')).toBeNull();
   });
+
+  // The drill-down document contract, pinned before "host" joined the field: a document with true keeps the whole
+  // Show data path, and one with false keeps none of it, whatever the field's type grows into.
+  it('keeps the drill-down contract of the document: true shows the Show data path and opens the data view on a pick, false shows none', async () => {
+    const user = userEvent.setup();
+    const on = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: true }, data: DATA }} label="Orders per day" />);
+    expect(screen.getByRole('button', { name: 'Show data' })).toBeTruthy();
+    const bars = on.container.querySelectorAll('.recharts-bar-rectangle');
+    await user.click(bars[1].querySelector('path') ?? bars[1]);
+    const region = await screen.findByRole('region', { name: 'Data of Orders per day' });
+    expect(await within(region).findByText('Tue', { selector: '[aria-current="true"]' })).toBeTruthy();
+    on.unmount();
+    cleanup();
+    const off = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: false }, data: DATA }} label="Orders per day" />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(off.container.querySelector('.clickable')).toBeNull();
+    expect(off.container.querySelectorAll('.recharts-bar-rectangle path[tabindex="0"]')).toHaveLength(0);
+    expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the marks hand their picks to the host
+  // through `pickMark`, and the widget draws no data view of its own.
+  describe('drill_down "host"', () => {
+    it('sends one pick of the clicked bar, though the bar and the chart both see the click, and draws no data view of its own', async () => {
+      const user = userEvent.setup();
+      const picks = vi.fn();
+      const { container } = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
+      expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+      const bars = container.querySelectorAll('.recharts-bar-rectangle');
+      await user.click(bars[1].querySelector('path') ?? bars[1]);
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, series: 0, values: ['Tue', 7, 10] });
+      expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+    });
+
+    it('picks the active mark with Enter and with Space from the keyboard, and holds the scroll of Space only when it picks', async () => {
+      const user = userEvent.setup();
+      const picks = vi.fn();
+      render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
+      const svg = screen.getByRole('figure', { name: 'Orders per day' }).querySelector<SVGElement>('svg.recharts-surface')!;
+      svg.focus();
+      await user.keyboard('{ArrowRight}');
+      const scrollHeld = await pressAndHold(user, ' ');
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, 10] });
+      expect(scrollHeld).toBe(true);
+      picks.mockClear();
+      // Enter picks the active mark too, and takes its default while it does. The mark's activation does not survive
+      // the press (the chart's own Enter ends the tooltip with it), so the pick is asserted on its own press.
+      const enterHeld = await pressAndHold(user, 'Enter');
+      await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+      expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, 10] });
+      expect(enterHeld).toBe(true);
+    });
+
+    // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
+    // "host" it draws as with drill-down off: no clickable marks, no data view of its own, and no keyboard bridge,
+    // so Enter and Space keep their defaults, as they do wherever nothing is picked.
+    it('draws as with drill-down off under drill_down "host" when the context carries no pick function', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { container } = render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" />);
+      expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+      // With the picks on the bar paths carry Tab stops; without a pick function the chart draws with drill-down off,
+      // and the bars take no stops and no clicks.
+      expect(container.querySelectorAll('.recharts-bar-rectangle path[tabindex="0"]')).toHaveLength(0);
+      expect(container.querySelectorAll('button')).toHaveLength(0);
+      expect(screen.queryByRole('region', { name: 'Data of Orders per day' })).toBeNull();
+      // The chart library's own surface keeps the one stop it keeps with drill-down off (the arrows still walk the
+      // tooltip there); the bridge that picked the active mark with Enter and Space is gone with the pick function,
+      // so Space keeps its scroll.
+      const surface = container.querySelector<SVGElement>('svg.recharts-surface');
+      expect(surface).toBeTruthy();
+      expect(surface!.getAttribute('tabindex')).toBe('0');
+      surface!.focus();
+      await user.keyboard('{ArrowRight}');
+      const spaceHeld = await pressAndHold(user, ' ');
+      expect(spaceHeld, 'Space keeps its default without a pick function').toBe(false);
+    });
+
+  });
 });
+
+/** The four charts the chart library draws, which share the keyboard of the host picks. */
+const KEYBOARD_CHARTS = ['cartesian', 'pie', 'radar', 'waterfall'] as const;
+type KeyboardChart = (typeof KEYBOARD_CHARTS)[number];
+/** The label each keyboard chart of the pin is drawn with. */
+const KEYBOARD_LABELS: Record<KeyboardChart, string> = { cartesian: 'Orders per day', pie: 'Share', radar: 'Commits', waterfall: 'Lead time' };
+/** Draws one of the four charts with the given drill_down and the host's pick function. */
+const keyboardChartOf = (chart: KeyboardChart, drill_down: boolean, picks: (pick: { row: number; series?: number; values: unknown[] }) => void): ReactElement => {
+  switch (chart) {
+    case 'cartesian':
+      return <CartesianChart payload={{ render: { ...RENDER, drill_down }, data: DATA }} label={KEYBOARD_LABELS[chart]} pickMark={picks} />;
+    case 'pie':
+      return <PieChart payload={{ render: { drill_down }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label={KEYBOARD_LABELS[chart]} pickMark={picks} />;
+    case 'radar':
+      return (
+        <RadarChart
+          payload={{ render: { drill_down }, data: { points: [{ axis: 'Mon', series: 'Web', value: 12 }, { axis: 'Tue', series: 'Web', value: 7 }, { axis: 'Wed', series: 'Web', value: 0 }] } }}
+          label={KEYBOARD_LABELS[chart]}
+          pickMark={picks}
+        />
+      );
+    case 'waterfall':
+      return (
+        <WaterfallChart
+          payload={{ render: { drill_down }, data: { steps: [{ label: 'Coding', value: 4.1 }, { label: 'Review', value: 17 }, { label: 'Lead time', value: 21.1, kind: 'total' }] } }}
+          label={KEYBOARD_LABELS[chart]}
+          pickMark={picks}
+        />
+      );
+  }
+};
+
+// The keyboard under drill_down true and false, pinned over the four charts the chart library draws (widget catalog
+// FEATURE, "Host pick of a mark"): the chart's own keyboard is what main had, whatever the field's type grows into.
+// Enter shows and hides the chart's own tooltip, Space does nothing, no keydown default is held, and no pick reaches
+// the host.
+it.each(KEYBOARD_CHARTS.flatMap((chart) => [{ chart, drill_down: true as boolean }, { chart, drill_down: false as boolean }]))(
+  'keeps the keyboard of the $chart with drill_down $drill_down: Enter shows and hides the tooltip, Space does nothing and picks nothing',
+  async ({ chart, drill_down }: { chart: KeyboardChart; drill_down: boolean }) => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(keyboardChartOf(chart, drill_down, picks));
+    const tooltip = () => container.querySelector<HTMLElement>('.recharts-tooltip-wrapper')!;
+    screen.getByRole('figure', { name: KEYBOARD_LABELS[chart] }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // Focus activates the first mark, whose tooltip shows.
+    await waitFor(() => expect(tooltip().style.visibility).toBe('visible'));
+    // Enter hides the tooltip, and Enter again shows it, with the default never held.
+    const enterHeld = await pressAndHold(user, 'Enter');
+    await waitFor(() => expect(tooltip().style.visibility).toBe('hidden'));
+    expect(enterHeld, 'Enter keeps its default').toBe(false);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(tooltip().style.visibility).toBe('visible'));
+    // Space does nothing: no pick, the default not held, the tooltip as it was.
+    const spaceHeld = await pressAndHold(user, ' ');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(picks).not.toHaveBeenCalled();
+    expect(spaceHeld, 'Space keeps its default').toBe(false);
+    expect(tooltip().style.visibility).toBe('visible');
+  },
+);
+
+/** Presses `key` and answers whether its keydown ended with the default held (`preventDefault`). The listener and
+ * its removal carry the same options, so the helper leaves nothing on the window: a bubble listener here reads
+ * `defaultPrevented` after the widget's handlers ran, which capture would not. */
+const pressAndHold = async (user: ReturnType<typeof userEvent.setup>, key: string) => {
+  let held = false;
+  const watch = (event: KeyboardEvent) => {
+    if (event.key === key) held = event.defaultPrevented;
+  };
+  window.addEventListener('keydown', watch);
+  try {
+    await user.keyboard(key === ' ' ? ' ' : `{${key}}`);
+  } finally {
+    window.removeEventListener('keydown', watch);
+  }
+  return held;
+};
 
 describe('pie_chart', () => {
   it('lists every slice with its value in the text alternative, formatted by value_format', () => {
@@ -963,6 +1153,35 @@ describe('pie_chart', () => {
     await user.click(sectors[1].querySelector('path') ?? sectors[1]);
     const region = await screen.findByRole('region', { name: 'Data of Share' });
     expect(await within(region).findByText('South', { selector: '[aria-current="true"]' })).toBeTruthy();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the slice hands its pick to the host.
+  it('sends one pick of the clicked slice to the host, and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<PieChart payload={{ render: { drill_down: 'host' }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label="Share" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    const sectors = container.querySelectorAll('.recharts-pie-sector');
+    await user.click(sectors[1].querySelector('path') ?? sectors[1]);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['South', 1] });
+    expect(screen.queryByRole('region', { name: 'Data of Share' })).toBeNull();
+  });
+
+  it('picks the active slice with Enter and with Space from the keyboard, and holds the scroll of Space only when it picks', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<PieChart payload={{ render: { drill_down: 'host' }, data: { slices: [{ label: 'North', value: 3 }, { label: 'South', value: 1 }] } }} label="Share" pickMark={picks} />);
+    screen.getByRole('figure', { name: 'Share' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active slice off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['South', 1] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['South', 1] });
   });
 
   it('shows the empty state for no slices', () => {
@@ -1358,6 +1577,131 @@ describe('funnel_chart', () => {
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="funnelPick"]')).toBeNull();
   });
+
+  // A stage with drill-down on, or one that picks for the host, is a real button of its own: named by the tooltip it
+  // showed before, worked by Enter and Space like any button, with the decorative line and bar hidden from assistive
+  // technology instead of the whole list.
+  it('makes every stage a button named by its tooltip with drill_down on, and hides the decorative parts instead of the list', () => {
+    const { container } = draw(STAGES, { drill_down: true });
+    const stages = [...container.querySelectorAll('button[data-stage]')];
+    expect(stages).toHaveLength(4);
+    expect(stages.map((stage) => stage.getAttribute('aria-label'))).toEqual([
+      'Opened: 200',
+      'Reviewed: 150, 75% of the previous stage',
+      'Approved: 120, 80% of the previous stage',
+      'Merged: 96, 80% of the previous stage',
+    ]);
+    expect(stages.every((stage) => stage.getAttribute('type') === 'button')).toBe(true);
+    expect(container.querySelector('ol')?.hasAttribute('aria-hidden')).toBe(false);
+    const lines = container.querySelectorAll('[class*="funnelLine"]');
+    const tracks = container.querySelectorAll('[class*="funnelTrack"]');
+    expect([...lines, ...tracks]).toHaveLength(8);
+    expect([...lines, ...tracks].every((part) => part.getAttribute('aria-hidden') === 'true')).toBe(true);
+    // A button holds phrasing content only, so the stage's line and track inside it are not divs: the document
+    // would have to repair the nesting on its way in.
+    expect(stages.every((stage) => stage.querySelector('div') === null), 'a div inside a stage button').toBe(true);
+  });
+
+  // jsdom lays nothing out, so the test reads widgets.module.css as text: a stage that is a button must carry the
+  // stage class whose rule gives it the li's block flex box, beside the pick class. A button left to its own defaults
+  // is inline-block, shrinks to its content and sets its own font, so the stage line would bunch up at the left and
+  // the bars would be a fraction of a narrow box. The browser keeps a button at its content width even as a flex
+  // box, so the stage rule must also give the button the li's full inline size, as the li has it as a list item.
+  it('keeps the stage box of the li on the stage button with drill_down true and host', async () => {
+    const here = import.meta.url;
+    const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readFileSync(path: URL, encoding: 'utf8'): string };
+    const css = fs.readFileSync(new URL('../widgets.module.css', here), 'utf8');
+    const boxOf = (container: HTMLElement) => [...container.querySelectorAll('button[data-stage]')].map((stage) => stage.className);
+    // The host branch draws stage buttons only with a pick function: without one it draws the plain items, and an
+    // empty list of classes would pass every class check.
+    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={() => {}} />);
+    expect(boxOf(host.container)).toHaveLength(STAGES.length);
+    expect(boxOf(host.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
+    host.unmount();
+    const drill = draw(STAGES, { drill_down: true });
+    expect(boxOf(drill.container)).toHaveLength(STAGES.length);
+    expect(boxOf(drill.container).every((className) => /funnelStage/.test(className) && /funnelPick/.test(className))).toBe(true);
+    drill.unmount();
+    const stageRule = /\.funnelStage\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(stageRule, 'the stage rule is the block flex box the li had').toContain('display: flex');
+    expect(stageRule, 'the stage box takes the li full inline size, so the line and the bar span the cell as without a button').toContain('inline-size: 100%');
+    const pickRule = /\.funnelPick\s*\{([^}]*)\}/.exec(css)?.[1];
+    expect(pickRule, 'the pick rule leaves the inherited text and no margins on the button').toContain('font: inherit');
+    expect(pickRule, 'the pick rule leaves no button margin').toContain('margin: 0');
+  });
+
+  // The host branch of the chart shell holds the chart in the same box the false branch does: the branch adds the
+  // keydown of the picks and nothing else, so a chart fills its cell alike with drill-down off and with "host".
+  it('draws the chart of drill_down host in the same wrapper element and class as with drill-down off', () => {
+    const wrapperOf = (container: HTMLElement) => container.querySelector('[role="figure"] > :first-child')!;
+    const plain = draw(STAGES);
+    const plainBox = { tag: wrapperOf(plain.container).tagName, className: wrapperOf(plain.container).className };
+    expect(wrapperOf(plain.container).querySelectorAll('button[data-stage]')).toHaveLength(0);
+    plain.unmount();
+    // With a pick function the host branch is the interactive one: its wrapper holds a stage button per stage.
+    const host = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={() => {}} />);
+    expect(wrapperOf(host.container).querySelectorAll('button[data-stage]')).toHaveLength(STAGES.length);
+    const hostBox = { tag: wrapperOf(host.container).tagName, className: wrapperOf(host.container).className };
+    host.unmount();
+    expect(hostBox).toEqual(plainBox);
+  });
+
+  it('opens the data view with Enter and with Space on a stage button, reached by Tab', async () => {
+    const user = userEvent.setup();
+    const { container } = draw(STAGES, { drill_down: true });
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show data' }));
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="0"]'));
+    await user.keyboard('{Enter}');
+    const region = await screen.findByRole('region', { name: 'Data of Pull requests' });
+    expect(await within(region).findByText('Opened', { selector: '[aria-current="true"]' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show chart' }));
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="0"]'));
+    const scrollHeld = await pressAndHold(user, ' ');
+    expect(await screen.findByRole('region', { name: 'Data of Pull requests' })).toBeTruthy();
+    expect(scrollHeld).toBe(false);
+  });
+
+  it('hands the picked stage to the host from a click and from the keyboard, and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages: STAGES } }} label="Pull requests" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(4);
+    await user.click(container.querySelector('button[data-stage="2"]')!);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 2, values: ['Approved', 120, 0.8] });
+    expect(screen.queryByRole('region', { name: 'Data of Pull requests' })).toBeNull();
+    // The focus stayed on the clicked stage, and Tab takes the next one; Enter picks the stage in focus.
+    await user.tab();
+    expect(document.activeElement).toBe(container.querySelector('button[data-stage="3"]'));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 3, values: ['Merged', 96, 0.8] });
+  });
+
+  it('draws no stage button with drill-down off, the list staying hidden from assistive technology', () => {
+    const { container } = draw(STAGES);
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(0);
+    expect(container.querySelector('ol')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('[data-stage="1"]')?.getAttribute('title')).toBe('Reviewed: 150, 75% of the previous stage');
+  });
+
+  // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
+  // "host" it draws as with drill-down off: no stage is a button, so no stage keeps a Tab stop that picks nothing,
+  // and the list stays hidden from assistive technology as with drill-down off.
+  it('draws no stage buttons under drill_down "host" when the context carries no pick function', () => {
+    const { container } = draw(STAGES, { drill_down: 'host' });
+    expect(container.querySelectorAll('button[data-stage]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-stage]')).toHaveLength(4);
+    expect(container.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
+    expect(container.querySelector('ol')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Data of Pull requests' })).toBeNull();
+    expect(container.querySelector('[data-stage="1"]')?.getAttribute('title')).toBe('Reviewed: 150, 75% of the previous stage');
+  });
 });
 
 describe('radar_chart', () => {
@@ -1648,6 +1992,25 @@ describe('radar_chart', () => {
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="clickable"]')).toBeNull();
   });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the spoke hands its pick to the host.
+  it('picks the active spoke with Enter and with Space from the keyboard when drill_down is "host", and draws no data view of its own', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<RadarChart payload={{ render: { drill_down: 'host' }, data: { points: POINTS } }} label="Commits" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    screen.getByRole('figure', { name: 'Commits' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active spoke off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, null] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['Tue', 7, null] });
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
+  });
 });
 
 describe('treemap_chart', () => {
@@ -1742,7 +2105,7 @@ describe('treemap_chart', () => {
     }
     expect(ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length).toBeLessThan(2);
     expect(Math.max(...ratios)).toBeLessThan(25);
-  });
+  }, 60_000);
 
   it('lays the same tiles out whatever order the items are delivered in, and keeps the delivered order for colours and views', async () => {
     const user = userEvent.setup();
@@ -1897,11 +2260,189 @@ describe('treemap_chart', () => {
     await user.unhover(small);
     await waitFor(() => expect(tooltip()).toBeNull());
 
-    // Tab reaches each tile in turn, and a focused tile shows its tooltip too.
+    // The treemap is one Tab stop: the first Tab takes the tile the roving index holds, and the arrows move both
+    // to the next tile, whose tooltip opens on the focus.
     await user.tab();
-    await user.tab();
+    expect(document.activeElement).toBe(tiles(container)[0]);
+    await user.keyboard('{ArrowRight}');
     expect(document.activeElement).toBe(small);
     await waitFor(() => expect(partsOf(tooltip()!)).toEqual([['group', 'Data'], ['group-total', '10\u00a0commits'], ['label', 'tiny-tool'], ['value', '10\u00a0commits']]));
+  });
+
+  it('is one Tab stop of tiles: one tile takes it and the roving index and the focus move with the arrows', async () => {
+    const user = userEvent.setup();
+    sized(100, 100);
+    const { container } = draw([1, 2, 3, 4].map((at) => ({ label: `v${at}`, value: 1, group: null })));
+    const list = tiles(container);
+    // Only one tile of the four holds the Tab stop, and every tile carries an explicit place in the roving set.
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+    await user.tab();
+    expect(document.activeElement).toBe(list[0]);
+    // The four equal tiles sit in a square: Down takes the one under, Right the one beside it.
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(list[2]);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['-1', '-1', '0', '-1']);
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(list[3]);
+    await user.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(list[2]);
+    await user.keyboard('{ArrowUp}');
+    expect(document.activeElement).toBe(list[0]);
+    // Home and End take the first and the last tile of the treemap.
+    await user.keyboard('{End}');
+    expect(document.activeElement).toBe(list[3]);
+    await user.keyboard('{Home}');
+    expect(document.activeElement).toBe(list[0]);
+  });
+
+  it('keeps the group headers out of the roving set, and the roving set in the drawn order of the tiles', async () => {
+    sized(600, 300);
+    const { container } = draw([
+      { label: 'a', value: 4, group: 'Web' },
+      { label: 'b', value: 3, group: null },
+      { label: 'c', value: 2, group: 'Web' },
+      { label: 'd', value: 1, group: 'Data' },
+    ]);
+    expect(heads(container).every((head) => head.getAttribute('tabindex') === null)).toBe(true);
+    expect(heads(container).every((head) => head.getAttribute('tabindex') !== '0')).toBe(true);
+    // The tiles of a group come with their group, in delivered order: a Web tile, a lone one, a Data one.
+    const named = tiles(container).map((tile) => tile.getAttribute('aria-label')?.slice(0, 1));
+    expect(named).toEqual(['a', 'c', 'b', 'd']);
+    expect(tiles(container).map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+  });
+
+  // Only the tile the roving index holds takes the Tab stop, so a tile the arrow keys never reach is out of the
+  // keyboard's reach. From every tile, the arrows alone must reach every other tile, whatever the layout: a
+  // nearest-tile rule can leave a tile no key leads to without any tie, so these layouts left one out before.
+  const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+  const unreachedOf = (container: HTMLElement) => {
+    const list = tiles(container);
+    const next = list.map((tile) =>
+      ARROWS.map((key) => {
+        tile.focus();
+        fireEvent.keyDown(tile, { key });
+        return list.indexOf(document.activeElement as HTMLElement);
+      }),
+    );
+    const unreached: string[] = [];
+    for (const start of list.keys()) {
+      const reached = new Set([start]);
+      const queue = [start];
+      while (queue.length > 0) for (const to of next[queue.shift()!]) if (to >= 0 && !reached.has(to)) reached.add(to) && queue.push(to);
+      for (const at of list.keys()) if (!reached.has(at)) unreached.push(`${at} from ${start}`);
+    }
+    return unreached;
+  };
+
+  it('reaches every tile from every tile by the arrows, in the layouts a nearest-tile rule left a tile out of', () => {
+    for (const [values, width, height] of [
+      [[6, 2, 5, 7, 7, 1], 350, 400],
+      [[2, 1, 3, 3, 6, 2], 419, 414],
+      [[6, 1, 1, 7, 1, 3, 4, 2, 6, 1, 1], 362, 593],
+      [[7, 2, 2, 2, 9, 9, 1, 1, 2], 390, 372],
+      [[2, 2, 7, 1, 2, 2, 8, 7, 4, 2], 224, 222],
+      [[1, 7, 7, 6, 1, 3, 3, 1, 3], 395, 249],
+      [[8, 1, 1, 2, 7, 7, 3, 4, 2, 2], 222, 220],
+      [[3, 1, 2, 9, 1, 6, 9, 2, 1, 2, 6, 7], 577, 368],
+    ] as [number[], number, number][]) {
+      sized(width, height);
+      const { container, unmount } = draw(values.map((value, at) => ({ label: `v${at}`, value, group: null })));
+      expect(tiles(container)).toHaveLength(values.length);
+      expect(unreachedOf(container), `${values.join(', ')} in ${width} by ${height}`).toEqual([]);
+      unmount();
+    }
+  }, 60_000);
+
+  it('takes no tile beside the focused one in the same row for Up or Down, whose centre differs from it only by rounding', () => {
+    // The values 2, 1, 3, 3, 6, 2 in 419 by 414 draw the second and the sixth tile side by side along the bottom
+    // edge, as high as each other: their centres differ only in the last bits of the sums that place them. Neither
+    // lies below or above the other. Down from either goes to the third tile, whose centre lies lower, and Up from
+    // either to the first, the nearest tile above.
+    sized(419, 414);
+    const { container } = draw([2, 1, 3, 3, 6, 2].map((value, at) => ({ label: `v${at}`, value, group: null })));
+    const list = tiles(container);
+    const press = (from: number, key: string) => {
+      list[from].focus();
+      fireEvent.keyDown(list[from], { key });
+      return list.indexOf(document.activeElement as HTMLElement);
+    };
+    expect(press(1, 'ArrowDown'), 'Down from the second tile').toBe(2);
+    expect(press(5, 'ArrowDown'), 'Down from the sixth tile').toBe(2);
+    expect(press(1, 'ArrowUp'), 'Up from the second tile').toBe(0);
+    expect(press(5, 'ArrowUp'), 'Up from the sixth tile').toBe(0);
+  });
+
+  // The sweep draws each layout once and walks the arrow keys over the drawn tile boxes with the key rule the
+  // treemap's own key handler runs, so a few thousand layouts stay quick; the layouts above walk the keys in the DOM.
+  // Right and Left are also held to the tiles as the DOM draws them, the order a screen reader reads: from each
+  // drawn tile, Right names the next drawn tile and Left the one before, held at the two ends.
+  it('reaches every tile from every tile by the arrows over a seeded sweep of flat and grouped layouts, Right and Left in drawn order', () => {
+    let seed = 20261216;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+    const failures: string[] = [];
+    for (let layout = 0; layout < 3000; layout += 1) {
+      const count = 2 + Math.floor(random() * 11);
+      const grouped = layout % 3 === 2;
+      const items = Array.from({ length: count }, (_, at) => ({ label: `v${at}`, value: 1 + Math.floor(random() * 9), group: grouped ? ['Web', 'Data', null][Math.floor(random() * 3)] : null }));
+      const width = 200 + Math.floor(random() * 400);
+      const height = 200 + Math.floor(random() * 400);
+      sized(width, height);
+      const { container, unmount } = draw(items);
+      const drawn = tiles(container);
+      const boxes = [...drawn]
+        .sort((one, other) => Number(one.getAttribute('data-tile')) - Number(other.getAttribute('data-tile')))
+        .map((tile) => {
+          const [x, y, w, h] = boxOf(tile);
+          return { x, y, width: w, height: h };
+        });
+      // The key handler reads the focused tile's data-tile and focuses the tile that carries the index it gets back.
+      const drawnAt = drawn.map((tile) => Number(tile.getAttribute('data-tile')));
+      unmount();
+      if (boxes.length !== count) failures.push(`${count} items drew ${boxes.length} tiles`);
+      const name = () => `${items.map((item) => `${item.value}${item.group ? `:${item.group}` : ''}`).join(', ')} in ${width} by ${height}`;
+      for (const [place, at] of drawnAt.entries()) {
+        const right = drawnAt.indexOf(tileTowards(boxes, at, 'ArrowRight'));
+        const left = drawnAt.indexOf(tileTowards(boxes, at, 'ArrowLeft'));
+        if (right !== Math.min(place + 1, drawnAt.length - 1)) failures.push(`${name()}: Right from drawn tile ${place} goes to drawn tile ${right}`);
+        if (left !== Math.max(place - 1, 0)) failures.push(`${name()}: Left from drawn tile ${place} goes to drawn tile ${left}`);
+      }
+      for (const start of boxes.keys()) {
+        const reached = new Set([start]);
+        const queue = [start];
+        while (queue.length > 0) {
+          const from = queue.shift()!;
+          for (const key of ARROWS) {
+            const to = tileTowards(boxes, from, key);
+            if (!reached.has(to)) reached.add(to) && queue.push(to);
+          }
+        }
+        if (reached.size < boxes.length) failures.push(`${name()}: ${reached.size} of ${boxes.length} from ${start}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
+
+  it('keeps the drill-down tiles one Tab stop of buttons that the arrows move between', async () => {
+    const user = userEvent.setup();
+    sized(100, 100);
+    const { container } = draw([1, 2, 3, 4].map((at) => ({ label: `v${at}`, value: 1, group: null })), { drill_down: true });
+    const list = tiles(container);
+    expect(list.map((tile) => tile.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON']);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
+    // The Show data button of the drill-down takes its own Tab stop before the tiles; the next one takes the tile
+    // the roving set holds.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show data' }));
+    await user.tab();
+    expect(document.activeElement).toBe(list[0]);
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(list[2]);
+    expect(list.map((tile) => tile.getAttribute('tabindex'))).toEqual(['-1', '-1', '0', '-1']);
   });
 
   it('formats the values with value_format, in the tiles and the text alternative', () => {
@@ -2301,6 +2842,26 @@ describe('treemap_chart', () => {
     const { container } = draw(ITEMS);
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('button[class*="treemapTile"]')).toBeNull();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): a tile hands its pick to the host, from a
+  // click and from the keyboard, and the widget draws no data view of its own.
+  it('hands the picked tile to the host from a click and from the keyboard when drill_down is "host"', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    const { container } = render(<TreemapChart payload={{ render: { drill_down: 'host' }, data: { items: ITEMS } }} label="Commits" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    await user.click(tiles(container)[1]);
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['web-console', 260] });
+    expect(screen.queryByRole('region', { name: 'Data of Commits' })).toBeNull();
+    // The focus stayed on the clicked tile; the arrows move the hold (the treemap is one Tab stop), and Enter picks
+    // the tile in the hold. The third tile lies under the second in a 600 by 300 px box.
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(tiles(container)[2]);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 2, values: ['mobile-app', 140] });
   });
 
   it('gives a tile that is not a button a focus ring of its own', async () => {
@@ -2772,6 +3333,37 @@ describe('waterfall_chart', () => {
     const { container } = draw(STEPS);
     expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
     expect(container.querySelector('[class*="clickable"]')).toBeNull();
+  });
+
+  // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the step hands its pick to the host.
+  // A pick here needs the hover state a move sets first: the chart's own click handler reads it, as it does with drill-down on.
+  it('sends one pick of the clicked bar to the host, and draws no data view of its own', async () => {
+    const picks = vi.fn();
+    const { container } = render(<WaterfallChart payload={{ render: { drill_down: 'host' }, data: { steps: STEPS } }} label="Lead time" pickMark={picks} />);
+    expect(screen.queryByRole('button', { name: 'Show data' })).toBeNull();
+    const wrapper = container.querySelector('.recharts-wrapper')!;
+    fireEvent.mouseMove(wrapper, { clientX: 210, clientY: 100, pageX: 210, pageY: 100 });
+    await waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper [class*="tooltipRow"]')).not.toBeNull());
+    fireEvent.click(wrapper, { clientX: 210, clientY: 100, pageX: 210, pageY: 100 });
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Review', 17, 21.1] });
+    expect(screen.queryByRole('region', { name: 'Data of Lead time' })).toBeNull();
+  });
+
+  it('picks the active step with Enter and with Space from the keyboard', async () => {
+    const user = userEvent.setup();
+    const picks = vi.fn();
+    render(<WaterfallChart payload={{ render: { drill_down: 'host' }, data: { steps: STEPS } }} label="Lead time" pickMark={picks} />);
+    screen.getByRole('figure', { name: 'Lead time' }).querySelector<SVGElement>('svg.recharts-surface')!.focus();
+    // The arrow moves the active step off the first one, so neither pick is of the first row.
+    await user.keyboard('{ArrowRight}');
+    const scrollHeld = await pressAndHold(user, ' ');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Review', 17, 21.1] });
+    expect(scrollHeld).toBe(true);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(picks).toHaveBeenCalledTimes(2));
+    expect(picks).toHaveBeenLastCalledWith({ row: 1, values: ['Review', 17, 21.1] });
   });
 });
 

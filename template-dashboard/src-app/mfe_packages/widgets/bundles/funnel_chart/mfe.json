@@ -98,9 +98,13 @@
               "description": "Whether each stage writes its value, formatted by value_format: auto when the stage's label, value and conversion fit its width together (estimated from their lengths), and never in a low cell; always, the conversion and then the label giving way; never. Without it, auto."
             },
             "drill_down": {
-              "type": "boolean",
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a stage. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a stage, or hands each stage pick to the host: true offers the data view and opens it from a click on a stage; \"host\" makes the stages pick for the host, sending the widgets domain a pick_mark action for the picked row, and draws no data view; false, the default, draws no clickable marks.",
+              "enum": [
+                false,
+                true,
+                "host"
+              ]
             }
           }
         }

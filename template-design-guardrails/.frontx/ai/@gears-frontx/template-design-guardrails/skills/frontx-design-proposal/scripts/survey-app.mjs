@@ -732,9 +732,26 @@ function parseKitCss(full) {
 
 /** The deepest nesting of @media rules the survey reads; past it the rest of the file is skipped. */
 export const MEDIA_DEPTH_CAP = 32;
+/** The unconditional block at-rules that hold style rules: they apply wherever the frame outside them applies, so
+ * their rules keep the max-width of that frame. */
+const UNCONDITIONAL_AT_RULES = new Set(['@layer', '@scope']);
+/** The block at-rules that hold style rules which may not apply on the phone, so their rules hold no max-width the
+ * survey knows: a conditional one, whose condition may be false, and @starting-style, whose rules never apply to the
+ * after-change style (CSS Transitions Level 2, section 3.3). */
+const CONDITIONAL_AT_RULES = new Set(['@supports', '@container', '@document', '@starting-style']);
 /** The block at-rules that hold style rules: each opens a frame like a non-min-width @media does, with media
  * 'other'; for @layer too, because the survey does not model the cascade layers. */
-const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@scope', '@starting-style', '@document']);
+const RULE_HOLDING_AT_RULES = new Set([...UNCONDITIONAL_AT_RULES, ...CONDITIONAL_AT_RULES]);
+
+/** One (max-width: N unit) of a condition the survey reads: N with digits on at least one side of an optional point,
+ * the unit px, rem or em right after N with no white space between them (`800 px` is not a CSS length, so the
+ * browser never applies the rule). No quantifier nests or overlaps another, so a match stays linear. */
+const MAX_WIDTH_BOUND_SOURCE = String.raw`\(\s*max-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\s*\)`;
+const MAX_WIDTH_BOUND = new RegExp(MAX_WIDTH_BOUND_SOURCE, 'gi');
+/** The only @media condition whose max-width the survey reads, matched against the whole text after @media. Between
+ * two bounds the white space before and is optional and the white space after it is required: CSS reads `and(` as
+ * a function. The media type joiner keeps white space on both sides, since `screenand` is one word in CSS. */
+const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)\s+and\s+)?${MAX_WIDTH_BOUND_SOURCE}(?:\s*and\s+${MAX_WIDTH_BOUND_SOURCE})*$`, 'i');
 
 /**
  * Rules of a CSS file: { selector, media, decls }. media is null for a top
@@ -747,7 +764,13 @@ const RULE_HOLDING_AT_RULES = new Set(['@supports', '@layer', '@container', '@sc
  * with media 'other' gets media 'other' too, whatever its own condition says,
  * so a min-width @media inside one of those blocks or inside a non-min-width
  * @media never feeds the look; a min-width @media inside a min-width @media
- * takes the innermost min-width. A rule inside any other at-rule is not
+ * takes the innermost min-width. A rule inside an @media whose condition
+ * matches MAX_WIDTH_CONDITION also carries max, the width in px the
+ * condition holds below (read as N * 16 px for rem or em): the smallest
+ * max-width of the condition, and inside a nested one that matches too the
+ * smaller of the two widths, for a caller that needs the phone widths; every
+ * other rule has no max. A rule
+ * inside any other at-rule is not
  * kept and the file is read on. One pass:
  * each open @media body is a frame with its own brace depth, start and
  * selector, so a body is read where it stands and never scanned again. A
@@ -837,8 +860,24 @@ function parseCssRules(css, file = '', full = null) {
             if (full) skip(full, `block at-rules (@media, @supports, @layer, ...) nested more than ${MEDIA_DEPTH_CAP} deep: the rest of the file is not read${linkNote(full)}`);
             return rules;
           }
+          // The max-width in px an @media condition holds below, read only when the whole condition after @media
+          // matches MAX_WIDTH_CONDITION: an optional screen or all (with an optional only) and then one or more
+          // (max-width: N px, rem or em, the unit right after N) joined by and (white space after it, optional
+          // before it), rem and em read as N * 16 px, the smallest bound read.
+          // Everything else (a comma list, or, not, another media type, min-width, range syntax, another feature, any
+          // other value) is unread, so the survey keeps the stock menu button. A nested @media keeps the smaller of
+          // the outer and inner widths when both read, and none when either does not. An unconditional block at-rule
+          // (UNCONDITIONAL_AT_RULES) keeps the max of the frame outside; one in CONDITIONAL_AT_RULES (a condition that
+          // may be false, or @starting-style) and any at-rule named in neither list hold none.
+          const condition = f.selector.slice(name.length).trim();
+          const ownMax = atMedia && MAX_WIDTH_CONDITION.test(condition)
+            ? Math.min(...[...condition.matchAll(MAX_WIDTH_BOUND)].map((m) => Number(m[1]) * (m[2].toLowerCase() === 'px' ? 1 : 16)))
+            : undefined;
+          const max = !atMedia ? (UNCONDITIONAL_AT_RULES.has(name) ? f.max : undefined)
+            : f.media === null ? ownMax
+            : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
           f.depth = 1;
-          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
+          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
           continue;
         }
       }
@@ -859,7 +898,7 @@ function parseCssRules(css, file = '', full = null) {
         if (!f.selector.startsWith('@')) {
           const decls = new Map();
           for (const m of text.slice(f.start, i).matchAll(/(?<![\w-])(--[\w-]{1,100}|[a-z-]{1,100})\s*:\s*([^;{}]+)/g)) decls.set(m[1], m[2].trim());
-          rules.push({ selector: f.selector, media: f.media, decls, file });
+          rules.push(f.max === undefined ? { selector: f.selector, media: f.media, decls, file } : { selector: f.selector, media: f.media, max: f.max, decls, file });
         }
         reset(f, i + 1);
       }
@@ -1306,7 +1345,9 @@ function resolveVars(raw, lookup, depth = 0, cache = new Map()) {
  */
 function toPx(value, kitVar = null) {
   if (value === null || value === undefined) return null;
-  const v = String(value).trim();
+  // A declaration's value keeps its "!important" in the rule's map; the flag
+  // says nothing about the length, so it goes before the value is read.
+  const v = String(value).replace(/!\s*important\s*$/i, '').trim();
   const plain = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem)?$/.exec(v);
   if (plain) {
     const n = Number(plain[1]) * (plain[2] === 'rem' ? 16 : 1);
@@ -1642,7 +1683,7 @@ function pickRule(rules, role) {
 const firstSelector = (selector) => { const comma = selector.indexOf(','); return comma === -1 ? selector : selector.slice(0, comma).trimEnd(); };
 const describe = (hit) => `${hit.rule.file} ${firstSelector(hit.rule.selector)}${hit.rule.media ? ` (from ${hit.rule.media} px)` : ''} ${hit.prop}`;
 
-function readChrome(root, lookup) {
+function readChrome(root, lookup, screens = []) {
   const layoutDir = path.join(root, 'src-app/app/layout');
   const layout = path.join(layoutDir, 'Layout.tsx');
   const chrome = { nav: UNRESOLVED, links: null, active: UNRESOLVED, phone: UNRESOLVED, mark: 'logo', initials: null, sources: {} };
@@ -1686,13 +1727,120 @@ function readChrome(root, lookup) {
   if (button) { chrome.phone = 'menu-button'; chrome.sources.phone = `a menu button in src-app/app/layout (${button[0].trim()})`; }
   else if (chrome.nav === 'top') {
     const column = rules.find((r) => r.media === null && /\.(bar|header)\b/.test(r.selector) && r.decls.get('flex-direction') === 'column');
-    if (column) { chrome.phone = 'rows'; chrome.sources.phone = `${column.file} ${column.selector} flex-direction: column, no menu button`; }
-  } else if (chrome.nav === 'side') { chrome.phone = 'menu-button'; chrome.sources.phone = 'the shell folds the side menu into a menu button on a phone'; }
+    // A second row holds the links only while they fit the 390 px phone row: the window less a phone
+    // gutter at each end. Each link is estimated at its characters by the drawing's own sizes (a character
+    // of the 14 px nav size about 8 px, the link's padding, the gap), so a header with many or long links
+    // is drawn as the burger block, whose open menu holds them.
+    const labels = screens.filter((s) => s.label !== UNRESOLVED).map((s) => s.label);
+    const need = labels.reduce((sum, label) => sum + label.length * LINK_CHAR_PX + 2 * LINK_PAD_PX, 0) + Math.max(0, labels.length - 1) * LINK_GAP_PX;
+    if (column && labels.length && need > PHONE_LINK_ROW_PX) {
+      chrome.phone = 'menu-button';
+      chrome.sources.phone = `${labels.length} header links need about ${need} px, more than the ${PHONE_LINK_ROW_PX} px of a 390 px row, so the phone folds them into a menu button`;
+    } else if (column) { chrome.phone = 'rows'; chrome.sources.phone = `${column.file} ${column.selector} flex-direction: column, no menu button`; }
+  } else if (chrome.nav === 'side') {
+    const rail = railRuleOf(root, layoutDir);
+    if (rail) { chrome.phone = 'icon-rail'; chrome.sources.phone = rail; }
+    else { chrome.phone = 'menu-button'; chrome.sources.phone = 'the shell folds the side menu into a menu button on a phone'; }
+  }
   // The app's mark.
   const brand = readBrandMark(root, tsx);
   chrome.mark = brand.kind;
   chrome.sources.mark = brand.why;
   return { chrome, rules, shellCss: shellCss.map((f) => rel(root, f)), brand, menuRules: menuOwnRules(root, layoutDir, shellCss) };
+}
+
+/** The width of the 390 px phone window: a max-width condition at or above it holds on the phone. */
+const PHONE_WIDTH = 390;
+/** The room a 390 px phone row of header links has: the window less a phone gutter of 16 px at each end. */
+const PHONE_LINK_ROW_PX = 358;
+/** What one link of a 390 px row is estimated at, from the drawing kit's own phone sizes: a character of the
+ * 14 px nav size at about 8 px, the link's side padding and the gap between two links. */
+const LINK_CHAR_PX = 8, LINK_PAD_PX = 10, LINK_GAP_PX = 16;
+/** The widest a collapsed menu may measure for the survey to draw it as an icon rail on the phone: 5 rem. */
+const RAIL_MAX_PX = 80;
+
+/**
+ * The rule that keeps the side menu at a collapsed width on a phone, or null: an @media (max-width: N px), top-level or
+ * nested in another, with N at or above the 390 px phone window, N being the smallest max-width of the conditions that
+ * hold the rule, whose selector names the menu and whose width is a rail's (above 0, at
+ * most 5 rem). The selector list counts when any selector of it names the menu element itself: one class token of the
+ * menu's own (a navLink, a menuIcon, a navBadge or the stock shell's sidebar, the right-hand panel, is none of it), no
+ * descendant, child or sibling combinator, which would name another element instead, and no whitespace, which a
+ * combinator is read from. A state of the menu itself (an attribute selector, a functional pseudo-class) is no second
+ * element. A pseudo-element of the selector (a double-colon one, or the legacy single-colon before, after, first-line
+ * or first-letter) draws no element box of its own, so a rule that styles one is no rail either. The text names the
+ * selector that names the menu, not the first of the list. The layout CSS of the whole
+ * layout folder is read for it:
+ * the stock shell keeps its 3.5 rem rail in Layout.module.css, which names no Header, Menu, Sidebar or Nav. The survey
+ * draws such a shell's phone with the menu's own icon rail (the d-side--rail block), not a menu button, and the text
+ * names the file, the selector and the width it read.
+ */
+/** The class token that names the menu element itself, never one of its children or another panel. */
+const MENU_SELF = /\.(?:menuSlot|menu|sideMenu|nav|aside)(?![\w-])/i;
+
+/**
+ * The selectors of a selector list, split on the commas that sit outside any parentheses or attribute selector: a
+ * comma inside one of those is part of a :not() argument or an attribute value, no list separator. Each part is
+ * trimmed; an empty part (a trailing comma) goes.
+ */
+function selectorList(selector) {
+  const selectors = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) { selectors.push(selector.slice(start, i).trim()); start = i + 1; }
+  }
+  selectors.push(selector.slice(start).trim());
+  return selectors.filter(Boolean);
+}
+
+/** The selector without its attribute selectors and functional pseudo-classes: what a combinator is read from, since a space or a combinator character inside one names no second element, and a state of the menu itself (an attribute, a :not) is no second element. One pass drops every parenthesized argument, nested ones included (`:not(:is(.a) .b)` goes whole), and keeps the text outside: each "(" records where the kept text stood, and its matching ")" cuts the kept text back there. A ")" with no "(" open stays, and so does a "(" never closed, with the text after it less any argument closed inside it. The pass is linear in the selector's length, whatever its nesting depth. */
+const ownSelector = (selector) => {
+  const kept = [];
+  const opens = [];
+  for (const ch of selector.replace(/\[[^\]]*\]/g, '')) {
+    if (ch === '(') { opens.push(kept.length); kept.push(ch); }
+    else if (ch === ')' && opens.length > 0) kept.length = opens.pop();
+    else kept.push(ch);
+  }
+  return kept.join('').trim();
+};
+
+/** A pseudo-element of the selector's subject: any double-colon pseudo-element, or the legacy single-colon before, after, first-line or first-letter. Such a pseudo-element draws no element box of its own in the layout, so a rule that styles it is no rail of the menu. */
+const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
+
+function railRuleOf(root, layoutDir) {
+  // A conservative rule per CSS file, with no cascade model: a menu selector draws the rail when a phone rule of
+  // its file sets it to a rail width and no phone rule of the same file sets it to any other width. A CSS Module
+  // class is local to its file, so files never compete, and specificity and rule order are not weighed.
+  for (const file of walk(layoutDir, (f) => /\.css$/i.test(f))) {
+    // Per selector, by its own text as written: its first rail width with the rule, and whether any phone rule sets
+    // another width.
+    const railWidth = new Map();
+    const wide = new Set();
+    for (const r of cssRules(file, rel(root, file))) {
+      if (r.max === undefined || r.max < PHONE_WIDTH || !r.decls.has('width')) continue;
+      const width = toPx(r.decls.get('width'));
+      const rail = width !== null && width > 0 && width <= RAIL_MAX_PX;
+      for (const selector of selectorList(r.selector)) {
+        // A pseudo-element of any element of the selector draws no element box, so it names no menu. Read without
+        // the attribute selectors: a value of an attribute may hold a colon or a pseudo-element name.
+        if (PSEUDO_ELEMENT.test(selector.replace(/\[[^\]]*\]/g, ''))) continue;
+        const own = ownSelector(selector);
+        if (/[\s>+~]/.test(own) || !MENU_SELF.test(own)) continue;
+        if (!rail) wide.add(selector);
+        else if (!railWidth.has(selector)) railWidth.set(selector, r);
+      }
+    }
+    // The first selector with a rail width, in rule order, that no other phone width of this file competes with.
+    for (const [named, rule] of railWidth) {
+      if (!wide.has(named)) return `${rel(root, file)} ${named} width ${rule.decls.get('width').replace(/!\s*important\s*$/i, '').trim()}, below ${rule.max} px`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -2410,7 +2558,7 @@ const initialsOf = (name) => (name === UNRESOLVED ? UNRESOLVED : name.split(/\s+
 function variantsOf(chrome) {
   const active = chrome.active === UNRESOLVED ? null : `d-active--${chrome.active}`;
   const nav = chrome.nav === 'side' ? ['d-side', active] : ['d-top', chrome.links === 'end' ? 'd-top--end' : null, active];
-  const phone = chrome.phone === 'rows' ? ['d-top', 'd-top--rows', active] : ['d-top'];
+  const phone = chrome.phone === 'rows' ? ['d-top', 'd-top--rows', active] : chrome.phone === 'icon-rail' ? ['d-side', 'd-side--rail', active] : ['d-top'];
   return {
     window: chrome.nav === 'side' ? 'd-app' : 'd-app d-app--top',
     nav: nav.filter(Boolean).join(' '),
@@ -2454,7 +2602,7 @@ export function survey(root) {
   const appName = readAppName(root);
   const { screens, notShown, registry } = readScreens(root);
   const { services, mocks } = readServices(root, new Set(screens.map((s) => s.package)));
-  const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup));
+  const { look, sources, real, disagree, unresolved, dropped, chrome, shellCss, pageCss, lookSources, brand, screenLooks } = readLook(root, screens, (lookup) => readChrome(root, lookup, screens));
   const plan = frameLookPlan({ look });
   chrome.initials = chrome.mark === 'initials' ? initialsOf(appName) : null;
   const variants = variantsOf(chrome);
@@ -2531,7 +2679,7 @@ export function readable(result) {
   for (const s of result.notShown) out.push(`  ${s.label}  ${s.route}  [${s.package}]  ${s.reason}`);
   if (result.nav === 'top') out.push(`Header links: ${c.links === 'end' ? 'at the far end' : c.links === 'after-brand' ? 'right after the brand' : c.links} (${c.sources.links ?? 'unresolved'})`);
   out.push(`Active link: ${c.active} (${c.sources.active ?? 'unresolved'})`);
-  out.push(`Phone header: ${c.phone === 'rows' ? 'a second row of links, no menu button' : c.phone === 'menu-button' ? 'a menu button' : c.phone} (${c.sources.phone ?? 'unresolved'})`);
+  out.push(`Phone header: ${c.phone === 'rows' ? 'a second row of links, no menu button' : c.phone === 'menu-button' ? 'a menu button' : c.phone === 'icon-rail' ? 'the collapsed menu as an icon rail, no menu button' : c.phone} (${c.sources.phone ?? 'unresolved'})`);
   const markWord = { svg: 'the app\'s logo, inlined', raster: 'the app\'s logo image, embedded', logo: 'the accent square', initials: `initials ${c.initials}` }[c.mark] ?? c.mark;
   out.push(`Brand: ${result.appName}, mark: ${markWord} (${c.sources.mark})`);
   if (result.brandDefs) out.push(`Brand mark, defined once right after <body> (paste as is, ${result.brandDefs.length} characters; take it whole from brandDefs in the JSON): ${result.brandDefs.slice(0, 120)}...`);

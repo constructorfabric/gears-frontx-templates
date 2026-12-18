@@ -85,12 +85,15 @@ export function FunnelChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<FunnelRender, FunnelData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -126,18 +129,25 @@ export function FunnelChart({
     return conversionOf(conversions[row]);
   };
 
+  // A stage that opens the data view, or that picks for the host, is a real button of its own, named by the tooltip it
+  // showed before; the list item only holds it in the list. Without drill-down the stage stays a non-clickable item,
+  // and drill_down "host" draws that way too when the context carries no pick function (a direct mount outside the
+  // runtime), as the chart shell draws it, so no stage keeps a Tab stop that picks nothing.
+  const pickable = render.drill_down === true || (render.drill_down === 'host' && pickMark !== undefined);
+
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={pickable && render.drill_down === 'host' ? 'host' : pickable}
         table={table}
         label={texts.dataOf(label)}
         texts={texts}
         format={format}
         locale={locale}
         container={container}
+        pickMark={pickMark}
         draw={(onPick) => (
-          <ol ref={measureList} className={styles.funnel} aria-hidden>
+          <ol ref={measureList} className={styles.funnel} {...(pickable ? {} : { 'aria-hidden': true })}>
             {stages.map((stage, index) => {
               const value = stage.value === null ? '' : valueOf(stage.value);
               const conversion = showConversion ? conversionOf(conversions[index]) : '';
@@ -149,34 +159,51 @@ export function FunnelChart({
               const shownConversion = labelLeast + widthOf(shownValue, TEXT_PX) + widthOf(conversion, TEXT_PX) - PART_GAP <= room ? conversion : '';
               const share = stage.value === null ? null : percentInRange((stage.value || 0) / largest);
               const tooltip = [`${stage.label}: ${valueOf(stage.value)}`, conversion && conversion !== HYPHEN ? `${conversion} ${texts.funnel.ofPrevious}` : ''].filter(Boolean).join(', ');
-              return (
-                <li key={index} className={[styles.funnelStage, textAt === 'beside' ? styles.funnelBeside : '', onPick ? styles.funnelPick : ''].filter(Boolean).join(' ')} title={tooltip} data-stage={index} onClick={onPick ? () => onPick(index) : undefined}>
-                  {textAt ? (
-                    <div className={styles.funnelLine}>
-                      <Text typography="label" render={<span />} className={styles.funnelLabel}>
-                        {stage.label}
-                      </Text>
-                      {shownValue ? (
-                        <Text typography="meta" render={<span />} className={styles.funnelValue} data-part="value">
-                          {shownValue}
-                        </Text>
-                      ) : null}
-                      {shownConversion ? (
-                        <Text typography="meta" tone="muted" render={<span />} className={styles.funnelValue} data-part="conversion">
-                          {shownConversion}
-                        </Text>
-                      ) : null}
-                    </div>
+              const stageClassName = [textAt === 'beside' ? styles.funnelBeside : '', onPick ? styles.funnelPick : ''].filter(Boolean).join(' ');
+              // Spans, not divs: a pickable stage is a button, and a button holds phrasing content only. The
+              // `.funnelLine` and `.funnelTrack` rules give both their display, so the box is the same one.
+              const line = textAt ? (
+                <span className={styles.funnelLine} {...(pickable ? { 'aria-hidden': true } : {})}>
+                  <Text typography="label" render={<span />} className={styles.funnelLabel}>
+                    {stage.label}
+                  </Text>
+                  {shownValue ? (
+                    <Text typography="meta" render={<span />} className={styles.funnelValue} data-part="value">
+                      {shownValue}
+                    </Text>
                   ) : null}
-                  <div className={styles.funnelTrack} style={{ blockSize: bar }}>
-                    {share === null ? (
-                      <Text typography="meta" tone="muted" render={<span />} data-part="empty">
-                        {HYPHEN}
-                      </Text>
-                    ) : (
-                      <span className={styles.funnelBar} data-share={share} style={{ inlineSize: `${share}%`, minInlineSize: stage.value !== null && stage.value > 0 ? 2 : 0, background: FILL } as CSSProperties} />
-                    )}
-                  </div>
+                  {shownConversion ? (
+                    <Text typography="meta" tone="muted" render={<span />} className={styles.funnelValue} data-part="conversion">
+                      {shownConversion}
+                    </Text>
+                  ) : null}
+                </span>
+              ) : null;
+              const track = (
+                <span className={styles.funnelTrack} {...(pickable ? { 'aria-hidden': true } : {})} style={{ blockSize: bar }}>
+                  {share === null ? (
+                    <Text typography="meta" tone="muted" render={<span />} data-part="empty">
+                      {HYPHEN}
+                    </Text>
+                  ) : (
+                    <span className={styles.funnelBar} data-share={share} style={{ inlineSize: `${share}%`, minInlineSize: stage.value !== null && stage.value > 0 ? 2 : 0, background: FILL } as CSSProperties} />
+                  )}
+                </span>
+              );
+              if (pickable) {
+                return (
+                  <li key={index} className={styles.funnelItem}>
+                    <button type="button" className={[styles.funnelStage, textAt === 'beside' ? styles.funnelBeside : '', styles.funnelPick].filter(Boolean).join(' ')} title={tooltip} aria-label={tooltip} data-stage={index} onClick={onPick ? () => onPick(index) : undefined}>
+                      {line}
+                      {track}
+                    </button>
+                  </li>
+                );
+              }
+              return (
+                <li key={index} className={[styles.funnelStage, stageClassName].filter(Boolean).join(' ')} title={tooltip} data-stage={index}>
+                  {line}
+                  {track}
                 </li>
               );
             })}

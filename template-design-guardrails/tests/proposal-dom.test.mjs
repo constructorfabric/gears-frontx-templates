@@ -62,6 +62,9 @@ function load(html) {
       window.CSS = { escape: cssEscape };
       window.HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
       window.HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+      // The frame script keeps a drawing's active phone link in view by scrolling the link's row
+      // itself: no scrollIntoView and no window scroll restore, so no stand-in for either here, and
+      // a script that reaches for them throws on this DOM and fails the test.
     },
   });
   return { window: dom.window, errors };
@@ -120,6 +123,30 @@ describe('a worked example page run whole on a DOM', () => {
     expect(errors.map((e) => String(e.message))).toEqual([]);
     expect(document.querySelector('#zoom-body > .canvas')).not.toBeNull();
     expect(document.getElementById('zoom').hasAttribute('open')).toBe(true);
+    window.close();
+  });
+
+  it('centres the enlarged phone drawing\u2019s link row on its active link, which the clone alone does not keep', () => {
+    const { window, errors } = load(read('account-settings/r1'));
+    const { document } = window;
+    // The clone keeps no scrollLeft, so the enlarged row starts at 0 and only
+    // markToplinks over the zoom body can put its active link in view. The
+    // stand-in boxes put the active link 300 px into its row of 400 px: the
+    // centring scroll is 300 less half the free room (400 - 60), 130 px, and
+    // the room to scroll (the stand-in's 500 less the 400 visible) clamps it
+    // to 100 px.
+    Object.defineProperty(window.HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get() { return this.classList?.contains('d-toplinks') ? 500 : 0; },
+    });
+    window.Element.prototype.getBoundingClientRect = function boundingRect() {
+      return this.classList?.contains('d-navlink--active')
+        ? { left: 300, top: 0, right: 360, bottom: 300, width: 60, height: 300 }
+        : { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 };
+    };
+    document.getElementById('draw-design-phone').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(errors.map((e) => String(e.message))).toEqual([]);
+    expect(document.querySelector('#zoom-body .d-toplinks')?.scrollLeft).toBe(100);
     window.close();
   });
 

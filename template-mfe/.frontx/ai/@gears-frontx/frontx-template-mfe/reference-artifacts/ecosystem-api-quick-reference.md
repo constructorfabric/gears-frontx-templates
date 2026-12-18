@@ -147,7 +147,8 @@ export class BillingApiService extends BaseApiService {
 `type MockMap = Record<string, MockResponseFactory<JsonValue, JsonCompatible>>`, keyed
 `'<METHOD> <full path including baseURL>'`; in mock mode a request no key matches passes
 through to the network with one console warning per method and URL. `mock()` in the plugin chain activates the
-registered plugins; `apiRegistry.register` must run BEFORE `.build()`, because the mock
+registered plugins; mock mode is on by default only on local hosts (`localhost`, `127.0.0.1`, `*.local`) - on another host the mock plugin does not turn mock mode on by itself, but a plugin whose init ran earlier can turn it on in the store: then the registered mocks are active and no warning prints. Otherwise mock mode stays off, and when mock plugins are registered and `enabledByDefault` is not set, it prints one console warning at start; so a demo build served from a real domain turns it on with `mock({ enabledByDefault: true })`, e.g. `use(mock({ enabledByDefault: true }))`;
+`apiRegistry.register` must run BEFORE `.build()`, because the mock
 plugin syncs during build, and `registerSlice` AFTER it, because it needs the store.
 
 ```ts

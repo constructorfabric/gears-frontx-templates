@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CartesianData, CartesianRender, CartesianSeriesOption } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
-import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET } from './labelBox';
+import { LABEL_CHAR_WIDTH, VALUE_LABEL_HEIGHT, VALUE_LABEL_OFFSET, pointLabelBox, valueLabelBox } from './labelBox';
 import { seriesColor } from './legend';
 
 /*
@@ -1223,6 +1223,153 @@ describe('cartesian_chart point_labels', () => {
     expect(labelsOf(container).map((label) => label.text)).toEqual(['10', '10', '12', '7']);
   });
 
+  it('auto skips a point label that would cross a bar value label the chart writes', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 30 }] },
+        { name: 'target', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 20 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: { series: [{ name: 'orders', type: 'bar' }, { name: 'target', type: 'line' }], value_labels: 'always', point_labels: 'auto' }, data }}
+      />,
+    );
+    // The bar's value label and the line's point at Mon stand at the same place, so the point label there is
+    // skipped; the point at Tue stands clear of the bar's label there and writes.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['20', '12', '30']);
+  });
+
+  it('auto judges a point label by the side of the bar end a negative bar writes its value label on', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'delta', points: [{ x: 'Mon', y: -20 }, { x: 'Tue', y: -30 }, { x: 'Wed', y: -30 }] },
+        { name: 'use', points: [{ x: 'Mon', y: -22 }, { x: 'Tue', y: -12 }, { x: 'Wed', y: -30 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: { series: [{ name: 'delta', type: 'bar' }, { name: 'use', type: 'line' }], value_labels: 'always', point_labels: 'auto' }, data }}
+      />,
+    );
+    // A negative bar writes its value label under its end (Recharts turns the top position over for it, as the
+    // end label does). The point at Mon stands a little under that label: its own label goes over the point and
+    // crosses the bar's, so auto skips it. The point at Wed stands at the bar end, whose label is under it, so
+    // the point label over it is clear and writes.
+    const labels = labelsOf(container).sort((one, other) => one.y - other.y);
+    expect(labels.map((label) => label.text)).toEqual(['-12', '-20', '-30', '-30', '-30']);
+  });
+
+  it('auto keeps a point label clear of the value label a negative bar of a horizontal chart writes left of its end', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'delta', points: [{ x: 'Mon', y: -20 }, { x: 'Tue', y: -40 }] },
+        { name: 'use', points: [{ x: 'Mon', y: -19 }, { x: 'Tue', y: 0 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: { orientation: 'horizontal', series: [{ name: 'delta', type: 'bar' }, { name: 'use', type: 'line' }], value_labels: 'always', point_labels: 'auto' },
+          data,
+        }}
+      />,
+    );
+    // Recharts writes the right label of a negative horizontal bar left of the bar end. The point at Mon, just right
+    // of that end, writes its label right of the point, clear of the bar's, so auto keeps it. The point at 0 stands
+    // on the plot's right edge, where its label would cross it.
+    const labels = labelsOf(container);
+    expect(labels.map((label) => label.text)).toEqual(['-19', '-20', '-40']);
+    expect(labels[1].x, 'the bar label is left of the point label').toBeLessThan(labels[0].x);
+  });
+
+  it('judges a point label against the box of the value label a negative horizontal bar writes, which ends where its text ends', () => {
+    // Measured in Chromium on Recharts 3.10.1: a `position="right"` label with offset 4 on a bar that grows left
+    // ends its text 4 px left of the bar end (text-anchor end). The bar ends at x 200, so its label covers up to 196.
+    const plot = { x: 100, y: 50, width: 400, height: 200 };
+    const barLabel = valueLabelBox('-40', 200, 150, true, true);
+    expect(barLabel).toEqual({ left: 174, right: 196, top: 142, bottom: 158 });
+    // A point label starts two offsets right of its point: from 196 on it is clear of the bar label, and kept.
+    expect(pointLabelBox('1', 188, 150, true, plot, [barLabel])).not.toBeNull();
+    // A pixel further left it runs into the bar label, and is dropped.
+    expect(pointLabelBox('1', 187, 150, true, plot, [barLabel])).toBeNull();
+  });
+
+  it('auto skips a point label that would cross a reference-line label', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'base', points: [{ x: 'Mon', y: 55 }, { x: 'Tue', y: 55 }, { x: 'Wed', y: 55 }] },
+        { name: 'use', points: [{ x: 'Mon', y: 46 }, { x: 'Tue', y: 46 }, { x: 'Wed', y: 46 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'base', type: 'bar' }, { name: 'use', type: 'line' }],
+            point_labels: 'auto',
+            reference_lines: [{ value: 50, label: 'Budget ceiling for the quarter' }],
+          },
+          data,
+        }}
+      />,
+    );
+    // The reference line's label stands just over the line at the plot's right end: the last point stands under
+    // the line, but its label reaches up beside the reference label's place, so it is skipped, and the other two
+    // write.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['46', '46']);
+  });
+
+  it('auto skips a point label that would cross a reference-line label drawn over the line', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'base', points: [{ x: 'Mon', y: 55 }, { x: 'Tue', y: 55 }, { x: 'Wed', y: 55 }] },
+        { name: 'use', points: [{ x: 'Mon', y: 50.5 }, { x: 'Tue', y: 50.5 }, { x: 'Wed', y: 50.5 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'base', type: 'bar' }, { name: 'use', type: 'line' }],
+            point_labels: 'auto',
+            reference_lines: [{ value: 50, label: 'Budget ceiling for the quarter' }],
+          },
+          data,
+        }}
+      />,
+    );
+    // Recharts writes the label of a line across the plot just over the line (its insideBottomRight label ends
+    // at the line): the point just over the line at the plot's right end writes its label into the reference
+    // label's place and is skipped, and the points further left write.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['50.5', '50.5']);
+  });
+
+  it('auto judges a point label against a reference-line label at the middle of its band', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'base', points: [{ x: 'Mon', y: 55 }, { x: 'Tue', y: 5 }, { x: 'Wed', y: 5 }] },
+        { name: 'use', points: [{ x: 'Mon', y: 5 }, { x: 'Tue', y: 5 }, { x: 'Wed', y: 54 }] },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'base', type: 'bar' }, { name: 'use', type: 'line' }],
+            point_labels: 'auto',
+            reference_lines: [{ axis: 'x', value: 'Tue', label: 'Budget ceiling for the quarter ahead' }],
+          },
+          data,
+        }}
+      />,
+    );
+    // The label of a line along the plot hangs from the plot's top beside the line, and the line stands at the
+    // middle of the Tue band, as ReferenceLine draws it. The point at Wed stands just under the plot's top, so
+    // its label reaches left into the reference label's place and is skipped; the two low points write.
+    expect(labelsOf(container).map((label) => label.text)).toEqual(['5', '5']);
+  });
+
   it('writes the labels of a horizontal chart right of their points', () => {
     const data: CartesianData = { series: [{ name: 'deploys', points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 200 }] }] };
     const { container } = render(
@@ -1257,6 +1404,36 @@ describe('cartesian_chart point_labels', () => {
     // Area b draws from 10 up to 15, so its label stands where a plain line of 15 stands, not at its own 5.
     const at = (text: string) => labelsOf(container).filter((label) => label.text === text).map((label) => label.y);
     expect(at('5')).toEqual(at('15'));
+  });
+
+  it('auto judges a point label against a stacked bar value label at the running total an area under it starts', () => {
+    const rows = ['Mon', 'Tue', 'Wed'];
+    const data: CartesianData = {
+      series: [
+        { name: 'base', points: rows.map((x) => ({ x, y: 10 })) },
+        { name: 'extra', points: rows.map((x) => ({ x, y: 5 })) },
+        { name: 'use', points: rows.map((x) => ({ x, y: 5.5 })) },
+      ],
+    };
+    const { container } = render(
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'base', type: 'area', stack_group: 'all' }, { name: 'extra', type: 'bar', stack_group: 'all' }, { name: 'use', type: 'line' }],
+            value_labels: 'always',
+            point_labels: 'auto',
+          },
+          data,
+        }}
+      />,
+    );
+    // The bar stacks on the area, so it ends at 15 and writes its value there. The line's points at 5.5 stand far
+    // under that label, clear of it, so auto writes their labels.
+    const yOf = valueYOf(container);
+    expect(labelsOf(container).filter((label) => label.text === '5').map((label) => label.y), 'the bar writes its own 5 over its stacked end at 15').toEqual(
+      rows.map(() => yOf(15) - VALUE_LABEL_OFFSET),
+    );
+    expect(labelsOf(container).filter((label) => label.text === '5.5')).toHaveLength(3);
   });
 
   /** The rows the composed chart draws from, which Recharts keeps out of the DOM: read from the React tree. */

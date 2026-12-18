@@ -8,6 +8,7 @@ import type { PieData, PieRender } from '../types';
 import { legendOf, seriesColor } from './legend';
 import { sliceLabelPoint } from './sliceLabels';
 import { ChartShell } from './ChartShell';
+import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
 import { FILL } from './chrome';
 import type { ValuesTable } from './DataView';
@@ -77,12 +78,15 @@ export function PieChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<PieRender, PieData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -150,7 +154,7 @@ export function PieChart({
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={render.drill_down ?? false}
         laidOut={isLaidOut({ width, height })}
         table={table}
         label={texts.dataOf(label)}
@@ -158,9 +162,26 @@ export function PieChart({
         format={(value, column) => (column === 0 ? textOf(value, undefined, locale) : format(value))}
         locale={locale}
         container={container}
-        draw={(onPick) => (
+        pickMark={pickMark}
+        draw={(onPick, keyboard) => (
           <ChartContainer config={config} style={FILL}>
             <RechartsPieChart>
+              {/* The pick of the active slice from the keyboard, under drill_down "host" only: the chart keeps its own Tab stop and tooltip. */}
+              {render.drill_down === 'host' ? (
+                <KeyboardPicks
+                  keyboard={keyboard}
+                  onPick={onPick}
+                  rowOf={(point) => {
+                    // The chart hands the slice's row back as a copy, so the row goes by the slice's own key (`p<index>`); an
+                    // identity match still answers first, whatever the chart hands over.
+                    const key = (point as { key?: unknown } | undefined)?.key;
+                    const byKey = typeof key === 'string' && /^p\d+$/.test(key) ? Number(key.slice(1)) : -1;
+                    const row = rows.indexOf(point as (typeof rows)[number]);
+                    const found = row >= 0 ? row : byKey;
+                    return found >= 0 && found < rows.length ? { row: found } : undefined;
+                  }}
+                />
+              ) : null}
               {/* The config label already carries the slice's formatted value, so the tooltip shows the label alone. */}
               <PlotTooltip content={<ChartTooltipContent nameKey="key" hideLabel formatter={(_value, key) => <span>{String(config[String(key)]?.label ?? '')}</span>} />} />
               <Pie data={rows} dataKey="value" nameKey="key" innerRadius={inner} outerRadius={outer} label={sliceLabels ? drawSliceLabel : false} labelLine={false} isAnimationActive={false} onClick={onPick ? (_entry: unknown, index: number) => onPick(index) : undefined}>

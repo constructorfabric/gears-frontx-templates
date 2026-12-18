@@ -1,4 +1,4 @@
-import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -405,11 +405,47 @@ function DescriptionBadge({ text, title, name, container }: { text: string; titl
   );
 }
 
+/** The two ends of a selection, each as its node and offset. */
+type SelectedSpan = readonly [Node | null, number, Node | null, number];
+
+/**
+ * The non-collapsed selection that starts and ends inside the element, as its two ends, or null. Inside a shadow root
+ * the document's selection is retargeted to the shadow host, so the element's own root answers when it can. Where a
+ * root has no getSelection (WebKit), the document's composed ranges, asked with that root, hold the selected text.
+ */
+function selectedSpan(element: HTMLElement): SelectedSpan | null {
+  const within = (start: Node | null, end: Node | null) => element.contains(start) && element.contains(end);
+  const root = element.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
+  const selection = typeof root.getSelection === 'function' ? root.getSelection() : element.ownerDocument.getSelection();
+  if (selection && !selection.isCollapsed && within(selection.anchorNode, selection.focusNode)) {
+    return [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+  }
+  if (root === element.ownerDocument) return null;
+  const composed = element.ownerDocument.getSelection() as
+    | (Selection & { getComposedRanges?: (...roots: unknown[]) => StaticRange[] })
+    | null;
+  if (typeof composed?.getComposedRanges !== 'function') return null;
+  let range: StaticRange | undefined;
+  try {
+    range = composed.getComposedRanges({ shadowRoots: [root] })[0];
+  } catch {
+    // Older engines (Safari 17) take the shadow roots as arguments, not in an options object.
+    try {
+      range = composed.getComposedRanges(root)[0];
+    } catch {
+      range = undefined;
+    }
+  }
+  if (!range || range.collapsed || !within(range.startContainer, range.endContainer)) return null;
+  return [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+}
+
 // @cpt-dod:cpt-frontx-dashboard-dod-dashboard-runtime-frame:p1
 /**
  * The description as a line under the title, wrapped to at most two lines and cut with an ellipsis. A text the two
  * lines still cut makes the line a button that shows the whole text, by click, tap, Enter or Space, and cuts it
- * again; the full text is in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
+ * again; a click that only ends a drag which selected part of the line's text does not toggle it. The full text is
+ * in the DOM in both states, so a screen reader reads it once. An expanded line keeps its
  * height capped at six lines of the description's typography, and at the room the card leaves under it down to the
  * card's inner bottom edge when that is smaller (never below its collapsed two lines), measured from the card's and
  * the line's own rectangles on the expand and again when the line, the card or the header it sits in is resized, and
@@ -466,6 +502,20 @@ function DescriptionLine({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
+  // The press on the line, with the selection that lay on it then. A click on the line always toggles it, except when
+  // the press began on this line and, at the click, a non-collapsed selection on the line differs from the one noted at
+  // the press, so a click with no press on the line (a screen reader's) always toggles.
+  const pressed = useRef<{ span: SelectedSpan | null } | null>(null);
+  const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    pressed.current = { span: selectedSpan(event.currentTarget) };
+  };
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const span = selectedSpan(event.currentTarget);
+    const press = pressed.current;
+    pressed.current = null;
+    if (press && span && !span.every((part, at) => part === press.span?.[at])) return;
+    toggle();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // A held key repeats its keydown: the line toggles once per press, so a repeat only skips the toggle. The keydown
     // itself is cancelled either way, or a held Space would keep the browser's own scroll of the page.
@@ -481,7 +531,7 @@ function DescriptionLine({ text }: { text: string }) {
     if (element && !expanded) setCut(element.scrollHeight > element.clientHeight);
   };
   // The clamped line itself takes the button role: a <button> does not take the line clamp in every browser.
-  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  const control = cut ? { role: 'button' as const, tabIndex: 0, 'aria-expanded': expanded, onMouseDown, onClick, onKeyDown } : {};
   // While expanded the room the card leaves caps the line further than the stylesheet's six lines, inside the two
   // collapsed lines as the floor; collapsed, the stylesheet's own cap applies unchanged.
   const capped = expanded && room !== null

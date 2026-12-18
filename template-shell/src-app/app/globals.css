@@ -228,14 +228,29 @@ button,
   cursor: default;
 }
 
+/* An svg that is a direct child of an anchor stays out of this reset: the UI
+   kit renders a link's trailing icon inline with a zero-specificity rule
+   (`:where(._link > svg)`, inline-block, vertical-align -.125em), which every
+   declaration here beats, so the icon became a block and fell under its
+   link's text. The `:where` keeps the reset's own specificity, so the kit's
+   inline treatment, its vertical-align offset included, is what reaches that
+   icon, in the document and in every screen's shadow root this sheet is
+   adopted into. The kit's Link puts its text in a text node beside that icon,
+   and no CSS selector can see a text node, so this exclusion cannot keep to
+   the icons that sit beside text: an icon-only link (<a><svg/></a> and
+   nothing else) keeps out of the reset too, and stands in the kit's inline
+   treatment when the link is a kit Link and in the browser's inline default
+   when it is not. Every other svg keeps the block treatment: no svg the
+   shell itself renders is a direct child of an anchor (the menu icons sit in
+   wrapper elements, the logo mark is an img). */
 img,
-svg,
 video,
 canvas,
 audio,
 iframe,
 embed,
-object {
+object,
+svg:not(:where(a > svg)) {
   display: block;
   vertical-align: middle;
 }

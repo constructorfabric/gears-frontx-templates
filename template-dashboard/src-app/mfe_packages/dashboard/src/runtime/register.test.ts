@@ -1,10 +1,11 @@
 import { GtsPlugin, loadLifecycleStages } from '@gears-frontx/gts-plugin';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Dashboard, ServedFile } from '../contract';
+import type { Dashboard, DashboardRequest, ServedFile } from '../contract';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
 import { STAND_IN, STAND_IN_TYPE_ID } from '../gts';
-import { DEMO_DASHBOARD_ID, DEMO_SERVED_FILE as DEMO_WITHOUT_BUNDLES } from '../mock/mockHost';
+import { createMockHost, DEMO_DASHBOARD_ID, DEMO_SERVED_FILE as DEMO_WITHOUT_BUNDLES } from '../mock/mockHost';
+import { DASHBOARD_TYPE_ID } from '../contract';
 import { composeServedFile } from './served';
 
 /** The demo file with the catalog bundles' parts, as a product serves it. */
@@ -81,6 +82,48 @@ describe('registration order under reference lookup', () => {
     expect(result.ok && result.dashboard.layout.cells[0].widget).not.toBe(dashboard!.layout.cells[0].widget);
   });
 
+  it('passes validation for an old document with no "host" anywhere, and every cell of it registers', () => {
+    // The document of the demo dashboard itself, written before "host" joined the field: the bundles' types may name
+    // "host" in the drill_down descriptions, and the demo file now also carries a dashboard of host picks.
+    const demo = DEMO_WITHOUT_BUNDLES.instances.find((instance) => (instance as { id: string }).id === DEMO_DASHBOARD_ID);
+    const text = JSON.stringify(demo);
+    expect(text.includes('"host"'), 'the demo file carries no host drill_down').toBe(false);
+    const { types, outcome } = loaded();
+    expect(outcome.ok).toBe(true);
+    const dashboard = outcome.ok ? outcome.dashboards.get(DEMO_DASHBOARD_ID) : undefined;
+    const result = registerDashboard(types, dashboard!);
+    expect(result.ok && [...result.failed.keys()]).toEqual([]);
+  });
+
+  // The render type of the cartesian chart refuses a scatter with drill_down "host" (the points of a scatter over a
+  // value or time x axis name no row of a values table), in a series option and in series_default alike.
+  it('refuses a cartesian render with drill_down "host" and a scatter, naming the cause and the field', () => {
+    const { types } = loaded();
+    const renderOf = (render: Record<string, unknown>) => ({
+      id: `gts.frontx.dashboard.widget.render.v1~frontx.dashboard.widget.cartesian_chart_render.v1~1a2b3c4d-0000-4000-8000-00000000003a`,
+      ...render,
+    });
+    const attempt = (render: Record<string, unknown>) => {
+      try {
+        types.register(renderOf(render));
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const refused = attempt({ drill_down: 'host', series: [{ name: 'a', type: 'scatter' }] });
+    expect(refused).toContain('drill_down');
+    expect(refused).toContain('scatter');
+    expect(attempt({ drill_down: 'host', series_default: { type: 'scatter' } })).toContain('scatter');
+    expect(attempt({ drill_down: 'host', series: [{ name: 'a', type: 'bar' }] })).toBeNull();
+    // The refusal follows drill_down "host" alone: a scatter with drill_down true, and one without drill_down,
+    // register, in a series option and in series_default alike.
+    expect(attempt({ drill_down: true, series: [{ name: 'a', type: 'scatter' }] })).toBeNull();
+    expect(attempt({ drill_down: true, series_default: { type: 'scatter' } })).toBeNull();
+    expect(attempt({ series: [{ name: 'a', type: 'scatter' }] })).toBeNull();
+    expect(attempt({ series_default: { type: 'scatter' } })).toBeNull();
+  });
+
   // A widget that fails its own type stays a failure of its own cell. Every shipped widget type closes its
   // render object: each row takes a valid widget of that type from the demo dashboards and changes its render.
   const shipped = IN_BUNDLE_PARTS.types.map((type) => String(type.$id).replace(/^gts:\/\//, '')).filter((id) => id.startsWith('gts.frontx.dashboard.widget.widget.v1~'));
@@ -155,6 +198,9 @@ describe('registration order under reference lookup', () => {
     expect(stale, `wrongValue entries whose field their render type does not declare: ${stale.join(', ')}`).toEqual([]);
   });
   type Change = (render: Record<string, unknown>) => Record<string, unknown>;
+  // A field the render type checks with an `enum` rejects with the enum phrase, not "is not of type"; the anchor
+  // stays on the field's own path, so an unevaluated-property error on the same field does not match.
+  const enumAnchors: Record<string, RegExp> = { cartesian_chart: new RegExp('/render/drill_down` to be one of ') };
   const cases = shipped.flatMap((type) => {
     const name = /\.([a-z_]+)\.v1~$/.exec(type)![1];
     const wrong = wrongValue[name];
@@ -163,7 +209,7 @@ describe('registration order under reference lookup', () => {
     return [
       [`${name} with an extra render field`, type, ((render) => ({ ...render, not_a_field: 1 })) as Change, /\/render Invalid unevaluated property `#\/render\/not_a_field`/] as const,
       // Anchored to the type error, so an unevaluated-property error on the same field does not match.
-      ...(wrong ? [[`${name} with a render field of the wrong type`, type, ((render) => ({ ...render, ...wrong })) as Change, new RegExp(`/render/${field} is not of type `)] as const] : []),
+      ...(wrong ? [[`${name} with a render field of the wrong type`, type, ((render) => ({ ...render, ...wrong })) as Change, enumAnchors[name] ?? new RegExp(`/render/${field} is not of type `)] as const] : []),
       ...required.map(
         (missing) =>
           [
@@ -1837,6 +1883,22 @@ describe('the grid data type', () => {
   it('takes a total_rows below the rows at the schema, which the widget cross-check fails the cell for', () => {
     expect(problemOf({ rows: rows(2), total_rows: 1 })).toBeNull();
   });
+
+  // A cell that shows one text and sorts by another value, beside the plain cells and the links that were
+  // the only forms before it.
+  it('takes a text and value cell, and the old cells: strings, numbers, nulls and links', () => {
+    expect(problemOf({ rows: [[{ text: '15 Sep 2026', value: '2026-09-15' }]] })).toBeNull();
+    expect(problemOf({ rows: [['plain', 3, null, { text: 'l', href: '/x' }]] })).toBeNull();
+  });
+
+  it.each([
+    ['a value that is not a string, a number or null', [{ text: '15 Sep 2026', value: true }]],
+    ['a text that is not a string', [{ text: 5, value: '2026-09-15' }]],
+    ['no value', [{ text: '15 Sep 2026' }]],
+    ['a field beside text and value', [{ text: 'x', value: 'y', note: 'z' }]],
+  ])('fails a text and value cell with %s', (_name, cell) => {
+    expect(problemOf({ rows: [cell] })).toMatch(/rows\/0\/0/);
+  });
 });
 
 // Why every catalog widget checks its numbers itself: a transform can compute NaN or an infinity (CEL `0.0/0.0`,
@@ -1893,5 +1955,97 @@ describe('a registration rejected with a thrown string of several lines', () => 
       ok: false,
       problem: 'the dashboard fails its type: no types today at the store',
     });
+  });
+});
+
+// Every dashboard of the served demo file, not the first one alone: a dashboard added beside it carries cells of its
+// own, and a widget id or render of theirs that the store rejects would show in the dev host as a cannot-be-shown
+// cell no suite caught. The Failures dashboard is the one exception: its cells of a failing data type and of a
+// widget type nothing registers are there to show the cannot-be-shown states, so only those may fail.
+describe('every dashboard of the served demo file', () => {
+  const FAILURES_DASHBOARD_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~7c2f3e4d-5a6b-4c7d-9e8f-0a1b2c3d4e5f';
+  // The slot the Failures dashboard fails on purpose, by the cell's widget id tail: the widget type nothing
+  // registers (003). The cell of a failing data type (002) and the failing request (004) fail at run time, not here.
+  const DELIBERATE = ['000000000003'];
+
+  it('registers every cell of every dashboard with no failure, but the Failures dashboard own states', () => {
+    const { types, outcome } = loaded();
+    expect(outcome.ok).toBe(true);
+    const lines: string[] = [];
+    if (!outcome.ok) throw new Error(outcome.problem);
+    for (const [id, dashboard] of outcome.dashboards) {
+      const result = registerDashboard(types, dashboard);
+      if (!result.ok) {
+        lines.push(`${id}: ${result.problem}`);
+        continue;
+      }
+      for (const [slot, reason] of result.failed) {
+        if (id === FAILURES_DASHBOARD_ID && DELIBERATE.some((tail) => reason.includes(tail))) continue;
+        lines.push(`${id} slot ${slot}: ${reason}`);
+      }
+    }
+    expect(lines).toEqual([]);
+  });
+
+  // One widget id per dashboard of the file: extension ids do not depend on the dashboard, so two dashboards that
+  // name one widget id share one extension, and a host pick of it could not tell the two cells apart (the runtime
+  // FEATURE, the host pick of a mark). A widget id two dashboards use is therefore a defect of the demo file itself.
+  it('uses no widget id in two dashboards of the file', () => {
+    const whereOf = new Map<string, string>();
+    const doubles: string[] = [];
+    for (const instance of DEMO_WITHOUT_BUNDLES.instances) {
+      const dashboard = instance as { id?: unknown; layout?: { cells?: Array<{ widget?: { id?: unknown }; larger_view?: { id?: unknown } }> } };
+      if (typeof dashboard.id !== 'string' || !dashboard.id.startsWith(DASHBOARD_TYPE_ID)) continue;
+      for (const cell of dashboard.layout?.cells ?? []) {
+        for (const widget of [cell?.widget, cell?.larger_view]) {
+          if (typeof widget?.id !== 'string') continue;
+          const where = whereOf.get(widget.id);
+          if (where !== undefined && where !== dashboard.id) doubles.push(`${widget.id} in ${where} and ${dashboard.id}`);
+          whereOf.set(widget.id, dashboard.id);
+        }
+      }
+    }
+    expect(doubles).toEqual([]);
+  });
+
+  // A binding the dev host mock does not serve leaves its cell on a cannot-be-shown state no suite caught, so every
+  // data binding of every demo dashboard is sent to the mock host here: an own request must name a path the mock
+  // answers (its deliberate 500 included), and a shared one must name a source the dashboard declares whose request
+  // the mock answers too.
+  it('binds every data widget of every dashboard to a request the mock host serves', async () => {
+    const host = createMockHost({ delayMs: 0 });
+    // Whether the mock host serves the request's path: its answer, or any failure of its own but the "no such path" one.
+    const served = async (request: DashboardRequest) => {
+      try {
+        await host.request(request, new AbortController().signal);
+        return true;
+      } catch (error) {
+        return !(error instanceof Error && error.message.startsWith('the mock API has no'));
+      }
+    };
+    const lines: string[] = [];
+    for (const instance of DEMO_WITHOUT_BUNDLES.instances) {
+      const dashboard = instance as unknown as Dashboard;
+      if (typeof dashboard.id !== 'string' || !dashboard.id.startsWith(DASHBOARD_TYPE_ID) || !Array.isArray(dashboard.layout?.cells)) continue;
+      for (const [index, cell] of dashboard.layout.cells.entries()) {
+        const slots = [cell?.widget, cell?.larger_view].filter(Boolean) as Array<{ data?: Record<string, unknown> }>;
+        for (const [place, widget] of slots.entries()) {
+          const data = widget.data as Record<string, unknown> | undefined;
+          if (!data || typeof data !== 'object') continue;
+          const where = `${dashboard.id} cell ${index}${place === 1 ? ' larger view' : ''}`;
+          if (typeof data.source === 'string') {
+            const request = dashboard.requests?.[data.source];
+            if (!request) {
+              lines.push(`${where}: the source ${data.source} is not one the dashboard declares`);
+              continue;
+            }
+            if (!(await served(request as DashboardRequest))) lines.push(`${where}: the source ${data.source} names a path the mock host does not serve`);
+          } else if (data.request && typeof data.request === 'object') {
+            if (!(await served(data.request as DashboardRequest))) lines.push(`${where}: names a path the mock host does not serve`);
+          }
+        }
+      }
+    }
+    expect(lines).toEqual([]);
   });
 });

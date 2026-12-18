@@ -1,4 +1,5 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
+import { useState } from 'react';
 import { Text, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -119,6 +120,59 @@ function squarified(values: number[], box: TileBox): TileBox[] {
   return tiles;
 }
 
+// Two move costs this close are one cost: the tile edges are sums of fractions.
+const TIE = 1e-6;
+
+/**
+ * The tile a key moves the roving index to, from the tile it holds. Left and Right step to the previous and the next
+ * tile of the roving set, the order the tiles are drawn and read in (delivered order, or group by group), and hold
+ * at its first and last tile. Up and Down move to the nearest tile whose centre lies above or below the focused
+ * tile's centre by more than rounding (a tile beside it in the same row lies neither), judged by how far the move
+ * runs along the vertical axis plus how far it runs across it, so a tile beside the focused one wins over one far
+ * past it; of two tiles as near, the one less far across wins, then the one less far along. Home and End take the
+ * first and the last tile.
+ *
+ * Left and Right do not move spatially, because a nearest-tile rule cannot promise that every tile is reached: in a
+ * squarified layout a tile can be the nearest one in no direction from any other tile, without a tie (the
+ * values 2, 1, 3, 3, 6, 2 in a 419 by 414 box leave the fifth tile so). Stepping through the roving set reaches
+ * every tile from every tile by construction, in the same order a screen reader reads them, while Up and Down keep
+ * the spatial move where the layout has rows above and below. The tile is held when no tile lies in the direction.
+ */
+export function tileTowards(boxes: TileBox[], from: number, key: string): number {
+  if (boxes.length === 0) return from;
+  if (key === 'Home') return 0;
+  if (key === 'End') return boxes.length - 1;
+  if (key === 'ArrowLeft') return Math.max(0, from - 1);
+  if (key === 'ArrowRight') return Math.min(boxes.length - 1, from + 1);
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return from;
+  const forward = key === 'ArrowDown';
+  const here = boxes[Math.min(from, boxes.length - 1)];
+  const centreX = here.x + here.width / 2;
+  const centreY = here.y + here.height / 2;
+  let best = from;
+  let bestCost = Infinity;
+  let bestAside = Infinity;
+  let bestAlong = Infinity;
+  boxes.forEach((box, at) => {
+    if (at === from) return;
+    const run = box.y + box.height / 2 - centreY;
+    // A tile beside the focused one in the same row has the same centre height up to rounding: not above or below.
+    if (forward ? run <= TIE : run >= -TIE) return;
+    const along = Math.abs(run);
+    const aside = Math.abs(box.x + box.width / 2 - centreX);
+    const cost = along + aside;
+    const better =
+      Math.abs(cost - bestCost) >= TIE ? cost < bestCost : Math.abs(aside - bestAside) >= TIE ? aside < bestAside : along < bestAlong - TIE;
+    if (better) {
+      bestCost = cost;
+      bestAside = aside;
+      bestAlong = along;
+      best = at;
+    }
+  });
+  return best;
+}
+
 /** One drawn tile: its item, its place in its box, its colour, and the delivered row it shows. */
 interface Tile {
   index: number;
@@ -166,12 +220,15 @@ export function TreemapChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pickMark,
 }: {
   payload: RenderWidgetPayload<TreemapRender, TreemapData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** The host's pick function, when the widget's context carries one (`drill_down: "host"`). */
+  pickMark?: (pick: { row: number; series?: number; values: unknown[] }) => void;
 }) {
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
@@ -179,6 +236,9 @@ export function TreemapChart({
   const [measure, size] = useElementSize();
   // The tiles share the box's own measure, which leaves out the data view button of a chart with drill-down.
   const [measureBox, box] = useElementSize<HTMLDivElement>();
+  // The tile the roving tabindex holds: the treemap is one Tab stop, and the arrows move the hold from tile to
+  // tile, so a treemap of up to 60 tiles does not lengthen the dashboard's tab order.
+  const [activeAt, setActiveAt] = useState(0);
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -320,12 +380,41 @@ export function TreemapChart({
   const groupNameOf = (group: Group) =>
     [group.totalText === null ? group.name : `${group.name}: ${group.totalText}`, ...(showShare ? [`${groupShareOf(group)} ${texts.treemap.ofTotal}`] : [])].join(', ');
 
+  // The tiles in the order they are drawn, which the roving set follows: flat in delivered order, or group by
+  // group. Only the tiles with room are drawn, so only they are in the set; the group faces and headers stay out
+  // of it, as they take no focus.
+  const roving = (grouped ? groups.flatMap((group) => group.tiles) : flat).filter((tile) => hasRoom(tile.box));
+  // Left and Right move the hold to the previous and the next tile of the set, Up and Down to the nearest tile
+  // above and below, Home and End to the first and the last, and the focus follows the hold, which opens the
+  // tile's tooltip.
+  const onTileKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const key = event.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
+    const at = Number((event.target as HTMLElement).getAttribute('data-tile'));
+    if (!Number.isInteger(at) || at < 0 || at >= roving.length) return;
+    const next = tileTowards(
+      roving.map((tile) => tile.box),
+      at,
+      key,
+    );
+    if (next === at) return;
+    event.preventDefault();
+    setActiveAt(next);
+    event.currentTarget.querySelector<HTMLElement>(`[data-tile="${next}"]`)?.focus();
+  };
+
   /**
    * One tile: an image named by its item and value, or with drill-down a button that picks its row. Hover and
    * keyboard focus show its tooltip, which names the group, the label and the value whatever the tile writes.
+   * The tiles share one Tab stop: the tile the roving index holds takes it, the others sit out of the tab order
+   * at `tabIndex` -1, and a focus puts the tile in the hold.
    */
+  const rovingAt = new Map(roving.map((tile, at) => [tile, at] as const));
+  const held = Math.min(activeAt, Math.max(0, roving.length - 1));
   const tileOf = (tile: Tile, onPick: ((row: number) => void) | undefined) => {
     if (!hasRoom(tile.box)) return null;
+    const at = rovingAt.get(tile);
+    if (at === undefined) return null;
     const text = textOfTile(tile);
     const name = nameOf(tile);
     const style = { ...place(tile.box), '--tile': tile.colour } as CSSProperties;
@@ -371,9 +460,28 @@ export function TreemapChart({
       );
     const share = percentInRange(shareOf(tile.value));
     const face = onPick ? (
-      <button type="button" className={`${styles.treemapTile} ${styles.treemapButton}`} style={style} aria-label={name} data-share={share} onClick={() => onPick(tile.index)} />
+      <button
+        type="button"
+        className={`${styles.treemapTile} ${styles.treemapButton}`}
+        style={style}
+        aria-label={name}
+        data-share={share}
+        data-tile={at}
+        tabIndex={at === held ? 0 : -1}
+        onFocus={() => setActiveAt(at)}
+        onClick={() => onPick(tile.index)}
+      />
     ) : (
-      <span role="img" tabIndex={0} className={styles.treemapTile} style={style} aria-label={name} data-share={share} />
+      <span
+        role="img"
+        tabIndex={at === held ? 0 : -1}
+        className={styles.treemapTile}
+        style={style}
+        aria-label={name}
+        data-share={share}
+        data-tile={at}
+        onFocus={() => setActiveAt(at)}
+      />
     );
     return (
       <Tooltip key={tile.index}>
@@ -386,7 +494,7 @@ export function TreemapChart({
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
-        drillDown={render.drill_down === true}
+        drillDown={render.drill_down ?? false}
         laidOut={isLaidOut(size)}
         table={table}
         label={texts.dataOf(label)}
@@ -394,12 +502,13 @@ export function TreemapChart({
         format={format}
         locale={locale}
         container={container}
+        pickMark={pickMark}
         draw={(onPick) =>
           noPositive ? (
             // The empty visual state of a treemap with no tile, inside the shell the data view switches away from.
             <WidgetEmpty texts={texts} text={payload.empty_text} />
           ) : (
-            <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM}>
+            <div ref={measureBox} className={styles.treemapBox} style={TEXT_ROOM} onKeyDown={onTileKeyDown}>
               {/* The provider opens a tile's tooltip at once, as a chart tooltip opens. */}
               <TooltipProvider>
               {grouped

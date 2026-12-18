@@ -4,7 +4,7 @@ version: 1
 priority: p1
 date: 2026-10-31
 decision-makers: template-dashboard architecture maintainers
-description: "Decision record for the extension domain, action, generated ids and lifecycle of the dashboard template: one widgets domain the dashboard root owns, the single render_widget action, one generated extension per cell and per larger view with deterministic UUIDv5 ids, and an in-container larger-view overlay."
+description: "Decision record for the extension domain, action, generated ids and lifecycle of the dashboard template: one widgets domain the dashboard root owns, the single render_widget action the root sends to a widget, one generated extension per cell and per larger view with deterministic UUIDv5 ids, and an in-container larger-view overlay."
 ---
 
 # ADR-0007: Extension domain, action and the larger view
@@ -43,7 +43,7 @@ Drivers in priority order:
 * FrontX keeps per-extension state by id, so loading the same dashboard again must reuse the same ids.
 * FrontX requires a generated extension id to be a GTS instance id of an extension type.
 * Every listed action has a handler; if the domain is rejected, the dashboard can't be shown.
-* The domain shares theme and language, published by the root ([ADR-0006](0006-theme-distribution-v1.md)).
+* The domain shares theme, language and overlay container, published by the root; [ADR-0006](0006-theme-distribution-v1.md) covers theme and language.
 
 ## Considered Options
 
@@ -53,21 +53,21 @@ Drivers in priority order:
 
 ## Decision Outcome
 
-Chosen option: "One `widgets` domain with a single `render_widget` action", because one domain with one action is the smallest contract, the same widget code serves a cell and the larger view, and the larger view stays inside the root's own container so the template owns it.
+Chosen option: "One `widgets` domain with a single `render_widget` action", because one domain with one action to the widget is the smallest contract, the same widget code serves a cell and the larger view, and the larger view stays inside the root's own container so the template owns it.
 
 **The `widgets` domain.** The dashboard root registers the `widgets` domain in its own registry, which it builds when it is created, over its own isolated type store; the product passes no registry (the concrete registry-construction call is an implementation detail of the runtime FEATURE, `cpt-frontx-dashboard-algo-dashboard-runtime-register-domain`). Several roots on one page each have their own registry, so dashboards open at the same time each show only their own content. A child cannot register into an ancestor's registry, but FrontX advertises a nested registry's domains and extensions upward. The registry and its registrations survive an unmount.
 
 The domain declaration fields (the concrete FrontX domain-declaration call is an implementation detail of the runtime FEATURE, `cpt-frontx-dashboard-algo-dashboard-runtime-register-domain`):
 
-* `sharedProperties`: theme and language;
-* `actions`: lifecycle only, [`mount_ext`, `unmount_ext`];
+* `sharedProperties`: theme, language and overlay container;
+* `actions`: [`mount_ext`, `unmount_ext`, `pick_mark`], the lifecycle actions and `pick_mark`, which carries a mark pick from a widget to the host under `drill_down: "host"`;
 * `extensionsActions`: [`render_widget`];
 * `extensionsTypeId`: the `widgets` extension type `gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~`;
 * `defaultActionTimeout`: 30000 ms;
 * `lifecycleStages`: [] and `extensionsLifecycleStages`: [];
 * no `route`.
 
-**The `render_widget` action.** The widget contract is one action, `render_widget {render, title?, value_format?, empty_text?, data?}`. The widget renders it, including its own empty state, and nothing more. The dashboard root owns the cell frame: title, loader, cannot-be-shown state, the buttons of the host's actions and the larger-view button. The payload carries the widget instance's `render` object and, for a data widget, its `value_format`, its `empty_text` (the text of its empty state, set by the dashboard author) and the stamped data instance; all are validated before it is sent, the widget instance against its own type and the data against its data type. The widget gets no widget id and no binding; it gets the widget's title, when it is not blank, only to name itself for assistive technology, while the root draws the title in the cell frame. Sending only these keeps every widget independent of the binding and of the widget base's other fields.
+**The `render_widget` action.** The widget contract is one action to the widget, `render_widget {render, role, title?, value_format?, empty_text?, data?}`. The widget renders it, including its own empty state, and nothing more. The dashboard root owns the cell frame: title, loader, cannot-be-shown state, the buttons of the host's actions and the larger-view button. The payload carries the widget instance's `render` object, the role the widget plays in its cell (`cell` or `larger_view`, always sent) and, for a data widget, its `value_format`, its `empty_text` (the text of its empty state, set by the dashboard author) and the stamped data instance; all are validated before it is sent, the widget instance against its own type and the data against its data type. The widget gets no widget id and no binding; it gets the widget's title, when it is not blank, only to name itself for assistive technology, while the root draws the title in the cell frame. Sending only these keeps every widget independent of the binding and of the widget base's other fields.
 
 **Containers.** The root attaches the domain's one root element (the concrete mounter call is an implementation detail of the runtime FEATURE, `cpt-frontx-dashboard-algo-dashboard-runtime-register-domain`). The domain's container hooks create each extension's container and append it under that root. Cell placement and the larger-view overlay are done by the hooks and CSS on those containers, never by mounting into arbitrary elements.
 
@@ -79,7 +79,7 @@ The domain declaration fields (the concrete FrontX domain-declaration call is an
 
 ### Consequences
 
-* Good, because one domain and one action is the smallest contract, so the widget author's surface is small.
+* Good, because one domain and one action to the widget is the smallest contract, so the widget author's surface is small.
 * Good, because the same widget code serves a cell and the larger view, so the two cannot drift apart.
 * Good, because the larger view stays inside the root's own container, so the template owns its accessibility and no host modal is required.
 * Good, because deterministic ids let the root reuse the same extensions on a reload, so the page does not pile up extensions.
@@ -106,7 +106,7 @@ The domain declaration fields (the concrete FrontX domain-declaration call is an
 
 The dashboard root owns one `widgets` domain, generates one extension per cell and per larger view, and sends one `render_widget` action. The larger view is an overlay in the root's container.
 
-* Good, because one domain and one action is the smallest contract.
+* Good, because one domain and one action to the widget is the smallest contract.
 * Good, because the larger view stays inside the root's container, so the template owns it and no host modal is required.
 * Good, because deterministic ids keep the page from piling up extensions.
 * Bad, because the root builds its own registry.

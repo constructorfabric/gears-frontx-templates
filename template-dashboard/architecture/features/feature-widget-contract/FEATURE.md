@@ -2,7 +2,7 @@
 status: accepted
 version: 1
 date: 2026-10-31
-description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
+description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the pick_mark action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
 ---
 
 # Feature: Widget Contract
@@ -29,6 +29,7 @@ description: "Feature: the widget contract: the widget base and its entry trait,
   - [Request type](#request-type)
   - [Widget-data base and stamped data](#widget-data-base-and-stamped-data)
   - [render_widget action](#render_widget-action)
+  - [pick_mark action](#pick_mark-action)
   - [widgets extension type](#widgets-extension-type)
   - [widgets domain instance](#widgets-domain-instance)
   - [Generated extension instance](#generated-extension-instance)
@@ -260,7 +261,7 @@ The binding is the data contract a dashboard author writes. A data widget's `dat
 - **shared:** `{source, params?, transform}`: `source` names an entry in the dashboard's `requests` object. `params` is any JSON object (absent means `{}`). `transform` is a CEL expression whose variables are `response` (the shared response) and `params`.
 - **static:** `{params?, transform}`: `params` is any JSON object (absent means `{}`). `transform` is a CEL expression whose single variable is `params`.
 
-`value_format` says how the widget formats the numbers it shows: `{value_type: number | percent | duration | currency, unit?, compound?, currency?, decimals?, max_decimals?, unit_label?}`. `percent` 0.25 means 25%. `unit` is required when `value_type` is `duration` and is one of `ms` (milliseconds), `s` (seconds), `min` (minutes), `h` (hours) or `d` (days); the value is a number in that unit. `unit` is not allowed with another value type. `compound` (a boolean, `duration` only) set to true shows the duration as its two largest whole parts with narrow unit labels: 52 `h` shows as 2d 4h, 90 `s` as 1m 30s, and 120 `ms` as 120ms. A part has no group separator: 1234.5 `d` shows as 1234d 12h. The first part is the largest unit the value reaches at the precision the smaller units would show it: a day in whole minutes, an hour or a minute in whole seconds, a second in whole milliseconds; a value that reaches no second shows in whole milliseconds, and one that rounds to no millisecond shows as 0 in its own unit: 0 `h` shows as 0h. An axis tick writes a zero duration as a bare `0` (a zero has no unit, and the unit of a smaller part of a compound duration would read as the unit of the axis); a tooltip, a value label and the data view keep the unit. So 23.5 `h` shows as 23h 30m, 59.6 `s` as 1m and 600 `ms` as 600ms. Each part rounds to the precision of the part after it and carries, so 47.9 `h` shows as 2d; from one second up the smallest part is seconds, so 1500 `ms` shows as 2s and 999.6 `ms` as 1s. A negative value carries its sign on the first part only: -52 `h` shows as -2d 4h and -59.6 `s` as -1m. A compound duration takes neither `decimals` nor `max_decimals` (the schema refuses either with `compound` true, as the parts are whole), and compact notation does not change it. Without `compound`, or when it is false, the value shows in its unit. `currency` is an ISO 4217 code such as `EUR`, required when `value_type` is `currency` and not allowed otherwise; the schema checks only the code's shape (three capital letters). The value is an amount in that currency, shown with the symbol the host's locale data gives for the host language; a code that data does not know shows as the code itself. `decimals` (0 to 6, any value type) is the exact number of fraction digits shown. `max_decimals` (0 to 6, any value type) is the largest number of fraction digits shown: each value shows only the fraction digits it needs, so a whole value shows none (`max_decimals` 1 writes 47.25 as 47.3 and 1234 as 1,234, and a percent 1 as 100%). A format sets `decimals` or `max_decimals`, not both, as each one sets the fraction digits of every value. Without either, a number shows up to three fraction digits, a percent up to two and a currency the digits of its code. A change of a percent value in percentage points (a `metric_card` with `reference_display` `change`) takes the same fraction digits as the percent: `decimals` fixes them, `max_decimals` caps them, and without either it shows up to two, so 12.8% against 16% reads -3.2 points and, with `decimals` or `max_decimals` 0, 13% and -3 points. `unit_label` (1 to 24 characters, `number` only) is a unit word shown after the number with a no-break space, such as `lines`, except in a `metric_card` headline, where it follows an ordinary space so a narrow card wraps it under the number, which stays whole; without it the number shows alone. Compact notation keeps each of these. No other field is allowed. It is the closed value_format type `gts.frontx.dashboard.widget.value_format.v1~`, which `data_widget` and the `render_widget` payload both refer to. It sits on `data_widget`, so every data widget type inherits it and declares nothing for it; each type closes only its own `render`.
+`value_format` says how the widget formats the numbers it shows: `{value_type: number | percent | duration | currency, unit?, compound?, compound_from?, currency?, decimals?, max_decimals?, unit_label?}`. `percent` 0.25 means 25%. `unit` is required when `value_type` is `duration` and is one of `ms` (milliseconds), `s` (seconds), `min` (minutes), `h` (hours) or `d` (days); the value is a number in that unit. `unit` is not allowed with another value type. `compound` (a boolean, `duration` only) set to true shows the duration as its two largest whole parts with narrow unit labels: 52 `h` shows as 2d 4h, 90 `s` as 1m 30s, and 120 `ms` as 120ms. A part has no group separator: 1234.5 `d` shows as 1234d 12h. `compound_from` (one of `ms`, `s`, `min`, `h` or `d`, allowed only with `compound` true on a `duration`) names the largest part, so a count of it stays in it: the value shows in that unit and the next smaller one, and a value below the named unit shows in the next smaller unit only. The named part keeps its group separators (an hour count above a thousand is common); the part after it does not: with `unit` `h` and `compound_from` `h`, 1234.5 `h` shows as 1,234h 30m and 0.5 `h` as 30m, and with `compound_from` `d`, 23.5 `h` shows as 24h. Without it, the largest part is the largest unit the value reaches, as the rules above write it. The first part is the largest unit the value reaches at the precision the smaller units would show it: a day in whole minutes, an hour or a minute in whole seconds, a second in whole milliseconds; a value that reaches no second shows in whole milliseconds, and one that rounds to no millisecond shows as 0 in its own unit: 0 `h` shows as 0h. An axis tick writes a zero duration as a bare `0` (a zero has no unit, and the unit of a smaller part of a compound duration would read as the unit of the axis); a tooltip, a value label and the data view keep the unit. So 23.5 `h` shows as 23h 30m, 59.6 `s` as 1m and 600 `ms` as 600ms. Each part rounds to the precision of the part after it and carries, so 47.9 `h` shows as 2d; from one second up the smallest part is seconds, so 1500 `ms` shows as 2s and 999.6 `ms` as 1s. A negative value carries its sign on the first part only: -52 `h` shows as -2d 4h and -59.6 `s` as -1m. A compound duration takes neither `decimals` nor `max_decimals` (the schema refuses either with `compound` true, as the parts are whole), and compact notation does not change it. Without `compound`, or when it is false, the value shows in its unit. `currency` is an ISO 4217 code such as `EUR`, required when `value_type` is `currency` and not allowed otherwise; the schema checks only the code's shape (three capital letters). The value is an amount in that currency, shown with the symbol the host's locale data gives for the host language; a code that data does not know shows as the code itself. `decimals` (0 to 6, any value type) is the exact number of fraction digits shown. `max_decimals` (0 to 6, any value type) is the largest number of fraction digits shown: each value shows only the fraction digits it needs, so a whole value shows none (`max_decimals` 1 writes 47.25 as 47.3 and 1234 as 1,234, and a percent 1 as 100%). A format sets `decimals` or `max_decimals`, not both, as each one sets the fraction digits of every value. Without either, a number shows up to three fraction digits, a percent up to two and a currency the digits of its code. A change of a percent value in percentage points (a `metric_card` with `reference_display` `change`) takes the same fraction digits as the percent: `decimals` fixes them, `max_decimals` caps them, and without either it shows up to two, so 12.8% against 16% reads -3.2 points and, with `decimals` or `max_decimals` 0, 13% and -3 points. `unit_label` (1 to 24 characters, `number` only) is a unit word shown after the number with a no-break space, such as `lines`, except in a `metric_card` headline, where it follows an ordinary space so a narrow card wraps it under the number, which stays whole; without it the number shows alone. Compact notation keeps each of these. No other field is allowed. It is the closed value_format type `gts.frontx.dashboard.widget.value_format.v1~`, which `data_widget` and the `render_widget` payload both refer to. It sits on `data_widget`, so every data widget type inherits it and declares nothing for it; each type closes only its own `render`.
 
 **Schema**:
 
@@ -365,7 +366,7 @@ The binding is the data contract a dashboard author writes. A data widget's `dat
   "$id": "gts://gts.frontx.dashboard.widget.value_format.v1~",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ValueFormat",
-  "description": "How a data widget formats the numbers it shows: the value type, for a duration its unit, for a currency its code, and optionally a fixed or a largest number of fraction digits, for a duration its two largest parts and, for a number, a unit word. percent 0.25 means 25%. Closed: no other field.",
+  "description": "How a data widget formats the numbers it shows: the value type, for a duration its unit, for a currency its code, and optionally a fixed or a largest number of fraction digits, for a duration its two largest parts and the unit the largest part is named by, and for a number a unit word. percent 0.25 means 25%. Closed: no other field.",
   "type": "object",
   "required": ["value_type"],
   "properties": {
@@ -376,7 +377,11 @@ The binding is the data contract a dashboard author writes. A data widget's `dat
     },
     "compound": {
       "type": "boolean",
-      "description": "Optional, for a duration only. When true, the value shows as its two largest whole parts with narrow unit labels: 52 h shows as 2d 4h and 90 s as 1m 30s. The first part is the largest unit the value reaches at the precision the smaller units would show it: a day in whole minutes, an hour or a minute in whole seconds, a second in whole milliseconds; a value that reaches no second shows in whole milliseconds, and one that rounds to no millisecond shows as 0 in its own unit, such as 0h. So 23.5 h shows as 23h 30m, 59.6 s as 1m and 600 ms as 600ms. Each part rounds to the precision of the part after it and carries, so 47.9 h shows as 2d; from one second up the smallest part is seconds, so 1500 ms shows as 2s and 999.6 ms as 1s. A part has no group separator: 1234.5 d shows as 1234d 12h. A negative value carries its sign on the first part only: -52 h shows as -2d 4h and -59.6 s as -1m. Not allowed with decimals or max_decimals when true: the parts are whole by definition. Without it, or when false, the value shows in its unit."
+      "description": "Optional, for a duration only. When true, the value shows as its two largest whole parts with narrow unit labels: 52 h shows as 2d 4h and 90 s as 1m 30s. The first part is the largest unit the value reaches at the precision the smaller units would show it: a day in whole minutes, an hour or a minute in whole seconds, a second in whole milliseconds; a value that reaches no second shows in whole milliseconds, and one that rounds to no millisecond shows as 0 in its own unit, such as 0h. So 23.5 h shows as 23h 30m, 59.6 s as 1m and 600 ms as 600ms. Each part rounds to the precision of the part after it and carries, so 47.9 h shows as 2d; from one second up the smallest part is seconds, so 1500 ms shows as 2s and 999.6 ms as 1s. A part has no group separator: 1234.5 d shows as 1234d 12h. A negative value carries its sign on the first part only: -52 h shows as -2d 4h and -59.6 s as -1m. compound_from names the largest part when it is set. Not allowed with decimals or max_decimals when true: the parts are whole by definition. Without it, or when false, the value shows in its unit."
+    },
+    "compound_from": {
+      "enum": ["ms", "s", "min", "h", "d"],
+      "description": "Optional, with a compound duration only: the unit the largest part is named by, so a count of it stays in it. The value shows in that unit and the next smaller one, and a value below the named unit shows in the next smaller unit only. The named part keeps its group separators (an hour count above a thousand is common); the part after it does not. So with unit h and compound_from h, 1234.5 h shows as 1,234h 30m and 0.5 h as 30m; with compound_from d, 23.5 h shows as 24h. Allowed only when value_type is duration and compound is true."
     },
     "currency": {
       "type": "string",
@@ -425,6 +430,13 @@ The binding is the data contract a dashboard author writes. A data widget's `dat
     {
       "if": { "required": ["compound"], "properties": { "compound": { "const": true } } },
       "then": { "not": { "anyOf": [{ "required": ["decimals"] }, { "required": ["max_decimals"] }] } }
+    },
+    {
+      "if": { "required": ["compound_from"] },
+      "then": {
+        "required": ["compound", "value_type"],
+        "properties": { "compound": { "const": true }, "value_type": { "const": "duration" } }
+      }
     }
   ],
   "unevaluatedProperties": false
@@ -526,7 +538,7 @@ The transform result, the data a widget receives, must not carry a top-level fie
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-render-action`
 
-The system **MUST** ship the `render_widget {render, title?, value_format?, empty_text?, data?}` action type. `render` is the stamped render instance: the widget instance's `render` object with the `id` the root stamps, validated with the widget instance against its own type and registered against the widget type's render type before the action is sent. The payload checks it against the render base, so it is an object whose `id`, when present, names a registered render instance; the check that it is the widget type's own render type is that registration by the root, not the action. The widget receives `render.id` and ignores it. `value_format` is the data widget's value format, when it has one, checked against the closed value_format type; `empty_text` is the data widget instance's `empty_text`, when it has one, as the served file writes it, with the same limits of 1 to 160 characters, and a larger view sends its own instance's, never the cell's; `data` is the stamped data instance, already validated against its data type. `title` is the widget instance's title, which the root sends with the spaces at its ends trimmed, and only when that leaves a character (the widget base sets no length limit on a title, and neither does the payload; the payload schema checks only that it is not empty): the widget names itself by it, trimmed, for assistive technology, in place of its own English default name, which it keeps for a title of nothing but spaces, and the root still draws it in the cell frame. The widget gets nothing else: not the widget id and not the binding. The widget renders the payload, including its own empty state, and makes no requests. The root sends it once `mount_ext` has finished and the data is valid; a `markdown_card` cell gets `render_widget {render, title?}` at once, with no loader.
+The system **MUST** ship the `render_widget {render, role, title?, value_format?, empty_text?, data?}` action type. `render` is the stamped render instance: the widget instance's `render` object with the `id` the root stamps, validated with the widget instance against its own type and registered against the widget type's render type before the action is sent. The payload checks it against the render base, so it is an object whose `id`, when present, names a registered render instance; the check that it is the widget type's own render type is that registration by the root, not the action. The widget receives `render.id` and ignores it. `value_format` is the data widget's value format, when it has one, checked against the closed value_format type; `empty_text` is the data widget instance's `empty_text`, when it has one, as the served file writes it, with the same limits of 1 to 160 characters, and a larger view sends its own instance's, never the cell's; `data` is the stamped data instance, already validated against its data type. `role` is the role the widget plays in its cell, `cell` or `larger_view`, always sent: a widget whose render carries `drill_down: "host"` names it back to the root in the payload of a pick_mark action ([pick_mark action](#pick_mark-action)). `title` is the widget instance's title, which the root sends with the spaces at its ends trimmed, and only when that leaves a character (the widget base sets no length limit on a title, and neither does the payload; the payload schema checks only that it is not empty): the widget names itself by it, trimmed, for assistive technology, in place of its own English default name, which it keeps for a title of nothing but spaces, and the root still draws it in the cell frame. The widget gets nothing else: not the widget id and not the binding. The widget renders the payload, including its own empty state, and makes no requests. The root sends it once `mount_ext` has finished and the data is valid; a `markdown_card` cell gets `render_widget {render, role, title?}` at once, with no loader.
 
 **Schema**:
 
@@ -561,6 +573,10 @@ The system **MUST** ship the `render_widget {render, title?, value_format?, empt
               "minLength": 1,
               "description": "The widget instance's title. The root sends it with the spaces at its ends trimmed, and only when that leaves a character; the schema checks only that it is not empty. The widget names itself by it, trimmed, for assistive technology, and keeps its own name when it has nothing but spaces. Like the widget base title it has no length limit. The root still draws the title in the cell frame."
             },
+            "role": {
+              "enum": ["cell", "larger_view"],
+              "description": "The role the widget plays in its cell, always sent: a widget whose render carries drill_down \"host\" names it back to the root in the payload of a pick_mark action."
+            },
             "value_format": {
               "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
               "description": "Data widget only: the widget instance's value_format."
@@ -588,6 +604,76 @@ The system **MUST** ship the `render_widget {render, title?, value_format?, empt
 
 **Touches**:
 - Entities: render_widget action
+
+### pick_mark action
+
+- [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-pick-action`
+
+The system **MUST** ship the `pick_mark {extension, role, row, series?, values}` action type, a widget-to-host action a widget extension sends to the `widgets` domain when one of its marks is activated and its render carries `drill_down: "host"` (widget catalog FEATURE, the host pick of a mark). `extension` names the sending generated extension, claimed by the widget: it is a plain string, not an instance reference, so an id whose cell has left still reaches the domain and the root can refuse it with its own cell bookkeeping. `role` names the role the sender plays in its cell, as the `render_widget` payload carried it; the root reads the cell identity out of its own bookkeeping of the named extension and does not read the claimed `role`. `row` is the row of the widget's values table the picked mark stands for; `series`, when the widget knows one for the mark (a bar, a slice or a point), is the index of the data series; `values` is the picked row's delivered values, as the widget's data carried them.
+
+The root registers the domain handler for the action: it checks the named extension against the cells it mounted and delivers the pick to the host's `onMarkPick` with the cell identity (`dashboardId`, `widgetId`, `role`) and the mark; an extension no running cell of the root mounted (an unknown id, or one whose cell has left) is refused with one dev console line and never reaches the host, and a pick that arrives while the host passes no `onMarkPick` is dropped, not kept. One root serves several shown `Dashboard` views, so the root keeps a dispatcher per view, keyed by the dashboard id the view shows: a pick reaches every view showing the dashboard that mounted the claimed cell, and the disposer a view gets back removes that view's dispatcher alone, so a view that leaves takes only its own dispatcher with it however the views mounted and left in between. Showing one widget id in two dashboards of one root at once is not supported: the root keeps one mounted extension and one container per widget id and does not refuse the second cell, so one cell draws the widget and the other can be left without it and without a failure state; a pick of such a widget is refused with one dev console line, and a dashboard that wants its picks gives the widget its own widget id. The root wraps the host's function so a call that throws writes one console line and changes nothing else.
+
+**Schema**:
+
+```json
+{
+  "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pick_mark",
+  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the series the mark belongs to when the widget knows one, and the row's delivered values. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
+  "allOf": [
+    {
+      "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
+    },
+    {
+      "type": "object",
+      "required": ["payload"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "x-gts-instance-ref": "gts.frontx.mfes.ext.domain.v1~*",
+          "description": "The widgets domain."
+        },
+        "payload": {
+          "type": "object",
+          "required": ["extension", "role", "row", "values"],
+          "additionalProperties": false,
+          "properties": {
+            "extension": {
+              "type": "string",
+              "description": "The sending widget extension: the generated extension in the widgets domain the pick comes from, claimed by the widget. Not an instance reference: an id whose cell has left must still reach the widgets domain, so the root can refuse it with its own cell bookkeeping."
+            },
+            "role": {
+              "enum": ["cell", "larger_view"],
+              "description": "The role the sender plays in its cell, as the render_widget payload carried it. The root reads the cell identity from its own bookkeeping of the extension named in extension, so this field tells the root nothing it does not know; it is here so the action names the whole cell."
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The row of the widget's values table the picked mark stands for."
+            },
+            "series": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The index of the data series the mark belongs to, when the widget knows one for it: a bar, a slice or a point."
+            },
+            "values": {
+              "type": "array",
+              "description": "The picked row's delivered values, as the widget's data carried them."
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}
+```
+
+**Implements**: `cpt-frontx-dashboard-interface-contract`.
+
+**Touches**:
+- Entities: pick_mark action
 
 ### widgets extension type
 
@@ -628,7 +714,7 @@ The system **MUST** ship the `widgets` extension type `gts.frontx.mfes.ext.exten
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-domain`
 
-The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language and overlay container, `actions` `mount_ext` and `unmount_ext`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
+The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language and overlay container, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
 
 **Instance**:
 
@@ -642,7 +728,8 @@ The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.doma
   ],
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~",
-    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~"
+    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~",
+    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
   ],
   "extensionsActions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
@@ -712,7 +799,7 @@ A widget's entry **MUST** be a plain instance of the FrontX entry type `gts.fron
 The template's choices for the entry fields:
 - `requiredProperties`: theme and language. Each widget maps the host theme id to the light or dark scope of `@gears-frontx/ui-kit` and follows a theme switch without a request. The language value is the widget's `locale`: it formats values, numbers and dates for the host language. The wording a widget owns (its cannot-be-shown state, its empty states, the default chart name) is English: the renderer gets only `locale`, the shadow-root container and the payload, with the cell's title but no text table, so a widget's own words do not follow the host language yet (gears-frontx-templates#105).
 - `actions`: `render_widget`, the one extension action the domain sends to its widgets, so only entries that handle it are admitted. `markdown_card` lists it too, although it never receives `data`.
-- `domainActions`: empty. Widgets make no requests and send no action to the domain.
+- `domainActions`: empty. It lists the domain actions an entry cannot work without, and widgets require none: they make no requests, and a chart sends `pick_mark` to the domain only under `drill_down: "host"` ([pick_mark action](#pick_mark-action)), so the entry does not declare it as required and registers on a root whose `widgets` domain has no `pick_mark` (an earlier release). Delivery without the declaration relies on the FrontX 0.9.0 runtime: an action whose target is a domain is not checked against the sender's declaration, only an action whose target is an extension is checked, against the `actions` of that extension's entry.
 - The binding: the entry's own widget bundle manifest lists it under `exposes["./<widget_type>"].entries`, where `<widget_type>` is the widget type segment.
 - The same entry serves a cell and the larger view.
 
@@ -833,15 +920,16 @@ A walkthrough with someone who did not build the template verifies the guide. A 
 - [ ] `empty_text` on a data widget passes with 1 and with 160 characters; one of 0 or 161 characters, or one that is not a string, fails only that widget's cell with a reason naming `/empty_text`; a `markdown_card` with `empty_text` fails its cell. Given a data widget with empty data and `empty_text`, the widget shows that text in its empty state, and with an `empty_text` of nothing visible (only spaces or invisible characters), "No data to show"; a larger view shows its own instance's `empty_text`.
 - [ ] Request type passes: `GET` with a path such as `/api/items?limit=10`; `POST` with a JSON `body`.
 - [ ] Request type fails: `GET` with a `body`; a method other than `GET` or `POST`; a path that does not start with `/` (such as `api/items` or `https://other.example/x`); `//other.example/x`; `/\other.example/x`; a path with a control character; an extra field. A path such as `/../x` passes the schema, and the root resolves it against the page origin before sending.
-- [ ] `value_format` (the value_format type) passes: `{value_type: "number"}`, `{value_type: "percent"}`, `{value_type: "duration", unit}` with each `unit` of `ms`, `s`, `min`, `h`, `d`, and `{value_type: "currency", currency: "EUR"}`; `decimals` from 0 to 6 with any value type; `max_decimals` from 0 to 6 with any value type; `compound` true or false with `duration`, and `decimals` with `compound` false; `unit_label` with `number`.
-- [ ] `value_format` fails: `duration` with no `unit`; a `unit` outside the enum; `unit` with `number`, `percent` or `currency`; `currency` with no `currency` code; a `currency` code with another value type or one that is not three capital letters; `decimals` outside 0 to 6; `max_decimals` outside 0 to 6; `decimals` and `max_decimals` together; `compound` with `number`, `percent` or `currency`; `compound` that is not a boolean; `decimals` or `max_decimals` with `compound` true; `unit_label` with `percent`, `duration` or `currency`; an extra field.
+- [ ] `value_format` (the value_format type) passes: `{value_type: "number"}`, `{value_type: "percent"}`, `{value_type: "duration", unit}` with each `unit` of `ms`, `s`, `min`, `h`, `d`, and `{value_type: "currency", currency: "EUR"}`; `decimals` from 0 to 6 with any value type; `max_decimals` from 0 to 6 with any value type; `compound` true or false with `duration`, and `decimals` with `compound` false; `compound_from` with a `compound` `duration`; `unit_label` with `number`.
+- [ ] `value_format` fails: `duration` with no `unit`; a `unit` outside the enum; `unit` with `number`, `percent` or `currency`; `currency` with no `currency` code; a `currency` code with another value type or one that is not three capital letters; `decimals` outside 0 to 6; `max_decimals` outside 0 to 6; `decimals` and `max_decimals` together; `compound` with `number`, `percent` or `currency`; `compound` that is not a boolean; `decimals` or `max_decimals` with `compound` true; `unit_label` with `percent`, `duration` or `currency`; `compound_from` without `compound`, with `compound` false, or with a `value_type` that is not `duration`; a `compound_from` outside its values; an extra field.
 - [ ] A concrete widget type sets `entry` and `data_type`; a product that sets a different `entry` on the type, in that bundle's own `mfe.json` in its copy of the template with the part rebuilt, or in a bundle of its own with that bundle off its widget list, mounts that entry; the first is a change in the product's copy of the template, the second needs no template change.
 - [ ] A new widget type added to the served file is usable by existing dashboards at once; a fix released under the same widget type shows on the next page load; neither needs a product redeploy.
 - [ ] Restoring the previous widget type, data type and render type in the bundle's `mfe.json` with the entry and the manifest, and rebuilding its part, or redeploying the previous MFE build with its part, restores the previous widget on the next page load.
 - [ ] The root resolves effective traits as the RFC 7396 merge along the `$id` chain, with defaults filled; a schema missing along the type chain is a failure, never a partial result.
-- [ ] The `render_widget` action carries a single `target` (a `widget_ext` extension) and a closed payload of `{render, title?, value_format?, empty_text?, data?}`: the stamped render instance (of the render base, its `id` naming a registered render instance), the widget's title, trimmed, when it is not blank, and, for a data widget, its `value_format` (of the value_format type), its `empty_text` (1 to 160 characters) and the stamped data instance. It carries no widget id or binding.
+- [ ] The `render_widget` action carries a single `target` (a `widget_ext` extension) and a closed payload of `{render, role, title?, value_format?, empty_text?, data?}`: the stamped render instance (of the render base, its `id` naming a registered render instance), the role the widget plays in its cell (`cell` or `larger_view`, always sent), the widget's title, trimmed, when it is not blank, and, for a data widget, its `value_format` (of the value_format type), its `empty_text` (1 to 160 characters) and the stamped data instance. It carries no widget id or binding.
 - [ ] The `widgets` extension type narrows `domain` to the `widgets` domain id and adds no field; a generated extension's `entry` is the entry named by the widget type's `entry` trait.
-- [ ] The `widgets` domain instance declares `sharedProperties` theme, language and overlay container, `actions` `mount_ext` and `unmount_ext`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
+- [ ] The `widgets` domain instance declares `sharedProperties` theme, language and overlay container, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
+- [ ] The `pick_mark` action carries a single `target` (the `widgets` domain) and a closed payload of `{extension, role, row, series?, values}`: the sending generated extension (a plain string, claimed by the widget), the cell role the `render_widget` payload carried, the picked row of the widget's values table, the series when the widget knows one, and the row's delivered values. Given a pick from an extension a running cell of the root mounted, the root hands the host's `onMarkPick` the cell identity (`dashboardId`, `widgetId`, `role`) and the mark as it arrives, to the view showing the dashboard that mounted the claimed cell alone; given one from an extension no running cell mounted, it refuses the pick with one dev console line and never reaches the host; given one while the prop is absent, it drops it and keeps nothing.
 - [ ] The domain and every entry refer to the FrontX theme and language ids; the root registers the template's minimal schema for each only when the type store has none under that id, and never replaces a schema already registered.
 - [ ] In each bundle's `mfe.json` the widget author writes the manifest's `id` and the `exposes` build config (module to entry ids); the FrontX manifest pipeline produces the served manifest's remaining fields (`exposes[K] = { entries, module, css }`, `metaData`, `units`, `lists`), and the entry holds only its base fields.
 - [ ] A generated extension id is the `widget_ext` type followed by `UUIDv5(namespace, widget id | role | entry id)`; a stamped data id is the data type followed by `UUIDv5(namespace, widget id | role)`; a stamped render id is the render type (or the render base) followed by `UUIDv5(namespace, widget id | role | render)`; name parts are joined with `|`, in UTF-8, with ids in lowercase; ids are never persisted.
