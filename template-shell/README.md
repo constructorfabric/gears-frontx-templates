@@ -129,7 +129,9 @@ see [`template-mfe`](https://github.com/constructorfabric/gears-frontx-templates
 `add` changes what the workspace glob matches, so the lock must be
 regenerated — before the preview ports of its packages come up alongside the host (the example
 packages, started only with `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`, use `:3001` demo, `:3099` blank,
-`:3201`/`:3202` widget fixtures, `:3301` lazy-import fixture). Each preview
+`:3201`/`:3202` widget fixtures, `:3301` lazy-import fixture). To add a screen to a
+project that has the MFE template, run `npm run new:screen -- <slug> "<Title>"`
+from the project root. Each preview
 server runs on exactly the port its package's `preview` script declares, and the dev manifest
 `publicPath` points the host there: when two packages declare the same port or a declared
 port is taken, `dev:all` stops before building any screen package and names the
@@ -171,6 +173,7 @@ my-app/
 |--------|--------------|
 | `npm run dev:all` | Build MFEs, then run the host + every MFE preview server together |
 | `npm run dev` | Host only (rebuilds packages + MFEs, then Vite dev server) |
+| `npm run new:screen -- <slug> "<Title>"` | Create a complete screen package under `src-app/mfe_packages/<slug>-mfe` from the `_blank-mfe` scaffold: package name, route, menu label, preview port, GTS ids, `npm install` unless `--no-install` |
 | `npm run build` | Production build: the shell and every screen in `dist/`, deployable as one folder (see [Deploying the build](#deploying-the-build)) |
 | `npm run build:packages` | Build the solution workspace packages |
 | `npm run build:mfes` | Build all microfrontend packages |

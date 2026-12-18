@@ -1,6 +1,6 @@
 ---
 name: frontx-template-mfe-add-mfe-package
-description: "Scaffold a new microfrontend (MFE) package inside template-mfe — copy the _blank-mfe reference scaffold, assign a port and GTS identifiers that conform to this bundle's naming scheme, and register it with the shell's package-list pipeline."
+description: "Add a screen (an MFE package) to a template-shell project: create the package with `npm run new:screen`, then build its content - kit components, isolation, per-MFE i18n, GTS identifiers, and the checks that prove the result."
 ---
 
 # Add an MFE Package (template-mfe)
@@ -42,8 +42,8 @@ menu.
 - A working, disposable MFE scaffold at `src-app/mfe_packages/_blank-mfe/`: Shadow DOM
   isolation, bridge communication (`ChildMfeBridge`), theme/language shared-property
   subscriptions, per-MFE i18n, a minimal working screen, and a Module Federation
-  `vite.config.ts` already wired. Its `scaffold.json` lists the values a copy
-  replaces.
+  `vite.config.ts` already wired. The `new:screen` command copies this scaffold
+  for every new screen; its `scaffold.json` lists the values a copy replaces.
 - An `mfe.json` holding the manifest `id`, its `entries[]` (plain GTS entities:
   an id plus required shared properties and actions, naming no module), its
   `extensions[]` (domain + presentation metadata for the screen it contributes)
@@ -67,55 +67,27 @@ menu.
 
 ## Steps
 
-1. **Copy the scaffold, rename the copy and strip its example flag**: one step,
-   because a copy that keeps the flag registers nothing and nothing fails to say
-   so, and because a copy that waits for its rename in a later step is a second
-   workspace under the scaffold's name. Name the new directory after the
-   screenset/screen being added, copy the scaffold, and rename the copied
-   package at once:
+1. **Create the package**: run from the project root:
 
    ```bash
-   NEW=src-app/mfe_packages/{name}-mfe
-   cp -r src-app/mfe_packages/_blank-mfe "$NEW"
-   node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));m.name="@gears-frontx/{name}-mfe";fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/package.json"
-   node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.templateExample;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/mfe.json"
+   npm run new:screen -- <slug> "<Title>"
    ```
 
-   The rename runs directly after the copy, and no npm command at the project
-   root runs between the copy and the rename. Until the name changes, the copy
-   is a second workspace named `@gears-frontx/blank-mfe`, and any npm workspace
-   command at the project root exits 1 with `npm error code EDUPLICATEWORKSPACE`,
-   `npm error must not have multiple workspaces with the same name`, and
-   `npm error package '@gears-frontx/blank-mfe' has conflicts in the following
-   paths: .../_blank-mfe and .../<new>`.
+   Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`.
 
-   `_blank-mfe/mfe.json` declares `"templateExample": true`, which is what keeps
-   the scaffold itself out of the running application; a copy that keeps it is
-   invisible the same way. Such a copy still installs and still runs its own
-   tests, and `type-check:mfe` skips it by default too, so it compiles only when
-   the run sets `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`. The only report is one line
-   in the `packages:publish` / `dev:all` / `type-check:mfe` output naming
-   what was left out - nothing fails, and the new screen is simply absent from
-   the menu. Verify the rename and the strip before moving on:
+   The command has already done, so nothing below repeats it:
 
-   ```bash
-   grep -q '"name": "@gears-frontx/{name}-mfe"' "$NEW/package.json" && echo "package renamed" || echo "PACKAGE NAME NOT RENAMED"
-   grep -q templateExample "$NEW/mfe.json" && echo "FLAG STILL PRESENT - remove it" || echo "flag stripped"
-   ```
-2. **Pick a free port**: read the ports the project's MFE packages already use (the
-   `--port <N>` in the `dev` and `preview` scripts of every
-   `src-app/mfe_packages/*/package.json`, which `dev:all` also reads), and pick the
-   next free port in the range the project already uses. Only when the project has
-   no MFE package of its own yet (only the template's examples: `demo-mfe` on
-   `3001`, `_blank-mfe` on `3099`, `lazy-import-fixture` on `3301`, the widgets
-   fixtures on `3201`/`3202`), use the
-   default slots `3010`, `3020`, and so on. Set it in both the `dev`
-   (`vite build && vite preview --port {port}`) and `preview`
-   (`vite preview --port {port}`) scripts of the
-   copied package's `package.json` (the `_blank-mfe` copy ships `3099`). `mfe.json`
-   carries no port. `dev:all` needs `--port <N>` literally in those scripts.
-3. **Check the federation identity**: the Module Federation name derives from
-   the package name set in step 1. `vitePluginMfeGts` owns federation, so the
+   - copied the `_blank-mfe` scaffold to `src-app/mfe_packages/<slug>-mfe` and named the package `@gears-frontx/<slug>-mfe`; the copy is staged and verified before it is renamed into place, so no half-copied workspace ever exists under the scaffold's name;
+   - removed `"templateExample": true` from the copy's `mfe.json`, the flag that would otherwise keep the screen out of the menu;
+   - set the route `/<slug>`, and the menu label and the screen title from the title;
+   - chosen a free preview port from `3010` in steps of 10 (never the host dev port, never one another package declares) and written it into the copy's `dev` and `preview` scripts;
+   - derived the manifest, entry and screen-extension GTS instance ids from the project's vendor and package pair, which the first screen writes to `src-app/mfe_packages/project.json` and every later screen reuses (the `gts-id-conventions` guideline in this bundle spells the shapes);
+   - run `npm install` at the project root, which links the package as a workspace and records it in `package-lock.json` (`--no-install` skips this; run the install once yourself, after the last run of the command).
+
+   For several screens in one task, `workflows/add-mfe-package-workflow.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet; `AGENTS.md` at the project root lists the three `frontx` commands that apply it.
+
+2. **Check the federation identity**: the Module Federation name derives from
+   the package name the command set (`@gears-frontx/<slug>-mfe`). `vitePluginMfeGts` owns federation, so the
    copied `vite.config.ts` carries no `name`/`filename`/`shared`/`manifest`, only
    the `exposes` map passed to `vitePluginMfeGts({ exposes })`. Keep
    `@gears-frontx/routing` declared in `package.json` at its exact pin. Every bare
@@ -123,37 +95,11 @@ menu.
    it; in `mfe.json`, `share.exclude` is the only way to keep a package in the
    MFE's own chunks (the plugin's `include` option also narrows the set). Add `@gears-frontx/routing-tanstack` under `dependencies`
    only when the MFE uses `<ExtensionRouter>` or `navigation()`.
-4. **Link the new workspace** - run `npm install` once at the project root (the
-   applied shell), after the copy and its rename:
 
-   ```bash
-   npm install
-   ```
-
-   The rename makes the package a workspace of the shell, but nothing links it
-   under `node_modules/@gears-frontx/` or records it in `package-lock.json`
-   until an install runs. Without that install, `npm ls` exits 1 with an
-   `UNMET DEPENDENCY <new name>@file:...` line and a `missing: <new name>` line,
-   and no link appears
-   under `node_modules/@gears-frontx/`. `npm ci` exits 1 with:
-
-   > npm ci can only install packages when your package.json and
-   > package-lock.json ... are in sync ... Missing: <new name>@<version> from
-   > lock file
-
-   Scoped checks do not prove the link: `npm run type-check -w <new name>`,
-   the package's own vitest, and `npm run build -w <new name>` all exit 0 on an
-   unlinked workspace. Commit the `package-lock.json` change together with the
-   package.
-5. **Assign GTS IDs**: rewrite every placeholder ID in `mfe.json` following
-   template-mfe's ID taxonomy (see the `gts-id-conventions` guideline and the
-   `gts-id-patterns-reference` reference artifact in this same bundle): a manifest ID,
-   one entry ID per entry, and one extension ID per screen contributed to a
-   domain (typically `gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1`
-   for a screen-domain contribution). `presentation.label` is the English menu
-   label; a menu label in another language goes in a label dictionary under
-   `public/labels/` (the `navigation-contribution` guideline), whose
-   `labels[].extension` is the screen extension's own `id`
+   The manifest metadata around the ids the command wrote: `presentation.label`
+   is the English menu label; a menu label in another language goes in a label
+   dictionary under `public/labels/` (the `navigation-contribution` guideline),
+   whose `labels[].extension` is the screen extension's own `id`
    (`gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~...`),
    not the domain ID.
    `presentation.icon` is an Iconify name (`lucide:home`); its data is bundled
@@ -174,7 +120,7 @@ menu.
    by two, or an `exposes` key naming an entry `mfe.json` does not declare
    fails the build; the build writes `exposes[K] = { entries, module, css }`
    into the manifest from this config.
-6. **Implement the lifecycle**: `src/lifecycle.tsx` extends `ThemeAwareReactLifecycle`
+3. **Implement the lifecycle**: `src/lifecycle.tsx` extends `ThemeAwareReactLifecycle`
    from `@gears-frontx/react/mfe`; the MFE's own `init.ts` builds its app instance with
    `createFrontX().use(effects()).use(queryCacheShared()).use(mock()).build()` so it
    joins the host's shared `QueryClient` without owning a second one. The scaffold
@@ -187,13 +133,13 @@ menu.
    call works with no backend.
 
    A file the person picks stays in the browser unless the task names a backend: read it with the File API, and show a video or audio file with a native `<video>` or `<audio>` element and `URL.createObjectURL` (revoke the address on unmount). Mock only JSON endpoints in the mock map: a mock cannot hold a file body.
-7. **Build the screen's UI from `@gears-frontx/ui-kit`**: the shell installs the
+4. **Build the screen's UI from `@gears-frontx/ui-kit`**: the shell installs the
    kit, and its installed `llms.txt` is the component inventory. The kit is the
    only component source: no other component library, and no shadcn components
    or APIs — the kit follows shadcn conventions, so shadcn patterns may guide
-   which kit component maps to a UI pattern, nothing more. Confirm the copied
-   package declares `@gears-frontx/ui-kit` in its dependencies (add it if the
-   scaffold copy predates the kit migration and lacks it). Before writing any
+   which kit component maps to a UI pattern, nothing more. Confirm the created
+   package declares `@gears-frontx/ui-kit` in its dependencies (add it if it
+   lacks it). Before writing any
    markup, produce an explicit plan: map every visible UI pattern on the
    screen to a concrete kit component or approved composition from the
    inventory, and record the screen's grid columns, alignment anchors, and
@@ -256,49 +202,15 @@ menu.
      base mount, and the eight host-scope cases (light, dark, theme change after
      unmount, duplicate mount, second container, missing theme, non-string
      theme, plain element container).
-
-   The copy carries the scaffold's own identity outside those cases too.
-   Rewrite or delete it with the screen, file by file:
-   - `README.md`: the whole file describes the blank template, from its
-     `# Blank MFE Template` heading through the copy instructions,
-     `@gears-frontx/blank-mfe`, `blankMfe`, the `frontx.blank` ID tokens and
-     the `_blank-mfe/` tree listing. Replace it with the new package's README,
-     or delete it.
-   - `index.html`: `<title>Blank MFE Remote</title>`.
-   - `mfe.json`: the `/blank-home` route and the `Blank Home` label; step 5
-     rewrites the IDs around them.
-   - `src/lifecycle.tsx`: the `ScreenLifecycle` class name.
-   - `src/lifecycle.test.tsx`: `describe('screen lifecycle')`, the
-     `mfeApp: { id: 'blank-mfe-app' }` fixture and its assertion, and the
-     `test-domain`, `test-instance` and `test-theme` ids; the kept cases
-     re-point them at the new screen.
-   - `src/init.test.ts`: `describe('screen package init')`, `'blank-mfe-app'`
-     and `'_blank/home'`.
-   - `src/homeFlux.test.ts`: `describe('screen home flux modules')` and
-     `'_blank/home'`.
-   - `src/slices/homeSlice.ts`: the `'_blank/home'` slice name and its state key.
-
-   Most of those literals are listed, with their kinds, in the scaffold's own
-   `scaffold.json` (the package name, the preview port, the GTS id instances,
-   the route, the menu label, the html title, the slice name, the app id, and
-   the screen title as a JSON key over the locale files); a copy that replaces
-   exactly those values needs no further identity hunting. The guard
-   `scripts/blank-mfe-scaffold.test.mjs` at the repository root keeps the
-   list true: it fails when the scaffold carries a `blank` literal that no
-   substitution in `scaffold.json` covers, so a new identity string in the
-   scaffold has to be added there.
-8. **Build the shell's packages before the first package check** - run
+5. **Build the shell's packages before the first package check** - run
    `npm run build:packages` once at the project root (the applied shell)
    before the initial `type-check`, `test:unit` or `build` of the new MFE. The
    package checks resolve `@gears-frontx/react` through its built output
    (`dist/`), which a fresh seed does not carry until this build runs;
    without it they stop on `TS2307: Cannot find module '@gears-frontx/react'`
    before they read any of the screen's code. The command builds the shell's
-   own packages; the MFE package keeps its own workspace build script. It runs
-   after steps 1-4, so the copy, its rename and the install are complete before
-   it starts: a copy that lands during this build is a duplicate workspace and
-   the build exits 1 with `EDUPLICATEWORKSPACE`.
-9. **Publish the package list** - `npm run dev:all` builds the package and
+   own packages; the MFE package keeps its own workspace build script.
+6. **Publish the package list** - `npm run dev:all` builds the package and
    publishes the list itself, so with `dev:all` this step needs nothing. To
    publish without starting the servers, run `npm run build:mfes` and then
    `npm run packages:publish`, so the host's
@@ -312,7 +224,7 @@ menu.
    required. A package rebuilt by hand (`npm run build` in that package) while
    `dev:all` runs is picked up by restarting `dev:all` (or `dev`), which runs
    `packages:publish` after the MFE builds.
-10. **Verify** - while iterating on the MFE, scope checks to its workspace:
+7. **Verify** - while iterating on the MFE, scope checks to its workspace:
    `npm run type-check --workspace=<package-name>` and
    `npm run test:unit --workspace=<package-name>` (a full `type-check` or
    `test:unit` sweep re-checks the shell and every other MFE on each fix —

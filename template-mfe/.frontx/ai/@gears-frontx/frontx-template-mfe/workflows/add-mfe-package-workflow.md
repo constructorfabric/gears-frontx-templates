@@ -13,76 +13,32 @@ each step names the concrete command or file template-mfe ships.
 
 ## Steps
 
-1. **Choose a name and port**
-   - Name: `{screenset}-mfe` (kebab-case), placed at `src-app/mfe_packages/{screenset}-mfe/`.
-   - Port: next free `30N0` slot after the reserved `3001` (`demo-mfe`).
+1. **Create the package**: run from the project root:
 
-2. **Copy the scaffold, rename the copy and strip its example flag**: together,
-   so the flag cannot outlive the copy and the copy never exists under the
-   scaffold's package name. A copy that keeps the flag registers nothing; a copy
-   that keeps the name breaks every npm workspace command at the project root.
    ```bash
-   NEW=src-app/mfe_packages/{screenset}-mfe
-   cp -r src-app/mfe_packages/_blank-mfe "$NEW"
-   node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));m.name="@gears-frontx/{screenset}-mfe";fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/package.json"
-   node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.templateExample;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/mfe.json"
-   grep -q '"name": "@gears-frontx/{screenset}-mfe"' "$NEW/package.json" && echo "package renamed" || echo "PACKAGE NAME NOT RENAMED"
-   grep -q templateExample "$NEW/mfe.json" && echo "FLAG STILL PRESENT - remove it" || echo "flag stripped"
+   npm run new:screen -- <slug> "<Title>"
    ```
-   The rename runs directly after the copy: until the name changes, the copy is
-   a second workspace named `@gears-frontx/blank-mfe`, and every npm workspace
-   command at the project root exits 1 with `npm error code EDUPLICATEWORKSPACE`
-   and `package '@gears-frontx/blank-mfe' has conflicts in the following paths`,
-   so no npm command at the project root runs between the copy and the rename.
-   `"templateExample": true` is what keeps the scaffold out of the running
-   application: a package carrying it is left out by the package-list writer (`packages:publish`), by
-   `dev:all`, and by `type-check:mfe`, and its screen never reaches the menu.
 
-3. **Edit package metadata**
-   - `src-app/mfe_packages/{screenset}-mfe/package.json`:
-     - `dev`: `vite build && vite preview --port {port}` (as the scaffold ships it, with the new port)
-     - `preview`: `vite preview --port {port}` - the `preview` port is the one that addresses the package in development
-   - `src-app/mfe_packages/{screenset}-mfe/vite.config.ts`:
-     - No federation `name` to set — `vitePluginMfeGts` derives it from
-       `package.json`'s `name` (`@gears-frontx/{screenset}-mfe` → `{screenset}Mfe`).
-       Only the `exposes` map passed to `vitePluginMfeGts({ exposes })` is
-       the MFE's own.
+   Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`.
 
-4. **Link the workspace**
-   ```bash
-   npm install
-   ```
-   Run once at the project root, after the copy and its rename. Until it runs
-   the package is a declared workspace but not a linked one: `npm ls` exits 1
-   with an `UNMET DEPENDENCY <package-name>@file:...` line, a `missing:` line
-   naming the package, and no link
-   under `node_modules/@gears-frontx/`; `npm ci` exits 1 with
-   `Missing: <package-name>@<version> from lock file`. The scoped checks pass
-   on the unlinked workspace, so they are no evidence of the link. Commit the
-   `package-lock.json` change.
+   It has already done, so nothing below repeats it:
 
-5. **Rewrite `mfe.json`**
-   - Replace the manifest ID, every entry ID, and every extension ID using
-     template-mfe's ID taxonomy (`gts-id-conventions` guideline; worked examples in
-     `gts-id-patterns-reference`).
-   - Label dictionaries under `public/labels/`, if the MFE translates its menu
-     labels, use the same extension IDs.
-   - Bind every entry to an exposed module in the top-level `exposes` build
-     config: each key is an exposed module name (the same name as in the
-     `exposes` map of `vite.config.ts`) and its value lists the IDs of the
-     entries that module serves, the IDs of `entries[]`. An entry bound by no
-     expose, or by two, fails the build.
-   - `mfe.json` carries no port; the port is set in the `dev` and `preview`
-     scripts of `package.json`.
+   - created `src-app/mfe_packages/<slug>-mfe` as a verified copy of the `_blank-mfe` scaffold, named `@gears-frontx/<slug>-mfe`, with `"templateExample": true` removed from its `mfe.json`;
+   - set the route `/<slug>`, and the menu label and the screen title from the title;
+   - chosen a free preview port from `3010` in steps of 10 and written it into the copy's `dev` and `preview` scripts;
+   - derived the manifest, entry and screen-extension GTS instance ids from the project's vendor and package pair (`src-app/mfe_packages/project.json`, written by the first screen);
+   - run `npm install` at the project root, which links the package as a workspace and records it in `package-lock.json`.
 
-6. **Implement the screen**
-   - Rename/replace `src/screens/home/HomeScreen.tsx` with the real screen.
+   **For several screens in one task:** run the command once per screen with `--no-install`, one after another, never in parallel (they share `package-lock.json` and the port sequence), then one `npm install` at the project root after the last run. The command stages each copy and renames it into place only after verifying it, so a refused run changes nothing; a refusal names its reason (a taken slug, route, id or port) and the next slug choice works around it.
+
+2. **Implement the screen**
+   - Replace `src/screens/home/HomeScreen.tsx` with the real screen.
    - Build the UI from `@gears-frontx/ui-kit` components and semantic tokens —
      the kit is the only component source: no other component library, and no
      shadcn components or APIs (the kit follows shadcn conventions, so shadcn
      patterns may guide which kit component maps to a UI pattern, nothing more).
      Confirm the package declares `@gears-frontx/ui-kit` in its dependencies (add
-     it if the scaffold copy predates the kit migration and lacks it) and read the
+     it if it lacks it) and read the
      installed kit's `llms.txt` for the component inventory before writing markup.
      Plan before markup: map every visible UI pattern to a concrete kit
      component or approved composition from that inventory, and record the
@@ -107,8 +63,10 @@ each step names the concrete command or file template-mfe ships.
      `src/api/AccountsApiService.ts` with its mock map, and give it a service-level
      test beside the map test (`demo-mfe` drives its service test through the shared
      `describeAccountsApiServiceContract` helper from `@frontx-test-utils`).
+   - The kit component, icon and manifest-binding rules the skill carries
+     (its federation-identity and screen steps) govern this step too.
 
-7. **Build the shell's packages before the first package check**
+3. **Build the shell's packages before the first package check**
    Run this once at the project root (the applied shell), before the first
    `type-check`, `test:unit` or `build` of the new MFE:
    ```bash
@@ -121,11 +79,9 @@ each step names the concrete command or file template-mfe ships.
    screen's code. The command builds the shell's own packages only; the MFE
    package keeps its own `build` script. `npm run build:mfes` and
    `npm run dev:all` build the shell's packages themselves, so this explicit
-   step only matters for the package checks run before them. The copy and its
-   rename (step 2) and the install (step 4) are complete before it runs, so it
-   cannot overlap a copy.
+   step only matters for the package checks run before them.
 
-8. **Publish the package list**
+4. **Publish the package list**
    ```bash
    npm run build:mfes
    npm run packages:publish
@@ -143,7 +99,7 @@ each step names the concrete command or file template-mfe ships.
    (`npm run build --workspace=<package-name>`) before publishing again;
    `build:mfes` rebuilds every MFE and belongs in the final gate.
 
-9. **Validate**
+5. **Validate**
    While iterating, scope to the MFE's workspace:
    ```bash
    npm run type-check --workspace=<package-name>
@@ -156,7 +112,7 @@ each step names the concrete command or file template-mfe ships.
    npm run arch:deps
    ```
 
-10. **Run and confirm**
+6. **Run and confirm**
    ```bash
    npm run dev:all
    ```
@@ -176,7 +132,6 @@ each step names the concrete command or file template-mfe ships.
 ## Rollback
 
 If the addition is abandoned before being committed: delete
-`src-app/mfe_packages/{screenset}-mfe/`, re-run `npm run packages:publish` to
-drop it from `public/generated-packages.json`, revert any workspace/script
-edits made in step 3, and run `npm install` again so `package-lock.json` drops
-the entry the step 4 install recorded.
+`src-app/mfe_packages/<slug>-mfe/`, re-run `npm run packages:publish` to
+drop it from `public/generated-packages.json`, and run `npm install` again so
+`package-lock.json` drops the entry the creation's install recorded.

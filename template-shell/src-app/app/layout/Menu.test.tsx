@@ -201,6 +201,11 @@ describe('Menu', () => {
     await renderSettled();
 
     expect(emptyState()).not.toBeNull();
+    // The hint names the command that creates a screen package and keeps the
+    // sentence for a project the MFE template has not been applied to yet.
+    expect(screen.getByText(/npm run new:screen/)).toBeTruthy();
+    expect(screen.getByText(/microfrontend template first/)).toBeTruthy();
+    expect(screen.queryByText(/_blank-mfe/)).toBeNull();
   });
 
   it('shows the empty state when bootstrap fails', async () => {

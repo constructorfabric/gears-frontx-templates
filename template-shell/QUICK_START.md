@@ -17,7 +17,8 @@ npm run dev:all          # host + all MFE dev servers
 
 Open **http://localhost:5173**. The host shell boots, fetches the package list
 (`generated-packages.json`), and the left menu fills in with screens contributed by whatever MFE packages
-are present under `src-app/mfe_packages/`. Until you add one the menu stays
+are present under `src-app/mfe_packages/`. Until you add one
+(`npm run new:screen -- <slug> "<Title>"`) the menu stays
 empty and `generated-packages.json` lists no packages - both expected.
 
 The packages [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-templates/tree/main/template-mfe) contributes -
@@ -46,7 +47,7 @@ src-app/
 │   └── globals.css           # Base reset and global styles
 └── mfe_packages/             # Microfrontends (from `frontx-template-mfe`; empty in a shell-only seed)
     ├── demo-mfe/             # Hello World, Profile, Theme, UIKit, Widgets Host
-    ├── _blank-mfe/           # Minimal MFE - copy this to start a new one
+    ├── _blank-mfe/           # Minimal MFE - the scaffold `new:screen` copies from
     └── widgets-fixture-a|b/  # Widgets that mount into demo-mfe's widgets domain
 packages/                     # Solution packages: react, framework, state, i18n, studio, auth
 src/                          # Shared solution lib (api, gts, index.ts, layout-domain.ts)
@@ -202,26 +203,15 @@ with [`frontx-template-mfe`](https://github.com/constructorfabric/gears-frontx-t
 the `frontx` command comes from `npm install -g @gears-frontx/cli`)
 first if `src-app/mfe_packages/_blank-mfe`
 isn't there yet, then `npm install` (the workspace glob picks up the new
-packages, so the lock must be regenerated). Start from the blank MFE:
+packages, so the lock must be regenerated). Then add a screen:
 
 ```bash
-NEW=src-app/mfe_packages/my-mfe
-cp -r src-app/mfe_packages/_blank-mfe "$NEW"
-node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.templateExample;fs.writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$NEW/mfe.json"
+npm run new:screen -- <slug> "<Title>"
 ```
 
-The second command strips the scaffold's `"templateExample": true` line, which is
-what would otherwise keep your copy out of the menu (see
-`src-app/mfe_packages/README.md` for why). It belongs to the copy rather than to a
-later step, because a copy that keeps the flag registers nothing and nothing
-fails to say so.
+The command copies the `_blank-mfe` scaffold to `src-app/mfe_packages/<slug>-mfe`, names the package `@gears-frontx/<slug>-mfe`, strips the scaffold's `"templateExample": true` line (which is what would otherwise keep the copy out of the menu, see `src-app/mfe_packages/README.md` for why), sets the route `/<slug>`, the menu label, a free preview port and the GTS instance ids, and runs `npm install`.
 
-Then update its `package.json` name and preview `--port`, declare your entries
-and screen extensions in `mfe.json`, and expose your lifecycle modules in its
-`vite.config.ts`, keeping `@gears-frontx/routing` pinned in its `package.json` - it is shared by default like every `dependencies` entry (add `@gears-frontx/routing-tanstack` under `dependencies` only when the MFE uses `<ExtensionRouter>` or `navigation()`).
-`dev:all` discovers MFEs automatically by scanning `src-app/mfe_packages/` -
-there is no registry file to edit. See the shell's `mfe-package-contract` AI
-guideline for the exact shape a new package must have.
+Declare your own additional entries and screen extensions in the copy's `mfe.json` and expose your lifecycle modules in its `vite.config.ts`, keeping `@gears-frontx/routing` pinned in its `package.json` - it is shared by default like every `dependencies` entry (add `@gears-frontx/routing-tanstack` under `dependencies` only when the MFE uses `<ExtensionRouter>` or `navigation()`). `dev:all` discovers MFEs automatically by scanning `src-app/mfe_packages/` - there is no registry file to edit. See the shell's `mfe-package-contract` AI guideline for the exact shape a new package must have.
 
 ## Layout & navigation
 
@@ -340,6 +330,7 @@ Import via the `@` alias: `import { Badge } from '@/app/components/ui/badge';`
 
 ```bash
 # Development
+npm run new:screen -- <slug> "<Title>"  # create a screen package from the _blank-mfe scaffold
 npm run dev:all           # build MFEs + start host and all MFE preview servers
 npm run dev               # host only (rebuilds packages + MFEs, then vite)
 npm run build             # production build: one deployable dist/ (README, "Deploying the build")
