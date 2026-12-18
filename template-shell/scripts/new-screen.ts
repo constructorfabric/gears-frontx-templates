@@ -12,10 +12,11 @@
  * The command computes every value a copy needs (the package name, a free
  * preview port, the GTS instance ids, the route, the labels, the slice and app
  * ids); `scaffold.json` in the scaffold says where each value goes. It stages
- * the copy under `node_modules/.cache/frontx-new-screen/`, verifies it, and
- * renames it into `src-app/mfe_packages/<slug>-mfe`, then writes the project
- * identity file (`src-app/mfe_packages/project.json`) when the project has no
- * identity yet, and runs `npm install` unless `--no-install` is given.
+ * the copy under `node_modules/.cache/frontx-new-screen/`, verifies it, writes
+ * the project identity file (`src-app/mfe_packages/project.json`, atomically
+ * by hard link, before the package exists) when the project has no identity
+ * yet, renames the copy into `src-app/mfe_packages/<slug>-mfe`, and runs
+ * `npm install` unless `--no-install` is given.
  *
  * Arguments and flags:
  *   <slug>         required, lowercase kebab case, at most 40 characters,
@@ -29,6 +30,23 @@
  * `npm run new:screen -- files "Files" -- --no-install` (the second `--`
  * arrives as an argument and is skipped) and as
  * `npm run new:screen -- files "Files" --no-install`.
+ *
+ * A successful run prints, in order:
+ *   Created @gears-frontx/<slug>-mfe
+ *   Directory: src-app/mfe_packages/<slug>-mfe
+ *   Route: /<slug>
+ *   Address: /?screen=<slug>
+ *   Menu: <Title>
+ *   Preview port: <port>
+ *   GTS vendor and package: <vendor>.<package> (src-app/mfe_packages/project.json)
+ *
+ *   [Next: npm install]
+ *   Edit: <the source file to edit first>
+ *   Run: npm run dev:all (restart it if it is running)
+ *
+ * The address is the one that opens the screen in the shell: the `screen`
+ * query parameter takes the route without its leading slash, so the screen
+ * with the route `/files` opens at `/?screen=files`.
  *
  * Exit codes: 0 on success, 2 for wrong or missing arguments (nothing is
  * changed), 1 for a precondition failure (nothing is changed) and for a

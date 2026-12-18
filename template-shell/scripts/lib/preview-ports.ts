@@ -9,7 +9,9 @@
  * stops when two packages declare the same port or when a declared port is
  * taken on a loopback address, naming the port and the packages, and it starts
  * each preview with `--strictPort` so a port taken in between still fails the
- * run instead of moving.
+ * run instead of moving. It also stops when a package declares the host dev
+ * port the run resolved as its preview port: the host and that preview would
+ * take one port between them.
  *
  * A verification run beside another project may opt in to moving instead
  * (`FRONTX_VERIFY_MOVE_PREVIEW_PORTS=1`): a taken declared port is replaced by
@@ -83,6 +85,23 @@ export function sharedPreviewPortsMessage(shared: ReadonlyArray<{ port: number; 
     'Preview ports declared by more than one package:',
     ...shared.map(({ port, names }) => `  - port ${port}: ${names.join(', ')}`),
     "Give each package its own --port in its preview script (and the same port in manifest.remoteEntry of its mfe.json, if it sets one) and run dev:all again.",
+  ].join('\n');
+}
+
+/** The packages whose declared preview port equals the host dev port. */
+export function findHostPreviewPortClashes(packages: readonly MfeInfo[], hostPort: number): MfeInfo[] {
+  return packages.filter((mfe) => mfe.port === hostPort);
+}
+
+/** The message `dev:all` stops with when a package declares the host dev port as its preview port. */
+export function hostPreviewPortClashMessage(clashes: readonly MfeInfo[], hostPort: number): string {
+  const lines = clashes.map(
+    (mfe) => `  - port ${mfe.port}: ${mfe.name} (src-app/mfe_packages/${mfe.name}/package.json)`,
+  );
+  return [
+    `Preview port${clashes.length === 1 ? '' : 's'} declared by the host dev port ${hostPort}:`,
+    ...lines,
+    "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts and run dev:all again.",
   ].join('\n');
 }
 

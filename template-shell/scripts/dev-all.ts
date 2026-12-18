@@ -25,8 +25,10 @@ import {
 } from './lib/mfe-tools.js';
 import {
   choosePreviewPortsBesideHost,
+  findHostPreviewPortClashes,
   findSharedPreviewPorts,
   findTakenPreviewPorts,
+  hostPreviewPortClashMessage,
   isPortFree,
   generatorPreviewPorts,
   movedPreviewPortsMessage,
@@ -148,10 +150,32 @@ async function main() {
     throw new Error(hostEnv.error);
   }
 
+  // The port the host will serve on, resolved as the preflight resolves it:
+  // the variable, then the port of the project's Vite config, then 5173.
+  // Resolved before the gate below, so a package that declares this very port
+  // as its preview port stops the run before anything is built; the moved-run
+  // branch below reuses the resolution instead of reading the config twice.
+  const { port: hostPort, source: hostPortSource } = await resolveHostPort({
+    flagPort: undefined,
+    envPort: hostEnv.port,
+    configRoot: process.cwd(),
+    resolveConfigPort: viteConfigPort,
+    scriptName: 'dev-all',
+  });
+
   const shared = findSharedPreviewPorts(packages);
   if (shared.length > 0) {
     throw new Error(sharedPreviewPortsMessage(shared));
   }
+
+  // A package whose declared preview port is the host dev port: the host and
+  // that preview would take one port between them, so the run stops here,
+  // before any build.
+  const hostClashes = findHostPreviewPortClashes(packages, hostPort);
+  if (hostClashes.length > 0) {
+    throw new Error(hostPreviewPortClashMessage(hostClashes, hostPort));
+  }
+
   const taken = await findTakenPreviewPorts(packages);
   let movedPorts = new Map<string, number>();
   let movedRunHostPort: number | undefined;
@@ -159,22 +183,13 @@ async function main() {
     if (!previewPortsMovable()) {
       throw new Error(takenPreviewPortsMessage(taken));
     }
-    // The port the host will serve on, resolved as the preflight resolves it:
-    // the variable, then the port of the project's Vite config, then 5173.
-    const { port: hostPort, source } = await resolveHostPort({
-      flagPort: undefined,
-      envPort: hostEnv.port,
-      configRoot: process.cwd(),
-      resolveConfigPort: viteConfigPort,
-      scriptName: 'dev-all',
-    });
     // The moved run says the host keeps this port. The variable's port is
     // probed and pinned below; any other is probed here and pinned too, since
     // plain `vite` would drift off a taken port, maybe onto a moved preview's.
     if (hostEnv.port === undefined) {
       if (!(await isPortFree(hostPort))) {
         throw new Error(
-          `Host port ${hostPort} (${source === 'config' ? "the project's Vite config" : "Vite's default"}) is already in use; ` +
+          `Host port ${hostPort} (${hostPortSource === 'config' ? "the project's Vite config" : "Vite's default"}) is already in use; ` +
             `stop the process holding it, or set ${FRONTX_VERIFY_HOST_PORT} to a free port, and run dev:all again.`,
         );
       }

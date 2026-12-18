@@ -7,10 +7,15 @@
  * packages the project already has) is checked before the first byte is
  * staged; the copy is staged in its own `mkdtempSync` folder under
  * `node_modules/.cache/frontx-new-screen/` (outside every workspace glob, and
- * never shared with another run) and verified there; only a verified copy is
- * renamed into `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before
- * the rename leaves the project exactly as it was, and the run's own staging
- * folder is removed in every outcome.
+ * never shared with another run) and verified there; a verified copy is then
+ * completed by the identity file, which is created first (as a temporary file
+ * hard-linked into place, so a half-written file is never the project's
+ * identity), and only then is the staged copy renamed into
+ * `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before the rename
+ * leaves the project exactly as it was, and the run's own staging folder is
+ * removed in every outcome. An identity file without the new package is a
+ * consistent state on its own: the next run reads the pair from it and
+ * reuses it.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -18,6 +23,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -28,7 +34,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, relative, extname } from 'node:path';
+import { basename, join, relative, extname } from 'node:path';
 
 import { NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
@@ -155,6 +161,12 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
     removeJsonKeys(stagingDir, scaffold);
     verifyStagedCopy(stagingDir, scaffold, values);
 
+    // The identity file before the package: a run that dies between the two
+    // leaves a project whose identity exists and whose new package does not,
+    // which the next run picks up from (it reads the pair from the file). The
+    // other order would leave a package whose ids chain onto a pair no file
+    // names.
+    createIdentityFile(mfePackagesDir, identity.identity);
     moveStagedCopy(stagingDir, targetDir, slug);
   } finally {
     // Only this run's staging folder is removed: the folder was created by
@@ -165,29 +177,6 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
       rmdirSync(stagingRoot);
     } catch {
       // The root is not empty (another run is staging) or is already gone.
-    }
-  }
-
-  try {
-    // `wx`: the file is created only once. When another run created it after
-    // this run resolved the identity, this run's package was built on a pair
-    // that is now either the project's (keep the file as it is) or a
-    // stranger's (undo this run's package).
-    writeFileSync(join(projectRoot, PROJECT_IDENTITY_RELATIVE), `${JSON.stringify(identity.identity)}\n`, {
-      encoding: 'utf8',
-      flag: 'wx',
-    });
-  } catch (error) {
-    if (errnoCode(error) !== 'EEXIST') throw error;
-    if (!identityFileHolds(join(projectRoot, PROJECT_IDENTITY_RELATIVE), identity.identity)) {
-      // The rename already happened, so undo it: the package was built on a
-      // pair the project's identity file does not name.
-      rmSync(targetDir, { recursive: true, force: true });
-      throw new ScreenError(
-        'precondition',
-        `${PROJECT_IDENTITY_RELATIVE} was created by another run with a different vendor and package. ` +
-          `Run the command again.`
-      );
     }
   }
 
@@ -244,6 +233,9 @@ export function successLines(summary: {
     `Created ${summary.packageName}`,
     `Directory: ${summary.directoryRelative}`,
     `Route: ${summary.route}`,
+    // The address that opens the screen in the shell: the query takes the
+    // route without its leading slash, so `/files` opens at `/?screen=files`.
+    `Address: /?screen=${summary.route.replace(/^\/+/, '')}`,
     `Menu: ${summary.menuLabel}`,
     `Preview port: ${summary.port}`,
     `GTS vendor and package: ${summary.identity.vendor}.${summary.identity.package} (${PROJECT_IDENTITY_RELATIVE})`,
@@ -306,6 +298,70 @@ function assertNoReservedValues(
       }
     }
   }
+}
+
+/**
+ * Creates the project identity file before the package is moved into place,
+ * atomically: the JSON is written to a temporary file inside
+ * `src-app/mfe_packages/` whose name starts with a dot, hard-linked onto
+ * `src-app/mfe_packages/project.json` (a link either appears whole or fails),
+ * and the temporary file is removed in every outcome. When the target exists
+ * already (another run created it after this run resolved the identity), the
+ * existing file is read: the pair this run built on continues, a different
+ * pair refuses before anything else is written. Any other failure is a
+ * precondition refusal naming the file and the reason, with the temporary
+ * file removed and nothing else changed.
+ */
+function createIdentityFile(
+  mfePackagesDir: string,
+  identity: { vendor: string; package: string }
+): void {
+  const identityPath = join(mfePackagesDir, basename(PROJECT_IDENTITY_RELATIVE));
+
+  if (existsSync(identityPath)) {
+    assertIdentityFileHolds(identityPath, identity);
+    return;
+  }
+
+  const temporaryPath = join(
+    mfePackagesDir,
+    `.${basename(PROJECT_IDENTITY_RELATIVE)}.${Math.random().toString(36).slice(2)}`
+  );
+  try {
+    writeFileSync(temporaryPath, `${JSON.stringify(identity)}\n`, 'utf8');
+    try {
+      linkSync(temporaryPath, identityPath);
+    } catch (error) {
+      if (errnoCode(error) === 'EEXIST') {
+        assertIdentityFileHolds(identityPath, identity);
+        return;
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ScreenError(
+        'precondition',
+        `Could not create ${PROJECT_IDENTITY_RELATIVE}: ${reason}`
+      );
+    }
+  } finally {
+    rmSync(temporaryPath, { force: true });
+  }
+}
+
+/**
+ * Refuses unless the identity file on disk holds exactly the pair the run
+ * built on. A file that cannot be read or parsed names no pair either, so it
+ * refuses the same way, before anything else is written.
+ */
+function assertIdentityFileHolds(
+  identityPath: string,
+  identity: { vendor: string; package: string }
+): void {
+  if (identityFileHolds(identityPath, identity)) return;
+  throw new ScreenError(
+    'precondition',
+    `${PROJECT_IDENTITY_RELATIVE} was created by another run with a different vendor and package. ` +
+      `Run the command again.`
+  );
 }
 
 /** Whether the identity file on disk holds exactly the pair the run built on. */
@@ -382,6 +438,16 @@ async function resolveHostDevPort(projectRoot: string): Promise<number> {
 }
 
 /**
+ * The form two route strings are compared in: leading and trailing `/`
+ * stripped, lowercased. An existing package may declare its route without the
+ * leading slash (`"route": "files"` for the address `/files`), and the scan
+ * has to refuse both spellings of the same address.
+ */
+function normalizedRoute(route: string): string {
+  return route.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
  * Refuses a slug whose identifiers a package of the project already carries:
  * the package name, the route, or one of the three GTS instance ids. The
  * shipped examples and the scaffold are scanned with everything else, so a
@@ -444,7 +510,7 @@ function assertNoConflicts(
     } catch {
       continue;
     }
-    if (collectStringValues(mfeJson).includes(route)) {
+    if (collectStringValues(mfeJson).some((value) => normalizedRoute(value) === normalizedRoute(route))) {
       throw new ScreenError(
         'precondition',
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
@@ -467,7 +533,9 @@ function assertNoConflicts(
  * outside `src-app/mfe_packages`: every entry of the root `package.json`'s
  * `workspaces` is scanned for a package.json whose `name` the new screen
  * would take, so a collision surfaces as a refusal instead of as a failed
- * `npm install` after the package is already in place. A `<dir>/*` entry is
+ * `npm install` after the package is already in place. The field is read in
+ * both forms npm accepts, the array and the object `{ "packages": [...] }`.
+ * A `<dir>/*` entry is
  * scanned through every package folder under `dir`, and an entry without a
  * star is one package folder; entries with any other glob shape stay
  * unscanned. The route and GTS id checks stay on `src-app/mfe_packages`,
@@ -488,9 +556,10 @@ function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string)
     // to make; npm install reports it on its own terms.
     return;
   }
-  if (!Array.isArray(workspaces)) return;
+  const entries = workspaceEntries(workspaces);
+  if (entries === undefined) return;
 
-  for (const raw of workspaces) {
+  for (const raw of entries) {
     if (typeof raw !== 'string' || raw === '') continue;
     if (raw.endsWith('/*')) {
       const directory = raw.slice(0, -2);
@@ -521,6 +590,20 @@ function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string)
     }
     // Any other glob shape stays unscanned.
   }
+}
+
+/**
+ * The workspace glob entries a root `package.json` declares, in both forms
+ * npm accepts: the plain array, and the object `{ "packages": [...] }`. Any
+ * other shape (an object without a `packages` array, a string) declares
+ * nothing this scan can read.
+ */
+function workspaceEntries(workspaces: unknown): string[] | undefined {
+  if (Array.isArray(workspaces)) return workspaces.filter((raw): raw is string => typeof raw === 'string');
+  if (typeof workspaces !== 'object' || workspaces === null) return undefined;
+  const packages = (workspaces as Record<string, unknown>).packages;
+  if (!Array.isArray(packages)) return undefined;
+  return packages.filter((raw): raw is string => typeof raw === 'string');
 }
 
 /** Refuses when one workspace `package.json` already carries the new name. */

@@ -121,7 +121,9 @@ each step names the concrete command or file template-mfe ships.
      skill (check for `.frontx/ai/*/*/skills/frontx-design/`), run its
      `references/verify.md` flow on the new screen, by its menu label
      (`--menu "<label>"`) or its composed address
-     (`--routes "/?screen=<route>"`), never by the bare route value, which
+     (`--routes "/?screen=<slug>"`, the route without its leading slash: for
+     the slug `files` with the route `/files` the address is `/?screen=files`,
+     never `/?screen=/files`), never by the bare route value, which
      leaves the content area empty and reads as clean, and review the screenshots it
      produces: the same closing pass `add-mfe-packages-parallel.md` requires. When no such bundle is installed, complete a manual visual
      review instead — look at the rendered screen at its target widths and

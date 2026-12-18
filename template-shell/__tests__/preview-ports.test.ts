@@ -21,6 +21,8 @@ import {
   PREVIEW_HOST,
   choosePreviewPorts,
   choosePreviewPortsBesideHost,
+  findHostPreviewPortClashes,
+  hostPreviewPortClashMessage,
   isPortFree,
   movedPreviewPortsMessage,
   previewCommand,
@@ -191,6 +193,36 @@ describe('choosePreviewPorts', () => {
       'Preview port already in use, moved (FRONTX_VERIFY_MOVE_PREVIEW_PORTS=1):\n  - orders-mfe: port 3001 -> 51234\n' +
         'The host keeps port 5173.',
     );
+  });
+});
+
+describe('host preview port clashes', () => {
+  it('finds a package whose declared preview port equals the host dev port and reports it with the package and the port', () => {
+    const clashes = findHostPreviewPortClashes(
+      [
+        { name: 'orders-mfe', port: 3010 },
+        { name: 'reports-mfe', port: 5173 },
+      ],
+      5173,
+    );
+
+    expect(clashes).toEqual([{ name: 'reports-mfe', port: 5173 }]);
+    const message = hostPreviewPortClashMessage(clashes, 5173);
+    expect(message).toContain('reports-mfe');
+    expect(message).toContain('port 5173');
+    expect(message).toContain("Change the --port in that package's dev and preview scripts");
+  });
+
+  it('returns no clash when every declared preview port differs from the host dev port', () => {
+    expect(
+      findHostPreviewPortClashes(
+        [
+          { name: 'orders-mfe', port: 3010 },
+          { name: 'reports-mfe', port: 3020 },
+        ],
+        5173,
+      ),
+    ).toEqual([]);
   });
 });
 

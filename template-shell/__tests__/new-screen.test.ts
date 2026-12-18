@@ -22,12 +22,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -87,16 +89,30 @@ afterEach(() => {
 // Fixture builders
 // ---------------------------------------------------------------------------
 
-/** Every relative path under `root`, sorted, for the nothing-was-written assertions. */
+/**
+ * Every file and directory under `root`, sorted, for the nothing-was-written
+ * assertions. A file is recorded as its relative path plus a hash of its
+ * content (so a run that edits a file in place is caught, not only one that
+ * adds or removes paths), a directory as its relative path with a trailing
+ * slash (so an emptied or newly created directory is caught too).
+ * `node_modules` stays out: the run's staging area lives under
+ * `node_modules/.cache/` and is asserted by the staging cases on its own.
+ */
 function snapshotTree(root: string): string[] {
   const walk = (directory: string): string[] => {
     const found: string[] = [];
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0
     )) {
+      if (entry.name === 'node_modules') continue;
       const absolute = join(directory, entry.name);
-      if (entry.isDirectory()) found.push(...walk(absolute));
-      else found.push(relative(root, absolute));
+      const relativePath = relative(root, absolute);
+      if (entry.isDirectory()) {
+        found.push(`${relativePath}/`, ...walk(absolute));
+      } else {
+        const hash = createHash('sha256').update(readFileSync(absolute)).digest('hex');
+        found.push(`${relativePath} ${hash}`);
+      }
     }
     return found;
   };
@@ -613,6 +629,128 @@ describe('precondition: existing packages', () => {
     expect(error.message).toContain('tools/cli/package.json');
     expect(snapshotTree(workspace)).toEqual(before);
   });
+
+  it('reads the object form of workspaces ({ packages: [...] }) as well as the array form', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({
+        name: 'fixture-project',
+        workspaces: { packages: ['src-app/mfe_packages/*', 'tools/plugins/files'] },
+      }),
+      'utf8'
+    );
+    mkdirSync(join(workspace, 'tools/plugins/files'), { recursive: true });
+    writeFileSync(
+      join(workspace, 'tools/plugins/files/package.json'),
+      JSON.stringify({ name: '@gears-frontx/files-mfe' }),
+      'utf8'
+    );
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('@gears-frontx/files-mfe');
+    expect(error.message).toContain('tools/plugins/files/package.json');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a route an existing package declares without its leading slash', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [{ id: 'gts.a.b.screens.other.v1', route: 'files' }],
+      },
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain('The route /files is already taken');
+    expect(error.message).toContain('src-app/mfe_packages/other/mfe.json');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a route an existing package declares with a different letter case', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [{ id: 'gts.a.b.screens.other.v1', route: '/Files' }],
+      },
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain('The route /files is already taken');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('creates the identity file before the package, and a package-less identity file is reused by the next run', async () => {
+    writeSyntheticScaffold(workspace);
+
+    const first = await run('files', 'Files');
+    const identityPath = join(workspace, PROJECT_IDENTITY_RELATIVE);
+    const written = readFileSync(identityPath, 'utf8');
+    expect(JSON.parse(written)).toEqual(first.identity);
+
+    // The consistent intermediate state: the identity file of the first run
+    // without any package. The next run reads its pair from the file instead
+    // of refusing, and chains its ids onto it.
+    rmSync(join(workspace, 'src-app/mfe_packages/files-mfe'), { recursive: true, force: true });
+    const second = await run('media-library', 'Media Library');
+    expect(second.identity).toEqual(first.identity);
+    expect(readFileSync(identityPath, 'utf8')).toBe(written);
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/media-library-mfe/mfe.json'))).toBe(true);
+  });
+
+  it('refuses the run whose pair another concurrent run put in the identity file first, and leaves no package', async () => {
+    // Two runs on one fresh project: each derives its own random vendor
+    // token, so the run that loses the identity file was built on a pair the
+    // file does not name. The loser must be refused before its package is
+    // moved into place, leaving exactly one package.
+    writeSyntheticScaffold(workspace);
+
+    const results = await Promise.allSettled([run('files', 'Files'), run('settings', 'Settings')]);
+    const created: string[] = [];
+    const refused: ScreenError[] = [];
+    for (const result of results) {
+      if (result.status === 'fulfilled') created.push(result.value.arguments.slug);
+      else if (result.reason instanceof ScreenError) refused.push(result.reason);
+    }
+    expect(created).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.kind).toBe('precondition');
+    expect(refused[0]?.message).toContain(PROJECT_IDENTITY_RELATIVE);
+    expect(refused[0]?.message).toContain('another run with a different vendor and package');
+
+    const refusedSlug = created[0] === 'files' ? 'settings' : 'files';
+    expect(existsSync(join(workspace, 'src-app/mfe_packages', `${refusedSlug}-mfe`))).toBe(false);
+    expect(existsSync(join(workspace, 'src-app/mfe_packages', `${created[0]}-mfe/package.json`))).toBe(true);
+    const identity = JSON.parse(readFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), 'utf8')) as {
+      vendor: string;
+      package: string;
+    };
+    expect(identity.vendor).toMatch(/^project_[0-9a-f]{12}$/);
+    expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+  });
+
+  it('refuses when the identity path exists as a directory, and leaves no dot temporary file', async () => {
+    writeSyntheticScaffold(workspace);
+    // A directory where the identity file belongs: no pair can be read from
+    // it, and the hard link onto it fails with an error that is not EEXIST.
+    mkdirSync(join(workspace, PROJECT_IDENTITY_RELATIVE), { recursive: true });
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain(PROJECT_IDENTITY_RELATIVE);
+    expect(snapshotTree(workspace)).toEqual(before);
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe'))).toBe(false);
+    const mfePackagesDir = join(workspace, 'src-app/mfe_packages');
+    expect(
+      readdirSync(mfePackagesDir).filter((name) => name.startsWith('.project.json'))
+    ).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -730,47 +868,56 @@ function isInPreviewPortSequence(port: number): boolean {
 
 /**
  * The port the real probe takes right now when no package declares anything:
- * the chooser's answer for a directory that holds no packages. The cases below
- * that run the real probe compare their result against this answer instead of
- * against a literal, so they hold whatever else the machine keeps busy.
+ * the chooser's answer for a directory that holds no packages, or undefined
+ * when the chooser reports no free port in the sequence at all (a machine
+ * that keeps every port of it busy; the case that needs the answer then ends
+ * early with a skip and that reason).
  */
-async function portTheChooserWouldTakeNow(): Promise<number> {
+async function portTheChooserWouldTakeNow(): Promise<number | undefined> {
   const choice = await chooseScreenPreviewPort({
     mfePackagesDir: join(workspace, 'no-mfe-packages-here'),
     hostPort: 5173,
   });
-  if (!choice.ok) {
-    throw new Error(`fixture broken: the port chooser found no free port (${choice.reason})`);
-  }
-  return choice.port;
+  return choice.ok ? choice.port : undefined;
 }
 
 describe('port choice', () => {
   it('skips ports the project packages declare and takes the next in the sequence', async () => {
-    // The port the chooser would take on this machine right now, written as
-    // an existing package's declaration: every port before it is busy, so
-    // the only port the chooser can skip here is this declared one, whatever
-    // else the machine holds.
-    const free = await portTheChooserWouldTakeNow();
-    writeExistingPackage('one', { port: free });
+    // The injected probe answers true for every port, so the only reason to
+    // skip 3010 and 3020 is their declaration, and the choice is exact
+    // whatever the machine this runs on holds.
+    writeExistingPackage('one', { port: 3010 });
+    writeExistingPackage('two', { port: 3020 });
 
     expect(declaredPreviewPorts(join(workspace, 'src-app/mfe_packages'))).toEqual(
-      new Map([['one', free]])
+      new Map([
+        ['one', 3010],
+        ['two', 3020],
+      ])
     );
 
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
       hostPort: 5173,
+      isFree: () => Promise.resolve(true),
     });
-    expect(choice.ok).toBe(true);
-    if (!choice.ok) return;
-    expect(isInPreviewPortSequence(choice.port)).toBe(true);
-    expect(choice.port).toBeGreaterThan(free);
+    expect(choice).toEqual({
+      ok: true,
+      port: 3030,
+      declaredBy: new Map([
+        ['one', 3010],
+        ['two', 3020],
+      ]),
+    });
   });
 
-  it('skips a busy port by really opening a listener on it', async () => {
+  it('skips a busy port by really opening a listener on it', async (ctx) => {
     const { createServer } = await import('node:net');
     const busy = await portTheChooserWouldTakeNow();
+    if (busy === undefined) {
+      ctx.skip('the chooser found no free port in the 3010 to 3990 sequence on this machine right now');
+      return;
+    }
     const blocker = createServer();
     const listening = new Promise<void>((resolve, reject) => {
       // A port another process takes between the probe above and this listen
@@ -795,18 +942,15 @@ describe('port choice', () => {
   });
 
   it('never takes the host dev port', async () => {
-    // The port the chooser would take with no host port in the way, passed as
-    // the host port: every port before it is busy, so the only port the
-    // chooser can skip here is the host's, whatever else the machine holds.
-    const free = await portTheChooserWouldTakeNow();
+    // The injected probe answers true for every port, so the only reason to
+    // skip 3010 is that it is the host's, and the choice is exact whatever
+    // the machine this runs on holds.
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
-      hostPort: free,
+      hostPort: 3010,
+      isFree: () => Promise.resolve(true),
     });
-    expect(choice.ok).toBe(true);
-    if (!choice.ok) return;
-    expect(isInPreviewPortSequence(choice.port)).toBe(true);
-    expect(choice.port).toBeGreaterThan(free);
+    expect(choice).toEqual({ ok: true, port: 3020, declaredBy: new Map() });
   });
 
   it('refuses when every port of the sequence is unavailable', async () => {
@@ -1138,6 +1282,7 @@ describe('success output', () => {
       'Created @gears-frontx/files-mfe',
       'Directory: src-app/mfe_packages/files-mfe',
       'Route: /files',
+      'Address: /?screen=files',
       'Menu: Files',
       `Preview port: ${created.port}`,
       `GTS vendor and package: ${identity.vendor}.${identity.package} (${PROJECT_IDENTITY_RELATIVE})`,
@@ -1181,6 +1326,7 @@ describe('success output', () => {
       'Created @gears-frontx/files-mfe',
       'Directory: src-app/mfe_packages/files-mfe',
       'Route: /files',
+      'Address: /?screen=files',
       'Menu: Files',
       `Preview port: ${port}`,
       `GTS vendor and package: ${identity.vendor}.${identity.package} (${PROJECT_IDENTITY_RELATIVE})`,
@@ -1288,6 +1434,55 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
     return segments.at(-1) ?? '';
   }
 
+  /** The extension of a file the import walk reads: TypeScript source only. */
+  function isTypeScriptSource(file: string): boolean {
+    return file.endsWith('.ts') || file.endsWith('.tsx');
+  }
+
+  /**
+   * Every relative specifier the source imports or re-exports: a `from`
+   * clause of an import or an export, a dynamic `import(...)`, and a
+   * side-effect `import '...'`.
+   */
+  function relativeImportSpecifiers(text: string): string[] {
+    const patterns = [
+      /(?:^|\n)\s*(?:import|export)\s[^'";]*?from\s*['"]([^'"]+)['"]/g,
+      /(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g,
+      /import\(\s*['"]([^'"]+)['"]\s*\)/g,
+    ];
+    const specifiers = new Set<string>();
+    for (const pattern of patterns) {
+      for (const match of text.matchAll(pattern)) {
+        const specifier = match[1];
+        if (specifier !== undefined && specifier.startsWith('.')) specifiers.add(specifier);
+      }
+    }
+    return [...specifiers].sort();
+  }
+
+  /**
+   * Whether the specifier resolves to a file that exists: tried as it is
+   * written, then with `.ts`, `.tsx`, `/index.ts` and `/index.tsx` appended,
+   * with a query such as `?inline` dropped first. Specifiers that leave the
+   * package (the test files' `../../../__test-utils__/...`, which names the
+   * project's own test utilities the command does not copy) are not the
+   * package's to resolve and stay unasserted.
+   */
+  function relativeImportResolves(packageDir: string, file: string, rawSpecifier: string): boolean {
+    const specifier = rawSpecifier.split('?')[0] ?? rawSpecifier;
+    const base = resolve(dirname(file), specifier);
+    if (relative(packageDir, base).startsWith('..')) return true;
+    const candidates = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')];
+    return candidates.some((candidate) => {
+      if (!existsSync(candidate)) return false;
+      try {
+        return statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    });
+  }
+
   it('creates two screens that the scanners discover and that share one identity', async () => {
     copyRealScaffold(workspace);
     const filesCreated = await run('files', 'Files');
@@ -1381,6 +1576,30 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
         expect(keysOf(name)).toEqual(referenceKeys);
       }
     }
+  });
+
+  it('creates a package whose relative imports and exports resolve to files that exist', async () => {
+    copyRealScaffold(workspace);
+    await run('files', 'Files');
+
+    const packageDir = join(workspace, 'src-app/mfe_packages/files-mfe');
+    const checked: string[] = [];
+    for (const file of listPackageFiles(packageDir)) {
+      if (!isTypeScriptSource(file)) continue;
+      for (const specifier of relativeImportSpecifiers(readFileSync(file, 'utf8'))) {
+        checked.push(`${relative(packageDir, file)} -> ${specifier}`);
+        expect(
+          relativeImportResolves(packageDir, file, specifier),
+          `${relative(packageDir, file)} imports "${specifier}", which resolves to no file in the created package`
+        ).toBe(true);
+      }
+    }
+    // The walk reaches the screen component's importer, so an omitted
+    // HomeScreen.tsx cannot pass unnoticed (see the mutation note in the
+    // report): at least one specifier names it.
+    expect(
+      checked.some((entry) => entry.includes('HomeScreen'))
+    ).toBe(true);
   });
 
   it('refuses a slug that produces a value the scaffold reserves, and writes nothing', async () => {
