@@ -90,7 +90,10 @@ export function parseArguments(argv: readonly string[]): ParsedArguments {
     };
   }
 
-  return { ok: true, arguments: { slug, title: rawTitle, install } };
+  // The title is stored trimmed: the surrounding spaces of a shell-quoted
+  // argument are not part of the screen's name, and the checks above already
+  // judge the trimmed form.
+  return { ok: true, arguments: { slug, title: rawTitle.trim(), install } };
 }
 
 /** Why the slug is unusable, or undefined when it is fine. */

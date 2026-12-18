@@ -149,6 +149,16 @@ export function resolveProjectIdentity(
 
   const [pair] = [...pairs.keys()];
   const [vendor, pkg] = pair.split('.');
+  if (!IDENTITY_TOKEN_PATTERN.test(vendor) || !IDENTITY_TOKEN_PATTERN.test(pkg)) {
+    return {
+      ok: false,
+      reason:
+        `The project's own packages derive the GTS vendor and package pair "${pair}", which does not ` +
+        `match the token pattern ${IDENTITY_TOKEN_PATTERN.source}. Create ${PROJECT_IDENTITY_RELATIVE} ` +
+        `by hand as { "vendor": "...", "package": "..." } with the pair the new screen should chain ` +
+        `onto, and run the command again.`,
+    };
+  }
   return { ok: true, identity: { vendor, package: pkg }, existed: false };
 }
 

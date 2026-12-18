@@ -84,7 +84,7 @@ menu.
    - derived the manifest, entry and screen-extension GTS instance ids from the project's vendor and package pair, which the first screen writes to `src-app/mfe_packages/project.json` and every later screen reuses (the `gts-id-conventions` guideline in this bundle spells the shapes);
    - run `npm install` at the project root, which links the package as a workspace and records it in `package-lock.json` (`--no-install` skips this; run the install once yourself, after the last run of the command).
 
-   For several screens in one task, `workflows/add-mfe-package-workflow.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet; `AGENTS.md` at the project root lists the three `frontx` commands that apply it.
+   For several screens in one task, `workflows/add-mfe-packages-parallel.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet; `AGENTS.md` at the project root lists the three `frontx` commands that apply it.
 
 2. **Check the federation identity**: the Module Federation name derives from
    the package name the command set (`@gears-frontx/<slug>-mfe`). `vitePluginMfeGts` owns federation, so the

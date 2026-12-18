@@ -22,6 +22,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -30,7 +31,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { parseArguments, USAGE_LINE } from '../scripts/new-screen/arguments';
+import { parseArguments } from '../scripts/new-screen/arguments';
 import {
   createScreen,
   ScreenError,
@@ -272,6 +273,29 @@ function writeExistingPackage(
   );
 }
 
+/** The shape of the synthetic scaffold.json, for the tests that edit it. */
+type SyntheticScaffoldJson = {
+  formatVersion: number;
+  omit: string[];
+  removeJsonKeys: Array<{ file: string; key: string }>;
+  substitutions: Array<{ kind: string; find?: string; jsonKey?: string; files: string[] }>;
+};
+
+/** Edits the synthetic scaffold's scaffold.json on disk and writes it back. */
+function editSyntheticScaffold(edit: (scaffold: SyntheticScaffoldJson) => void): void {
+  const scaffoldPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/scaffold.json');
+  const scaffold = JSON.parse(readFileSync(scaffoldPath, 'utf8')) as SyntheticScaffoldJson;
+  edit(scaffold);
+  writeFileSync(scaffoldPath, JSON.stringify(scaffold, null, 2), 'utf8');
+}
+
+/** One substitution of the synthetic scaffold, with a clear failure when absent. */
+function syntheticSubstitution(scaffold: SyntheticScaffoldJson, kind: string) {
+  const substitution = scaffold.substitutions.find((entry) => entry.kind === kind);
+  if (substitution === undefined) throw new Error(`fixture broken: no ${kind} substitution`);
+  return substitution;
+}
+
 // ---------------------------------------------------------------------------
 // Arguments
 // ---------------------------------------------------------------------------
@@ -315,14 +339,6 @@ describe('argument validation', () => {
       expect(parsed.reason).not.toBe('');
     });
   }
-
-  it('prints one usage line with every refusal', () => {
-    const parsed = parseArguments([]);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.reason.length).toBeGreaterThan(0);
-    expect(USAGE_LINE).toBe('Usage: npm run new:screen -- <slug> "<Title>" [--no-install]');
-  });
 
   it('accepts --no-install anywhere and skips the npm -- separator', () => {
     expect(parseArguments(['files', 'Files', '--', '--no-install'])).toEqual({
@@ -376,7 +392,7 @@ describe('precondition: the scaffold', () => {
     writeSyntheticScaffold(workspace);
     const scaffoldPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/scaffold.json');
     const scaffold = JSON.parse(readFileSync(scaffoldPath, 'utf8')) as {
-      substitutions: Array<{ kind: string }>;
+      substitutions: Array<{ kind: string; files?: string[] }>;
     };
     scaffold.substitutions.push({ kind: 'widget-name', files: ['mfe.json'] });
     writeFileSync(scaffoldPath, JSON.stringify(scaffold), 'utf8');
@@ -403,6 +419,86 @@ describe('precondition: the scaffold', () => {
     const error = await runRefused('files', 'Files');
     expect(error.message).toContain('/not-in-any-file');
     expect(error.message).toContain('mfe.json');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+});
+
+describe('precondition: the scaffold path entries', () => {
+  it('refuses an entry that leaves the scaffold folder, naming the entry', async () => {
+    writeSyntheticScaffold(workspace);
+    editSyntheticScaffold((scaffold) => {
+      syntheticSubstitution(scaffold, 'package-name').files = ['../outside.json'];
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('"../outside.json"');
+    expect(error.message).toContain('leaves the scaffold folder');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses an absolute entry, naming the entry', async () => {
+    writeSyntheticScaffold(workspace);
+    const absolutePath = join(workspace, 'src-app/mfe_packages/_blank-mfe/package.json');
+    editSyntheticScaffold((scaffold) => {
+      syntheticSubstitution(scaffold, 'package-name').files = [absolutePath];
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain(`"${absolutePath}"`);
+    expect(error.message).toContain('absolute path');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses an entry with two stars in its last path segment', async () => {
+    writeSyntheticScaffold(workspace);
+    editSyntheticScaffold((scaffold) => {
+      syntheticSubstitution(scaffold, 'screen-title').files = ['src/screens/home/i18n/*-*.json'];
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('"src/screens/home/i18n/*-*.json"');
+    expect(error.message).toContain('more than once in the last path segment');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses an entry that matches no file or folder, naming the entry', async () => {
+    writeSyntheticScaffold(workspace);
+    editSyntheticScaffold((scaffold) => {
+      syntheticSubstitution(scaffold, 'screen-title').files = ['src/screens/home/i18n/*.properties'];
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('"src/screens/home/i18n/*.properties"');
+    expect(error.message).toContain('names no existing file or folder');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a scaffold that contains a symbolic link, naming the path', async () => {
+    writeSyntheticScaffold(workspace);
+    const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
+    symlinkSync(join(scaffoldDir, 'package.json'), join(scaffoldDir, 'linked.ts'));
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('symbolic link');
+    expect(error.message).toContain('linked.ts');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+});
+
+describe('precondition: the title', () => {
+  it('refuses a title that contains a value the scaffold reserves', async () => {
+    writeSyntheticScaffold(workspace);
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Blank Home');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toBe(
+      'The title "Blank Home" contains "Blank Home", a value the scaffold reserves. Choose another title.'
+    );
     expect(snapshotTree(workspace)).toEqual(before);
   });
 });
@@ -462,6 +558,39 @@ describe('precondition: existing packages', () => {
     expect(error.message).toContain('src-app/mfe_packages/other/mfe.json');
     expect(snapshotTree(workspace)).toEqual(before);
   });
+
+  it('skips a dangling entry in src-app/mfe_packages and still creates the package', async () => {
+    writeSyntheticScaffold(workspace);
+    symlinkSync(
+      join(workspace, 'no-such-target'),
+      join(workspace, 'src-app/mfe_packages/dangling')
+    );
+
+    const created = await run('files', 'Files');
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
+  });
+
+  it('refuses a package name a workspace folder outside mfe_packages already uses', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({ name: 'fixture-project', workspaces: ['packages/*'] }),
+      'utf8'
+    );
+    mkdirSync(join(workspace, 'packages/files-mfe'), { recursive: true });
+    writeFileSync(
+      join(workspace, 'packages/files-mfe/package.json'),
+      JSON.stringify({ name: '@gears-frontx/files-mfe' }),
+      'utf8'
+    );
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('@gears-frontx/files-mfe');
+    expect(error.message).toContain('packages/files-mfe');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -486,22 +615,22 @@ describe('value computation per kind', () => {
     expect(values.screenTitle).toBe('Media Library');
   });
 
-  it('maps every literal kind to its value and leaves the keyed kind out', () => {
+  it('maps every literal kind to its own value and leaves the keyed kind out', () => {
     const values = computeScreenValues('files', 'Files', 3010, identity);
-    for (const kind of [
-      'package-name',
-      'preview-port',
-      'gts-manifest-instance',
-      'gts-entry-instance',
-      'gts-extension-instance',
-      'route',
-      'menu-label',
-      'html-title',
-      'slice-name',
-      'app-id',
-    ]) {
-      expect(substitutionValue(kind, values)).not.toBeUndefined();
-    }
+    expect(substitutionValue('package-name', values)).toBe('@gears-frontx/files-mfe');
+    expect(substitutionValue('preview-port', values)).toBe('--port 3010');
+    expect(substitutionValue('gts-manifest-instance', values)).toBe(
+      'project_0123abcd4567.my_app.mfe.files_manifest.v1'
+    );
+    expect(substitutionValue('gts-entry-instance', values)).toBe('project_0123abcd4567.my_app.mfe.files.v1');
+    expect(substitutionValue('gts-extension-instance', values)).toBe(
+      'project_0123abcd4567.my_app.screens.files.v1'
+    );
+    expect(substitutionValue('route', values)).toBe('/files');
+    expect(substitutionValue('menu-label', values)).toBe('Files');
+    expect(substitutionValue('html-title', values)).toBe('Files');
+    expect(substitutionValue('slice-name', values)).toBe('files/home');
+    expect(substitutionValue('app-id', values)).toBe('files-mfe-app');
     expect(substitutionValue('screen-title', values)).toBeUndefined();
   });
 
@@ -558,17 +687,41 @@ describe('escaping of a hostile title', () => {
     expect(slice).toContain("'files/home'");
   });
 
-  it('escapes the success output lines without escaping the menu label', async () => {
+  it('puts the unescaped menu label on the Menu output line', async () => {
     writeSyntheticScaffold(workspace);
     const created = await run('files', HOSTILE_TITLE);
-    expect(created.menuLabel).toBe(HOSTILE_TITLE);
-    expect(created.route).toBe('/files');
+    expect(created.lines).toContain('Menu: Files & "Media" <1>');
   });
 });
 
 // ---------------------------------------------------------------------------
 // Port choice
 // ---------------------------------------------------------------------------
+
+/**
+ * Whether `port` is one of the preview port sequence the documents state:
+ * 3010 to 3990 in steps of 10.
+ */
+function isInPreviewPortSequence(port: number): boolean {
+  return port >= 3010 && port <= 3990 && (port - 3010) % 10 === 0;
+}
+
+/**
+ * The port the real probe takes right now when no package declares anything:
+ * the chooser's answer for a directory that holds no packages. The cases below
+ * that run the real probe compare their result against this answer instead of
+ * against a literal, so they hold whatever else the machine keeps busy.
+ */
+async function portTheChooserWouldTakeNow(): Promise<number> {
+  const choice = await chooseScreenPreviewPort({
+    mfePackagesDir: join(workspace, 'no-mfe-packages-here'),
+    hostPort: 5173,
+  });
+  if (!choice.ok) {
+    throw new Error(`fixture broken: the port chooser found no free port (${choice.reason})`);
+  }
+  return choice.port;
+}
 
 describe('port choice', () => {
   it('skips ports the project packages declare and takes the next in the sequence', async () => {
@@ -582,38 +735,62 @@ describe('port choice', () => {
       ])
     );
 
+    const free = await portTheChooserWouldTakeNow();
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
       hostPort: 5173,
     });
     expect(choice.ok).toBe(true);
-    if (choice.ok) expect(choice.port).toBe(3030);
+    if (!choice.ok) return;
+    expect(isInPreviewPortSequence(choice.port)).toBe(true);
+    if (free === 3010 || free === 3020) {
+      // The port the empty project would take is one of the declared ones, so
+      // all this run still proves is that no declared port is taken.
+      expect([3010, 3020]).not.toContain(choice.port);
+      return;
+    }
+    // Every port before `free` is busy on this machine, so the only ports the
+    // chooser can skip here are the declared ones: it must land on `free`.
+    expect(choice.port).toBe(free);
   });
 
   it('skips a busy port by really opening a listener on it', async () => {
     const { createServer } = await import('node:net');
+    const busy = await portTheChooserWouldTakeNow();
     const blocker = createServer();
-    await new Promise<void>((resolve) => blocker.listen(3010, '127.0.0.1', resolve));
+    const listening = new Promise<void>((resolve, reject) => {
+      // A port another process takes between the probe above and this listen
+      // fails the case with that reason instead of hanging to the timeout.
+      blocker.once('error', reject);
+      blocker.listen(busy, '127.0.0.1', resolve);
+    });
 
     try {
+      await listening;
       const choice = await chooseScreenPreviewPort({
         mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
         hostPort: 5173,
       });
       expect(choice.ok).toBe(true);
-      if (choice.ok) expect(choice.port).toBe(3020);
+      if (!choice.ok) return;
+      expect(isInPreviewPortSequence(choice.port)).toBe(true);
+      expect(choice.port).toBeGreaterThan(busy);
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
   });
 
   it('never takes the host dev port', async () => {
+    const free = await portTheChooserWouldTakeNow();
     const choice = await chooseScreenPreviewPort({
       mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
       hostPort: 3010,
     });
     expect(choice.ok).toBe(true);
-    if (choice.ok) expect(choice.port).toBe(3020);
+    if (!choice.ok) return;
+    expect(isInPreviewPortSequence(choice.port)).toBe(true);
+    expect(choice.port).not.toBe(3010);
+    if (free !== 3010) expect(choice.port).toBe(free);
   });
 
   it('refuses when every port of the sequence is unavailable', async () => {
@@ -629,13 +806,30 @@ describe('port choice', () => {
   it('the created package declares the chosen port in dev and preview', async () => {
     writeSyntheticScaffold(workspace);
     const created = await run('files', 'Files');
-    expect(created.port).toBe(3010);
+    expect(isInPreviewPortSequence(created.port)).toBe(true);
     const packageJson = JSON.parse(
       readFileSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'), 'utf8')
     ) as { scripts: Record<string, string> };
-    expect(packageJson.scripts.preview).toContain('--port 3010');
-    expect(packageJson.scripts.dev).toContain('--port 3010');
+    expect(packageJson.scripts.preview).toContain(`--port ${created.port}`);
+    expect(packageJson.scripts.dev).toContain(`--port ${created.port}`);
     expect(packageJson.scripts.preview).not.toContain('3099');
+  });
+
+  it('refuses a FRONTX_VERIFY_HOST_PORT that is not a port', async () => {
+    writeSyntheticScaffold(workspace);
+    const previous = process.env.FRONTX_VERIFY_HOST_PORT;
+    process.env.FRONTX_VERIFY_HOST_PORT = 'abc';
+    try {
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain('FRONTX_VERIFY_HOST_PORT');
+      expect(error.message).toContain('"abc"');
+      expect(snapshotTree(workspace)).toEqual(before);
+    } finally {
+      if (previous === undefined) delete process.env.FRONTX_VERIFY_HOST_PORT;
+      else process.env.FRONTX_VERIFY_HOST_PORT = previous;
+    }
   });
 });
 
@@ -746,11 +940,55 @@ describe('project identity', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
-  it('does not write the identity file when a precondition fails', async () => {
+  it('does not write the identity file when a precondition fails after the identity is resolved', async () => {
     writeSyntheticScaffold(workspace);
-    mkdirSync(join(workspace, 'src-app/mfe_packages/files-mfe'), { recursive: true });
+    // An exposes entry the "entries" do not declare: the refusal comes from
+    // the staged-copy check, which runs after the identity is resolved and
+    // held, so a regression that wrote the file inside identity resolution
+    // fails here.
+    const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+    const mfeJson = JSON.parse(readFileSync(mfeJsonPath, 'utf8')) as {
+      exposes: Record<string, string[]>;
+    };
+    mfeJson.exposes['./ghost'] = [
+      'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.blank.mfe.ghost.v1',
+    ];
+    writeFileSync(mfeJsonPath, JSON.stringify(mfeJson, null, 2), 'utf8');
+
     await runRefused('files', 'Files');
     expect(existsSync(join(workspace, PROJECT_IDENTITY_RELATIVE))).toBe(false);
+  });
+
+  it('refuses a derived pair whose tokens do not match the identity pattern, naming the pair', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~Acme.App.billing.mfe.billing_manifest.v1' },
+        entries: [],
+        extensions: [],
+      },
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('Acme.App');
+    expect(error.message).toContain('Create src-app/mfe_packages/project.json by hand');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('keeps an identity file that already holds the pair and does not rewrite it', async () => {
+    writeSyntheticScaffold(workspace);
+    const identityPath = join(workspace, PROJECT_IDENTITY_RELATIVE);
+    const original = '{ "vendor": "my_org", "package": "my_app" }\n';
+    writeFileSync(identityPath, original, 'utf8');
+
+    const created = await run('files', 'Files');
+    expect(created.identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+    expect(readFileSync(identityPath, 'utf8')).toBe(original);
+    const mfeJson = JSON.parse(
+      readFileSync(join(workspace, 'src-app/mfe_packages/files-mfe/mfe.json'), 'utf8')
+    ) as { manifest: { id: string } };
+    expect(mfeJson.manifest.id.startsWith('gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.')).toBe(true);
   });
 });
 
@@ -778,6 +1016,19 @@ describe('staging', () => {
 
     await runRefused('files', 'Files');
     expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+  });
+
+  it('leaves a leftover staging folder of another run in place', async () => {
+    writeSyntheticScaffold(workspace);
+    const leftover = join(workspace, STAGING_ROOT_RELATIVE, 'another-run');
+    mkdirSync(leftover, { recursive: true });
+    writeFileSync(join(leftover, 'marker.txt'), 'another run is staging here\n', 'utf8');
+
+    await run('files', 'Files');
+
+    expect(existsSync(join(leftover, 'marker.txt'))).toBe(true);
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
+    expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE)).sort()).toEqual(['another-run']);
   });
 
   it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
@@ -825,6 +1076,31 @@ describe('staging', () => {
 });
 
 // ---------------------------------------------------------------------------
+// The title lands trimmed
+// ---------------------------------------------------------------------------
+
+describe('the title lands trimmed', () => {
+  it('stores the title without its surrounding spaces in the label, the locale file and the output line', async () => {
+    writeSyntheticScaffold(workspace);
+    const created = await run('files', '  Files  ');
+
+    const packageDir = join(workspace, 'src-app/mfe_packages/files-mfe');
+    const mfeJson = JSON.parse(readFileSync(join(packageDir, 'mfe.json'), 'utf8')) as {
+      extensions: Array<{ presentation: { label: string } }>;
+    };
+    expect(mfeJson.extensions[0]?.presentation?.label).toBe('Files');
+
+    const en = JSON.parse(
+      readFileSync(join(packageDir, 'src/screens/home/i18n/en.json'), 'utf8')
+    ) as { title: string };
+    expect(en.title).toBe('Files');
+
+    expect(created.menuLabel).toBe('Files');
+    expect(created.lines).toContain('Menu: Files');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Success output
 // ---------------------------------------------------------------------------
 
@@ -841,12 +1117,13 @@ describe('success output', () => {
     const identity = JSON.parse(
       readFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), 'utf8')
     ) as { vendor: string; package: string };
+    expect(isInPreviewPortSequence(created.port)).toBe(true);
     expect(created.lines).toEqual([
       'Created @gears-frontx/files-mfe',
       'Directory: src-app/mfe_packages/files-mfe',
       'Route: /files',
       'Menu: Files',
-      'Preview port: 3010',
+      `Preview port: ${created.port}`,
       `GTS vendor and package: ${identity.vendor}.${identity.package} (${PROJECT_IDENTITY_RELATIVE})`,
       '',
       'Edit: src-app/mfe_packages/files-mfe/src/screens/home/HomeScreen.tsx',
@@ -879,12 +1156,17 @@ describe('success output', () => {
     const identity = JSON.parse(
       readFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), 'utf8')
     ) as { vendor: string; package: string };
-    expect(result.stdout.split('\n')).toEqual([
+    const stdoutLines = result.stdout.split('\n');
+    const portLine = stdoutLines.find((line) => line.startsWith('Preview port: '));
+    if (portLine === undefined) throw new Error('the CLI printed no "Preview port:" line');
+    const port = Number(portLine.slice('Preview port: '.length));
+    expect(isInPreviewPortSequence(port)).toBe(true);
+    expect(stdoutLines).toEqual([
       'Created @gears-frontx/files-mfe',
       'Directory: src-app/mfe_packages/files-mfe',
       'Route: /files',
       'Menu: Files',
-      'Preview port: 3010',
+      `Preview port: ${port}`,
       `GTS vendor and package: ${identity.vendor}.${identity.package} (${PROJECT_IDENTITY_RELATIVE})`,
       '',
       'Next: npm install',
@@ -908,6 +1190,39 @@ describe('success output', () => {
     expect(result.stderr).toContain('kebab');
     expect(result.stderr).toContain('Usage: npm run new:screen -- <slug> "<Title>" [--no-install]');
     expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe'))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The install failure
+// ---------------------------------------------------------------------------
+
+describe('the install failure', () => {
+  it('keeps the package and the identity file, and reports the reason', async () => {
+    writeSyntheticScaffold(workspace);
+    let error: ScreenError | undefined;
+    try {
+      await createScreen({
+        projectRoot: workspace,
+        slug: 'files',
+        title: 'Files',
+        install: true,
+        runInstall: () => {
+          throw new Error('boom');
+        },
+      });
+    } catch (thrown) {
+      if (!(thrown instanceof ScreenError)) throw thrown;
+      error = thrown;
+    }
+    if (error === undefined) throw new Error('Expected the failed install to throw a ScreenError.');
+    expect(error.kind).toBe('install');
+    expect(error.message).toContain(
+      'Created the package, but npm install failed. Fix the cause and run npm install.'
+    );
+    expect(error.message).toContain('boom');
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
+    expect(existsSync(join(workspace, PROJECT_IDENTITY_RELATIVE))).toBe(true);
   });
 });
 
@@ -959,12 +1274,12 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
 
   it('creates two screens that the scanners discover and that share one identity', async () => {
     copyRealScaffold(workspace);
-    await run('files', 'Files');
+    const filesCreated = await run('files', 'Files');
     const filesSnapshot = listPackageFiles(join(workspace, 'src-app/mfe_packages/files-mfe')).map(
       (file) => [relative(join(workspace, 'src-app/mfe_packages/files-mfe'), file), readFileSync(file, 'utf8')]
     );
 
-    await run('settings', 'Settings');
+    const settingsCreated = await run('settings', 'Settings');
 
     const filesDir = join(workspace, 'src-app/mfe_packages/files-mfe');
     const settingsDir = join(workspace, 'src-app/mfe_packages/settings-mfe');
@@ -985,7 +1300,27 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
 
     const discovery = getMFEPackages(join(workspace, 'src-app/mfe_packages'));
     expect(discovery.packages.map((mfe) => mfe.name).sort()).toEqual(['files-mfe', 'settings-mfe']);
-    expect(discovery.packages.map((mfe) => mfe.port).sort((a, b) => a - b)).toEqual([3010, 3020]);
+
+    // The two ports are whatever the machine let the runs take, as long as
+    // both sit in the sequence, differ, and are the ports every reader sees.
+    expect(filesCreated.port).not.toBe(settingsCreated.port);
+    for (const port of [filesCreated.port, settingsCreated.port]) {
+      expect(isInPreviewPortSequence(port)).toBe(true);
+    }
+    expect(discovery.packages.map((mfe) => mfe.port).sort((a, b) => a - b)).toEqual(
+      [filesCreated.port, settingsCreated.port].sort((a, b) => a - b)
+    );
+    for (const [packageDir, created] of [
+      [filesDir, filesCreated],
+      [settingsDir, settingsCreated],
+    ] as const) {
+      const packageJson = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as {
+        scripts: Record<string, string>;
+      };
+      expect(packageJson.scripts.dev).toContain(`--port ${created.port}`);
+      expect(packageJson.scripts.preview).toContain(`--port ${created.port}`);
+      expect(created.lines).toContain(`Preview port: ${created.port}`);
+    }
 
     const idsOf = (mfeJson: Record<string, unknown>): string[] => {
       const manifestId = (mfeJson.manifest as { id: string }).id;

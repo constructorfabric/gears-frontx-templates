@@ -15,7 +15,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 /** The only manifest format this command drives. */
 export const SUPPORTED_FORMAT_VERSION = 1;
@@ -74,10 +74,45 @@ function formatMismatchReason(formatVersion: string): string {
 }
 
 /**
+ * Why the command cannot drive one path entry of the manifest, or undefined
+ * when it can: an absolute path, a path that leaves the scaffold folder, a
+ * glob with a star outside the last segment or two stars in it, or an entry
+ * that resolves to no existing file or folder at all (a typo or a drift
+ * between the manifest and the scaffold would otherwise be skipped silently).
+ * The entry is resolved against the scaffold folder exactly the way the
+ * command resolves it later, so an entry accepted here is one the copy, the
+ * omissions and the substitutions can all use.
+ */
+function scaffoldEntryProblem(scaffoldDir: string, entry: string): string | undefined {
+  if (isAbsolute(entry)) return 'it is an absolute path';
+  const relativeEntry = relative(scaffoldDir, join(scaffoldDir, entry));
+  if (relativeEntry === '..' || relativeEntry.startsWith(`..${sep}`)) {
+    return 'it leaves the scaffold folder';
+  }
+  const segments = entry.split('/');
+  const lastSegment = segments.at(-1) ?? '';
+  if (segments.slice(0, -1).some((segment) => segment.includes('*'))) {
+    return 'it uses "*" outside the last path segment';
+  }
+  if ((lastSegment.match(/\*/g) ?? []).length > 1) {
+    return 'it uses "*" more than once in the last path segment';
+  }
+  if (resolveScaffoldEntry(scaffoldDir, entry).length === 0) {
+    return 'it names no existing file or folder';
+  }
+  return undefined;
+}
+
+/**
  * Reads and validates the manifest at `scaffoldPath`. Every refusal is a
- * precondition failure: the run stops before anything is written.
+ * precondition failure: the run stops before anything is written. The
+ * validation covers every path entry the manifest lists (`files`, `omit` and
+ * `removeJsonKeys[].file`), so an entry this command cannot resolve is
+ * refused with its name before the copy starts.
  */
 export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
+  const scaffoldDir = dirname(scaffoldPath);
+
   if (!existsSync(scaffoldPath)) {
     return {
       ok: false,
@@ -171,6 +206,25 @@ export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
   }
 
   const omit = Array.isArray(body.omit) ? body.omit.map((entry) => String(entry)) : [];
+
+  const listedEntries: Array<{ entry: string; where: string }> = [
+    ...omit.map((entry) => ({ entry, where: 'the omit list' })),
+    ...removeJsonKeys.map(({ file }) => ({ entry: file, where: 'removeJsonKeys' })),
+    ...substitutions.flatMap((substitution) =>
+      substitution.files.map((entry) => ({ entry, where: `the "${substitution.kind}" substitution` }))
+    ),
+  ];
+  for (const { entry, where } of listedEntries) {
+    const problem = scaffoldEntryProblem(scaffoldDir, entry);
+    if (problem !== undefined) {
+      return {
+        ok: false,
+        reason:
+          `The screen scaffold lists "${entry}" in ${where}, which this command refuses: ` +
+          `${problem}. Fix the scaffold's scaffold.json.`,
+      };
+    }
+  }
 
   return {
     ok: true,

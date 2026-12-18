@@ -168,7 +168,7 @@ describe('screen lifecycle', () => {
       extDomainId: 'test-domain',
       extensionId: 'test-instance',
       initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: 'test-theme',
+        [FRONTX_SHARED_PROPERTY_THEME]: 'dark',
         [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'en',
       },
     });
@@ -179,11 +179,13 @@ describe('screen lifecycle', () => {
     render(<>{(renderContent as (b: TestBridge) => React.ReactNode).call(lifecycle, bridge)}</>);
 
     // The real screen (not the probe) renders its minimal content, and the
-    // screen root carries the kit scope mapped from the bridge's theme.
+    // screen root carries the kit scope mapped from the bridge's theme. The
+    // dark theme distinguishes a real read from the light fallback an unknown
+    // or a missing theme also maps to.
     expect(await screen.findByTestId('screen-root')).toBeTruthy();
     expect(screen.getByTestId('screen-title').textContent).toBe('title');
     expect(screen.getByTestId('screen-empty-state').textContent).toBe('empty_state');
-    expect(screen.getByTestId('screen-root').getAttribute('data-theme')).toBe('light');
+    expect(screen.getByTestId('screen-root').getAttribute('data-theme')).toBe('dark');
   });
 
   // `:root` matches no node in a shadow tree, so the kit's tokens only reach its

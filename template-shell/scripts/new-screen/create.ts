@@ -5,22 +5,26 @@
  * The order is the safety story. Every precondition (the scaffold, the
  * arguments' consequences, the port, the identity, the conflicts with the
  * packages the project already has) is checked before the first byte is
- * staged; the copy is staged under `node_modules/.cache/frontx-new-screen/`
- * (outside every workspace glob) and verified there; only a verified copy is
+ * staged; the copy is staged in its own `mkdtempSync` folder under
+ * `node_modules/.cache/frontx-new-screen/` (outside every workspace glob, and
+ * never shared with another run) and verified there; only a verified copy is
  * renamed into `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before
- * the rename leaves the project exactly as it was, and the staging folder is
- * removed in every outcome.
+ * the rename leaves the project exactly as it was, and the run's own staging
+ * folder is removed in every outcome.
  */
 
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  rmdirSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -88,7 +92,10 @@ export interface CreateScreenOptions extends NewScreenArguments {
  * CLI maps the error's kind to an exit code.
  */
 export async function createScreen(options: CreateScreenOptions): Promise<CreatedScreen> {
-  const { projectRoot, slug, title, install } = options;
+  const { projectRoot, slug, install } = options;
+  // The same trim the CLI applies, so the programmatic entry writes the same
+  // label a command-line run with the same words would write.
+  const title = options.title.trim();
 
   // The same validation the CLI applies, so the programmatic entry cannot
   // create a package the command line would have refused.
@@ -105,6 +112,20 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
   const loaded = loadScreenScaffold(scaffoldPath);
   if (!loaded.ok) throw new ScreenError('precondition', loaded.reason);
   const scaffold = loaded.scaffold;
+
+  // A title that carries a `find` string would be written back into the copy
+  // and then read as a leftover the scaffold failed to substitute, blaming a
+  // scaffold that is fine. Refuse the title instead, before anything is staged.
+  for (const substitution of scaffold.substitutions) {
+    if (substitution.find === undefined) continue;
+    if (title.includes(substitution.find)) {
+      throw new ScreenError(
+        'precondition',
+        `The title "${title}" contains "${substitution.find}", a value the scaffold reserves. ` +
+          `Choose another title.`
+      );
+    }
+  }
 
   const missingFind = firstMissingFind(scaffoldDir, scaffold);
   if (missingFind !== undefined) {
@@ -133,31 +154,54 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
 
   const values = computeScreenValues(slug, title, portChoice.port, identity.identity);
   assertNoConflicts(mfePackagesDir, values);
+  assertNoWorkspaceNameConflict(projectRoot, values.packageName);
 
   const stagingRoot = join(projectRoot, STAGING_ROOT_RELATIVE);
-  const stagingDir = join(stagingRoot, `${slug}-mfe`);
+  // One folder per run: two runs of the command never share a staging folder,
+  // so one run's cleanup cannot remove another run's half-copied package.
+  let stagingDir: string | undefined;
   try {
     mkdirSync(stagingRoot, { recursive: true });
-    rmSync(stagingDir, { recursive: true, force: true });
+    stagingDir = mkdtempSync(join(stagingRoot, `${slug}-mfe-`));
     stageScaffoldCopy(scaffoldDir, scaffold, stagingDir);
     applySubstitutions(stagingDir, scaffold, values, title);
     removeJsonKeys(stagingDir, scaffold);
     verifyStagedCopy(stagingDir, scaffold, values);
 
-    renameSync(stagingDir, targetDir);
+    moveStagedCopy(stagingDir, targetDir, slug);
   } finally {
-    // The staging root is this command's own cache territory, so removing it
-    // whole in every outcome (success, refusal, install failure) leaves no
-    // half-copied package anywhere.
-    rmSync(stagingRoot, { recursive: true, force: true });
+    // Only this run's staging folder is removed: the folder was created by
+    // mkdtempSync for this run alone. The staging root stays when another run
+    // still holds its own folder, and is removed when this was the last one.
+    if (stagingDir !== undefined) rmSync(stagingDir, { recursive: true, force: true });
+    try {
+      rmdirSync(stagingRoot);
+    } catch {
+      // The root is not empty (another run is staging) or is already gone.
+    }
   }
 
-  if (!identity.existed) {
-    writeFileSync(
-      join(projectRoot, PROJECT_IDENTITY_RELATIVE),
-      `${JSON.stringify(identity.identity)}\n`,
-      'utf8'
-    );
+  try {
+    // `wx`: the file is created only once. When another run created it after
+    // this run resolved the identity, this run's package was built on a pair
+    // that is now either the project's (keep the file as it is) or a
+    // stranger's (undo this run's package).
+    writeFileSync(join(projectRoot, PROJECT_IDENTITY_RELATIVE), `${JSON.stringify(identity.identity)}\n`, {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
+  } catch (error) {
+    if (errnoCode(error) !== 'EEXIST') throw error;
+    if (!identityFileHolds(join(projectRoot, PROJECT_IDENTITY_RELATIVE), identity.identity)) {
+      // The rename already happened, so undo it: the package was built on a
+      // pair the project's identity file does not name.
+      rmSync(targetDir, { recursive: true, force: true });
+      throw new ScreenError(
+        'precondition',
+        `${PROJECT_IDENTITY_RELATIVE} was created by another run with a different vendor and package. ` +
+          `Run the command again.`
+      );
+    }
   }
 
   if (install) {
@@ -223,16 +267,66 @@ export function successLines(summary: {
   ];
 }
 
+/** The `code` property of a Node.js system error, when it carries one. */
+function errnoCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return undefined;
+}
+
+/** Whether the identity file on disk holds exactly the pair the run built on. */
+function identityFileHolds(identityPath: string, identity: { vendor: string; package: string }): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(identityPath, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return false;
+  const body = parsed as Record<string, unknown>;
+  return body.vendor === identity.vendor && body.package === identity.package;
+}
+
+/**
+ * Moves the verified staged copy into `src-app/mfe_packages`. A plain rename
+ * covers the normal case; when the staging root and the target live on
+ * different mounts (a Docker volume, a dev container) the rename throws
+ * `EXDEV` and the copy is moved file by file instead. Any other failure is
+ * reported as a reason, not as a raw stack.
+ */
+function moveStagedCopy(stagingDir: string, targetDir: string, slug: string): void {
+  try {
+    renameSync(stagingDir, targetDir);
+  } catch (error) {
+    if (errnoCode(error) === 'EXDEV') {
+      cpSync(stagingDir, targetDir, { recursive: true, errorOnExist: true, force: false });
+      rmSync(stagingDir, { recursive: true, force: true });
+      return;
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new ScreenError(
+      'precondition',
+      `Could not move the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
+    );
+  }
+}
+
 /**
  * The port the host dev server serves on, resolved the way `dev:all` resolves
  * it: the FRONTX_VERIFY_HOST_PORT variable, then the project's Vite config,
- * then Vite's own default. A screen never takes this port.
+ * then Vite's own default. A screen never takes this port. A variable the
+ * preflight refuses is refused here too: the run would otherwise pick a port
+ * `dev:all` does not agree with.
  */
 async function resolveHostDevPort(projectRoot: string): Promise<number> {
   const { resolveEnvHostPort, resolveHostPort, viteConfigPort } = await import('../verify-preflight.js');
+  const env = resolveEnvHostPort(process.env);
+  if (env.error !== undefined) throw new ScreenError('precondition', env.error);
   return resolveHostPort({
     flagPort: undefined,
-    envPort: resolveEnvHostPort(process.env).port,
+    envPort: env.port,
     configRoot: projectRoot,
     resolveConfigPort: viteConfigPort,
     scriptName: 'new-screen',
@@ -262,7 +356,15 @@ function assertNoConflicts(
 
   for (const name of names) {
     const packagePath = join(mfePackagesDir, name);
-    if (!statSync(packagePath).isDirectory()) continue;
+    // A dangling entry (a broken symlink, a folder removed mid-run) declares
+    // nothing; skipping it keeps the scan from dying on an unrelated file.
+    let isDirectory: boolean;
+    try {
+      isDirectory = statSync(packagePath).isDirectory();
+    } catch {
+      continue;
+    }
+    if (!isDirectory) continue;
     if (name.startsWith('.')) continue;
 
     const packageJsonPath = join(packagePath, 'package.json');
@@ -313,6 +415,68 @@ function assertNoConflicts(
 }
 
 /**
+ * Refuses a package name the project already uses in a workspace folder
+ * outside `src-app/mfe_packages`: every `<dir>/*` entry of the root
+ * `package.json`'s `workspaces` is scanned for a package.json whose `name`
+ * the new screen would take, so a collision surfaces as a refusal instead of
+ * as a failed `npm install` after the package is already in place. The route
+ * and GTS id checks stay on `src-app/mfe_packages`, whose manifests carry
+ * them.
+ */
+function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string): void {
+  const rootPackageJsonPath = join(projectRoot, 'package.json');
+  if (!existsSync(rootPackageJsonPath)) return;
+  let workspaces: unknown;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(rootPackageJsonPath, 'utf8'));
+    workspaces =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>).workspaces
+        : undefined;
+  } catch {
+    // A root package.json that does not parse is not this command's refusal
+    // to make; npm install reports it on its own terms.
+    return;
+  }
+  if (!Array.isArray(workspaces)) return;
+
+  for (const raw of workspaces) {
+    if (typeof raw !== 'string' || !raw.endsWith('/*')) continue;
+    const directory = raw.slice(0, -2);
+    if (directory === '') continue;
+    let names: string[];
+    try {
+      names = readdirSync(join(projectRoot, directory)).sort();
+    } catch {
+      // A workspace glob with no folder on disk holds no package either.
+      continue;
+    }
+    for (const name of names) {
+      const packageJsonPath = join(projectRoot, directory, name, 'package.json');
+      if (!existsSync(packageJsonPath)) continue;
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+        if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          (parsed as Record<string, unknown>).name === packageName
+        ) {
+          throw new ScreenError(
+            'precondition',
+            `The package name ${packageName} is already taken by ${directory}/${name}/package.json. ` +
+              `Choose another slug.`
+          );
+        }
+      } catch (error) {
+        if (error instanceof ScreenError) throw error;
+        // An unparseable package.json carries a name nobody can match; the
+        // build scanners report it on their own terms.
+      }
+    }
+  }
+}
+
+/**
  * Copies the scaffold into `stagingDir` without the omitted paths and without
  * `node_modules` or `dist` directories at any depth.
  */
@@ -326,6 +490,15 @@ function copyTree(sourceDir: string, targetDir: string, omitted: ReadonlySet<str
   for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
     const source = join(sourceDir, entry.name);
     if (omitted.has(source)) continue;
+    // A link in the scaffold would be copied as the content of whatever it
+    // names (or fail on a dangling one); the scaffold is a plain file tree.
+    if (entry.isSymbolicLink()) {
+      throw new ScreenError(
+        'precondition',
+        `The screen scaffold contains a symbolic link at ${relative(sourceDir, source)}. ` +
+          `Replace it with a real file in the scaffold and its scaffold.json.`
+      );
+    }
     if (entry.isDirectory()) {
       if (entry.name === 'node_modules' || entry.name === 'dist') continue;
       const target = join(targetDir, entry.name);
