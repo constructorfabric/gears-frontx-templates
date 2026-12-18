@@ -601,7 +601,7 @@ function assertNoConflicts(
     // Exact comparison of instance segments: a substring test would make an
     // existing `.v10` instance block the new `.v1`, and any other string that
     // merely contains the new id do the same. An existing id only conflicts
-    // when one of its `~`-separated segments equals the new instance segment.
+    // when its instance segment equals the new instance segment.
     const instances = new Set(collectStringValues(mfeJson).flatMap(collectInstanceSegment));
     for (const id of ids) {
       if (instances.has(id)) {
@@ -659,6 +659,8 @@ function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string)
         continue;
       }
       for (const name of names) {
+        // npm's workspace globs do not match dot folders.
+        if (name.startsWith('.')) continue;
         refuseTakenWorkspaceName(
           join(projectRoot, directory, name, 'package.json'),
           `${directory}/${name}/package.json`,
@@ -905,6 +907,13 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
         `Update the scaffold and its scaffold.json together.`
     );
   }
+  if (!readFileSync(join(stagingDir, 'package.json'), 'utf8').includes(values.previewPort)) {
+    throw new ScreenError(
+      'precondition',
+      `The staged copy's package.json does not carry "${values.previewPort}": the scaffold's ` +
+        `scaffold.json does not substitute the preview port. Update the scaffold and its scaffold.json together.`
+    );
+  }
   const manifest = mfeJson as Record<string, unknown>;
   if ('templateExample' in manifest) {
     throw new ScreenError(
@@ -958,14 +967,15 @@ function collectStringValues(value: unknown): string[] {
 }
 
 /**
- * The instance segment of one GTS id string: the part after the last `~`. A
+ * The instance segment of one GTS id string: the last non-empty part between
+ * `~` separators, so an open reference that ends with `~` still gives it. A
  * string without a `~` is a type id or an unrelated word and names no
  * instance, so it is ignored.
  */
 function collectInstanceSegment(value: string): string[] {
-  const separator = value.lastIndexOf('~');
-  if (separator === -1) return [];
-  return [value.slice(separator + 1)];
+  if (!value.includes('~')) return [];
+  const instance = value.split('~').filter((segment) => segment !== '').at(-1);
+  return instance === undefined ? [] : [instance];
 }
 
 /**

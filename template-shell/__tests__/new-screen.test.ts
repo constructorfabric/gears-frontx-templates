@@ -644,6 +644,40 @@ describe('precondition: existing packages', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
+  it('refuses a slug whose instance an existing open reference (ending with ~) carries', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [],
+        uses: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1~'],
+      },
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain('The GTS id my_org.my_app.mfe.files.v1 is already present');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('does not count a dot folder under a workspace glob as a package', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(
+      join(workspace, 'package.json'),
+      JSON.stringify({ name: 'fixture-project', workspaces: ['packages/*'] }),
+      'utf8'
+    );
+    mkdirSync(join(workspace, 'packages/.saved'), { recursive: true });
+    writeFileSync(
+      join(workspace, 'packages/.saved/package.json'),
+      JSON.stringify({ name: '@gears-frontx/files-mfe' }),
+      'utf8'
+    );
+
+    await run('files', 'Files');
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
+  });
+
   it('skips a dangling entry in src-app/mfe_packages and still creates the package', async () => {
     writeSyntheticScaffold(workspace);
     symlinkSync(
@@ -1408,6 +1442,37 @@ describe('staging', () => {
     expect(error.message).toContain('@gears-frontx/blank-mfe');
     expect(error.message).toContain('@gears-frontx/files-mfe');
     expect(error.message).toContain("the scaffold's scaffold.json does not substitute the package name");
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a staged copy whose preview port was not substituted, before the rename', async () => {
+    writeSyntheticScaffold(workspace);
+    editSyntheticScaffold((scaffold) => {
+      scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== 'preview-port');
+    });
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain("the scaffold's scaffold.json does not substitute the preview port");
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a substitution target under dist, which the copy never takes', async () => {
+    writeSyntheticScaffold(workspace);
+    const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
+    mkdirSync(join(scaffoldDir, 'dist'), { recursive: true });
+    writeFileSync(join(scaffoldDir, 'dist/en.json'), JSON.stringify({ title: 'Home' }), 'utf8');
+    editSyntheticScaffold((scaffold) => {
+      const title = scaffold.substitutions.find((entry) => entry.kind === 'screen-title');
+      title?.files.push('dist/en.json');
+    });
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('dist/en.json');
+    expect(error.message).toContain('the copy never takes dist');
     expect(snapshotTree(workspace)).toEqual(before);
   });
 });

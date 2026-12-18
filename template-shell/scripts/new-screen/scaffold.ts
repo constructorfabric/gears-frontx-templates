@@ -246,6 +246,17 @@ export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
   ];
   for (const { entry, where } of readEntries) {
     for (const file of resolveScaffoldEntry(scaffoldDir, entry)) {
+      const skipped = relative(scaffoldDir, file)
+        .split(sep)
+        .find((segment) => segment === 'node_modules' || segment === 'dist');
+      if (skipped !== undefined) {
+        return {
+          ok: false,
+          reason:
+            `The screen scaffold lists "${entry}" in ${where}, which lies under ${skipped}; ` +
+            `the copy never takes ${skipped}. Fix the scaffold's scaffold.json.`,
+        };
+      }
       const omitted = [...omittedPaths].find(
         (omittedPath) => file === omittedPath || file.startsWith(`${omittedPath}${sep}`)
       );
