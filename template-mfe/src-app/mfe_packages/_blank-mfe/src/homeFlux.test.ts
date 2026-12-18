@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { initHomeEffects } from './effects/homeEffects';
 import { homeSlice } from './slices/homeSlice';
 
-describe('blank-mfe home flux modules', () => {
+describe('screen home flux modules', () => {
   it('exports the expected slice contract', () => {
     expect(homeSlice.name).toBe('_blank/home');
     expect(homeSlice.reducer(undefined, { type: 'unknown' })).toEqual({});

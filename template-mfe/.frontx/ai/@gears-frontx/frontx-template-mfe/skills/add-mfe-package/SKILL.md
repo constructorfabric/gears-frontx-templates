@@ -41,7 +41,9 @@ menu.
 
 - A working, disposable MFE scaffold at `src-app/mfe_packages/_blank-mfe/`: Shadow DOM
   isolation, bridge communication (`ChildMfeBridge`), theme/language shared-property
-  subscriptions, per-MFE i18n, and a Module Federation `vite.config.ts` already wired.
+  subscriptions, per-MFE i18n, a minimal working screen, and a Module Federation
+  `vite.config.ts` already wired. Its `scaffold.json` lists the values a copy
+  replaces.
 - An `mfe.json` holding the manifest `id`, its `entries[]` (plain GTS entities:
   an id plus required shared properties and actions, naming no module), its
   `extensions[]` (domain + presentation metadata for the screen it contributes)
@@ -175,16 +177,14 @@ menu.
 6. **Implement the lifecycle**: `src/lifecycle.tsx` extends `ThemeAwareReactLifecycle`
    from `@gears-frontx/react/mfe`; the MFE's own `init.ts` builds its app instance with
    `createFrontX().use(effects()).use(queryCacheShared()).use(mock()).build()` so it
-   joins the host's shared `QueryClient` without owning a second one. Each API
-   service gets one service-level test beside its mock-map test, modelled on
-   `_blank-mfe/src/api/_BlankApiService.test.ts`: `attachRegisteredRestMocks(service)`,
-   then each endpoint's `fetch()`, asserting the mocked payload. Mock mode is on
+   joins the host's shared `QueryClient` without owning a second one. The scaffold
+   ships no API service: when the screen needs one, model it on `demo-mfe`'s
+   `src/api/AccountsApiService.ts` with its mock map, and give it a service-level test
+   beside the map test (`demo-mfe` drives its service test through the shared
+   `describeAccountsApiServiceContract` helper from `@frontx-test-utils`).
+   Mock mode is on
    by default when the app runs on localhost, so a screen with a mock for each
-   call works with no backend. A screen that uses `useApiMutation` needs that
-   hook mocked in the scaffold's `HomeScreen.test.tsx` and `lifecycle.test.tsx`
-   beside the existing `useApiQuery` mock. A map test only
-   calls the factory, so a key that misses the URL the service really sends
-   passes it while the screen renders empty.
+   call works with no backend.
 
    A file the person picks stays in the browser unless the task names a backend: read it with the File API, and show a video or audio file with a native `<video>` or `<audio>` element and `URL.createObjectURL` (revoke the address on unmount). Mock only JSON endpoints in the mock map: a mock cannot hold a file body.
 7. **Build the screen's UI from `@gears-frontx/ui-kit`**: the shell installs the
@@ -209,13 +209,11 @@ menu.
    that skill's `references/generate.md` and its design contract govern how the
    screen is generated: follow them. If none is installed, say so in the plan: the screen is being generated
    without a design contract.
-   Replace the scaffold's `HomeScreen` content wholesale: its "Bridge Info"
-   card (domain id, instance id, theme, language) is scaffold demo residue,
-   the screen equivalent of the `templateExample` flag — a shipped screen
-   that still renders it is a defect. Keep the lifecycle wiring the scaffold
-   demonstrates; drop the demo markup and its i18n keys, and add the
-   replacement keys to every locale file the scaffold ships
-   (`src/screens/home/i18n/*.json`) — the key sets must stay identical across
+   Replace the scaffold's `HomeScreen` content: the scaffold's screen is a minimal
+   working screen (one heading, one empty-state paragraph) and the replacement is
+   the real screen. Keep the lifecycle wiring the scaffold
+   demonstrates; add the replacement keys to every locale file the scaffold ships
+   (`src/screens/home/i18n/*.json`) - the key sets must stay identical across
    locales, or non-default locales render missing-translation placeholders.
    One runtime fact to build against: under `dev:all` the MFEs are served
    from a production build (`vite build && vite preview`), so
@@ -224,39 +222,36 @@ menu.
    only the host app runs on a true dev server.
 
    Not all of the scaffold's tests are example content: `HomeScreen.test.tsx`
-   and `lifecycle.test.tsx` also cover plumbing that outlives the screen, so
+   and `lifecycle.test.tsx` cover plumbing that outlives the screen, so
    replace only the cases that assert what is being replaced.
    Replaced with the screen:
-   - `HomeScreen.test.tsx`: "renders bridge-provided values and API status
-     data", "renders the API error message when the status call fails",
-     "announces a busy region instead of bridge values before translations are
-     ready", "announces a busy region beside the bridge values while the API
-     request is pending".
+   - `HomeScreen.test.tsx`: "renders the translated title and the empty state
+     text".
    - `lifecycle.test.tsx`: "renders the real home screen with the provided
-     bridge", and the example status payload its `beforeEach` supplies for it.
-   Kept, and they must keep passing:
-   - `HomeScreen.test.tsx`: "scopes the screen to the kit dark tokens for
-     every dark host theme and to light otherwise", "re-reads current
-     properties when the host swaps the bridge instance", "reacts to bridge
-     property updates and unsubscribes on unmount", "sets the host direction
-     from the primary subtag of a region-tagged language", "%s keeps the cold
-     loading frame as tall as the screen slot". The first asserts that the
+     bridge".
+   Kept, and they must keep passing (re-point a kept case's queries at the new
+   screen rather than deleting the case when its old assertion target is gone):
+   - `HomeScreen.test.tsx`: "announces a busy region instead of content before
+     translations are ready", "%s keeps the cold loading frame as tall as the
+     screen slot", "scopes the screen to the kit dark tokens for every dark
+     host theme and to light otherwise", "re-reads current properties when the
+     host swaps the bridge instance", "reacts to bridge property updates and
+     unsubscribes on unmount", "sets the host direction from the primary
+     subtag of a region-tagged language", "keeps the fallback language when
+     the host sends a non-string one". The theme-scope case asserts that the
      screen root's `data-theme` is `dark` for each dark host theme the host
      registers (`dark`, `dracula`, `dracula-large`) and `light` for the light
      themes and for an identifier the host never registers (the lifecycle
      stamps the same kit scope on the shadow host); "re-reads current
      properties when the host swaps the bridge instance" and "sets the host
-     direction from the primary subtag of a region-tagged language" query the
-     scaffold's `screen-theme` and `screen-language` testids, while "reacts to
-     bridge property updates and unsubscribes on unmount" matches the rendered
-     theme and language values with `findByText`/`getByText`; all three also
-     assert the host direction (`host.dir`), so re-point those queries at the
-     new screen rather than deleting the cases. The theme-scope case also
-     waits on the scaffold's domain-id text (`findByText(TEST_DOMAIN_ID)`)
-     before asserting `data-theme`; re-point that wait at the new screen too
-     (for example the `screen-root` testid). The `it.each` case asserts the
-     loading root keeps a `min-height` of `100%` of the screen slot; when the
-     new screen keeps the hook's loading branch, add it to that table.
+     direction from the primary subtag of a region-tagged language" read the
+     root's `data-theme` attribute and the host direction (`host.dir`), and
+     the language cases read `host.dir` too, so re-point those queries at the
+     new screen rather than deleting the cases. The theme-scope case waits on
+     the `screen-root` testid before asserting `data-theme`. The `it.each`
+     case asserts the loading root keeps a `min-height` of `100%` of the
+     screen slot; when the new screen keeps the hook's loading branch, add it
+     to that table.
    - `lifecycle.test.tsx`: every other case - app binding, token re-anchoring,
      base mount, and the eight host-scope cases (light, dark, theme change after
      unmount, duplicate mount, second container, missing theme, non-string
@@ -272,41 +267,26 @@ menu.
    - `index.html`: `<title>Blank MFE Remote</title>`.
    - `mfe.json`: the `/blank-home` route and the `Blank Home` label; step 5
      rewrites the IDs around them.
-   - `src/init.ts`, `src/api/_BlankApiService.test.ts`, `src/api/mocks.test.ts`
-     and `src/shared/useScreenTranslations.test.tsx`: the
-     `@cpt-dod:...-blank-mfe-tests:p1` marker at the top of each file (point it
-     at the new package's own test-generation DOD, or delete it).
-   - `src/lifecycle.tsx`: the `BlankMfeLifecycle` class name.
-   - `src/lifecycle.test.tsx`: `describe('blank-mfe lifecycle')`, the
-     `mfeApp: { id: 'blank-mfe-app' }` fixture and its assertion, the
-     `blank-domain`, `blank-instance` and `blank-theme` ids, and the
-     `'Blank MFE query example is active.'` message; the kept cases re-point
-     them at the new screen.
-   - `src/init.test.ts`: `describe('_blank-mfe init')`, `'blank-mfe-app'` and
-     `'_blank/home'`.
-   - `src/homeFlux.test.ts`: `describe('blank-mfe home flux modules')` and
+   - `src/lifecycle.tsx`: the `ScreenLifecycle` class name.
+   - `src/lifecycle.test.tsx`: `describe('screen lifecycle')`, the
+     `mfeApp: { id: 'blank-mfe-app' }` fixture and its assertion, and the
+     `test-domain`, `test-instance` and `test-theme` ids; the kept cases
+     re-point them at the new screen.
+   - `src/init.test.ts`: `describe('screen package init')`, `'blank-mfe-app'`
+     and `'_blank/home'`.
+   - `src/homeFlux.test.ts`: `describe('screen home flux modules')` and
      `'_blank/home'`.
    - `src/slices/homeSlice.ts`: the `'_blank/home'` slice name and its state key.
-   - `src/api/_BlankApiService.ts` and `src/api/_BlankApiService.test.ts`: the
-     `_BlankApiService` file and class names, the `'/api/blank'` base URL, and
-     the `inst-blank-descriptors` markers around the endpoint descriptors.
-     Neither file holds a mock class; the mock classes live in the tests that
-     mock the service, below.
-   - `src/api/mocks.ts` and `src/api/mocks.test.ts`: `blankMockMap`,
-     `GetBlankStatusResponse`, the `'GET /api/blank/status'` mock key, the test
-     title that names the blank template, and the query-example message.
-   - `src/api/types.ts`: `GetBlankStatusResponse`.
-   - `src/init.ts`, `src/screens/home/HomeScreen.tsx` and the tests that mock
-     it: the `_BlankApiService` import, `vi.mock` path and service lookup,
-     which follow the file rename. Each mock factory names its class itself:
-     `MockBlankApiService` in `src/lifecycle.test.tsx` and
-     `src/screens/home/HomeScreen.test.tsx`, and `BlankApiService` (no `Mock`
-     prefix) in `src/init.test.ts`. Those are the factories' own names, not the
-     service's, so rename each with its file.
 
-   Comments that use `blank` as prose (the in-file headers, the shared-module
-   duplication notes, the verb to blank a screen) are not identity strings:
-   nothing resolves them at build or run time.
+   Most of those literals are listed, with their kinds, in the scaffold's own
+   `scaffold.json` (the package name, the preview port, the GTS id instances,
+   the route, the menu label, the html title, the slice name, the app id, and
+   the screen title as a JSON key over the locale files); a copy that replaces
+   exactly those values needs no further identity hunting. The guard
+   `scripts/blank-mfe-scaffold.test.mjs` at the repository root keeps the
+   list true: it fails when the scaffold carries a `blank` literal that no
+   substitution in `scaffold.json` covers, so a new identity string in the
+   scaffold has to be added there.
 8. **Build the shell's packages before the first package check** - run
    `npm run build:packages` once at the project root (the applied shell)
    before the initial `type-check`, `test:unit` or `build` of the new MFE. The

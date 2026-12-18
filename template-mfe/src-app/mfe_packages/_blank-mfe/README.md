@@ -1,14 +1,22 @@
 # Blank MFE Template
 
-This is a template for creating new FrontX Microfrontend packages. It provides a complete, working MFE structure with:
+This is a template for creating new FrontX Microfrontend packages. It provides a minimal, working screen package with:
 
 - Shadow DOM isolation
 - Bridge communication with the host
 - Theme and language property subscriptions
 - MFE-local i18n with 36 language files
-- Components from `@gears-frontx/ui-kit`, styled from its design tokens
+- A kit-styled screen component (`@gears-frontx/ui-kit`, styled from its design tokens)
 - TypeScript strict mode
 - Module Federation setup
+
+The screen it ships is deliberately minimal: one heading and one empty-state
+paragraph inside the lifecycle's theme and translation wiring. A worked API
+example (service, endpoint types, mocks and screens) lives in `demo-mfe`.
+`scaffold.json` beside this file lists, in machine-readable form, the values
+that change in a copy (the package name, the port, the GTS id instances, the
+route, the menu label, the html title, the slice name, the app id and the
+screen title).
 
 ## How to Use This Template
 
@@ -99,7 +107,7 @@ The screen opens at `/?screen=your-route`; the pathname (`/your-route`) selects 
 
 Edit `src/screens/home/HomeScreen.tsx`:
 - Rename the component if needed
-- Add your business logic
+- Replace the heading and the empty-state paragraph with your business logic
 - Compose the UI from `@gears-frontx/ui-kit` components, and put screen-local
   layout in `HomeScreen.module.css` using the kit's tokens (see
   [Styling](#styling))
@@ -107,7 +115,7 @@ Edit `src/screens/home/HomeScreen.tsx`:
 ### 5. Update Translations
 
 Edit the i18n files in `src/screens/home/i18n/`:
-- Update the `title` and `description` keys for all 36 language files
+- Update the `title` and `empty_state` keys for all 36 language files
 - Add any additional translation keys your screen needs
 - Ensure all keys used in `t()` calls exist in the translation files
 
@@ -137,12 +145,13 @@ _blank-mfe/
 ├── vite.config.ts            # Framework plugin + vitePluginMfeGts (federation and build settings are the plugin's; exposes are declared here)
 ├── vitest.config.ts          # Test config, on the shell's shared MFE base
 ├── mfe.json                  # MFE manifest, entries, and extensions
+├── scaffold.json             # The values that change in a copy of this scaffold
 ├── README.md                 # This file
 └── src/
     ├── lifecycle.tsx         # MFE lifecycle: shadow-root styling + screen render
-    ├── init.ts               # MFE app composition (services, slices, effects)
+    ├── init.ts               # MFE app composition (slices, effects)
     ├── shellContract.ts      # Shell contract ids this MFE uses, declared locally (an MFE never imports shell code)
-    ├── api/                  # MFE-local API service, endpoint types, mocks, own RestMockPlugin copy
+    ├── api/                  # Own RestMockPlugin copy, for the service a real screen adds (a worked API example lives in demo-mfe)
     ├── actions/              # Action creators
     ├── events/               # Event definitions
     ├── effects/              # Effect handlers

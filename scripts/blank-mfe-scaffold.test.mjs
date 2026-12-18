@@ -1,0 +1,169 @@
+/**
+ * Guard for the `_blank-mfe` copy-from scaffold and its `scaffold.json`.
+ *
+ * `scaffold.json` is the machine-readable list of the values a copy of the
+ * scaffold has to replace to become another package (the package name, the
+ * preview port, the GTS id instances, the route, the menu label, the html
+ * title, the slice name, the app id) and of the JSON keys rewritten per locale
+ * (the screen title). It also lists the files a copy drops (the scaffold's own
+ * README and this manifest) and the manifest keys it strips.
+ *
+ * This guard keeps that list true:
+ * - the manifest parses and carries `formatVersion: 1`;
+ * - every path it names resolves to at least one existing file in the scaffold;
+ * - every literal `find` occurs at least once in each file it is listed for;
+ * - `screen-title` matches only JSON files that carry the key;
+ * - `mfe.json` still declares `templateExample: true` (what keeps the scaffold
+ *   itself out of a running application);
+ * - and the leak check: outside the omitted files, no file of the scaffold
+ *   contains the string `blank` (case-insensitive) anywhere that is not
+ *   covered by a substitution listed for that file. Implemented by deleting
+ *   every listed `find` string from the file text in memory and asserting the
+ *   remainder is clean - so a new `blank` literal in the scaffold fails here
+ *   until it is either renamed or added to the substitutions with a kind.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const SCAFFOLD_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'template-mfe',
+  'src-app',
+  'mfe_packages',
+  '_blank-mfe'
+);
+
+const scaffoldManifest = JSON.parse(readFileSync(path.join(SCAFFOLD_DIR, 'scaffold.json'), 'utf8'));
+
+/**
+ * Resolve one scaffold-relative path entry to the files it names. A `*` in the
+ * last path segment is the only glob allowed; it expands against the
+ * directory's own entries.
+ */
+function resolveEntry(entry) {
+  const absolute = path.join(SCAFFOLD_DIR, entry);
+  const lastSegment = entry.split('/').at(-1);
+  if (lastSegment.includes('*')) {
+    if ((lastSegment.match(/\*/g) ?? []).length !== 1) {
+      throw new Error(`entry ${entry} carries more than one glob star`);
+    }
+    const directory = path.dirname(absolute);
+    const pattern = new RegExp(
+      `^${lastSegment.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.*)')}$`
+    );
+    return readdirSync(directory)
+      .filter((name) => pattern.test(name))
+      .map((name) => path.join(directory, name));
+  }
+  return existsSync(absolute) ? [absolute] : [];
+}
+
+function listAllFiles(directory) {
+  const found = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const absolute = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...listAllFiles(absolute));
+    } else {
+      found.push(absolute);
+    }
+  }
+  return found;
+}
+
+const allScaffoldFiles = listAllFiles(SCAFFOLD_DIR);
+const omittedAbsolute = new Set(
+  (scaffoldManifest.omit ?? []).flatMap((entry) => resolveEntry(entry))
+);
+
+describe('_blank-mfe scaffold.json', () => {
+  it('parses and declares format version 1', () => {
+    expect(scaffoldManifest.formatVersion).toBe(1);
+  });
+
+  it('resolves every listed path to at least one existing file', () => {
+    const entries = [
+      ...(scaffoldManifest.omit ?? []),
+      ...(scaffoldManifest.removeJsonKeys ?? []).map((entry) => entry.file),
+      ...scaffoldManifest.substitutions.flatMap((entry) => entry.files ?? []),
+    ];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      const resolved = resolveEntry(entry);
+      expect(resolved, `path ${entry} resolves to no file`).not.toHaveLength(0);
+    }
+  });
+
+  it('finds every literal find string in each file it is listed for', () => {
+    for (const substitution of scaffoldManifest.substitutions) {
+      if (substitution.find === undefined) {
+        continue;
+      }
+      for (const entry of substitution.files) {
+        for (const file of resolveEntry(entry)) {
+          const text = readFileSync(file, 'utf8');
+          expect(
+            text.includes(substitution.find),
+            `${substitution.kind}: ${substitution.find} not found in ${path.relative(SCAFFOLD_DIR, file)}`
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('matches screen-title only against JSON files carrying the key', () => {
+    const titleSubstitutions = scaffoldManifest.substitutions.filter(
+      (entry) => entry.kind === 'screen-title'
+    );
+    expect(titleSubstitutions).toHaveLength(1);
+    const [titleSubstitution] = titleSubstitutions;
+    expect(titleSubstitution.jsonKey).toBe('title');
+    expect(titleSubstitution.find).toBeUndefined();
+
+    const matched = titleSubstitution.files.flatMap((entry) => resolveEntry(entry));
+    expect(matched.length).toBeGreaterThanOrEqual(36);
+    for (const file of matched) {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      expect(typeof parsed[titleSubstitution.jsonKey], `${file} carries no title key`).toBe(
+        'string'
+      );
+    }
+  });
+
+  it('mfe.json still declares the scaffold as a template example', () => {
+    const mfeManifest = JSON.parse(readFileSync(path.join(SCAFFOLD_DIR, 'mfe.json'), 'utf8'));
+    expect(mfeManifest.templateExample).toBe(true);
+  });
+
+  it('leaves no blank string outside the substitutions and the omitted files', () => {
+    const findsByFile = new Map();
+    for (const substitution of scaffoldManifest.substitutions) {
+      if (substitution.find === undefined) {
+        continue;
+      }
+      for (const entry of substitution.files) {
+        for (const file of resolveEntry(entry)) {
+          const finds = findsByFile.get(file) ?? [];
+          finds.push(substitution.find);
+          findsByFile.set(file, finds);
+        }
+      }
+    }
+
+    for (const file of allScaffoldFiles) {
+      if (omittedAbsolute.has(file)) {
+        continue;
+      }
+      let text = readFileSync(file, 'utf8');
+      for (const find of findsByFile.get(file) ?? []) {
+        text = text.split(find).join('');
+      }
+      const relative = path.relative(SCAFFOLD_DIR, file);
+      const leftovers = [...text.matchAll(/blank/gi)].map((match) => match[0]);
+      expect(leftovers, `${relative} carries an unlisted blank literal`).toEqual([]);
+    }
+  });
+});

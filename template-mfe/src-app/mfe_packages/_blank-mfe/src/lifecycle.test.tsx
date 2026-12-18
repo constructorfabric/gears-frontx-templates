@@ -1,4 +1,4 @@
-// The add-mfe-package skill (step 7) lists which cases here go with the example screen and which must keep passing.
+// The add-mfe-package skill (step 7) lists which cases here go with the screen and which must keep passing.
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,13 +11,7 @@ type TestBridge = BridgeFixture['bridge'];
 type TestApp = { id: string };
 
 const superMountSpy = vi.fn();
-const {
-  getServiceMock,
-  useApiQueryMock,
-  useScreenTranslationsMock,
-} = vi.hoisted(() => ({
-  getServiceMock: vi.fn(),
-  useApiQueryMock: vi.fn(),
+const { useScreenTranslationsMock } = vi.hoisted(() => ({
   useScreenTranslationsMock: vi.fn(),
 }));
 
@@ -32,17 +26,6 @@ const homeScreenProbe = vi.hoisted(() => ({
   active: false,
   recorded: [] as Array<unknown>,
 }));
-
-vi.mock('@gears-frontx/react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@gears-frontx/react')>();
-  return {
-    ...actual,
-    apiRegistry: {
-      getService: getServiceMock,
-    },
-    useApiQuery: useApiQueryMock,
-  };
-});
 
 vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@gears-frontx/react/mfe')>();
@@ -80,14 +63,6 @@ vi.mock('@gears-frontx/react/mfe', async (importOriginal) => {
 
 vi.mock('./init', () => ({
   mfeApp: { id: 'blank-mfe-app' },
-}));
-
-vi.mock('./api/_BlankApiService', () => ({
-  _BlankApiService: class MockBlankApiService {
-    static {
-      void 0;
-    }
-  },
 }));
 
 vi.mock('./shared/useScreenTranslations', () => ({
@@ -132,8 +107,8 @@ function createThemeBridgeFake(initialTheme: unknown) {
   let theme = initialTheme;
   return {
     bridge: {
-      extDomainId: 'blank-domain',
-      extensionId: 'blank-instance',
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
       getProperty: (propertyName: string) =>
         propertyName === FRONTX_SHARED_PROPERTY_THEME && theme !== undefined
           ? { id: propertyName, value: theme }
@@ -154,7 +129,7 @@ function createThemeBridgeFake(initialTheme: unknown) {
   };
 }
 
-describe('blank-mfe lifecycle', () => {
+describe('screen lifecycle', () => {
   /*
    * Containers this suite mounted on the shared singleton lifecycle. The
    * singleton keeps one theme subscription, so afterEach unmounts every
@@ -163,18 +138,7 @@ describe('blank-mfe lifecycle', () => {
   const mountedContainers: Array<Element | ShadowRoot> = [];
 
   beforeEach(() => {
-    getServiceMock.mockReturnValue({ getStatus: { type: 'status' } });
     useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
-    useApiQueryMock.mockReturnValue({
-      data: {
-        message: 'Blank MFE query example is active.',
-        generatedAt: '2026-03-23T12:00:00.000Z',
-        capabilities: ['query-key-factory'],
-      },
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
     homeScreenProbe.recorded.length = 0;
   });
 
@@ -201,10 +165,10 @@ describe('blank-mfe lifecycle', () => {
     const lifecycle = module.default;
     const renderContent = Reflect.get(lifecycle, 'renderContent');
     const { bridge } = createMfeBridgeFixture({
-      extDomainId: 'blank-domain',
-      extensionId: 'blank-instance',
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
       initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: 'blank-theme',
+        [FRONTX_SHARED_PROPERTY_THEME]: 'test-theme',
         [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'en',
       },
     });
@@ -214,12 +178,12 @@ describe('blank-mfe lifecycle', () => {
     // called with the lifecycle as its receiver.
     render(<>{(renderContent as (b: TestBridge) => React.ReactNode).call(lifecycle, bridge)}</>);
 
-    expect(await screen.findByText('blank-domain')).toBeTruthy();
-    expect(screen.getByText('blank-instance')).toBeTruthy();
-    expect(screen.getByText('blank-theme')).toBeTruthy();
-    expect(
-      screen.getByText((content) => content.includes('Blank MFE query example is active.'))
-    ).toBeTruthy();
+    // The real screen (not the probe) renders its minimal content, and the
+    // screen root carries the kit scope mapped from the bridge's theme.
+    expect(await screen.findByTestId('screen-root')).toBeTruthy();
+    expect(screen.getByTestId('screen-title').textContent).toBe('title');
+    expect(screen.getByTestId('screen-empty-state').textContent).toBe('empty_state');
+    expect(screen.getByTestId('screen-root').getAttribute('data-theme')).toBe('light');
   });
 
   // `:root` matches no node in a shadow tree, so the kit's tokens only reach its
@@ -247,8 +211,8 @@ describe('blank-mfe lifecycle', () => {
     };
     const container = document.createElement('div');
     const { bridge } = createMfeBridgeFixture({
-      extDomainId: 'blank-domain',
-      extensionId: 'blank-instance',
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
     });
 
     lifecycle.mount(container, bridge);

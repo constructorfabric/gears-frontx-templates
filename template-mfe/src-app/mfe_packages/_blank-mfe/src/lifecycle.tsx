@@ -24,7 +24,7 @@ import { HomeScreen } from './screens/home/HomeScreen';
  */
 const kitThemeCssForShadowRoot = anchorKitThemeOnShadowHost(kitThemeCss);
 
-class BlankMfeLifecycle extends ThemeAwareReactLifecycle {
+class ScreenLifecycle extends ThemeAwareReactLifecycle {
   /*
    * The container the current mount handed over, cleared again at unmount.
    * The base class renders the screen during super.mount(), so renderContent
@@ -154,4 +154,4 @@ class BlankMfeLifecycle extends ThemeAwareReactLifecycle {
  * moduleFactory() which returns this module, then validates it
  * has mount/unmount methods.
  */
-export default new BlankMfeLifecycle();
+export default new ScreenLifecycle();

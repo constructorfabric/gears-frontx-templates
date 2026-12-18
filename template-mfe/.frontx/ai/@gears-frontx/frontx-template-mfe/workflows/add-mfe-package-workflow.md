@@ -103,12 +103,10 @@ each step names the concrete command or file template-mfe ships.
    - Keep `src/lifecycle.tsx` extending `ThemeAwareReactLifecycle`; keep `init.ts`'s
      plugin chain (`effects()`, `queryCacheShared()`, `mock()`) unless the new MFE has
      a documented reason to diverge.
-   - Give each API service one service-level test beside its mock-map test,
-     modelled on `_blank-mfe/src/api/_BlankApiService.test.ts`
-     (`attachRegisteredRestMocks(service)`, then each endpoint's `fetch()`,
-     asserting the mocked payload). A map test only calls the factory, so a key
-     that misses the URL the service really sends passes it while the screen
-     renders empty.
+   - When the screen needs an API service, model it on `demo-mfe`'s
+     `src/api/AccountsApiService.ts` with its mock map, and give it a service-level
+     test beside the map test (`demo-mfe` drives its service test through the shared
+     `describeAccountsApiServiceContract` helper from `@frontx-test-utils`).
 
 7. **Build the shell's packages before the first package check**
    Run this once at the project root (the applied shell), before the first

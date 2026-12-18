@@ -6,8 +6,6 @@ const createFrontX = vi.fn(() => ({
   use,
 }));
 const registerSlice = vi.fn();
-const register = vi.fn();
-const initialize = vi.fn();
 const effects = vi.fn(() => 'effects-plugin');
 const queryCacheShared = vi.fn(() => 'query-cache-shared-plugin');
 const mock = vi.fn(() => 'mock-plugin');
@@ -15,21 +13,9 @@ const mock = vi.fn(() => 'mock-plugin');
 vi.mock('@gears-frontx/react', () => ({
   createFrontX,
   registerSlice,
-  apiRegistry: {
-    register,
-    initialize,
-  },
   effects,
   mock,
   queryCacheShared,
-}));
-
-vi.mock('./api/_BlankApiService', () => ({
-  _BlankApiService: class BlankApiService {
-    static {
-      void 0;
-    }
-  },
 }));
 
 vi.mock('./slices/homeSlice', () => ({
@@ -40,7 +26,7 @@ vi.mock('./effects/homeEffects', () => ({
   initHomeEffects: vi.fn(),
 }));
 
-describe('_blank-mfe init', () => {
+describe('screen package init', () => {
   afterEach(() => {
     vi.clearAllMocks();
     vi.resetModules();
@@ -48,7 +34,7 @@ describe('_blank-mfe init', () => {
     build.mockReturnValue({ id: 'blank-mfe-app' });
   });
 
-  it('registers services before build and registers slices after build', async () => {
+  it('registers slices after build', async () => {
     use.mockImplementation(() => ({ use, build }));
     const expectedApp = { id: 'blank-mfe-app' };
     build.mockReturnValue(expectedApp);
@@ -56,8 +42,6 @@ describe('_blank-mfe init', () => {
     const { initHomeEffects } = await import('./effects/homeEffects');
     const module = await import('./init');
 
-    expect(register).toHaveBeenCalledTimes(1);
-    expect(initialize).toHaveBeenCalledTimes(1);
     expect(createFrontX).toHaveBeenCalledTimes(1);
     expect(effects).toHaveBeenCalledTimes(1);
     expect(queryCacheShared).toHaveBeenCalledTimes(1);

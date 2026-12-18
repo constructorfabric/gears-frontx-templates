@@ -1,13 +1,11 @@
 import React, { useRef } from 'react';
 import type { ChildMfeBridge } from '@gears-frontx/react/mfe';
 import { useSharedProperty } from '@gears-frontx/react/mfe';
-import { useApiQuery, apiRegistry } from '@gears-frontx/react';
-import { Card, CardContent, CardHeader, CardTitle, Skeleton } from '@gears-frontx/ui-kit';
+import { Skeleton } from '@gears-frontx/ui-kit';
 import { useScreenTranslations } from '../../shared/useScreenTranslations';
 import { useHostDirection } from '../../shared/useHostDirection';
 import { kitThemeScopeFor } from '../../shared/kitThemeScope';
 import { DEFAULT_THEME_ID } from '../../shared/readBridgeProperty';
-import { _BlankApiService } from '../../api/_BlankApiService';
 import styles from './HomeScreen.module.css';
 import { FRONTX_SHARED_PROPERTY_THEME, FRONTX_SHARED_PROPERTY_LANGUAGE } from '../../shellContract';
 
@@ -25,23 +23,19 @@ interface HomeScreenProps {
 }
 
 /**
- * Home Screen for the Blank MFE template.
+ * The screen this package contributes.
  *
- * This is a template component that demonstrates:
+ * It is a minimal working screen - one heading and one empty-state paragraph -
+ * kept working by the plumbing it demonstrates:
  * - Shadow DOM isolation
  * - Bridge communication with the host
  * - Theme property subscription
  * - Language property subscription
  * - MFE-local i18n with dynamic translation loading
- * - Components from @gears-frontx/ui-kit, styled from its design tokens
+ * - A component from @gears-frontx/ui-kit, styled from its design tokens
  *
- * To use this template:
- * 1. Copy the entire _blank-mfe directory to a new name
- * 2. Update all placeholder IDs in mfe.json
- * 3. Update package.json name and port
- * 4. Update vite.config.ts name
- * 5. Customize this component for your use case
- * 6. Add/modify translation files as needed
+ * Replace the heading and the paragraph with the real screen; keep the wiring.
+ * `scaffold.json` beside this file lists the values that change in a copy.
  */
 export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -51,14 +45,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
   const language = typeof sharedLanguage === 'string' ? sharedLanguage : 'en';
   useHostDirection(containerRef, language);
 
-  const service = apiRegistry.getService(_BlankApiService);
   const { t, loading } = useScreenTranslations(languageModules, bridge);
-  const {
-    data: statusData,
-    isLoading: isStatusLoading,
-    isError: isStatusError,
-    error: statusError,
-  } = useApiQuery(service.getStatus);
 
   const kitThemeScope = kitThemeScopeFor(theme);
 
@@ -71,7 +58,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
    * `screen-root` is present in every branch, so a run has one node to wait for
    * before deciding which state the screen settled into. Every screen copied
    * from this scaffold inherits the contract: keep a `screen-<control>` testid
-   * on each interactive control and on the status region, and rename the id
+   * on each interactive control and on each state region, and rename the id
    * with the control rather than dropping it.
    */
 
@@ -91,44 +78,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
           <Skeleton className={styles.placeholderTitle} />
           <Skeleton className={styles.placeholderLine} />
         </div>
-        <Card>
-          <CardContent>
-            <div className={styles.placeholders}>
-              <Skeleton className={styles.placeholderLine} />
-              <Skeleton className={styles.placeholderLine} />
-              <Skeleton className={styles.placeholderLineShort} />
-            </div>
-          </CardContent>
-        </Card>
       </div>
-    );
-  }
-
-  let statusCardBody: React.ReactNode;
-  if (isStatusLoading) {
-    statusCardBody = (
-      <div
-        role="status"
-        aria-busy="true"
-        className={styles.placeholders}
-        data-testid="screen-status-loading"
-      >
-        <Skeleton className={styles.placeholderLine} />
-        <Skeleton className={styles.placeholderLineShort} />
-        <Skeleton className={styles.placeholderBlock} />
-      </div>
-    );
-  } else if (isStatusError) {
-    statusCardBody = (
-      <p className={styles.error} data-testid="screen-status-error">
-        {statusError?.message}
-      </p>
-    );
-  } else {
-    statusCardBody = (
-      <pre className={styles.payload} data-testid="screen-status-payload">
-        {JSON.stringify(statusData, null, 2)}
-      </pre>
     );
   }
 
@@ -143,59 +93,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
         <h1 className={styles.title} data-testid="screen-title">
           {t('title')}
         </h1>
-        <p className={styles.description}>{t('description')}</p>
+        <p className={styles.description} data-testid="screen-empty-state">
+          {t('empty_state')}
+        </p>
       </div>
-
-      {/*
-        Card spaces its slots with `gap: var(--card-spacing)` declared on the
-        card root, so that rhythm only ever falls between Card's DIRECT
-        children — the slots below stay directly under <Card>. A wrapper around
-        them (`<Card><form>…slots…</form></Card>`, the shape a form screen
-        invites) leaves the card a single child and the gap applies to nothing,
-        while the slots' horizontal padding still lands because the kit sets it
-        through descendant rules (`.card .cardContent`) — half-correct spacing
-        reads as a small visual glitch rather than as the composition mistake
-        it is. A form goes inside a slot; README "Styling" carries the shape.
-      */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2 className={styles.sectionTitle}>{t('bridge_info')}</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className={styles.definitions}>
-            <div>
-              <dt className={styles.term}>{t('domain_id')}</dt>
-              <dd className={styles.value} data-testid="screen-domain-id">
-                {bridge.extDomainId}
-              </dd>
-            </div>
-            <div>
-              <dt className={styles.term}>{t('instance_id')}</dt>
-              <dd className={styles.value} data-testid="screen-instance-id">
-                {bridge.extensionId}
-              </dd>
-            </div>
-            <div>
-              <dt className={styles.term}>{t('current_theme')}</dt>
-              <dd className={styles.value} data-testid="screen-theme">
-                {theme}
-              </dd>
-            </div>
-            <div>
-              <dt className={styles.term}>{t('current_language')}</dt>
-              <dd className={styles.value} data-testid="screen-language">
-                {language}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardContent data-testid="screen-status">{statusCardBody}</CardContent>
-      </Card>
     </div>
   );
 };
