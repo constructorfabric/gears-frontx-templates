@@ -49,8 +49,10 @@
  * with the route `/files` opens at `/?screen=files`.
  *
  * Exit codes: 0 on success, 2 for wrong or missing arguments (nothing is
- * changed), 1 for a precondition failure (nothing is changed) and for a
- * failed `npm install` (the created package is kept).
+ * changed), 1 for a precondition failure (nothing is changed, except that on
+ * a project without an identity file src-app/mfe_packages/project.json may
+ * already be written, and the next run reuses it) and for a failed
+ * `npm install` (the created package is kept).
  *
  * The logic lives in `scripts/new-screen/` as small modules with exported
  * pure functions; this file is argument parsing, printing and the exit code.

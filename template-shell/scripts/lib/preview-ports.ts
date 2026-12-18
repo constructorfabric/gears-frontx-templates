@@ -98,11 +98,11 @@ export function hostPreviewPortClashMessage(clashes: readonly MfeInfo[], hostPor
   const lines = clashes.map(
     (mfe) => `  - port ${mfe.port}: ${mfe.name} (src-app/mfe_packages/${mfe.name}/package.json)`,
   );
-  return [
-    `Preview port${clashes.length === 1 ? '' : 's'} declared by the host dev port ${hostPort}:`,
-    ...lines,
-    "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts and run dev:all again.",
-  ].join('\n');
+  const closing =
+    clashes.length === 1
+      ? "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts and run dev:all again."
+      : "The host and those previews would take the same port. Change the --port in those packages' dev and preview scripts and run dev:all again.";
+  return [`Preview port equal to the host dev port ${hostPort}:`, ...lines, closing].join('\n');
 }
 
 /** The message `dev:all` stops with when declared preview ports are taken. */

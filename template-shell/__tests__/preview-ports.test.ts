@@ -1,8 +1,9 @@
 /**
  * Tests for the strict preview ports of `dev:all` (`scripts/lib/preview-ports.ts`)
  * and for the Step 0 port checks `dev-all.ts` runs before it builds anything:
- * two packages on one port, a taken preview port, and a host port the
- * environment names that is taken or is not a port.
+ * two packages on one port, a taken preview port, a package that declares the
+ * host dev port the environment names, and a host port that is taken or is
+ * not a port.
  *
  * The probe runs against a real listening socket, and one case runs the real
  * `dev-all.ts` over a fixture project whose package declares a taken port: the
@@ -208,9 +209,26 @@ describe('host preview port clashes', () => {
 
     expect(clashes).toEqual([{ name: 'reports-mfe', port: 5173 }]);
     const message = hostPreviewPortClashMessage(clashes, 5173);
+    expect(message).toContain('Preview port equal to the host dev port 5173:');
     expect(message).toContain('reports-mfe');
     expect(message).toContain('port 5173');
     expect(message).toContain("Change the --port in that package's dev and preview scripts");
+  });
+
+  it('addresses one clashing package in the singular and several in the plural', () => {
+    const one = hostPreviewPortClashMessage([{ name: 'orders-mfe', port: 5173 }], 5173);
+    expect(one).toContain('Preview port equal to the host dev port 5173:');
+    expect(one).toContain("Change the --port in that package's dev and preview scripts");
+
+    const several = hostPreviewPortClashMessage(
+      [
+        { name: 'orders-mfe', port: 5173 },
+        { name: 'reports-mfe', port: 5173 },
+      ],
+      5173,
+    );
+    expect(several).toContain('Preview port equal to the host dev port 5173:');
+    expect(several).toContain("Change the --port in those packages' dev and preview scripts");
   });
 
   it('returns no clash when every declared preview port differs from the host dev port', () => {
@@ -300,6 +318,21 @@ describe('dev:all Step 0 port checks', () => {
 
     expect(run.status).toBe(1);
     expect(run.stderr).toMatch(new RegExp(`port ${port}: (orders-copy-mfe, orders-mfe|orders-mfe, orders-copy-mfe)`));
+    expect(run.stdout).not.toContain('Building MFE packages');
+  });
+
+  it('stops before building when a package declares the host dev port of FRONTX_VERIFY_HOST_PORT, naming the package and the port', async () => {
+    // A port that was free a moment ago, so the clash with the host port is
+    // the only reason the run can stop: the gate, not a taken port.
+    const hostPort = await holdPort();
+    await release(holders.pop()!);
+    previewPackage('orders-mfe', hostPort);
+
+    const run = runDevAll({ FRONTX_VERIFY_HOST_PORT: String(hostPort) });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`port ${hostPort}: orders-mfe`);
+    expect(run.stderr).toContain('Preview port equal to the host dev port');
     expect(run.stdout).not.toContain('Building MFE packages');
   });
 

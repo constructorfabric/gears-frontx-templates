@@ -15,6 +15,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -654,6 +655,40 @@ describe('precondition: existing packages', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
+  it('creates a screen whose slug an existing package carries only as a menu label, not as a route', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('documents', {
+      mfeJson: {
+        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [
+          { id: 'gts.a.b.screens.other.v1', route: '/documents', presentation: { label: 'Files' } },
+        ],
+      },
+    });
+
+    const created = await run('files', 'Files');
+
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
+    expect(created.route).toBe('/files');
+  });
+
+  it('creates a screen whose slug an existing package carries only inside an array that names no route', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [],
+        required: ['target'],
+      },
+    });
+
+    const created = await run('target', 'Target');
+
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/target-mfe');
+  });
+
   it('refuses a route an existing package declares without its leading slash', async () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
@@ -685,7 +720,7 @@ describe('precondition: existing packages', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
-  it('creates the identity file before the package, and a package-less identity file is reused by the next run', async () => {
+  it('reuses the identity file written for the first screen in the run that creates the next one', async () => {
     writeSyntheticScaffold(workspace);
 
     const first = await run('files', 'Files');
@@ -734,16 +769,18 @@ describe('precondition: existing packages', () => {
     expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
   });
 
-  it('refuses when the identity path exists as a directory, and leaves no dot temporary file', async () => {
+  it('refuses a project.json directory in identity resolution as one that does not parse as JSON, and leaves no package', async () => {
     writeSyntheticScaffold(workspace);
-    // A directory where the identity file belongs: no pair can be read from
-    // it, and the hard link onto it fails with an error that is not EEXIST.
+    // A directory where the identity file belongs cannot be read as JSON, so
+    // identity resolution refuses before the identity commit and its hard
+    // link are ever reached.
     mkdirSync(join(workspace, PROJECT_IDENTITY_RELATIVE), { recursive: true });
 
     const before = snapshotTree(workspace);
     const error = await runRefused('files', 'Files');
     expect(error.kind).toBe('precondition');
     expect(error.message).toContain(PROJECT_IDENTITY_RELATIVE);
+    expect(error.message).toContain('does not parse as JSON');
     expect(snapshotTree(workspace)).toEqual(before);
     expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe'))).toBe(false);
     const mfePackagesDir = join(workspace, 'src-app/mfe_packages');
@@ -1119,6 +1156,32 @@ describe('project identity', () => {
     expect(existsSync(join(workspace, PROJECT_IDENTITY_RELATIVE))).toBe(false);
   });
 
+  it('reports a failure of the identity commit as a precondition naming the file, and leaves no identity and no package', async (ctx) => {
+    if (process.platform === 'win32') {
+      ctx.skip('Windows has no directory permission bits a test can take away');
+      return;
+    }
+    if (process.getuid?.() === 0) {
+      ctx.skip('root writes into a directory whose write permission was removed');
+      return;
+    }
+    writeSyntheticScaffold(workspace);
+    const mfePackagesDir = join(workspace, 'src-app/mfe_packages');
+    chmodSync(mfePackagesDir, 0o555);
+    try {
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message.startsWith('Could not create src-app/mfe_packages/project.json')).toBe(true);
+      expect(existsSync(join(mfePackagesDir, 'files-mfe'))).toBe(false);
+      expect(existsSync(join(mfePackagesDir, 'project.json'))).toBe(false);
+      expect(readdirSync(mfePackagesDir).filter((name) => name.startsWith('.project.json'))).toEqual([]);
+      expect(snapshotTree(workspace)).toEqual(before);
+    } finally {
+      chmodSync(mfePackagesDir, 0o755);
+    }
+  });
+
   it('refuses a derived pair whose tokens do not match the identity pattern, naming the pair', async () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('billing', {
@@ -1189,6 +1252,18 @@ describe('staging', () => {
     expect(existsSync(join(leftover, 'marker.txt'))).toBe(true);
     expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
     expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE)).sort()).toEqual(['another-run']);
+  });
+
+  it('gives the created package folder the mode of the scaffold folder, not the 0700 of the staging folder', async (ctx) => {
+    if (process.platform === 'win32') {
+      ctx.skip('Windows has no permission bits');
+      return;
+    }
+    writeSyntheticScaffold(workspace);
+    await run('files', 'Files');
+    const scaffoldMode = statSync(join(workspace, 'src-app/mfe_packages/_blank-mfe')).mode & 0o777;
+    const createdMode = statSync(join(workspace, 'src-app/mfe_packages/files-mfe')).mode & 0o777;
+    expect(createdMode).toBe(scaffoldMode);
   });
 
   it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
@@ -1600,6 +1675,25 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
     expect(
       checked.some((entry) => entry.includes('HomeScreen'))
     ).toBe(true);
+  });
+
+  it('creates target while another package lists "target" in an array that is no route', async () => {
+    copyRealScaffold(workspace);
+    // The shape demo-mfe ships: a JSON schema word inside a `required` list,
+    // which no route ever uses, must not refuse the slug it spells.
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.other_manifest.v1' },
+        entries: [],
+        extensions: [],
+        required: ['target'],
+      },
+    });
+
+    const created = await run('target', 'Target');
+
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/target-mfe');
+    expect(created.route).toBe('/target');
   });
 
   it('refuses a slug that produces a value the scaffold reserves, and writes nothing', async () => {

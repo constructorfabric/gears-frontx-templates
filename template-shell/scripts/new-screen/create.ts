@@ -9,10 +9,12 @@
  * `node_modules/.cache/frontx-new-screen/` (outside every workspace glob, and
  * never shared with another run) and verified there; a verified copy is then
  * completed by the identity file, which is created first (as a temporary file
- * hard-linked into place, so a half-written file is never the project's
- * identity), and only then is the staged copy renamed into
- * `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before the rename
- * leaves the project exactly as it was, and the run's own staging folder is
+ * hard-linked into place where the file system supports it, so a half-written
+ * file is never the project's identity), and only then is the staged copy
+ * renamed into `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before
+ * the rename leaves the project as it was, except that on a project without
+ * an identity file `src-app/mfe_packages/project.json` may already be
+ * written, and the next run reuses it; the run's own staging folder is
  * removed in every outcome. An identity file without the new package is a
  * consistent state on its own: the next run reads the pair from it and
  * reuses it.
@@ -20,6 +22,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -34,6 +37,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { basename, join, relative, extname } from 'node:path';
 
 import { NODE_BIN_DIR } from '../lib/mfe-tools.js';
@@ -156,6 +160,10 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
   try {
     mkdirSync(stagingRoot, { recursive: true });
     stagingDir = mkdtempSync(join(stagingRoot, `${slug}-mfe-`));
+    // mkdtempSync always creates the folder with mode 0700, and the rename
+    // into src-app/mfe_packages keeps it. The created package gets the mode
+    // of the scaffold folder instead, the one a hand-made package would have.
+    chmodSync(stagingDir, statSync(scaffoldDir).mode & 0o777);
     stageScaffoldCopy(scaffoldDir, scaffold, stagingDir);
     applySubstitutions(stagingDir, scaffold, values, title);
     removeJsonKeys(stagingDir, scaffold);
@@ -303,14 +311,18 @@ function assertNoReservedValues(
 /**
  * Creates the project identity file before the package is moved into place,
  * atomically: the JSON is written to a temporary file inside
- * `src-app/mfe_packages/` whose name starts with a dot, hard-linked onto
- * `src-app/mfe_packages/project.json` (a link either appears whole or fails),
- * and the temporary file is removed in every outcome. When the target exists
- * already (another run created it after this run resolved the identity), the
- * existing file is read: the pair this run built on continues, a different
- * pair refuses before anything else is written. Any other failure is a
- * precondition refusal naming the file and the reason, with the temporary
- * file removed and nothing else changed.
+ * `src-app/mfe_packages/` whose name starts with a dot and carries random
+ * bytes (a planted file at a guessable name is never written over), then
+ * hard-linked onto `src-app/mfe_packages/project.json` (a link either appears
+ * whole or fails). On a file system without hard links (EPERM, ENOTSUP,
+ * ENOSYS: exFAT, FAT, some network shares) the file is written directly with
+ * the exclusive `wx` flag instead. The temporary file is removed in every
+ * outcome. When the target exists already (another run created it after this
+ * run resolved the identity), the existing file is read: the pair this run
+ * built on continues, a different pair refuses before anything else is
+ * written. Every other failure is a precondition refusal naming the file and
+ * the reason; a fallback write that failed after creating the file removes
+ * the file it wrote, so no half-written identity stays behind.
  */
 function createIdentityFile(
   mfePackagesDir: string,
@@ -323,25 +335,43 @@ function createIdentityFile(
     return;
   }
 
+  const content = `${JSON.stringify(identity)}\n`;
   const temporaryPath = join(
     mfePackagesDir,
-    `.${basename(PROJECT_IDENTITY_RELATIVE)}.${Math.random().toString(36).slice(2)}`
+    `.${basename(PROJECT_IDENTITY_RELATIVE)}.${randomBytes(8).toString('hex')}`
   );
   try {
-    writeFileSync(temporaryPath, `${JSON.stringify(identity)}\n`, 'utf8');
+    writeFileSync(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
     try {
       linkSync(temporaryPath, identityPath);
     } catch (error) {
-      if (errnoCode(error) === 'EEXIST') {
-        assertIdentityFileHolds(identityPath, identity);
-        return;
+      const code = errnoCode(error);
+      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS') throw error;
+      try {
+        writeFileSync(identityPath, content, { encoding: 'utf8', flag: 'wx' });
+      } catch (writeError) {
+        if (errnoCode(writeError) !== 'EEXIST') {
+          // The write may have created the file before failing: remove what
+          // this run wrote, so the refusal leaves no half-written identity.
+          rmSync(identityPath, { force: true });
+          throw writeError;
+        }
       }
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new ScreenError(
-        'precondition',
-        `Could not create ${PROJECT_IDENTITY_RELATIVE}: ${reason}`
-      );
     }
+  } catch (error) {
+    // An EEXIST means the target appeared while this run was writing it (from
+    // the link or from the fallback write): the existing file is read, and
+    // only a pair mismatch refuses. An EEXIST at the temporary name, where no
+    // identity file exists yet, is a refusal like any other failure.
+    if (errnoCode(error) === 'EEXIST' && existsSync(identityPath)) {
+      assertIdentityFileHolds(identityPath, identity);
+      return;
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new ScreenError(
+      'precondition',
+      `Could not create ${PROJECT_IDENTITY_RELATIVE}: ${reason}`
+    );
   } finally {
     rmSync(temporaryPath, { force: true });
   }
@@ -510,7 +540,7 @@ function assertNoConflicts(
     } catch {
       continue;
     }
-    if (collectStringValues(mfeJson).some((value) => normalizedRoute(value) === normalizedRoute(route))) {
+    if (collectRouteValues(mfeJson).some((value) => normalizedRoute(value) === normalizedRoute(route))) {
       throw new ScreenError(
         'precondition',
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
@@ -845,12 +875,19 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
   }
 }
 
-/** Every string value anywhere in a parsed JSON document, in document order. */
-function collectStringValues(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap((entry) => collectStringValues(entry));
+/**
+ * Every string value of an object key named `route`, at any depth, in
+ * document order. Only these count as a package's routes: a label, a title
+ * or a schema word that happens to equal the slug names no address, so
+ * comparing every string in the manifest would refuse slugs no route uses.
+ */
+function collectRouteValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap((entry) => collectRouteValues(entry));
   if (typeof value === 'object' && value !== null) {
-    return Object.values(value).flatMap((entry) => collectStringValues(entry));
+    return Object.entries(value).flatMap(([key, entry]) => {
+      const nested = collectRouteValues(entry);
+      return key === 'route' && typeof entry === 'string' ? [entry, ...nested] : nested;
+    });
   }
   return [];
 }
