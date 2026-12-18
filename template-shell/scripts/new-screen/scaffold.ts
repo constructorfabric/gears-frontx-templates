@@ -226,10 +226,42 @@ export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
     }
   }
 
-  return {
-    ok: true,
-    scaffold: { formatVersion: SUPPORTED_FORMAT_VERSION, omit, removeJsonKeys, substitutions },
+  const scaffold: ScreenScaffold = {
+    formatVersion: SUPPORTED_FORMAT_VERSION,
+    omit,
+    removeJsonKeys,
+    substitutions,
   };
+
+  // A file a substitution has to rewrite must survive the copy: when the omit
+  // list covers it (the file itself, or a folder it lies under), the copy
+  // leaves it out and the substitution would fail on a missing file. Refused
+  // here, before anything is staged.
+  const omittedPaths = scaffoldOmittedPaths(scaffoldDir, scaffold);
+  const readEntries = [
+    ...removeJsonKeys.map(({ file }) => ({ entry: file, where: 'removeJsonKeys' })),
+    ...substitutions.flatMap((substitution) =>
+      substitution.files.map((entry) => ({ entry, where: `the "${substitution.kind}" substitution` }))
+    ),
+  ];
+  for (const { entry, where } of readEntries) {
+    for (const file of resolveScaffoldEntry(scaffoldDir, entry)) {
+      const omitted = [...omittedPaths].find(
+        (omittedPath) => file === omittedPath || file.startsWith(`${omittedPath}${sep}`)
+      );
+      if (omitted !== undefined) {
+        return {
+          ok: false,
+          reason:
+            `The screen scaffold lists "${entry}" in ${where}, which the omit list also covers ` +
+            `(${relative(scaffoldDir, omitted)} is omitted), so the copy would leave the file out ` +
+            `and the substitution could not run. Fix the scaffold's scaffold.json.`,
+        };
+      }
+    }
+  }
+
+  return { ok: true, scaffold };
 }
 
 /**

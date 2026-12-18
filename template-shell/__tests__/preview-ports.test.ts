@@ -213,12 +213,14 @@ describe('host preview port clashes', () => {
     expect(message).toContain('reports-mfe');
     expect(message).toContain('port 5173');
     expect(message).toContain("Change the --port in that package's dev and preview scripts");
+    expect(message).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets one)');
   });
 
   it('addresses one clashing package in the singular and several in the plural', () => {
     const one = hostPreviewPortClashMessage([{ name: 'orders-mfe', port: 5173 }], 5173);
     expect(one).toContain('Preview port equal to the host dev port 5173:');
     expect(one).toContain("Change the --port in that package's dev and preview scripts");
+    expect(one).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets one)');
 
     const several = hostPreviewPortClashMessage(
       [
@@ -229,6 +231,7 @@ describe('host preview port clashes', () => {
     );
     expect(several).toContain('Preview port equal to the host dev port 5173:');
     expect(several).toContain("Change the --port in those packages' dev and preview scripts");
+    expect(several).toContain('(and the same port in manifest.remoteEntry of their mfe.json, if they set one)');
   });
 
   it('returns no clash when every declared preview port differs from the host dev port', () => {
@@ -364,6 +367,7 @@ describe('dev:all Step 0 port checks', () => {
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('Preview port already in use:');
     expect(run.stderr).toContain(`port ${ordersPort} (orders-mfe, src-app/mfe_packages/orders-mfe/package.json)`);
+    expect(run.stderr).toContain('(and the same port in manifest.remoteEntry of its mfe.json, if it sets');
     expect(run.stdout).not.toContain('moved');
     expect(run.stdout).not.toContain('Building MFE packages');
   });

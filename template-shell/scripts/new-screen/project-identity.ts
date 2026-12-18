@@ -34,10 +34,14 @@ export type ResolvedIdentity =
 /**
  * Reads the tokens the project's own packages agree on from their manifest
  * ids: the part of `manifest.id` after the last `~` is the instance segment,
- * and its first two dot-tokens are the pair.
+ * and its first two dot-tokens are the pair. An id without a `~` is a type id
+ * that names no instance segment, so it yields no pair.
  */
 export function manifestInstancePair(manifestId: string): string[] | undefined {
   if (typeof manifestId !== 'string' || manifestId === '') return undefined;
+  // No `~` means no instance segment: a type id names no vendor and package
+  // pair, so the package gives no identity here.
+  if (!manifestId.includes('~')) return undefined;
   const instanceSegment = manifestId.split('~').filter((segment) => segment !== '').at(-1);
   if (instanceSegment === undefined) return undefined;
   const tokens = instanceSegment.split('.');

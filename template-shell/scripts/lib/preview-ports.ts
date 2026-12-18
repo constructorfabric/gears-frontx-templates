@@ -100,8 +100,8 @@ export function hostPreviewPortClashMessage(clashes: readonly MfeInfo[], hostPor
   );
   const closing =
     clashes.length === 1
-      ? "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts and run dev:all again."
-      : "The host and those previews would take the same port. Change the --port in those packages' dev and preview scripts and run dev:all again.";
+      ? "The host and that preview would take the same port. Change the --port in that package's dev and preview scripts (and the same port in manifest.remoteEntry of its mfe.json, if it sets one) and run dev:all again."
+      : "The host and those previews would take the same port. Change the --port in those packages' dev and preview scripts (and the same port in manifest.remoteEntry of their mfe.json, if they set one) and run dev:all again.";
   return [`Preview port equal to the host dev port ${hostPort}:`, ...lines, closing].join('\n');
 }
 
@@ -115,7 +115,8 @@ export function takenPreviewPortsMessage(taken: readonly MfeInfo[]): string {
     ...lines,
     'The dev manifest points every screen at the port its package declares, so dev:all does not move',
     'a preview to another port. Stop the process that holds the port, or change the --port in that',
-    "package's preview script and run dev:all again.",
+    "package's preview script (and the same port in manifest.remoteEntry of its mfe.json, if it sets",
+    'one) and run dev:all again.',
   ].join('\n');
 }
 

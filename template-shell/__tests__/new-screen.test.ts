@@ -438,6 +438,24 @@ describe('precondition: the scaffold', () => {
     expect(error.message).toContain('mfe.json');
     expect(snapshotTree(workspace)).toEqual(before);
   });
+
+  it('refuses a keyed title file that holds an array, before anything is staged', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(
+      join(workspace, 'src-app/mfe_packages/_blank-mfe/src/screens/home/i18n/en.json'),
+      '[]\n',
+      'utf8'
+    );
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('src/screens/home/i18n/en.json');
+    expect(error.message).toContain('screen-title');
+    expect(error.message).toContain('does not hold a JSON object');
+    expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
 });
 
 describe('precondition: the scaffold path entries', () => {
@@ -494,6 +512,21 @@ describe('precondition: the scaffold path entries', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
+  it('refuses a substitution whose file the omit list covers, naming the entry and the omitted path', async () => {
+    writeSyntheticScaffold(workspace);
+    // A locale file the `screen-title` glob matches is also omitted: the copy
+    // would leave it out, so the keyed substitution could not run on it.
+    editSyntheticScaffold((scaffold) => {
+      scaffold.omit = [...scaffold.omit, 'src/screens/home/i18n/en.json'];
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('"src/screens/home/i18n/*.json"');
+    expect(error.message).toContain('src/screens/home/i18n/en.json');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
   it('refuses a scaffold that contains a symbolic link, naming the path inside the scaffold', async () => {
     writeSyntheticScaffold(workspace);
     const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
@@ -545,7 +578,7 @@ describe('precondition: existing packages', () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
       mfeJson: {
-        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        manifest: { id: 'gts.a.b.mfe.mf_manifest.v1~gts.a.b.mfe.other_manifest.v1' },
         entries: [],
         extensions: [{ id: 'gts.a.b.screens.other.v1', route: '/files' }],
       },
@@ -573,6 +606,40 @@ describe('precondition: existing packages', () => {
     const before = snapshotTree(workspace);
     const error = await runRefused('files', 'Files');
     expect(error.message).toContain(values.gtsManifestInstance);
+    expect(error.message).toContain('src-app/mfe_packages/other/mfe.json');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('does not refuse a slug whose instance segment an existing id only extends (v10 does not take v1)', async () => {
+    writeSyntheticScaffold(workspace);
+    // The instance segment `my_org.my_app.mfe.files.v10` carries the entry
+    // instance of `files` as a prefix; an exact segment comparison must not
+    // read the longer id as the shorter one.
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.files.v10' },
+        entries: [],
+        extensions: [],
+      },
+    });
+
+    const created = await run('files', 'Files');
+    expect(created.identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/package.json'))).toBe(true);
+  });
+
+  it('refuses a slug whose instance segment an existing id carries exactly', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('other', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.files.v1' },
+        entries: [],
+        extensions: [],
+      },
+    });
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain('The GTS id my_org.my_app.mfe.files.v1 is already present');
     expect(error.message).toContain('src-app/mfe_packages/other/mfe.json');
     expect(snapshotTree(workspace)).toEqual(before);
   });
@@ -659,7 +726,7 @@ describe('precondition: existing packages', () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('documents', {
       mfeJson: {
-        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        manifest: { id: 'gts.a.b.mfe.mf_manifest.v1~gts.a.b.mfe.other_manifest.v1' },
         entries: [],
         extensions: [
           { id: 'gts.a.b.screens.other.v1', route: '/documents', presentation: { label: 'Files' } },
@@ -677,7 +744,7 @@ describe('precondition: existing packages', () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
       mfeJson: {
-        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        manifest: { id: 'gts.a.b.mfe.mf_manifest.v1~gts.a.b.mfe.other_manifest.v1' },
         entries: [],
         extensions: [],
         required: ['target'],
@@ -693,7 +760,7 @@ describe('precondition: existing packages', () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
       mfeJson: {
-        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        manifest: { id: 'gts.a.b.mfe.mf_manifest.v1~gts.a.b.mfe.other_manifest.v1' },
         entries: [],
         extensions: [{ id: 'gts.a.b.screens.other.v1', route: 'files' }],
       },
@@ -709,7 +776,7 @@ describe('precondition: existing packages', () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
       mfeJson: {
-        manifest: { id: 'gts.a.b.mfe.other_manifest.v1' },
+        manifest: { id: 'gts.a.b.mfe.mf_manifest.v1~gts.a.b.mfe.other_manifest.v1' },
         entries: [],
         extensions: [{ id: 'gts.a.b.screens.other.v1', route: '/Files' }],
       },
@@ -903,21 +970,6 @@ function isInPreviewPortSequence(port: number): boolean {
   return port >= 3010 && port <= 3990 && (port - 3010) % 10 === 0;
 }
 
-/**
- * The port the real probe takes right now when no package declares anything:
- * the chooser's answer for a directory that holds no packages, or undefined
- * when the chooser reports no free port in the sequence at all (a machine
- * that keeps every port of it busy; the case that needs the answer then ends
- * early with a skip and that reason).
- */
-async function portTheChooserWouldTakeNow(): Promise<number | undefined> {
-  const choice = await chooseScreenPreviewPort({
-    mfePackagesDir: join(workspace, 'no-mfe-packages-here'),
-    hostPort: 5173,
-  });
-  return choice.ok ? choice.port : undefined;
-}
-
 describe('port choice', () => {
   it('skips ports the project packages declare and takes the next in the sequence', async () => {
     // The injected probe answers true for every port, so the only reason to
@@ -948,31 +1000,43 @@ describe('port choice', () => {
     });
   });
 
-  it('skips a busy port by really opening a listener on it', async (ctx) => {
+  it('never takes a port a real listener already holds', async (ctx) => {
     const { createServer } = await import('node:net');
-    const busy = await portTheChooserWouldTakeNow();
-    if (busy === undefined) {
-      ctx.skip('the chooser found no free port in the 3010 to 3990 sequence on this machine right now');
+    // The fixture owns a port before the chooser runs: it binds the sequence
+    // ports in order until one listen succeeds, so the port the chooser must
+    // skip is really busy from the start, not free-then-taken in a race.
+    let blocker: Awaited<ReturnType<typeof createServer>> | undefined;
+    let held: number | undefined;
+    for (let port = 3010; port <= 3990 && blocker === undefined; port += 10) {
+      const server = createServer();
+      const bound = await new Promise<boolean>((resolve) => {
+        server.once('error', () => resolve(false));
+        server.listen(port, '127.0.0.1', () => resolve(true));
+      });
+      if (bound) {
+        blocker = server;
+        held = port;
+      }
+    }
+    if (blocker === undefined || held === undefined) {
+      ctx.skip('no port of the 3010 to 3990 sequence could be bound on 127.0.0.1 on this machine right now');
       return;
     }
-    const blocker = createServer();
-    const listening = new Promise<void>((resolve, reject) => {
-      // A port another process takes between the probe above and this listen
-      // fails the case with that reason instead of hanging to the timeout.
-      blocker.once('error', reject);
-      blocker.listen(busy, '127.0.0.1', resolve);
-    });
 
     try {
-      await listening;
       const choice = await chooseScreenPreviewPort({
         mfePackagesDir: join(workspace, 'src-app/mfe_packages'),
         hostPort: 5173,
       });
-      expect(choice.ok).toBe(true);
-      if (!choice.ok) return;
-      expect(isInPreviewPortSequence(choice.port)).toBe(true);
-      expect(choice.port).toBeGreaterThan(busy);
+      // Both outcomes are accepted: the chooser takes another port of the
+      // sequence, or refuses when the sequence is exhausted for it. Holding
+      // the port this fixture owns would fail the case.
+      if (choice.ok) {
+        expect(isInPreviewPortSequence(choice.port)).toBe(true);
+        expect(choice.port).not.toBe(held);
+      } else {
+        expect(choice.reason).toContain('No free preview port between 3010 and 3990');
+      }
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
@@ -1096,6 +1160,27 @@ describe('project identity', () => {
     if (!resolution.ok) return;
     expect(resolution.identity).toEqual({ vendor: 'my_org', package: 'my_app' });
     expect(resolution.existed).toBe(false);
+  });
+
+  it('refuses when the only own package carries a type id without an instance segment', async () => {
+    // `gts.frontx.mfes.mfe.mf_manifest.v1` has no `~`, so it names no vendor
+    // and package pair: the package gives no identity, and with no other own
+    // package the run refuses instead of reading a pair out of the type id.
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1' },
+        entries: [],
+        extensions: [],
+      },
+    });
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('none of their manifest ids names a vendor and package pair');
+    expect(error.message).toContain('Create src-app/mfe_packages/project.json by hand');
+    expect(snapshotTree(workspace)).toEqual(before);
   });
 
   it('refuses own packages whose pairs disagree, listing the pairs', async () => {
@@ -1306,6 +1391,23 @@ describe('staging', () => {
     const error = await runRefused('files', 'Files');
     expect(error.message).toContain('frontx.blank.mfe.ghost.v1');
     expect(error.message).toContain('entries');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses a staged copy whose package name was not substituted, before the rename', async () => {
+    writeSyntheticScaffold(workspace);
+    // A scaffold without the package-name substitution leaves the blank name
+    // in the copy; the staged-copy check must catch the mismatch.
+    editSyntheticScaffold((scaffold) => {
+      scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== 'package-name');
+    });
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('@gears-frontx/blank-mfe');
+    expect(error.message).toContain('@gears-frontx/files-mfe');
+    expect(error.message).toContain("the scaffold's scaffold.json does not substitute the package name");
     expect(snapshotTree(workspace)).toEqual(before);
   });
 });
@@ -1559,6 +1661,21 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
   }
 
   it('creates two screens that the scanners discover and that share one identity', async () => {
+    // The case asserts exactly which packages discovery finds, so the shell
+    // variable that puts the template's example packages back in must not
+    // leak in from the environment this test runs in.
+    const previousExamples = process.env.FRONTX_INCLUDE_TEMPLATE_EXAMPLES;
+    delete process.env.FRONTX_INCLUDE_TEMPLATE_EXAMPLES;
+    try {
+      await runTwoScreensThatShareOneIdentity();
+    } finally {
+      if (previousExamples === undefined) delete process.env.FRONTX_INCLUDE_TEMPLATE_EXAMPLES;
+      else process.env.FRONTX_INCLUDE_TEMPLATE_EXAMPLES = previousExamples;
+    }
+  });
+
+  /** The body of the two-screen case, with the environment variable already deleted. */
+  async function runTwoScreensThatShareOneIdentity(): Promise<void> {
     copyRealScaffold(workspace);
     const filesCreated = await run('files', 'Files');
     const filesSnapshot = listPackageFiles(join(workspace, 'src-app/mfe_packages/files-mfe')).map(
@@ -1651,7 +1768,7 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
         expect(keysOf(name)).toEqual(referenceKeys);
       }
     }
-  });
+  }
 
   it('creates a package whose relative imports and exports resolve to files that exist', async () => {
     copyRealScaffold(workspace);

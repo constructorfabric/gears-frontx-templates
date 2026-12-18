@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { basename, join, relative, extname } from 'node:path';
+import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 import { NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
@@ -128,10 +128,12 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
     throw new ScreenError(
       'precondition',
       `The screen scaffold is inconsistent: the string "${missingFind.find}" is not present in ` +
-        `${relative(projectRoot, missingFind.file)}, which scaffold.json lists it for. ` +
+        `${displayPath(relative(projectRoot, missingFind.file))}, which scaffold.json lists it for. ` +
         `Update the scaffold and its scaffold.json together.`
     );
   }
+
+  assertKeyedFilesHoldObjects(scaffoldDir, scaffold);
 
   if (existsSync(targetDir)) {
     throw new ScreenError(
@@ -264,6 +266,15 @@ function errnoCode(error: unknown): string | undefined {
 }
 
 /**
+ * Paths in messages and output use forward slashes on every platform: a path
+ * built with `relative()` or `join()` carries the platform separator, so
+ * everything this command prints goes through this one helper.
+ */
+function displayPath(path: string): string {
+  return path.split(sep).join('/');
+}
+
+/**
  * A value the substitutions write that carries a `find` string would be
  * written back into the copy and then read by the staged-copy check as a
  * leftover the scaffold failed to substitute, blaming a scaffold that is
@@ -303,6 +314,30 @@ function assertNoReservedValues(
           `The slug "${slug}" produces "${value}", which contains "${find}", ` +
             `a value the scaffold reserves. Choose another slug.`
         );
+      }
+    }
+  }
+}
+
+/**
+ * Every file a keyed substitution lists must hold a JSON object: the kind
+ * writes its value into a key of that object, and an array or another
+ * non-object cannot carry one. Checked in the precondition phase, before the
+ * copy is staged, so a file that fails it leaves the project untouched.
+ */
+function assertKeyedFilesHoldObjects(scaffoldDir: string, scaffold: ScreenScaffold): void {
+  for (const substitution of scaffold.substitutions) {
+    if (substitution.find !== undefined) continue;
+    for (const entry of substitution.files) {
+      for (const file of resolveScaffoldEntry(scaffoldDir, entry)) {
+        const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          throw new ScreenError(
+            'precondition',
+            `The screen scaffold lists ${displayPath(relative(scaffoldDir, file))} for the ` +
+              `"${substitution.kind}" substitution, but it does not hold a JSON object.`
+          );
+        }
       }
     }
   }
@@ -409,36 +444,53 @@ function identityFileHolds(identityPath: string, identity: { vendor: string; pac
 
 /**
  * Moves the verified staged copy into `src-app/mfe_packages`. A plain rename
- * covers the normal case; when the staging root and the target live on
+ * covers the normal case. When the staging root and the target live on
  * different mounts (a Docker volume, a dev container) the rename throws
- * `EXDEV` and the copy is moved file by file instead. A fallback copy that
- * fails removes the partial target it wrote, so the project stays as it was;
- * any other failure is reported as a reason, not as a raw stack.
+ * `EXDEV`, and the copy then goes through a private folder inside
+ * `src-app/mfe_packages/`: the folder's name starts with a dot and carries
+ * random bytes. Dot folders there are never seen as packages:
+ * `isNonPackageDirectory` in `scripts/lib/mfe-tools.ts` treats every
+ * dot-directory (and the `shared` library) as a non-package, so the package
+ * scanners skip the half-copy, and the random bytes keep a planted name from
+ * being guessed. The private folder is renamed onto the final target from the
+ * target's own file system, so the move either succeeds or fails when the
+ * target appeared meanwhile; that failure is a refusal. In every outcome only
+ * the private folder this run created is removed; the final target is never
+ * deleted by this run, so a package another run created stays.
  */
 function moveStagedCopy(stagingDir: string, targetDir: string, slug: string): void {
   try {
     renameSync(stagingDir, targetDir);
+    return;
   } catch (error) {
-    if (errnoCode(error) === 'EXDEV') {
-      try {
-        cpSync(stagingDir, targetDir, { recursive: true, errorOnExist: true, force: false });
-      } catch (copyError) {
-        // The copy may already have written part of the target: remove what
-        // this run wrote so no half-copied package stays behind. A target
-        // another run created (the copy refuses it with EEXIST) is not this
-        // run's to remove.
-        if (errnoCode(copyError) !== 'EEXIST') {
-          rmSync(targetDir, { recursive: true, force: true });
-        }
-        const reason = copyError instanceof Error ? copyError.message : String(copyError);
-        throw new ScreenError(
-          'precondition',
-          `Could not copy the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
-        );
-      }
-      rmSync(stagingDir, { recursive: true, force: true });
-      return;
+    if (errnoCode(error) !== 'EXDEV') {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ScreenError(
+        'precondition',
+        `Could not move the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
+      );
     }
+  }
+  moveStagedCopyAcrossMounts(stagingDir, targetDir, slug);
+}
+
+/**
+ * The cross-mount fallback: copy into a private folder next to the target
+ * (same file system as the target), then rename it onto the target. The
+ * private folder is this run's alone and is removed in every outcome.
+ */
+function moveStagedCopyAcrossMounts(stagingDir: string, targetDir: string, slug: string): void {
+  const privateDir = join(dirname(targetDir), `.${slug}-mfe.${randomBytes(8).toString('hex')}`);
+  try {
+    cpSync(stagingDir, privateDir, { recursive: true, errorOnExist: true, force: false });
+    // Same file system as the private folder, so the rename cannot hit EXDEV.
+    // It fails when the target appeared meanwhile (another run created the
+    // package first), and that failure is a refusal below.
+    renameSync(privateDir, targetDir);
+  } catch (error) {
+    // Only the private folder this run created is removed; the final target
+    // is never deleted here, so the target of another run stays untouched.
+    rmSync(privateDir, { recursive: true, force: true });
     const reason = error instanceof Error ? error.message : String(error);
     throw new ScreenError(
       'precondition',
@@ -546,9 +598,13 @@ function assertNoConflicts(
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
       );
     }
-    const text = JSON.stringify(mfeJson);
+    // Exact comparison of instance segments: a substring test would make an
+    // existing `.v10` instance block the new `.v1`, and any other string that
+    // merely contains the new id do the same. An existing id only conflicts
+    // when one of its `~`-separated segments equals the new instance segment.
+    const instances = new Set(collectStringValues(mfeJson).flatMap(collectInstanceSegment));
     for (const id of ids) {
-      if (text.includes(id)) {
+      if (instances.has(id)) {
         throw new ScreenError(
           'precondition',
           `The GTS id ${id} is already present in src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
@@ -565,11 +621,12 @@ function assertNoConflicts(
  * would take, so a collision surfaces as a refusal instead of as a failed
  * `npm install` after the package is already in place. The field is read in
  * both forms npm accepts, the array and the object `{ "packages": [...] }`.
- * A `<dir>/*` entry is
- * scanned through every package folder under `dir`, and an entry without a
- * star is one package folder; entries with any other glob shape stay
- * unscanned. The route and GTS id checks stay on `src-app/mfe_packages`,
- * whose manifests carry them.
+ * Literal paths and `<dir>/*` entries are scanned: a literal entry is one
+ * package folder, a `<dir>/*` entry is scanned through every package folder
+ * under `dir`. Other glob shapes (for example `tools/**`) are not expanded by
+ * this scan, and for those a duplicate name is reported by `npm install`
+ * after the package is created. The route and GTS id checks stay on
+ * `src-app/mfe_packages`, whose manifests carry them.
  */
 function assertNoWorkspaceNameConflict(projectRoot: string, packageName: string): void {
   const rootPackageJsonPath = join(projectRoot, 'package.json');
@@ -686,7 +743,7 @@ function copyTree(
     if (entry.isSymbolicLink()) {
       throw new ScreenError(
         'precondition',
-        `The screen scaffold contains a symbolic link at ${relative(scaffoldRoot, source)}. ` +
+        `The screen scaffold contains a symbolic link at ${displayPath(relative(scaffoldRoot, source))}. ` +
           `Replace it with a real file in the scaffold and its scaffold.json.`
       );
     }
@@ -747,10 +804,12 @@ function applySubstitutions(
       for (const entry of substitution.files) {
         for (const file of resolveScaffoldEntry(stagingDir, entry)) {
           const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-          if (typeof parsed !== 'object' || parsed === null) {
+          // The precondition phase already refused a non-object; the guard
+          // stays so the write below only ever touches a real object.
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
             throw new ScreenError(
               'precondition',
-              `The screen scaffold lists ${file} for the "${substitution.kind}" substitution, but it does not hold a JSON object.`
+              `The screen scaffold lists ${displayPath(relative(stagingDir, file))} for the "${substitution.kind}" substitution, but it does not hold a JSON object.`
             );
           }
           (parsed as Record<string, unknown>)[substitution.jsonKey ?? ''] = title;
@@ -805,7 +864,7 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
       if (text.includes(find)) {
         throw new ScreenError(
           'precondition',
-          `The staged copy still contains "${find}" in ${relative(stagingDir, file)}; ` +
+          `The staged copy still contains "${find}" in ${displayPath(relative(stagingDir, file))}; ` +
             `the scaffold's substitution for it did not cover this occurrence. ` +
             `Update the scaffold and its scaffold.json together.`
         );
@@ -836,6 +895,15 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
     packageJson === null
   ) {
     throw new ScreenError('precondition', 'The staged copy holds no package.json or mfe.json object.');
+  }
+  const stagedName = (packageJson as Record<string, unknown>).name;
+  if (stagedName !== values.packageName) {
+    throw new ScreenError(
+      'precondition',
+      `The staged copy's package.json holds the name ${JSON.stringify(stagedName ?? null)} instead of ` +
+        `${values.packageName}: the scaffold's scaffold.json does not substitute the package name. ` +
+        `Update the scaffold and its scaffold.json together.`
+    );
   }
   const manifest = mfeJson as Record<string, unknown>;
   if ('templateExample' in manifest) {
@@ -873,6 +941,31 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
       `The three GTS instance ids of the new screen are not distinct: ${ids.join(', ')}.`
     );
   }
+}
+
+/**
+ * Every string value in a parsed JSON document, at any depth, in document
+ * order: GTS ids sit in plain string values, so the uniqueness scan reads
+ * them where they are instead of over a serialized whole document.
+ */
+function collectStringValues(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap((entry) => collectStringValues(entry));
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).flatMap((entry) => collectStringValues(entry));
+  }
+  return [];
+}
+
+/**
+ * The instance segment of one GTS id string: the part after the last `~`. A
+ * string without a `~` is a type id or an unrelated word and names no
+ * instance, so it is ignored.
+ */
+function collectInstanceSegment(value: string): string[] {
+  const separator = value.lastIndexOf('~');
+  if (separator === -1) return [];
+  return [value.slice(separator + 1)];
 }
 
 /**
@@ -940,7 +1033,7 @@ function listFilesRecursively(directory: string): string[] {
 /** The source file the success output names as the first one to edit. */
 function firstEditPath(projectRoot: string, targetDir: string, slug: string): string {
   const homeScreen = join(targetDir, 'src/screens/home/HomeScreen.tsx');
-  if (existsSync(homeScreen)) return relative(projectRoot, homeScreen);
+  if (existsSync(homeScreen)) return displayPath(relative(projectRoot, homeScreen));
   return `src-app/mfe_packages/${slug}-mfe`;
 }
 
@@ -951,7 +1044,13 @@ function firstEditPath(projectRoot: string, targetDir: string, slug: string): st
  */
 function runNpmInstall(projectRoot: string): void {
   const npm = join(NODE_BIN_DIR, process.platform === 'win32' ? 'npm.cmd' : 'npm');
-  const result = spawnSync(npm, ['install'], { stdio: 'inherit', cwd: projectRoot });
+  // On Windows npm is a .cmd shim, which Node can only spawn through a shell;
+  // elsewhere the fixed argument list is kept exact.
+  const result = spawnSync(npm, ['install'], {
+    stdio: 'inherit',
+    cwd: projectRoot,
+    shell: process.platform === 'win32',
+  });
   if (result.error !== undefined) {
     throw new Error(result.error.message);
   }

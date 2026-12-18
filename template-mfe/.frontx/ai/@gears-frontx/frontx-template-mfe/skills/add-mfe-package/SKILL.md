@@ -67,7 +67,7 @@ menu.
 
 ## Steps
 
-1. **Create the package**: run from the project root:
+1. **Create the package**: a project that needs its own GTS vendor and package names creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen; otherwise the command generates the pair and writes that file. Run from the project root:
 
    ```bash
    npm run new:screen -- <slug> "<Title>"
