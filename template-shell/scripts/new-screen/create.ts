@@ -1045,11 +1045,14 @@ function firstEditPath(projectRoot: string, targetDir: string, slug: string): st
 function runNpmInstall(projectRoot: string): void {
   const npm = join(NODE_BIN_DIR, process.platform === 'win32' ? 'npm.cmd' : 'npm');
   // On Windows npm is a .cmd shim, which Node can only spawn through a shell;
-  // elsewhere the fixed argument list is kept exact.
-  const result = spawnSync(npm, ['install'], {
+  // elsewhere the fixed argument list is kept exact. The shell splits an
+  // unquoted command at spaces, and Node usually lives under a path with one
+  // (`C:\Program Files\nodejs`), so the command is quoted there.
+  const onWindows = process.platform === 'win32';
+  const result = spawnSync(onWindows ? `"${npm}"` : npm, ['install'], {
     stdio: 'inherit',
     cwd: projectRoot,
-    shell: process.platform === 'win32',
+    shell: onWindows,
   });
   if (result.error !== undefined) {
     throw new Error(result.error.message);
