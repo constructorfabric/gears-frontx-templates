@@ -8,6 +8,8 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { Gts, type GtsIDSegment } from '@globaltypesystem/gts-ts';
+
 /** The project identity the GTS instance ids chain onto. */
 export interface ProjectIdentity {
   vendor: string;
@@ -121,6 +123,17 @@ export function substitutionValue(kind: string, values: ScreenValues): string | 
  */
 export function gtsInstanceIds(values: ScreenValues): string[] {
   return [values.gtsManifestInstance, values.gtsEntryInstance, values.gtsExtensionInstance];
+}
+
+/**
+ * The segment that names the instance in a GTS id: the last one of a chain. An
+ * open reference (closing `~`) has it too. A type id on its own names no
+ * instance, and neither does a string GTS cannot parse.
+ */
+export function gtsInstanceSegment(id: string): GtsIDSegment | undefined {
+  if (!Gts.isValidGtsID(id)) return undefined;
+  const { segments } = Gts.parseGtsID(id);
+  return segments.length > 1 ? segments.at(-1) : undefined;
 }
 
 /** The vendor token of an identity derived for a project with no own package yet. */

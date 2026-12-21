@@ -19,7 +19,7 @@ import { basename, join } from 'node:path';
 
 import { isNonPackageDirectory } from '../lib/mfe-tools.js';
 
-import { derivedVendorToken, type ProjectIdentity } from './values.js';
+import { derivedVendorToken, gtsInstanceSegment, type ProjectIdentity } from './values.js';
 
 /** Where the identity file lives, relative to the project root. */
 export const PROJECT_IDENTITY_RELATIVE = 'src-app/mfe_packages/project.json';
@@ -30,24 +30,6 @@ export const IDENTITY_TOKEN_PATTERN = /^[a-z][a-z0-9_]*$/;
 export type ResolvedIdentity =
   | { ok: true; identity: ProjectIdentity; /** Whether the file already existed on disk. */ existed: boolean }
   | { ok: false; reason: string };
-
-/**
- * Reads the tokens the project's own packages agree on from their manifest
- * ids: the part of `manifest.id` after the last `~` is the instance segment,
- * and its first two dot-tokens are the pair. An id without a `~` is a type id
- * that names no instance segment, so it yields no pair.
- */
-export function manifestInstancePair(manifestId: string): string[] | undefined {
-  if (typeof manifestId !== 'string' || manifestId === '') return undefined;
-  // No `~` means no instance segment: a type id names no vendor and package
-  // pair, so the package gives no identity here.
-  if (!manifestId.includes('~')) return undefined;
-  const instanceSegment = manifestId.split('~').filter((segment) => segment !== '').at(-1);
-  if (instanceSegment === undefined) return undefined;
-  const tokens = instanceSegment.split('.');
-  if (tokens.length < 2 || tokens[0] === '' || tokens[1] === '') return undefined;
-  return [tokens[0], tokens[1]];
-}
 
 /**
  * The project root folder's base name as a `package` token: lowercased, every
@@ -117,9 +99,10 @@ export function resolveProjectIdentity(
 
   const pairs = new Map<string, string[]>();
   for (const own of ownPackages) {
-    const pair = manifestInstancePair(own.manifestId);
-    if (pair === undefined) continue;
-    const key = pair.join('.');
+    const instance = gtsInstanceSegment(own.manifestId);
+    // An instance named by a UUID carries no vendor and package either.
+    if (!instance?.vendor) continue;
+    const key = `${instance.vendor}.${instance.package}`;
     pairs.set(key, [...(pairs.get(key) ?? []), own.name]);
   }
 
@@ -127,7 +110,7 @@ export function resolveProjectIdentity(
     return {
       ok: false,
       reason:
-        `The project has own packages (${ownPackages.map((own) => own.name).join(', ')}), but none of ` +
+        `The project has own packages (${ownPackages.map((own) => `${own.name}: ${own.manifestId}`).join(', ')}), but none of ` +
         `their manifest ids names a vendor and package pair this command can read. Create ` +
         `${PROJECT_IDENTITY_RELATIVE} by hand as { "vendor": "...", "package": "..." } and run the command again.`,
     };

@@ -43,7 +43,8 @@ import {
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
-import { NODE_BIN_DIR } from '../lib/mfe-tools.js';
+import { FRONTX_SCREEN_DOMAIN } from '../../src/gts/constants.js';
+import { declaredPreviewPort, NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
 import {
@@ -58,6 +59,7 @@ import { chooseScreenPreviewPort } from './port.js';
 import {
   computeScreenValues,
   gtsInstanceIds,
+  gtsInstanceSegment,
   substitutionValue,
   type ProjectIdentity,
   type ScreenValues,
@@ -553,7 +555,7 @@ function assertNoConflicts(
     } catch {
       continue;
     }
-    if (collectRouteValues(mfeJson).some((value) => normalizedRoute(value) === normalizedRoute(route))) {
+    if (screenRoutes(mfeJson).some((value) => normalizedRoute(value) === normalizedRoute(route))) {
       throw new ScreenError(
         'precondition',
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
@@ -563,7 +565,9 @@ function assertNoConflicts(
     // existing `.v10` instance block the new `.v1`, and any other string that
     // merely contains the new id do the same. An existing id only conflicts
     // when its instance segment equals the new instance segment.
-    const instances = new Set(collectStringValues(mfeJson).flatMap(collectInstanceSegment));
+    const instances = new Set(
+      collectStringValues(mfeJson).map((value) => gtsInstanceSegment(value)?.segment.replace(/~$/, ''))
+    );
     for (const id of ids) {
       if (instances.has(id)) {
         throw new ScreenError(
@@ -868,11 +872,14 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
         `Update the scaffold and its scaffold.json together.`
     );
   }
-  if (!readFileSync(join(stagingDir, 'package.json'), 'utf8').includes(values.previewPort)) {
+  const stagedPort = declaredPreviewPort(stagingDir);
+  if (`--port ${stagedPort}` !== values.previewPort) {
     throw new ScreenError(
       'precondition',
-      `The staged copy's package.json does not carry "${values.previewPort}": the scaffold's ` +
-        `scaffold.json does not substitute the preview port. Update the scaffold and its scaffold.json together.`
+      `The staged copy's package.json declares ` +
+        `${stagedPort === undefined ? 'no preview port' : `the preview port ${stagedPort}`} instead of ` +
+        `"${values.previewPort}": the scaffold's scaffold.json does not substitute the preview port. ` +
+        `Update the scaffold and its scaffold.json together.`
     );
   }
   const manifest = mfeJson as Record<string, unknown>;
@@ -928,32 +935,16 @@ function collectStringValues(value: unknown): string[] {
 }
 
 /**
- * The instance segment of one GTS id string: the last non-empty part between
- * `~` separators, so an open reference that ends with `~` still gives it. A
- * string without a `~` is a type id or an unrelated word and names no
- * instance, so it is ignored.
+ * The routes a manifest's screens open at: the `route` of every extension of
+ * the screen domain. A `route` elsewhere is no screen address; a domain's, for
+ * one, names the query parameter the domain reads.
  */
-function collectInstanceSegment(value: string): string[] {
-  if (!value.includes('~')) return [];
-  const instance = value.split('~').filter((segment) => segment !== '').at(-1);
-  return instance === undefined ? [] : [instance];
-}
-
-/**
- * Every string value of an object key named `route`, at any depth, in
- * document order. Only these count as a package's routes: a label, a title
- * or a schema word that happens to equal the slug names no address, so
- * comparing every string in the manifest would refuse slugs no route uses.
- */
-function collectRouteValues(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap((entry) => collectRouteValues(entry));
-  if (typeof value === 'object' && value !== null) {
-    return Object.entries(value).flatMap(([key, entry]) => {
-      const nested = collectRouteValues(entry);
-      return key === 'route' && typeof entry === 'string' ? [entry, ...nested] : nested;
-    });
-  }
-  return [];
+function screenRoutes(mfeJson: unknown): string[] {
+  const extensions = (mfeJson as { extensions?: unknown } | null)?.extensions;
+  if (!Array.isArray(extensions)) return [];
+  return extensions.flatMap((extension: { domain?: unknown; route?: unknown } | null) =>
+    extension?.domain === FRONTX_SCREEN_DOMAIN && typeof extension.route === 'string' ? [extension.route] : []
+  );
 }
 
 /** The entry ids the staged manifest declares. */
