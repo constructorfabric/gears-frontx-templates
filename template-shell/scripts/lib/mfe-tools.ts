@@ -6,7 +6,7 @@
  */
 
 import { spawn } from 'child_process';
-import { existsSync, readdirSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { dirname, join } from 'path';
 
 // Resolve sibling CLIs from Node's own bin directory rather than relying on
@@ -31,6 +31,24 @@ const EXCLUDED_PACKAGES = new Set(['shared']);
  */
 export function isNonPackageDirectory(name: string): boolean {
   return EXCLUDED_PACKAGES.has(name) || name.startsWith('.');
+}
+
+/**
+ * The names of the directories under `mfePackagesDir`, in the order
+ * `readdirSync` gives them; none when `mfePackagesDir` does not exist. A link to
+ * a directory counts as one, as npm and the build treat a linked package, and an
+ * entry that cannot be resolved (a dangling link, a folder removed mid-run) is
+ * skipped. Which of these directories matter is the caller's rule.
+ */
+export function listPackageDirectories(mfePackagesDir: string): string[] {
+  if (!existsSync(mfePackagesDir)) return [];
+  return readdirSync(mfePackagesDir).filter((name) => {
+    try {
+      return statSync(join(mfePackagesDir, name)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -213,44 +231,38 @@ export interface MfeDiscovery {
  *   working directory the default was resolved from at import time
  */
 export function getMFEPackages(mfePackagesDir: string = MFE_PACKAGES_DIR): MfeDiscovery {
-  if (!existsSync(mfePackagesDir)) {
-    return { packages: [], skippedExamples: [] };
-  }
-
   const packages: MfeInfo[] = [];
   const skippedExamples: string[] = [];
-  const entries = readdirSync(mfePackagesDir, { withFileTypes: true });
   const includeExamples = templateExamplesIncluded();
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (isNonPackageDirectory(entry.name)) continue;
+  for (const name of listPackageDirectories(mfePackagesDir)) {
+    if (isNonPackageDirectory(name)) continue;
 
     // Ahead of the port lookup: an example package is left out whether or not
     // its scripts carry a `--port`, and the "could not find --port" warning
     // below would be noise about a package nothing intends to start.
-    if (!includeExamples && isTemplateExamplePackage(join(mfePackagesDir, entry.name))) {
-      skippedExamples.push(entry.name);
+    if (!includeExamples && isTemplateExamplePackage(join(mfePackagesDir, name))) {
+      skippedExamples.push(name);
       continue;
     }
 
-    const pkgJsonPath = join(mfePackagesDir, entry.name, 'package.json');
+    const pkgJsonPath = join(mfePackagesDir, name, 'package.json');
     if (!existsSync(pkgJsonPath)) continue;
 
     let port: number | undefined;
     try {
-      port = declaredPreviewPort(join(mfePackagesDir, entry.name));
+      port = declaredPreviewPort(join(mfePackagesDir, name));
     } catch (e) {
-      console.warn(`⚠️  Failed to read package.json for ${entry.name}:`, e);
+      console.warn(`⚠️  Failed to read package.json for ${name}:`, e);
       continue;
     }
 
     if (port === undefined) {
-      console.warn(`⚠️  Could not find --port in scripts for ${entry.name}, skipping`);
+      console.warn(`⚠️  Could not find --port in scripts for ${name}, skipping`);
       continue;
     }
 
-    packages.push({ name: entry.name, port });
+    packages.push({ name, port });
   }
 
   return { packages, skippedExamples };

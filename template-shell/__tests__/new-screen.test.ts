@@ -24,6 +24,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,7 +35,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { parseArguments } from '../scripts/new-screen/arguments';
 import {
@@ -330,6 +331,22 @@ function writeExistingPackage(
     ),
     'utf8'
   );
+}
+
+/**
+ * Moves an existing package out of `src-app/mfe_packages` and links it back in,
+ * the way a package kept in another checkout is used. Skips the case where the
+ * system refuses to create the link.
+ */
+function linkExistingPackage(ctx: TestContext, name: string): void {
+  const linked = join(workspace, 'elsewhere', name);
+  mkdirSync(dirname(linked), { recursive: true });
+  renameSync(join(workspace, 'src-app/mfe_packages', name), linked);
+  try {
+    symlinkSync(linked, join(workspace, 'src-app/mfe_packages', name), 'junction');
+  } catch (error) {
+    ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+  }
 }
 
 /** The shape of the synthetic scaffold.json, for the tests that edit it. */
@@ -848,6 +865,18 @@ describe('precondition: existing packages', () => {
     expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
   });
 
+  it('refuses a GTS id the shared folder carries, which is no package but is scanned for conflicts', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+    writeExistingPackage('shared', {
+      mfeJson: { entries: [{ id: 'gts.frontx.mfes.mfe.entry.v1~acme.app.mfe.files.v1' }], extensions: [] },
+    });
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.message).toContain('The GTS id acme.app.mfe.files.v1 is already present in src-app/mfe_packages/shared/mfe.json');
+  });
+
   it('creates a screen whose slug an existing package carries only inside an array that names no route', async () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
@@ -1269,6 +1298,45 @@ describe('project identity', () => {
     expect(resolution.identity).toEqual({ vendor: 'my_org', package: 'my_app' });
     expect(resolution.existed).toBe(false);
   });
+
+  it('derives the identity from an own package that is a directory link', async (ctx) => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.billing_manifest.v1' },
+        entries: [],
+        extensions: [],
+      },
+    });
+    linkExistingPackage(ctx, 'billing');
+
+    const created = await run('files', 'Files');
+
+    expect(created.identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+  });
+
+  for (const includeExamples of ['', '1']) {
+    it(`takes no pair from a linked template example with FRONTX_INCLUDE_TEMPLATE_EXAMPLES="${includeExamples}"`, async (ctx) => {
+      writeSyntheticScaffold(workspace);
+      writeExistingPackage('demo', {
+        mfeJson: {
+          templateExample: true,
+          manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.demo_manifest.v1' },
+          entries: [],
+          extensions: [],
+        },
+      });
+      linkExistingPackage(ctx, 'demo');
+
+      vi.stubEnv('FRONTX_INCLUDE_TEMPLATE_EXAMPLES', includeExamples);
+      try {
+        const created = await run('files', 'Files');
+        expect(created.identity.vendor).toMatch(/^project_[0-9a-f]{12}$/);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  }
 
   // The type id's own `frontx.mfes` is the template's, never the project's.
   const idsWithoutPair: Array<[string, string]> = [

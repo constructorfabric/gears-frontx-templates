@@ -9,10 +9,9 @@
  * machine right now.
  */
 
-import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { declaredPreviewPort, isNonPackageDirectory } from '../lib/mfe-tools.js';
+import { declaredPreviewPort, isNonPackageDirectory, listPackageDirectories } from '../lib/mfe-tools.js';
 import { isPortFree } from '../lib/preview-ports.js';
 
 /** The first port of the sequence a new screen takes. */
@@ -31,22 +30,10 @@ export const PREVIEW_PORT_STEP = 10;
  */
 export function declaredPreviewPorts(mfePackagesDir: string): Map<string, number> {
   const declared = new Map<string, number>();
-  let names: string[];
-  try {
-    names = readdirSync(mfePackagesDir).sort();
-  } catch {
-    return declared;
-  }
-  for (const name of names) {
-    const packagePath = join(mfePackagesDir, name);
-    try {
-      if (!statSync(packagePath).isDirectory()) continue;
-    } catch {
-      continue;
-    }
+  for (const name of listPackageDirectories(mfePackagesDir).sort()) {
     if (isNonPackageDirectory(name)) continue;
     try {
-      const port = declaredPreviewPort(packagePath);
+      const port = declaredPreviewPort(join(mfePackagesDir, name));
       if (port !== undefined) declared.set(name, port);
     } catch {
       // A package whose package.json does not parse declares nothing here;

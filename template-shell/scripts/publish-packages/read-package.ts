@@ -13,12 +13,13 @@
  * that means to watch the shipped examples rather than read them.
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
   isNonPackageDirectory,
   isTemplateExamplePackage,
+  listPackageDirectories,
   templateExamplesIncluded,
   templateExamplesSkippedNotice,
 } from '../lib/mfe-tools.js';
@@ -44,15 +45,11 @@ export interface PackageSource {
 
 /** The package directories to publish, in directory order. */
 export function discoverPackages(mfePackagesDir: string): string[] {
-  if (!existsSync(mfePackagesDir)) {
-    return [];
-  }
-
   const includeExamples = templateExamplesIncluded();
   const discovered: string[] = [];
   const skippedExamples: string[] = [];
 
-  for (const dir of readdirSync(mfePackagesDir)) {
+  for (const dir of listPackageDirectories(mfePackagesDir)) {
     // The same non-package rule the other scanners apply, so `shared` and
     // dot-directories are out of all of them.
     if (isNonPackageDirectory(dir)) continue;

@@ -14,10 +14,10 @@
  * Existing packages' ids are never touched by this module.
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { isNonPackageDirectory } from '../lib/mfe-tools.js';
+import { isNonPackageDirectory, isTemplateExamplePackage, listPackageDirectories } from '../lib/mfe-tools.js';
 
 import { derivedVendorToken, gtsInstanceSegment, type ProjectIdentity } from './values.js';
 
@@ -154,15 +154,16 @@ interface OwnPackage {
  * The packages of the project that are not template example content: an own
  * package's `mfe.json` does not carry `"templateExample": true`. The scaffold
  * and the shipped examples carry the flag; a package without an `mfe.json`,
- * or with one that does not parse, is not an own package here.
+ * or with one that does not parse, is not an own package here. The environment
+ * flag that puts the examples into the discovered set changes nothing here.
  */
 function collectOwnPackages(mfePackagesDir: string): OwnPackage[] {
-  if (!existsSync(mfePackagesDir)) return [];
   const own: OwnPackage[] = [];
-  for (const entry of readdirSync(mfePackagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || isNonPackageDirectory(entry.name)) continue;
-    const mfeJsonPath = join(mfePackagesDir, entry.name, 'mfe.json');
-    if (!existsSync(mfeJsonPath)) continue;
+  for (const name of listPackageDirectories(mfePackagesDir)) {
+    if (isNonPackageDirectory(name)) continue;
+    const packagePath = join(mfePackagesDir, name);
+    const mfeJsonPath = join(packagePath, 'mfe.json');
+    if (!existsSync(mfeJsonPath) || isTemplateExamplePackage(packagePath)) continue;
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(mfeJsonPath, 'utf8'));
@@ -170,19 +171,13 @@ function collectOwnPackages(mfePackagesDir: string): OwnPackage[] {
       continue;
     }
     if (typeof parsed !== 'object' || parsed === null) continue;
-    if (
-      'templateExample' in parsed &&
-      (parsed as Record<string, unknown>).templateExample === true
-    ) {
-      continue;
-    }
     const manifestId = (parsed as Record<string, unknown>).manifest;
     const id =
       typeof manifestId === 'object' && manifestId !== null
         ? (manifestId as Record<string, unknown>).id
         : undefined;
     if (typeof id !== 'string') continue;
-    own.push({ name: entry.name, manifestId: id });
+    own.push({ name, manifestId: id });
   }
   return own;
 }

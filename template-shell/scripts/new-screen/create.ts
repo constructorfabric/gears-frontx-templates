@@ -43,7 +43,7 @@ import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 import { FRONTX_SCREEN_DOMAIN } from '../../src/gts/constants.js';
 import { collectGtsIds } from '../lib/manifest-gts-ids.js';
-import { declaredPreviewPort, NODE_BIN_DIR } from '../lib/mfe-tools.js';
+import { declaredPreviewPort, listPackageDirectories, NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
 import {
@@ -498,25 +498,10 @@ function assertNoConflicts(
   const route = values.route;
   const ids = gtsInstanceIds(values);
 
-  let names: string[];
-  try {
-    names = readdirSync(mfePackagesDir).sort();
-  } catch {
-    return;
-  }
-
-  for (const name of names) {
-    const packagePath = join(mfePackagesDir, name);
-    // A dangling entry (a broken symlink, a folder removed mid-run) declares
-    // nothing; skipping it keeps the scan from dying on an unrelated file.
-    let isDirectory: boolean;
-    try {
-      isDirectory = statSync(packagePath).isDirectory();
-    } catch {
-      continue;
-    }
-    if (!isDirectory) continue;
+  for (const name of listPackageDirectories(mfePackagesDir).sort()) {
+    // `shared` is scanned too: it is no package, but its names are still taken.
     if (name.startsWith('.')) continue;
+    const packagePath = join(mfePackagesDir, name);
 
     const packageJsonPath = join(packagePath, 'package.json');
     if (existsSync(packageJsonPath)) {

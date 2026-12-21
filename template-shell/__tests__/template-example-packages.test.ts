@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,6 +24,7 @@ import {
   TEMPLATE_EXAMPLES_ENV_VAR,
   getMFEPackages,
   isTemplateExamplePackage,
+  listPackageDirectories,
   templateExamplesIncluded,
 } from '../scripts/lib/mfe-tools';
 import { publishPackages } from '../scripts/publish-packages';
@@ -239,6 +240,44 @@ describe('getMFEPackages - what dev:all builds and serves', () => {
       ],
       skippedExamples: [],
     });
+  });
+
+  it('serves a package that is a directory link, as the publish step publishes it', (ctx) => {
+    mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
+    const elsewhere = join(workspace, 'elsewhere');
+    renameSync(join(mfePackagesDir, 'tasks-mfe'), elsewhere);
+    try {
+      symlinkSync(elsewhere, join(mfePackagesDir, 'tasks-mfe'), 'junction');
+    } catch (error) {
+      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+    }
+
+    expect(getMFEPackages(mfePackagesDir).packages).toEqual([{ name: 'tasks-mfe', port: 3010 }]);
+    expect(generatedManifestIds()).toEqual([manifestIdFor('tasks-mfe')]);
+  });
+});
+
+describe('listPackageDirectories - the entries every package scan starts from', () => {
+  it('lists directories and links to directories in directory order, without files and dangling links', (ctx) => {
+    for (const name of ['tasks-mfe', 'shared', '.cache']) mkdirSync(join(mfePackagesDir, name));
+    writeFileSync(join(mfePackagesDir, 'project.json'), '{}', 'utf-8');
+    const elsewhere = join(workspace, 'elsewhere');
+    mkdirSync(elsewhere);
+    try {
+      symlinkSync(elsewhere, join(mfePackagesDir, 'linked-mfe'), 'junction');
+      symlinkSync(join(workspace, 'gone'), join(mfePackagesDir, 'dangling-mfe'), 'junction');
+    } catch (error) {
+      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+    }
+
+    const listed = listPackageDirectories(mfePackagesDir);
+
+    expect([...listed].sort()).toEqual(['.cache', 'linked-mfe', 'shared', 'tasks-mfe']);
+    expect(listed).toEqual(readdirSync(mfePackagesDir).filter((name) => listed.includes(name)));
+  });
+
+  it('lists nothing for a directory that does not exist', () => {
+    expect(listPackageDirectories(join(workspace, 'nowhere'))).toEqual([]);
   });
 });
 
