@@ -1469,30 +1469,6 @@ describe('staging', () => {
     }
   });
 
-  it('keeps the setgid bit of the scaffold folders', async (ctx) => {
-    writeSyntheticScaffold(workspace);
-    const folders = ['.', 'src', 'src/slices'];
-    const modesOf = (name: string): string[] =>
-      folders.map((path) => {
-        const { mode } = statSync(join(workspace, 'src-app/mfe_packages', name, path));
-        return `${path} ${(mode & 0o7777).toString(8)}`;
-      });
-    const wanted = folders.map((path) => `${path} 2755`);
-    try {
-      for (const path of folders) chmodSync(join(workspace, 'src-app/mfe_packages/_blank-mfe', path), 0o2755);
-    } catch {
-      // Some systems refuse the bit with an error, others drop it silently.
-    }
-    if (modesOf('_blank-mfe').join() !== wanted.join()) {
-      ctx.skip('the system refuses the setgid bit here');
-      return;
-    }
-
-    await run('files', 'Files');
-
-    expect(modesOf('files-mfe')).toEqual(wanted);
-  });
-
   it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
     writeSyntheticScaffold(workspace);
     const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');

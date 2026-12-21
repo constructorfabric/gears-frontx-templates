@@ -716,18 +716,17 @@ function copyTree(
  * Its folders stay writable for their owner, because both the move into place
  * and the removal of a failed copy write into them; the folders the scaffold
  * keeps read-only are returned, deepest first, to be closed after the move.
+ * Only the read, write and execute bits are taken over, setgid is not.
  */
 function applyScaffoldModes(scaffoldDir: string, copyDir: string): Array<{ path: string; mode: number }> {
   const readOnlyFolders: Array<{ path: string; mode: number }> = [];
   const apply = (path: string): void => {
     const copy = join(copyDir, path);
-    const scaffoldMode = statSync(join(scaffoldDir, path)).mode;
+    const mode = statSync(join(scaffoldDir, path)).mode & 0o777;
     if (!statSync(copy).isDirectory()) {
-      chmodSync(copy, scaffoldMode & 0o777);
+      chmodSync(copy, mode);
       return;
     }
-    // The setgid bit of a folder keeps the group of a shared project.
-    const mode = scaffoldMode & 0o2777;
     for (const name of readdirSync(copy)) apply(join(path, name));
     chmodSync(copy, mode | 0o700);
     if ((mode & 0o700) !== 0o700) readOnlyFolders.push({ path, mode });
@@ -827,8 +826,8 @@ function removeJsonKeys(stagingDir: string, scaffold: ScreenScaffold): void {
 /**
  * Checks the staged copy before it becomes a package: no `find` string is
  * left anywhere, the manifests parse, are consistent and hold the new
- * screen's values, and the three GTS instance ids are distinct. Any refusal here happens before the rename, so
- * the project is unchanged.
+ * screen's values, and the three GTS instance ids are distinct. Any refusal
+ * here happens before the rename, so the project is unchanged.
  */
 function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: ScreenValues): void {
   const files = listFilesRecursively(stagingDir);
