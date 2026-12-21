@@ -9,9 +9,10 @@
  * `node_modules/.cache/frontx-new-screen/` (outside every workspace glob, and
  * never shared with another run) and verified there; a verified copy is then
  * completed by the identity file, which is created first (as a temporary file
- * hard-linked into place where the file system supports it, so a half-written
- * file is never the project's identity), and only then is the staged copy
- * renamed into `src-app/mfe_packages/<slug>-mfe`. A failure anywhere before
+ * hard-linked into place, so a half-written file is never the project's
+ * identity; a file system without hard links is a refusal), and only then is
+ * the staged copy renamed into `src-app/mfe_packages/<slug>-mfe`. The run
+ * deletes only what it created itself. A failure anywhere before
  * the rename leaves the project as it was, except that on a project without
  * an identity file `src-app/mfe_packages/project.json` may already be
  * written, and the next run reuses it; the run's own staging folder is
@@ -23,12 +24,14 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -50,9 +53,15 @@ import {
   scaffoldOmittedPaths,
   type ScreenScaffold,
 } from './scaffold.js';
-import { resolveProjectIdentity, PROJECT_IDENTITY_RELATIVE } from './project-identity.js';
+import { PROJECT_IDENTITY_RELATIVE, readIdentityFile, resolveProjectIdentity } from './project-identity.js';
 import { chooseScreenPreviewPort } from './port.js';
-import { computeScreenValues, gtsInstanceIds, substitutionValue, type ScreenValues } from './values.js';
+import {
+  computeScreenValues,
+  gtsInstanceIds,
+  substitutionValue,
+  type ProjectIdentity,
+  type ScreenValues,
+} from './values.js';
 
 /** The scaffold package a new screen is copied from, inside the packages dir. */
 export const SCAFFOLD_PACKAGE_NAME = '_blank-mfe';
@@ -177,7 +186,7 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
     // other order would leave a package whose ids chain onto a pair no file
     // names.
     createIdentityFile(mfePackagesDir, identity.identity);
-    moveStagedCopy(stagingDir, targetDir, slug);
+    moveStagedCopy(stagingDir, targetDir);
   } finally {
     // Only this run's staging folder is removed: the folder was created by
     // mkdtempSync for this run alone. The staging root stays when another run
@@ -344,157 +353,109 @@ function assertKeyedFilesHoldObjects(scaffoldDir: string, scaffold: ScreenScaffo
 }
 
 /**
- * Creates the project identity file before the package is moved into place,
- * atomically: the JSON is written to a temporary file inside
- * `src-app/mfe_packages/` whose name starts with a dot and carries random
- * bytes (a planted file at a guessable name is never written over), then
- * hard-linked onto `src-app/mfe_packages/project.json` (a link either appears
- * whole or fails). On a file system without hard links (EPERM, ENOTSUP,
- * ENOSYS: exFAT, FAT, some network shares) the file is written directly with
- * the exclusive `wx` flag instead. The temporary file is removed in every
- * outcome. When the target exists already (another run created it after this
- * run resolved the identity), the existing file is read: the pair this run
- * built on continues, a different pair refuses before anything else is
- * written. Every other failure is a precondition refusal naming the file and
- * the reason; a fallback write that failed after creating the file removes
- * the file it wrote, so no half-written identity stays behind.
+ * Runs `fill` on a scratch path in `parentDir` that this run alone holds, and
+ * removes the path afterwards. `create` has to be an exclusive creation: when
+ * the path exists already it throws, and the path, someone else's, stays as it
+ * is. The name starts with a dot, so the package scanners skip it
+ * (`isNonPackageDirectory` in `scripts/lib/mfe-tools.ts`).
  */
-function createIdentityFile(
-  mfePackagesDir: string,
-  identity: { vendor: string; package: string }
+function withOwnScratchPath(
+  parentDir: string,
+  name: string,
+  create: (path: string) => void,
+  fill: (path: string) => void
 ): void {
-  const identityPath = join(mfePackagesDir, basename(PROJECT_IDENTITY_RELATIVE));
-
-  if (existsSync(identityPath)) {
-    assertIdentityFileHolds(identityPath, identity);
-    return;
-  }
-
-  const content = `${JSON.stringify(identity)}\n`;
-  const temporaryPath = join(
-    mfePackagesDir,
-    `.${basename(PROJECT_IDENTITY_RELATIVE)}.${randomBytes(8).toString('hex')}`
-  );
+  const path = join(parentDir, `.${name}.${randomBytes(8).toString('hex')}`);
+  create(path);
   try {
-    writeFileSync(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
-    try {
-      linkSync(temporaryPath, identityPath);
-    } catch (error) {
-      const code = errnoCode(error);
-      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS') throw error;
-      try {
-        writeFileSync(identityPath, content, { encoding: 'utf8', flag: 'wx' });
-      } catch (writeError) {
-        if (errnoCode(writeError) !== 'EEXIST') {
-          // The write may have created the file before failing: remove what
-          // this run wrote, so the refusal leaves no half-written identity.
-          rmSync(identityPath, { force: true });
-          throw writeError;
-        }
-      }
-    }
-  } catch (error) {
-    // An EEXIST means the target appeared while this run was writing it (from
-    // the link or from the fallback write): the existing file is read, and
-    // only a pair mismatch refuses. An EEXIST at the temporary name, where no
-    // identity file exists yet, is a refusal like any other failure.
-    if (errnoCode(error) === 'EEXIST' && existsSync(identityPath)) {
-      assertIdentityFileHolds(identityPath, identity);
-      return;
-    }
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ScreenError(
-      'precondition',
-      `Could not create ${PROJECT_IDENTITY_RELATIVE}: ${reason}`
-    );
+    fill(path);
   } finally {
-    rmSync(temporaryPath, { force: true });
+    rmSync(path, { recursive: true, force: true });
   }
 }
 
 /**
- * Refuses unless the identity file on disk holds exactly the pair the run
- * built on. A file that cannot be read or parsed names no pair either, so it
- * refuses the same way, before anything else is written.
+ * Creates the project identity file before the package is moved into place.
+ * The JSON is written to a scratch file next to it and hard-linked onto
+ * `project.json`: a link appears whole or not at all, and never replaces a
+ * file. Node has no other call that does both, so a file system without hard
+ * links (exFAT, FAT, some network shares) is a refusal that prints the file to
+ * create by hand; a direct write could be interrupted and leave half a file.
+ *
+ * When the file exists by then (another run created it after this run resolved
+ * the identity), it is read: the pair this run built on continues, any other
+ * content is a refusal.
  */
-function assertIdentityFileHolds(
-  identityPath: string,
-  identity: { vendor: string; package: string }
-): void {
-  if (identityFileHolds(identityPath, identity)) return;
-  throw new ScreenError(
-    'precondition',
-    `${PROJECT_IDENTITY_RELATIVE} was created by another run with a different vendor and package. ` +
-      `Run the command again.`
-  );
-}
-
-/** Whether the identity file on disk holds exactly the pair the run built on. */
-function identityFileHolds(identityPath: string, identity: { vendor: string; package: string }): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(identityPath, 'utf8'));
-  } catch {
-    return false;
+function createIdentityFile(mfePackagesDir: string, identity: ProjectIdentity): void {
+  const fileName = basename(PROJECT_IDENTITY_RELATIVE);
+  const identityPath = join(mfePackagesDir, fileName);
+  if (!existsSync(identityPath)) {
+    const content = JSON.stringify(identity);
+    try {
+      withOwnScratchPath(
+        mfePackagesDir,
+        fileName,
+        (path) => closeSync(openSync(path, 'wx')),
+        (path) => {
+          writeFileSync(path, `${content}\n`, 'utf8');
+          linkSync(path, identityPath);
+        }
+      );
+      return;
+    } catch (error) {
+      if (!existsSync(identityPath)) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new ScreenError(
+          'precondition',
+          `Could not create ${PROJECT_IDENTITY_RELATIVE}: ${reason}\n` +
+            `Create ${PROJECT_IDENTITY_RELATIVE} by hand with this content and run the command again:\n${content}`
+        );
+      }
+    }
   }
-  if (typeof parsed !== 'object' || parsed === null) return false;
-  const body = parsed as Record<string, unknown>;
-  return body.vendor === identity.vendor && body.package === identity.package;
+
+  const existing = readIdentityFile(identityPath);
+  if (typeof existing === 'string') throw new ScreenError('precondition', existing);
+  if (existing.vendor !== identity.vendor || existing.package !== identity.package) {
+    throw new ScreenError(
+      'precondition',
+      `${PROJECT_IDENTITY_RELATIVE} was created by another run with a different vendor and package. ` +
+        `Run the command again.`
+    );
+  }
 }
 
 /**
  * Moves the verified staged copy into `src-app/mfe_packages`. A plain rename
  * covers the normal case. When the staging root and the target live on
  * different mounts (a Docker volume, a dev container) the rename throws
- * `EXDEV`, and the copy then goes through a private folder inside
- * `src-app/mfe_packages/`: the folder's name starts with a dot and carries
- * random bytes. Dot folders there are never seen as packages:
- * `isNonPackageDirectory` in `scripts/lib/mfe-tools.ts` treats every
- * dot-directory (and the `shared` library) as a non-package, so the package
- * scanners skip the half-copy, and the random bytes keep a planted name from
- * being guessed. The private folder is renamed onto the final target from the
- * target's own file system, so the move either succeeds or fails when the
- * target appeared meanwhile; that failure is a refusal. In every outcome only
- * the private folder this run created is removed; the final target is never
- * deleted by this run, so a package another run created stays.
+ * `EXDEV`, and the copy then goes through a scratch folder next to the target,
+ * which is renamed onto it from the target's own file system. The rename fails
+ * when a package appeared at the target meanwhile; that failure is a refusal,
+ * and the package stays.
  */
-function moveStagedCopy(stagingDir: string, targetDir: string, slug: string): void {
+function moveStagedCopy(stagingDir: string, targetDir: string): void {
   try {
-    renameSync(stagingDir, targetDir);
-    return;
-  } catch (error) {
-    if (errnoCode(error) !== 'EXDEV') {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new ScreenError(
-        'precondition',
-        `Could not move the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
+    try {
+      renameSync(stagingDir, targetDir);
+    } catch (error) {
+      if (errnoCode(error) !== 'EXDEV') throw error;
+      withOwnScratchPath(
+        dirname(targetDir),
+        basename(targetDir),
+        (path) => mkdirSync(path),
+        (path) => {
+          cpSync(stagingDir, path, { recursive: true });
+          chmodSync(path, statSync(stagingDir).mode & 0o777);
+          renameSync(path, targetDir);
+        }
       );
     }
-  }
-  moveStagedCopyAcrossMounts(stagingDir, targetDir, slug);
-}
-
-/**
- * The cross-mount fallback: copy into a private folder next to the target
- * (same file system as the target), then rename it onto the target. The
- * private folder is this run's alone and is removed in every outcome.
- */
-function moveStagedCopyAcrossMounts(stagingDir: string, targetDir: string, slug: string): void {
-  const privateDir = join(dirname(targetDir), `.${slug}-mfe.${randomBytes(8).toString('hex')}`);
-  try {
-    cpSync(stagingDir, privateDir, { recursive: true, errorOnExist: true, force: false });
-    // Same file system as the private folder, so the rename cannot hit EXDEV.
-    // It fails when the target appeared meanwhile (another run created the
-    // package first), and that failure is a refusal below.
-    renameSync(privateDir, targetDir);
   } catch (error) {
-    // Only the private folder this run created is removed; the final target
-    // is never deleted here, so the target of another run stays untouched.
-    rmSync(privateDir, { recursive: true, force: true });
     const reason = error instanceof Error ? error.message : String(error);
     throw new ScreenError(
       'precondition',
-      `Could not move the staged copy into src-app/mfe_packages/${slug}-mfe: ${reason}`
+      `Could not move the staged copy into src-app/mfe_packages/${basename(targetDir)}: ${reason}`
     );
   }
 }

@@ -65,10 +65,16 @@ export function packageTokenFromDirectoryName(directoryName: string): string {
 }
 
 /**
- * Validates an already-present identity file's content, naming the file in
- * every refusal.
+ * Reads the identity file. A file that does not hold a valid pair gives the
+ * reason instead, naming the file.
  */
-function validateIdentityFile(content: unknown, identityPath: string): ProjectIdentity | string {
+export function readIdentityFile(identityPath: string): ProjectIdentity | string {
+  let content: unknown;
+  try {
+    content = JSON.parse(readFileSync(identityPath, 'utf8'));
+  } catch (error) {
+    return `${identityPath} does not parse as JSON: ${error instanceof Error ? error.message : String(error)}`;
+  }
   if (typeof content !== 'object' || content === null) {
     return `${identityPath} does not hold an object with "vendor" and "package" tokens.`;
   }
@@ -95,18 +101,7 @@ export function resolveProjectIdentity(
   const identityPath = join(projectRoot, PROJECT_IDENTITY_RELATIVE);
 
   if (existsSync(identityPath)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(identityPath, 'utf8'));
-    } catch (error) {
-      return {
-        ok: false,
-        reason: `${identityPath} does not parse as JSON: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      };
-    }
-    const identity = validateIdentityFile(parsed, identityPath);
+    const identity = readIdentityFile(identityPath);
     if (typeof identity === 'string') return { ok: false, reason: identity };
     return { ok: true, identity, existed: true };
   }

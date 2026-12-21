@@ -2,10 +2,12 @@
  * Tests for `npm run new:screen` (the copy-from-scaffold screen command).
  *
  * The style is `template-example-packages.test.ts`: real files in `mkdtempSync`
- * folders, no mocks of `node:fs`. A synthetic scaffold (a `scaffold.json` of
- * format 1 covering every substitution kind, with matching tiny files) is
- * built per test, so each refusal and each value is asserted against files
- * that are actually read and written.
+ * folders. A synthetic scaffold (a `scaffold.json` of format 1 covering every
+ * substitution kind, with matching tiny files) is built per test, so each
+ * refusal and each value is asserted against files that are actually read and
+ * written. `node:fs` and `node:crypto` are the real modules, except where a
+ * case sets `faults`: a second volume, a file system without hard links and a
+ * collision of random names do not exist on every machine the suite runs on.
  *
  * The last block runs against the real `_blank-mfe` scaffold and is skipped
  * when it is absent: a composed project has it under
@@ -32,7 +34,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { parseArguments } from '../scripts/new-screen/arguments';
 import {
@@ -56,6 +58,42 @@ import {
   substitutionValue,
 } from '../scripts/new-screen/values';
 import { getMFEPackages } from '../scripts/lib/mfe-tools';
+
+/** What the machine under the command does differently in one case; empty means the real thing. */
+const faults = vi.hoisted(
+  (): {
+    /** Runs before a rename; throws to fail it. */
+    beforeRename?: (from: string, to: string) => void;
+    /** Runs before a hard link; throws to fail it. */
+    beforeLink?: () => void;
+    /** The byte every random name is made of. */
+    randomByte?: number;
+  } => ({})
+);
+
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...real,
+    renameSync: (from: string, to: string) => {
+      faults.beforeRename?.(from, to);
+      real.renameSync(from, to);
+    },
+    linkSync: (from: string, to: string) => {
+      faults.beforeLink?.();
+      real.linkSync(from, to);
+    },
+  };
+});
+
+vi.mock('node:crypto', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:crypto')>();
+  return {
+    ...real,
+    randomBytes: (size: number) =>
+      faults.randomByte === undefined ? real.randomBytes(size) : Buffer.alloc(size, faults.randomByte),
+  };
+});
 
 const SHELL_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -83,6 +121,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete faults.beforeRename;
+  delete faults.beforeLink;
+  delete faults.randomByte;
   rmSync(workspace, { recursive: true, force: true });
 });
 
@@ -1474,6 +1515,149 @@ describe('staging', () => {
     expect(error.message).toContain('dist/en.json');
     expect(error.message).toContain('the copy never takes dist');
     expect(snapshotTree(workspace)).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Publishing on other file systems
+// ---------------------------------------------------------------------------
+
+describe('publishing where the file system differs', () => {
+  const mfePackages = (...segments: string[]): string => join(workspace, 'src-app/mfe_packages', ...segments);
+
+  function systemError(code: string): Error {
+    return Object.assign(new Error(`${code}: simulated`), { code });
+  }
+
+  /** `node_modules` on another volume: nothing under it can be renamed out of it. */
+  function putStagingOnAnotherVolume(): void {
+    const stagingRoot = join(workspace, STAGING_ROOT_RELATIVE);
+    faults.beforeRename = (from) => {
+      if (from.startsWith(stagingRoot)) throw systemError('EXDEV');
+    };
+  }
+
+  /** The names in `src-app/mfe_packages` a finished run must not leave behind. */
+  const scratchEntries = (): string[] => readdirSync(mfePackages()).filter((name) => name.startsWith('.'));
+
+  it('creates the package across volumes with the mode of the scaffold folder', async () => {
+    writeSyntheticScaffold(workspace);
+    chmodSync(mfePackages('_blank-mfe'), 0o750);
+    putStagingOnAnotherVolume();
+
+    await run('files', 'Files');
+
+    expect(existsSync(mfePackages('files-mfe/src/slices/homeSlice.ts'))).toBe(true);
+    expect(statSync(mfePackages('files-mfe')).mode & 0o777).toBe(
+      statSync(mfePackages('_blank-mfe')).mode & 0o777
+    );
+    expect(scratchEntries()).toEqual([]);
+  });
+
+  it('refuses across volumes when its scratch folder already exists, and leaves that folder alone', async () => {
+    writeSyntheticScaffold(workspace);
+    putStagingOnAnotherVolume();
+    faults.randomByte = 0xab;
+    const foreign = `.files-mfe.${'ab'.repeat(8)}`;
+    mkdirSync(mfePackages(foreign));
+    writeFileSync(mfePackages(foreign, 'package.json'), 'not from this run\n', 'utf8');
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.kind).toBe('precondition');
+    expect(scratchEntries()).toEqual([foreign]);
+    expect(readFileSync(mfePackages(foreign, 'package.json'), 'utf8')).toBe('not from this run\n');
+    expect(existsSync(mfePackages('files-mfe'))).toBe(false);
+  });
+
+  it('removes only its own scratch folder when the package appears while it copies across volumes', async () => {
+    writeSyntheticScaffold(workspace);
+    putStagingOnAnotherVolume();
+    const crossVolume = faults.beforeRename;
+    faults.beforeRename = (from, to) => {
+      crossVolume?.(from, to);
+      mkdirSync(to);
+      writeFileSync(join(to, 'package.json'), 'not from this run\n', 'utf8');
+    };
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.kind).toBe('precondition');
+    expect(scratchEntries()).toEqual([]);
+    expect(readFileSync(mfePackages('files-mfe/package.json'), 'utf8')).toBe('not from this run\n');
+  });
+
+  it('leaves a file that already exists at its temporary identity name alone', async () => {
+    writeSyntheticScaffold(workspace);
+    faults.randomByte = 0xab;
+    const foreign = `.project.json.${'ab'.repeat(8)}`;
+    writeFileSync(mfePackages(foreign), 'not from this run\n', 'utf8');
+    const before = snapshotTree(workspace);
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.kind).toBe('precondition');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('refuses where hard links are missing, printing the identity file to create, and works once it exists', async () => {
+    writeSyntheticScaffold(workspace);
+    const before = snapshotTree(workspace);
+    faults.beforeLink = () => {
+      throw systemError('ENOTSUP');
+    };
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain(`Create ${PROJECT_IDENTITY_RELATIVE} by hand`);
+    expect(snapshotTree(workspace)).toEqual(before);
+
+    const content = /\{.*\}/.exec(error.message)?.[0] ?? '';
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), content, 'utf8');
+    expect((await run('files', 'Files')).identity).toEqual(JSON.parse(content));
+  });
+
+  describe('when the identity file appears while the run creates it', () => {
+    beforeEach(() => {
+      writeSyntheticScaffold(workspace);
+      // The run builds on my_org.my_app, the pair of the project's own package.
+      writeExistingPackage('billing', {
+        mfeJson: {
+          manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.billing_manifest.v1' },
+        },
+      });
+    });
+
+    /** Another process creates the file; this file system has no hard links either. */
+    function identityAppears(content: string): void {
+      faults.beforeLink = () => {
+        writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), content, 'utf8');
+        throw systemError('ENOTSUP');
+      };
+    }
+
+    it('continues when it names the same pair', async () => {
+      identityAppears('{ "vendor": "my_org", "package": "my_app" }\n');
+      expect((await run('files', 'Files')).identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+    });
+
+    const refused: Array<[string, string, string]> = [
+      ['another pair', '{ "vendor": "other_org", "package": "my_app" }\n', 'a different vendor and package'],
+      ['an invalid pair', '{ "vendor": "My Org", "package": "my_app" }\n', 'carries an invalid identity'],
+      ['nothing yet', '', 'does not parse as JSON'],
+    ];
+    for (const [what, content, reason] of refused) {
+      it(`refuses when it holds ${what}, and keeps it`, async () => {
+        identityAppears(content);
+
+        const error = await runRefused('files', 'Files');
+
+        expect(error.message).toContain(reason);
+        expect(readFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), 'utf8')).toBe(content);
+        expect(existsSync(mfePackages('files-mfe'))).toBe(false);
+      });
+    }
   });
 });
 
