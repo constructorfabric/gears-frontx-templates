@@ -1764,11 +1764,11 @@ describe('publishing where the file system differs', () => {
 
   it('creates the package across volumes with the modes of the scaffold folder and its nested folders', async () => {
     writeSyntheticScaffold(workspace);
-    const folders = ['.', 'src', 'src/slices'];
+    // Two modes, so whatever default a umask gives new folders (0750 is one) differs from at least one.
+    const folderModes: Array<[path: string, mode: number]> = [['.', 0o710], ['src', 0o750], ['src/slices', 0o710]];
     const modesOf = (name: string): string[] =>
-      folders.map((path) => `${path} ${(statSync(mfePackages(name, path)).mode & 0o777).toString(8)}`);
-    // A mode no common umask gives a new folder by default.
-    for (const path of folders) chmodSync(mfePackages('_blank-mfe', path), 0o710);
+      folderModes.map(([path]) => `${path} ${(statSync(mfePackages(name, path)).mode & 0o777).toString(8)}`);
+    for (const [path, mode] of folderModes) chmodSync(mfePackages('_blank-mfe', path), mode);
     putStagingOnAnotherVolume();
 
     await run('files', 'Files');

@@ -12,7 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -37,7 +37,8 @@ const TSX_LOADER = pathToFileURL(join(SHELL_DIR, 'node_modules', 'tsx', 'dist', 
 /**
  * How a run whose servers are all stubs ends: the host's stub `vite` exits 3,
  * `concurrently` stops the others, and dev:all exits 1 as the `concurrently`
- * CLI does when a command failed, whichever command ends first.
+ * CLI does when a command failed, whichever command ends first. A dev:all that
+ * fails on its own exits 1 too, so a case also reads `startedServers()`.
  */
 const EXIT_AFTER_STUB_SERVERS = 1;
 
@@ -264,7 +265,12 @@ describe('dev:all Step 0 port checks', () => {
     if (mfeJson) writeFileSync(join(packageDir, 'mfe.json'), '{ "entries": [], "extensions": [] }');
     writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name, scripts: { preview: `vite preview --port ${port}` } }));
     // The build a run that gets past Step 0 makes: a stub, so nothing is built.
-    writeFileSync(join(packageDir, 'node_modules', '.bin', 'vite'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    // As the preview server it records its arguments.
+    writeFileSync(
+      join(packageDir, 'node_modules', '.bin', 'vite'),
+      `#!/bin/sh\n[ "$1" = preview ] && echo "${name}: $*" >> "$STARTED_SERVERS"\nexit 0\n`,
+      { mode: 0o755 },
+    );
   }
 
   function runDevAll(extraEnv: NodeJS.ProcessEnv = {}, scripts: Record<string, string> = {}) {
@@ -290,7 +296,8 @@ describe('dev:all Step 0 port checks', () => {
   /**
    * A run that goes all the way to the servers, every one of them a stub: the
    * packages' local `vite` (build and preview) exits 0 and the host's `vite`,
-   * first on the fixture's PATH, exits 3 at once (npm runs offline, so nothing
+   * first on the fixture's PATH, exits 3 at once, each server after it recorded
+   * the arguments it was started with (npm runs offline, so nothing
    * is fetched), the menu icon script exits 0 and the publish script prints its arguments and exits 0.
    * The first server to exit stops the others, so the run ends by itself.
    */
@@ -298,11 +305,37 @@ describe('dev:all Step 0 port checks', () => {
     writeFileSync(join(project, 'icons.mjs'), "console.log('ICONS RAN');\n");
     writeFileSync(join(project, 'gen.mjs'), "console.log('PUBLISH ARGS: ' + process.argv.slice(2).join(' '));\n");
     mkdirSync(join(project, 'bin'));
-    writeFileSync(join(project, 'bin', 'vite'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    writeFileSync(join(project, 'bin', 'vite'), '#!/bin/sh\necho "host: $*" >> "$STARTED_SERVERS"\nexit 3\n', { mode: 0o755 });
     return runDevAll(
-      { npm_config_offline: 'true', PATH: `${join(project, 'bin')}:${process.env.PATH ?? ''}`, ...extraEnv },
+      {
+        npm_config_offline: 'true',
+        PATH: `${join(project, 'bin')}:${process.env.PATH ?? ''}`,
+        STARTED_SERVERS: startedServersFile(),
+        ...extraEnv,
+      },
       { 'generate:menu-icons': 'node icons.mjs', 'packages:publish': 'node gen.mjs' },
     );
+  }
+
+  function startedServersFile(): string {
+    return join(project, 'started-servers.log');
+  }
+
+  /**
+   * One `<server>: <arguments>` line per stub server that ran. The server that
+   * ended the run is always among them; another one may have been stopped
+   * before it recorded anything, so a case names the lines that are allowed.
+   */
+  function startedServers(): string[] {
+    const file = startedServersFile();
+    return existsSync(file) ? readFileSync(file, 'utf-8').split('\n').filter((line) => line !== '') : [];
+  }
+
+  /** Expects that servers ran, each with the arguments `allowed` gives it. */
+  function expectStartedServers(allowed: string[], stderr: string): void {
+    const started = startedServers();
+    expect(started, stderr).not.toEqual([]);
+    expect(allowed, stderr).toEqual(expect.arrayContaining(started));
   }
 
   /** The `Running concurrently:` listing a run prints before it starts the servers. */
@@ -420,6 +453,15 @@ describe('dev:all Step 0 port checks', () => {
       `npm run preview -- --port ${movedOrders} --strictPort (in src-app/mfe_packages/orders-mfe)`,
     );
     expect(servers).toContain('npm run preview -- --strictPort (in src-app/mfe_packages/free-mfe)');
+    expectStartedServers(
+      [
+        `host: --port ${hostPort} --strictPort`,
+        `loose-mfe: preview --port ${loosePort} --port ${movedLoose} --strictPort`,
+        `orders-mfe: preview --port ${ordersPort} --port ${movedOrders} --strictPort`,
+        `free-mfe: preview --port ${freePort} --strictPort`,
+      ],
+      run.stderr,
+    );
   });
 
   it('starts the host as plain vite when no preview was moved', async () => {
@@ -432,6 +474,7 @@ describe('dev:all Step 0 port checks', () => {
     expect(run.error).toBeUndefined();
     expect(run.status, run.stderr).toBe(EXIT_AFTER_STUB_SERVERS);
     expect(listing(run)).toContain('[0] vite\n');
+    expectStartedServers(['host: ', `orders-mfe: preview --port ${previewPort} --strictPort`], run.stderr);
   });
 
   it('stops a moved run before building when the host port of the Vite config is taken, naming the variable that picks another', async () => {

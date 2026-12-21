@@ -67,7 +67,7 @@ menu.
 
 ## Steps
 
-1. **Create the package**: a project that needs its own GTS vendor and package names creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen. Without that file the command takes the pair from the manifest ids of the project's own packages, refuses when they give none or disagree, and generates a pair only when there are no own packages; it then writes the file (on a file system without hard links, such as exFAT, it stops and prints the file to create by hand). Run from the project root:
+1. **Create the package**: a project that needs its own GTS vendor and package names creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen. Without that file the command takes the pair from the manifest ids of the project's own packages, refuses when they give none, disagree, or give a pair that is not two tokens of the form `[a-z][a-z0-9_]*` (write `project.json` by hand, then run the command again), and generates a pair only when there are no own packages; it then writes the file (on a file system without hard links, such as exFAT, it stops and prints the file to create by hand). Run from the project root:
 
    ```bash
    npm run new:screen -- <slug> "<Title>"
