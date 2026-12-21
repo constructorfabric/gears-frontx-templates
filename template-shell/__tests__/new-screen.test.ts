@@ -909,7 +909,7 @@ describe('precondition: existing packages', () => {
       package: string;
     };
     expect(identity.vendor).toMatch(/^project_[0-9a-f]{12}$/);
-    expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+    expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE))).toEqual([]);
   });
 
   it('refuses a project.json directory in identity resolution as one that does not parse as JSON, and leaves no package', async () => {
@@ -1243,6 +1243,7 @@ describe('project identity', () => {
     ['a type id', 'gts.frontx.mfes.mfe.mf_manifest.v1'],
     ['a type id with its closing ~', 'gts.frontx.mfes.mfe.mf_manifest.v1~'],
     ['an instance named by a UUID', 'gts.frontx.mfes.mfe.mf_manifest.v1~7a1d2f34-5678-49ab-9012-abcdef123456'],
+    ['a wildcard pattern', 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.billing.*'],
     ['a malformed id', 'gts.frontx.mfes.mfe.mf_manifest.v1~Acme.App.mfe.billing_manifest.v1'],
   ];
   for (const [what, id] of idsWithoutPair) {
@@ -1393,13 +1394,13 @@ describe('project identity', () => {
 // ---------------------------------------------------------------------------
 
 describe('staging', () => {
-  it('leaves no staging folder after a success', async () => {
+  it('removes its own staging folder after a success and keeps the shared one', async () => {
     writeSyntheticScaffold(workspace);
     await run('files', 'Files');
-    expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+    expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE))).toEqual([]);
   });
 
-  it('leaves no staging folder after a failure', async () => {
+  it('removes its own staging folder after a failure and keeps the shared one', async () => {
     writeSyntheticScaffold(workspace);
     // A file the scaffold does not list the manifest find for still carries it
     // after the substitutions, so the staged-copy check refuses the copy.
@@ -1411,7 +1412,7 @@ describe('staging', () => {
     );
 
     await runRefused('files', 'Files');
-    expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+    expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE))).toEqual([]);
   });
 
   it('leaves a leftover staging folder of another run in place', async () => {
@@ -1460,12 +1461,36 @@ describe('staging', () => {
     try {
       await run('files', 'Files');
       expect(modesOf('files-mfe')).toEqual(modesOf('_blank-mfe'));
-      expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+      expect(readdirSync(join(workspace, STAGING_ROOT_RELATIVE))).toEqual([]);
     } finally {
       // The cleanup of the workspace needs to write into the folders again.
       setFolderModes('_blank-mfe', 0o755);
       setFolderModes('files-mfe', 0o755);
     }
+  });
+
+  it('keeps the setgid bit of the scaffold folders', async (ctx) => {
+    writeSyntheticScaffold(workspace);
+    const folders = ['.', 'src', 'src/slices'];
+    const modesOf = (name: string): string[] =>
+      folders.map((path) => {
+        const { mode } = statSync(join(workspace, 'src-app/mfe_packages', name, path));
+        return `${path} ${(mode & 0o7777).toString(8)}`;
+      });
+    const wanted = folders.map((path) => `${path} 2755`);
+    try {
+      for (const path of folders) chmodSync(join(workspace, 'src-app/mfe_packages/_blank-mfe', path), 0o2755);
+    } catch {
+      // Some systems refuse the bit with an error, others drop it silently.
+    }
+    if (modesOf('_blank-mfe').join() !== wanted.join()) {
+      ctx.skip('the system refuses the setgid bit here');
+      return;
+    }
+
+    await run('files', 'Files');
+
+    expect(modesOf('files-mfe')).toEqual(wanted);
   });
 
   it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
@@ -1560,6 +1585,29 @@ describe('staging', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
+  const unsubstituted: Array<[kind: string, missing: string]> = [
+    ['gts-manifest-instance', 'the GTS id acme.app.mfe.files_manifest.v1'],
+    ['gts-entry-instance', 'the GTS id acme.app.mfe.files.v1'],
+    ['gts-extension-instance', 'the GTS id acme.app.screens.files.v1'],
+    ['route', 'the screen route /files'],
+  ];
+  for (const [kind, missing] of unsubstituted) {
+    it(`refuses a staged copy without the ${kind} substitution, naming what is missing, before the rename`, async () => {
+      writeSyntheticScaffold(workspace);
+      writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+      editSyntheticScaffold((scaffold) => {
+        scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== kind);
+      });
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(`does not hold ${missing}:`);
+      expect(error.message).toContain('Update the scaffold and its scaffold.json together.');
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
+
   it('refuses a substitution target under dist, which the copy never takes', async () => {
     writeSyntheticScaffold(workspace);
     const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
@@ -1606,7 +1654,8 @@ describe('publishing where the file system differs', () => {
     const folders = ['.', 'src', 'src/slices'];
     const modesOf = (name: string): string[] =>
       folders.map((path) => `${path} ${(statSync(mfePackages(name, path)).mode & 0o777).toString(8)}`);
-    for (const path of folders) chmodSync(mfePackages('_blank-mfe', path), 0o750);
+    // A mode no common umask gives a new folder by default.
+    for (const path of folders) chmodSync(mfePackages('_blank-mfe', path), 0o710);
     putStagingOnAnotherVolume();
 
     await run('files', 'Files');

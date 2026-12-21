@@ -16,9 +16,9 @@
  * the rename leaves the project as it was, except that on a project without
  * an identity file `src-app/mfe_packages/project.json` may already be
  * written, and the next run reuses it; the run's own staging folder is
- * removed in every outcome. An identity file without the new package is a
- * consistent state on its own: the next run reads the pair from it and
- * reuses it.
+ * removed in every outcome, and the folder that holds it stays. An identity
+ * file without the new package is a consistent state on its own: the next run
+ * reads the pair from it and reuses it.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -35,7 +35,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  rmdirSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -188,14 +187,8 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
     for (const { path, mode } of readOnlyFolders) chmodSync(join(targetDir, path), mode);
   } finally {
     // Only this run's staging folder is removed: the folder was created by
-    // mkdtempSync for this run alone. The staging root stays when another run
-    // still holds its own folder, and is removed when this was the last one.
+    // mkdtempSync for this run alone.
     if (stagingDir !== undefined) rmSync(stagingDir, { recursive: true, force: true });
-    try {
-      rmdirSync(stagingRoot);
-    } catch {
-      // The root is not empty (another run is staging) or is already gone.
-    }
   }
 
   if (install) {
@@ -559,13 +552,7 @@ function assertNoConflicts(
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
       );
     }
-    // Exact comparison of instance segments: a substring test would make an
-    // existing `.v10` instance block the new `.v1`, and any other string that
-    // merely contains the new id do the same. An existing id only conflicts
-    // when its instance segment equals the new instance segment.
-    const instances = new Set(
-      collectStringValues(mfeJson).map((value) => gtsInstanceSegment(value)?.segment.replace(/~$/, ''))
-    );
+    const instances = manifestInstances(mfeJson);
     for (const id of ids) {
       if (instances.has(id)) {
         throw new ScreenError(
@@ -734,11 +721,13 @@ function applyScaffoldModes(scaffoldDir: string, copyDir: string): Array<{ path:
   const readOnlyFolders: Array<{ path: string; mode: number }> = [];
   const apply = (path: string): void => {
     const copy = join(copyDir, path);
-    const mode = statSync(join(scaffoldDir, path)).mode & 0o777;
+    const scaffoldMode = statSync(join(scaffoldDir, path)).mode;
     if (!statSync(copy).isDirectory()) {
-      chmodSync(copy, mode);
+      chmodSync(copy, scaffoldMode & 0o777);
       return;
     }
+    // The setgid bit of a folder keeps the group of a shared project.
+    const mode = scaffoldMode & 0o2777;
     for (const name of readdirSync(copy)) apply(join(path, name));
     chmodSync(copy, mode | 0o700);
     if ((mode & 0o700) !== 0o700) readOnlyFolders.push({ path, mode });
@@ -837,8 +826,8 @@ function removeJsonKeys(stagingDir: string, scaffold: ScreenScaffold): void {
 
 /**
  * Checks the staged copy before it becomes a package: no `find` string is
- * left anywhere, the manifests parse and are consistent, and the three GTS
- * instance ids are distinct. Any refusal here happens before the rename, so
+ * left anywhere, the manifests parse, are consistent and hold the new
+ * screen's values, and the three GTS instance ids are distinct. Any refusal here happens before the rename, so
  * the project is unchanged.
  */
 function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: ScreenValues): void {
@@ -904,6 +893,19 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
         `Update the scaffold and its scaffold.json together.`
     );
   }
+  const instances = manifestInstances(mfeJson);
+  const missing = gtsInstanceIds(values)
+    .filter((id) => !instances.has(id))
+    .map((id) => `the GTS id ${id}`);
+  if (!screenRoutes(mfeJson).includes(values.route)) missing.push(`the screen route ${values.route}`);
+  if (missing.length > 0) {
+    throw new ScreenError(
+      'precondition',
+      `The staged copy's mfe.json does not hold ${missing.join(', ')}: ` +
+        `the scaffold's scaffold.json does not substitute it. ` +
+        `Update the scaffold and its scaffold.json together.`
+    );
+  }
   const manifest = mfeJson as Record<string, unknown>;
   if ('templateExample' in manifest) {
     throw new ScreenError(
@@ -954,6 +956,17 @@ function collectStringValues(value: unknown): string[] {
     return Object.values(value).flatMap((entry) => collectStringValues(entry));
   }
   return [];
+}
+
+/**
+ * The instance segments of the GTS ids in a manifest, for exact comparison: a
+ * substring test would take an existing `.v10` instance for the new `.v1`, and
+ * any other string that merely contains the id as well.
+ */
+function manifestInstances(mfeJson: unknown): Set<string | undefined> {
+  return new Set(
+    collectStringValues(mfeJson).map((value) => gtsInstanceSegment(value)?.segment.replace(/~$/, ''))
+  );
 }
 
 /**
