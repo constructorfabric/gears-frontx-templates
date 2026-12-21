@@ -24,7 +24,7 @@
 
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,7 @@ import {
   TEMPLATE_EXAMPLES_ENV_VAR,
   isNonPackageDirectory,
   isTemplateExamplePackage,
+  listPackageDirectories,
   noDiscoveredPackagesNotice,
   templateExamplesIncluded,
   templateExamplesSkippedNotice,
@@ -224,40 +225,33 @@ export async function discoverMfeProjects(
   // `src-app/mfe_packages/` until a template overlay adds one. Every other
   // failure - EACCES, EIO, a path that turns out to be a file - has to reach the
   // caller, because swallowing it would report a clean type-check over a tree
-  // this never managed to read. `getMFEPackages` draws the same line with its
-  // `existsSync` guard ahead of an unguarded `readdirSync`.
-  const entries = await readdir(mfeRoot, { withFileTypes: true }).catch((error: unknown) => {
-    if (isMissingDirectory(error)) return [];
-    throw error;
-  });
+  // this never managed to read. `listPackageDirectories` draws that line for
+  // every package scan.
+  const names = listPackageDirectories(mfeRoot);
   const projects: MfeProject[] = [];
   const missingTypeCheckScript: string[] = [];
   const skippedExamples: string[] = [];
   const includeExamples = templateExamplesIncluded();
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-
+  for (const name of names) {
     // `shared` and dot-directories are not MFE packages, on the same shared
-    // predicate the other two scanners apply. It runs ahead of the
+    // predicate the other package scans apply. It runs ahead of the
     // `type-check`-script lookup below, which refuses the whole run for a
     // package that declares no such script: `shared` is a library and declares
     // none, so reaching that check would refuse a run over a directory that was
     // never a package.
-    if (isNonPackageDirectory(entry.name)) {
+    if (isNonPackageDirectory(name)) {
       continue;
     }
 
-    const cwd = path.join(mfeRoot, entry.name);
+    const cwd = path.join(mfeRoot, name);
 
     // Ahead of reading `package.json`: an example package is out of this run
     // whether or not it declares a `type-check` script, and the hard failure
     // below would otherwise refuse the whole run over a package nothing
     // intends to check.
     if (!includeExamples && isTemplateExamplePackage(cwd)) {
-      skippedExamples.push(entry.name);
+      skippedExamples.push(name);
       continue;
     }
 
@@ -271,11 +265,11 @@ export async function discoverMfeProjects(
     }
 
     if (!declaresTypeCheckScript(packageJson)) {
-      missingTypeCheckScript.push(entry.name);
+      missingTypeCheckScript.push(name);
       continue;
     }
 
-    projects.push({ cwd, name: entry.name });
+    projects.push({ cwd, name });
   }
 
   return { projects, missingTypeCheckScript, skippedExamples };
@@ -309,19 +303,6 @@ export async function discoverTypeCheckProjects(
     merged.skippedExamples.push(...discovery.skippedExamples);
   }
   return merged;
-}
-
-/**
- * Whether a rejection is the "directory is not there" case, told apart from
- * every other reason a read can fail.
- *
- * The rejection arrives as `unknown`, so the hop down to `code` is checked
- * rather than asserted; a `readdir` rejection carries it as a string.
- */
-function isMissingDirectory(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
-  );
 }
 
 /**

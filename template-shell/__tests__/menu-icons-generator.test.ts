@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -129,6 +129,21 @@ describe('collectMenuIcons', () => {
     vi.stubEnv('FRONTX_INCLUDE_TEMPLATE_EXAMPLES', '1');
     expect(collectMenuIcons(mfePackagesDir)).toEqual([
       { prefix: 'lucide', name: 'globe', packageDirs: ['example-mfe'] },
+      { prefix: 'lucide', name: 'home', packageDirs: ['tasks-mfe'] },
+    ]);
+  });
+
+  it('collects the icons of a package that is a directory link', (ctx) => {
+    packageWithIcons('tasks-mfe', ['lucide:home']);
+    const elsewhere = join(workspace, 'elsewhere');
+    renameSync(join(mfePackagesDir, 'tasks-mfe'), elsewhere);
+    try {
+      symlinkSync(elsewhere, join(mfePackagesDir, 'tasks-mfe'), 'junction');
+    } catch (error) {
+      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+    }
+
+    expect(collectMenuIcons(mfePackagesDir)).toEqual([
       { prefix: 'lucide', name: 'home', packageDirs: ['tasks-mfe'] },
     ]);
   });

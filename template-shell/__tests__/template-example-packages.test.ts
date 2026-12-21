@@ -15,8 +15,8 @@
  * which a test cannot move afterwards.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, type TestContext } from 'vitest';
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -75,6 +75,17 @@ function packageWithMfeJson(name: string, body: string): string {
   mkdirSync(packagePath, { recursive: true });
   writeFileSync(join(packagePath, 'mfe.json'), body, 'utf-8');
   return packagePath;
+}
+
+/** Moves the package out of the packages directory and leaves a directory link to it in its place. */
+function replaceWithLink(name: string, ctx: TestContext): void {
+  const elsewhere = join(workspace, `linked-${name}`);
+  renameSync(join(mfePackagesDir, name), elsewhere);
+  try {
+    symlinkSync(elsewhere, join(mfePackagesDir, name), 'junction');
+  } catch (error) {
+    ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+  }
 }
 
 /**
@@ -244,13 +255,7 @@ describe('getMFEPackages - what dev:all builds and serves', () => {
 
   it('serves a package that is a directory link, as the publish step publishes it', (ctx) => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
-    const elsewhere = join(workspace, 'elsewhere');
-    renameSync(join(mfePackagesDir, 'tasks-mfe'), elsewhere);
-    try {
-      symlinkSync(elsewhere, join(mfePackagesDir, 'tasks-mfe'), 'junction');
-    } catch (error) {
-      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
-    }
+    replaceWithLink('tasks-mfe', ctx);
 
     expect(getMFEPackages(mfePackagesDir).packages).toEqual([{ name: 'tasks-mfe', port: 3010 }]);
     expect(generatedManifestIds()).toEqual([manifestIdFor('tasks-mfe')]);
@@ -278,6 +283,43 @@ describe('listPackageDirectories - the entries every package scan starts from', 
 
   it('lists nothing for a directory that does not exist', () => {
     expect(listPackageDirectories(join(workspace, 'nowhere'))).toEqual([]);
+  });
+
+  it('skips a link that leads back to itself', (ctx) => {
+    const loop = join(mfePackagesDir, 'loop-mfe');
+    try {
+      symlinkSync(loop, loop, 'junction');
+    } catch (error) {
+      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+    }
+
+    expect(listPackageDirectories(mfePackagesDir)).toEqual([]);
+  });
+
+  it('throws for a path that is a file', () => {
+    const notADirectory = join(workspace, 'packages-file');
+    writeFileSync(notADirectory, 'not a directory', 'utf-8');
+
+    expect(() => listPackageDirectories(notADirectory)).toThrow(/ENOTDIR/);
+  });
+
+  // An empty list here would read as "no packages" over a tree nothing could look into.
+  it.for([
+    ['the folder above it cannot be entered', () => workspace, 0o600],
+    ['it cannot be read', () => mfePackagesDir, 0o300],
+    ['its entries cannot be looked up', () => mfePackagesDir, 0o600],
+  ] as const)('throws when %s', ([, closedFolder, mode], ctx) => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) {
+      ctx.skip('folder modes do not bind this user');
+    }
+    mkdirSync(join(mfePackagesDir, 'tasks-mfe'));
+    const folder = closedFolder();
+    chmodSync(folder, mode);
+    try {
+      expect(() => listPackageDirectories(mfePackagesDir)).toThrow(/EACCES/);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
   });
 });
 
@@ -355,6 +397,17 @@ describe('discoverMfeProjects - what type-check:mfe spawns a child for', () => {
 
     expect(projects.map((project) => project.name)).toEqual(['sample-mfe', 'tasks-mfe']);
     expect(skippedExamples).toEqual([]);
+  });
+
+  it('checks a package that is a directory link', async (ctx) => {
+    mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
+    replaceWithLink('tasks-mfe', ctx);
+
+    expect(await discoverMfeProjects(mfePackagesDir)).toEqual({
+      projects: [{ name: 'tasks-mfe', cwd: join(mfePackagesDir, 'tasks-mfe') }],
+      missingTypeCheckScript: [],
+      skippedExamples: [],
+    });
   });
 
   // A missing `type-check` script fails the whole run, product packages

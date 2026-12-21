@@ -37,18 +37,32 @@ export function isNonPackageDirectory(name: string): boolean {
  * The names of the directories under `mfePackagesDir`, in the order
  * `readdirSync` gives them; none when `mfePackagesDir` does not exist. A link to
  * a directory counts as one, as npm and the build treat a linked package, and an
- * entry that cannot be resolved (a dangling link, a folder removed mid-run) is
- * skipped. Which of these directories matter is the caller's rule.
+ * entry that leads nowhere (a dangling link, a folder removed mid-run) is
+ * skipped. Every other failure, such as a folder this user may not read, reaches
+ * the caller: a shorter list would pass for a complete one. Which of these
+ * directories matter is the caller's rule.
  */
 export function listPackageDirectories(mfePackagesDir: string): string[] {
-  if (!existsSync(mfePackagesDir)) return [];
-  return readdirSync(mfePackagesDir).filter((name) => {
+  let names: string[];
+  try {
+    names = readdirSync(mfePackagesDir);
+  } catch (error) {
+    if (hasErrorCode(error, 'ENOENT')) return [];
+    throw error;
+  }
+  return names.filter((name) => {
     try {
       return statSync(join(mfePackagesDir, name)).isDirectory();
-    } catch {
-      return false;
+    } catch (error) {
+      if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP')) return false;
+      throw error;
     }
   });
+}
+
+/** Whether a file system call failed with one of `codes`. */
+function hasErrorCode(error: unknown, ...codes: string[]): boolean {
+  return error instanceof Error && 'code' in error && codes.some((code) => code === error.code);
 }
 
 /**
@@ -109,7 +123,7 @@ export function declaredPreviewPort(packagePath: string): number | undefined {
   try {
     text = readFileSync(join(packagePath, 'package.json'), 'utf-8');
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    if (hasErrorCode(error, 'ENOENT')) return undefined;
     throw error;
   }
   const packageJson: unknown = JSON.parse(text);

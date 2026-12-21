@@ -43,7 +43,7 @@
  * `public/generated-menu-icons.json` out.
  */
 
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -51,6 +51,7 @@ import { isProcessEntryPoint } from './lib/entry-point.js';
 import {
   isNonPackageDirectory,
   isTemplateExamplePackage,
+  listPackageDirectories,
   templateExamplesIncluded,
 } from './lib/mfe-tools.js';
 
@@ -144,13 +145,9 @@ function byCodeUnit(a: string, b: string): number {
  */
 export function collectMenuIcons(mfePackagesDir: string): UsedIcon[] {
   const collected = new Map<string, UsedIcon>();
-  if (!existsSync(mfePackagesDir)) {
-    return [];
-  }
-
   const includeExamples = templateExamplesIncluded();
 
-  for (const dir of readdirSync(mfePackagesDir)) {
+  for (const dir of listPackageDirectories(mfePackagesDir)) {
     if (isNonPackageDirectory(dir)) continue;
     const pkgPath = join(mfePackagesDir, dir);
     const mfeJsonPath = join(pkgPath, 'mfe.json');
