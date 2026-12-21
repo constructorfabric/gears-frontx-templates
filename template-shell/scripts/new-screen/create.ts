@@ -25,7 +25,6 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   closeSync,
-  copyFileSync,
   cpSync,
   existsSync,
   linkSync,
@@ -173,14 +172,11 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
   try {
     mkdirSync(stagingRoot, { recursive: true });
     stagingDir = mkdtempSync(join(stagingRoot, `${slug}-mfe-`));
-    // mkdtempSync always creates the folder with mode 0700, and the rename
-    // into src-app/mfe_packages keeps it. The created package gets the mode
-    // of the scaffold folder instead, the one a hand-made package would have.
-    chmodSync(stagingDir, statSync(scaffoldDir).mode & 0o777);
     stageScaffoldCopy(scaffoldDir, scaffold, stagingDir);
     applySubstitutions(stagingDir, scaffold, values, title);
     removeJsonKeys(stagingDir, scaffold);
     verifyStagedCopy(stagingDir, scaffold, values);
+    const readOnlyFolders = applyScaffoldModes(scaffoldDir, stagingDir);
 
     // The identity file before the package: a run that dies between the two
     // leaves a project whose identity exists and whose new package does not,
@@ -189,6 +185,7 @@ export async function createScreen(options: CreateScreenOptions): Promise<Create
     // names.
     createIdentityFile(mfePackagesDir, identity.identity);
     moveStagedCopy(stagingDir, targetDir);
+    for (const { path, mode } of readOnlyFolders) chmodSync(join(targetDir, path), mode);
   } finally {
     // Only this run's staging folder is removed: the folder was created by
     // mkdtempSync for this run alone. The staging root stays when another run
@@ -721,8 +718,32 @@ function copyTree(
       copyTree(source, scaffoldRoot, target, omitted);
       continue;
     }
-    copyFileSync(source, join(targetDir, entry.name));
+    // The content only: a read-only file could not take its substitutions.
+    writeFileSync(join(targetDir, entry.name), readFileSync(source));
   }
+}
+
+/**
+ * Gives the finished copy the permissions of the scaffold it was made from.
+ * Its folders stay writable for their owner, because both the move into place
+ * and the removal of a failed copy write into them; the folders the scaffold
+ * keeps read-only are returned, deepest first, to be closed after the move.
+ */
+function applyScaffoldModes(scaffoldDir: string, copyDir: string): Array<{ path: string; mode: number }> {
+  const readOnlyFolders: Array<{ path: string; mode: number }> = [];
+  const apply = (path: string): void => {
+    const copy = join(copyDir, path);
+    const mode = statSync(join(scaffoldDir, path)).mode & 0o777;
+    if (!statSync(copy).isDirectory()) {
+      chmodSync(copy, mode);
+      return;
+    }
+    for (const name of readdirSync(copy)) apply(join(path, name));
+    chmodSync(copy, mode | 0o700);
+    if ((mode & 0o700) !== 0o700) readOnlyFolders.push({ path, mode });
+  };
+  apply('');
+  return readOnlyFolders;
 }
 
 /** How an inserted value is escaped, by the kind of file it lands in. */
@@ -1009,7 +1030,10 @@ function runNpmInstall(projectRoot: string): void {
   // On Windows npm is a .cmd shim, which Node can only spawn through a shell;
   // elsewhere the fixed argument list is kept exact. The shell splits an
   // unquoted command at spaces, and Node usually lives under a path with one
-  // (`C:\Program Files\nodejs`), so the command is quoted there.
+  // (`C:\Program Files\nodejs`), so the command is quoted there. A literal
+  // `%NAME%` in that path stays unsupported: cmd.exe expands it inside quotes,
+  // and npm.cmd expands its own path once more through CALL, so escaping it
+  // here would not be enough. The package is created; run npm install by hand.
   const onWindows = process.platform === 'win32';
   const result = spawnSync(onWindows ? `"${npm}"` : npm, ['install'], {
     stdio: 'inherit',

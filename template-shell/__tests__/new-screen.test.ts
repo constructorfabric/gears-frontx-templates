@@ -565,7 +565,7 @@ describe('precondition: the scaffold path entries', () => {
     const error = await runRefused('files', 'Files');
     expect(error.kind).toBe('precondition');
     expect(error.message).toContain('"src/screens/home/i18n/*.json"');
-    expect(error.message).toContain('src/screens/home/i18n/en.json');
+    expect(error.message).toContain(`(${join('src/screens/home/i18n/en.json')} is omitted)`);
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
@@ -1426,6 +1426,35 @@ describe('staging', () => {
     const scaffoldMode = statSync(join(workspace, 'src-app/mfe_packages/_blank-mfe')).mode & 0o777;
     const createdMode = statSync(join(workspace, 'src-app/mfe_packages/files-mfe')).mode & 0o777;
     expect(createdMode).toBe(scaffoldMode);
+  });
+
+  it('copies a read-only scaffold and keeps the permissions of its folders and files', async (ctx) => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) {
+      ctx.skip('neither Windows nor root is held back by permission bits');
+      return;
+    }
+    writeSyntheticScaffold(workspace);
+    const mfePackagesDir = join(workspace, 'src-app/mfe_packages');
+    const paths = ['src/slices/homeSlice.ts', 'src/slices', 'src', 'package.json', '.'];
+    const modesOf = (name: string): string[] =>
+      paths.map((path) => `${path} ${(statSync(join(mfePackagesDir, name, path)).mode & 0o777).toString(8)}`);
+    const setFolderModes = (name: string, mode: number): void => {
+      for (const path of ['.', 'src', 'src/slices']) {
+        if (existsSync(join(mfePackagesDir, name))) chmodSync(join(mfePackagesDir, name, path), mode);
+      }
+    };
+    chmodSync(join(mfePackagesDir, '_blank-mfe/package.json'), 0o444);
+    chmodSync(join(mfePackagesDir, '_blank-mfe/src/slices/homeSlice.ts'), 0o444);
+    setFolderModes('_blank-mfe', 0o555);
+    try {
+      await run('files', 'Files');
+      expect(modesOf('files-mfe')).toEqual(modesOf('_blank-mfe'));
+      expect(existsSync(join(workspace, STAGING_ROOT_RELATIVE))).toBe(false);
+    } finally {
+      // The cleanup of the workspace needs to write into the folders again.
+      setFolderModes('_blank-mfe', 0o755);
+      setFolderModes('files-mfe', 0o755);
+    }
   });
 
   it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
