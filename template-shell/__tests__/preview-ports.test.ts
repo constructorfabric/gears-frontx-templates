@@ -306,8 +306,8 @@ describe('dev:all Step 0 port checks', () => {
   }
 
   /** The `Running concurrently:` listing a run prints before it starts the servers. */
-  function listing(stdout: string): string {
-    expect(stdout).toContain('Running concurrently:');
+  function listing({ stdout, stderr }: { stdout: string; stderr: string }): string {
+    expect(stdout, stderr).toContain('Running concurrently:');
     return stdout.slice(stdout.indexOf('Running concurrently:'));
   }
 
@@ -401,17 +401,17 @@ describe('dev:all Step 0 port checks', () => {
     const run = runDevAllToServers({ FRONTX_VERIFY_MOVE_PREVIEW_PORTS: '1' });
 
     expect(run.error).toBeUndefined();
-    expect(run.status).toBe(EXIT_AFTER_STUB_SERVERS);
-    expect(run.stdout).toContain(`The host keeps port ${hostPort}.`);
+    expect(run.status, run.stderr).toBe(EXIT_AFTER_STUB_SERVERS);
+    expect(run.stdout, run.stderr).toContain(`The host keeps port ${hostPort}.`);
     const movedLoose = new RegExp(`loose-mfe: port ${loosePort} -> (\\d+)`).exec(run.stdout)?.[1];
     const movedOrders = new RegExp(`orders-mfe: port ${ordersPort} -> (\\d+)`).exec(run.stdout)?.[1];
     expect(movedLoose).toBeDefined();
     expect(movedOrders).toBeDefined();
-    expect(run.stdout).toMatch(new RegExp(`PUBLISH ARGS: --preview-port orders-mfe=${movedOrders}$`, 'm'));
+    expect(run.stdout, run.stderr).toMatch(new RegExp(`PUBLISH ARGS: --preview-port orders-mfe=${movedOrders}$`, 'm'));
     // The icons step runs before the publish step.
-    expect(run.stdout.indexOf('ICONS RAN')).toBeGreaterThanOrEqual(0);
+    expect(run.stdout.indexOf('ICONS RAN'), run.stderr).toBeGreaterThanOrEqual(0);
     expect(run.stdout.indexOf('ICONS RAN')).toBeLessThan(run.stdout.indexOf('PUBLISH ARGS:'));
-    const servers = listing(run.stdout);
+    const servers = listing(run);
     expect(servers).toContain(`[0] vite --port ${hostPort} --strictPort\n`);
     expect(servers).toContain(
       `npm run preview -- --port ${movedLoose} --strictPort (in src-app/mfe_packages/loose-mfe)`,
@@ -430,8 +430,8 @@ describe('dev:all Step 0 port checks', () => {
     const run = runDevAllToServers();
 
     expect(run.error).toBeUndefined();
-    expect(run.status).toBe(EXIT_AFTER_STUB_SERVERS);
-    expect(listing(run.stdout)).toContain('[0] vite\n');
+    expect(run.status, run.stderr).toBe(EXIT_AFTER_STUB_SERVERS);
+    expect(listing(run)).toContain('[0] vite\n');
   });
 
   it('stops a moved run before building when the host port of the Vite config is taken, naming the variable that picks another', async () => {
@@ -460,7 +460,7 @@ describe('dev:all Step 0 port checks', () => {
     const run = runDevAllToServers({ FRONTX_VERIFY_MOVE_PREVIEW_PORTS: '1' });
 
     expect(run.error).toBeUndefined();
-    expect(run.stdout).toContain("[dev-all] resolving the project's Vite config failed, using 5173:");
+    expect(run.stdout, run.stderr).toContain("[dev-all] resolving the project's Vite config failed, using 5173:");
     expect(run.stdout).not.toContain('[verify-preflight]');
   });
 
