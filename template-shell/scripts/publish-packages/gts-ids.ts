@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { Gts } from '@globaltypesystem/gts-ts';
 
+import { collectGtsIds } from '../lib/manifest-gts-ids.js';
 import type { RawEnrichedMfeJson } from './types.js';
 
 /**
@@ -39,8 +40,12 @@ export function assertGtsIdsAreValid(
   packageDir: string,
   mfeManifestPath: string,
 ): void {
+  // `entries` and `extensions` are present: `assertRequiredCollectionsArePresent`
+  // has already refused a manifest missing either, which the collector would
+  // read as nothing to check. A value that is no string goes to the parser too,
+  // which rejects it, so a missing or malformed id never passes.
   const invalid = collectGtsIds(mfeJson)
-    .map(({ field, id }) => ({ field, id, result: Gts.validateGtsID(id) }))
+    .map(({ field, id }) => ({ field, id, result: Gts.validateGtsID(id as string) }))
     .filter(({ result }) => !result.ok);
 
   if (invalid.length === 0) {
@@ -61,73 +66,4 @@ export function assertGtsIdsAreValid(
       `gts.frontx.mfes.ext.extension.v1~my_org.my_app.screens.home.v1\n` +
       `Fix the ids in ${join(pkgPath, 'mfe.json')} and rebuild the package.`
   );
-}
-
-/** One identifier from the enriched manifest, with the path that produced it. */
-interface LocatedGtsId {
-  field: string;
-  id: string;
-}
-
-/**
- * Collect every GTS identifier the package list and its manifests carry, each paired with its
- * position in the enriched manifest.
- *
- * The position travels with the id because the value alone does not say where
- * to edit: the same manifest id is repeated on every entry, so reporting only
- * the string sends a reader looking through the whole file for it.
- *
- * The `schemas` documents are deliberately left out. Their `$id` and
- * `x-gts-type-ref` and `x-gts-instance-ref` values are URI-prefixed and nested at arbitrary depth, and the
- * schema loader in @gears-frontx/gts-plugin already parses them on its own
- * terms; a second traversal here would be a second opinion about a document
- * this script otherwise copies through untouched.
- */
-function collectGtsIds(mfeJson: RawEnrichedMfeJson): LocatedGtsId[] {
-  const ids: LocatedGtsId[] = [];
-
-  const add = (field: string, id: string): void => {
-    ids.push({ field, id });
-  };
-  const addEach = (field: string, values: string[] | undefined): void => {
-    values?.forEach((id, index) => add(`${field}[${index}]`, id));
-  };
-
-  add('manifest.id', mfeJson.manifest.id);
-  Object.entries(mfeJson.manifest.exposes ?? {}).forEach(([key, expose]) => {
-    addEach(`manifest.exposes[${key}].entries`, expose.entries);
-  });
-
-  mfeJson.domains?.forEach((domain, index) => {
-    const at = `domains[${index}]`;
-    add(`${at}.id`, domain.id);
-    addEach(`${at}.sharedProperties`, domain.sharedProperties);
-    addEach(`${at}.actions`, domain.actions);
-    addEach(`${at}.extensionsActions`, domain.extensionsActions);
-    addEach(`${at}.lifecycleStages`, domain.lifecycleStages);
-    addEach(`${at}.extensionsLifecycleStages`, domain.extensionsLifecycleStages);
-  });
-
-  // `entries` and `extensions` are read without a guard because
-  // `assertRequiredCollectionsArePresent` has already refused a manifest missing
-  // either. Optional-chaining them here would turn absence into a silent pass
-  // and hand the package list back with a collection quietly unvalidated, which is
-  // the failure that check exists to make loud. `domains` is genuinely optional.
-  mfeJson.entries.forEach((entry, index) => {
-    const at = `entries[${index}]`;
-    add(`${at}.id`, entry.id);
-    addEach(`${at}.requiredProperties`, entry.requiredProperties);
-    addEach(`${at}.optionalProperties`, entry.optionalProperties);
-    addEach(`${at}.actions`, entry.actions);
-    addEach(`${at}.domainActions`, entry.domainActions);
-  });
-
-  mfeJson.extensions.forEach((extension, index) => {
-    const at = `extensions[${index}]`;
-    add(`${at}.id`, extension.id);
-    add(`${at}.domain`, extension.domain);
-    add(`${at}.entry`, extension.entry);
-  });
-
-  return ids;
 }

@@ -140,6 +140,22 @@ function mfePackageWithIds(overrides: ManifestOverrides): void {
   );
 }
 
+/** The parts of the built manifest a case bends into another shape. */
+interface BuiltManifest {
+  manifest: Record<string, unknown>;
+  domains?: unknown;
+  entries: Array<Record<string, unknown>>;
+  extensions: Array<Record<string, unknown>>;
+}
+
+/** Edits the manifest `mfePackageWithIds` wrote. */
+function editBuiltManifest(edit: (built: BuiltManifest) => void): void {
+  const path = join(mfePackagesDir, PACKAGE_NAME, MFE_MANIFEST_PATH);
+  const built = JSON.parse(readFileSync(path, 'utf-8')) as BuiltManifest;
+  edit(built);
+  writeFileSync(path, JSON.stringify(built), 'utf-8');
+}
+
 function generate(baseUrl: string | null = null): void {
   publishPackages({
     mfePackagesDir,
@@ -427,6 +443,69 @@ describe('publishPackages - GTS identifier validation', () => {
 
     expect(messageFromRefusal()).toContain('2 invalid GTS identifier(s)');
   });
+
+  it('names every id field of the manifest that does not parse, in manifest order', () => {
+    mfePackageWithIds({});
+    const listFields = (names: string[]) => Object.fromEntries(names.map((name) => [name, [`bad ${name}`]]));
+    editBuiltManifest((built) => {
+      built.manifest.id = 'bad manifest';
+      built.manifest.exposes = { './lifecycle': { entries: ['bad exposed'], module: 'assets/lifecycle.js' } };
+      built.domains = [
+        {
+          id: 'bad domain',
+          ...listFields(['extensionsLifecycleStages', 'lifecycleStages', 'extensionsActions', 'actions', 'sharedProperties']),
+        },
+      ];
+      built.entries = [
+        { id: 'bad entry', ...listFields(['domainActions', 'actions', 'optionalProperties', 'requiredProperties']) },
+      ];
+      built.extensions = [{ id: 'bad extension', domain: 'bad extension domain', entry: 'bad extension entry' }];
+    });
+
+    expect(messageFromRefusal().match(/^ {2}- .*$/gm)).toEqual([
+      '  - manifest.id: "bad manifest"',
+      '  - manifest.exposes[./lifecycle].entries[0]: "bad exposed"',
+      '  - domains[0].id: "bad domain"',
+      '  - domains[0].sharedProperties[0]: "bad sharedProperties"',
+      '  - domains[0].actions[0]: "bad actions"',
+      '  - domains[0].extensionsActions[0]: "bad extensionsActions"',
+      '  - domains[0].lifecycleStages[0]: "bad lifecycleStages"',
+      '  - domains[0].extensionsLifecycleStages[0]: "bad extensionsLifecycleStages"',
+      '  - entries[0].id: "bad entry"',
+      '  - entries[0].requiredProperties[0]: "bad requiredProperties"',
+      '  - entries[0].optionalProperties[0]: "bad optionalProperties"',
+      '  - entries[0].actions[0]: "bad actions"',
+      '  - entries[0].domainActions[0]: "bad domainActions"',
+      '  - extensions[0].id: "bad extension"',
+      '  - extensions[0].domain: "bad extension domain"',
+      '  - extensions[0].entry: "bad extension entry"',
+    ]);
+  });
+
+  // Each of these holds no invalid id string, so a reader that passes over what
+  // it does not recognise would publish the package.
+  const malformed: Array<[what: string, edit: (built: BuiltManifest) => void]> = [
+    ['an entry without an id', (built) => { delete built.entries[0].id; }],
+    ['an extension id that is a number', (built) => { built.extensions[0].id = 5; }],
+    ['an action list that is one valid id instead of an array', (built) => { built.entries[0].actions = VALID_ENTRY_ID; }],
+    ['an entry that is null', (built) => { built.entries.push(null as never); }],
+    ['an extension that is null', (built) => { built.extensions.push(null as never); }],
+    ['a domains value that is an object', (built) => { built.domains = {}; }],
+    ['a domain that is null', (built) => { built.domains = [null]; }],
+    ['an expose that is null', (built) => { built.manifest.exposes = { './lifecycle': null }; }],
+    ['an expose that lists the ids itself, as the source mfe.json does', (built) => {
+      built.manifest.exposes = { './lifecycle': [VALID_ENTRY_ID] };
+    }],
+  ];
+  for (const [what, edit] of malformed) {
+    it(`refuses ${what}`, () => {
+      mfePackageWithIds({});
+      editBuiltManifest(edit);
+
+      expect(() => generate()).toThrow();
+      expect(existsSync(outputFile)).toBe(false);
+    });
+  }
 
   it('accepts an id carrying the optional minor version, which a five-token-exact rule would reject', () => {
     mfePackageWithIds({ manifestId: `${MANIFEST_TYPE}~fixture.billing.mfe.manifest.v1.2` });

@@ -691,9 +691,8 @@ describe('precondition: existing packages', () => {
     writeExistingPackage('other', {
       mfeJson: {
         manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.other_manifest.v1' },
-        entries: [],
+        entries: [{ actions: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1~'] }],
         extensions: [],
-        uses: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1~'],
       },
     });
     const before = snapshotTree(workspace);
@@ -814,6 +813,39 @@ describe('precondition: existing packages', () => {
 
     expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
     expect(created.route).toBe('/files');
+  });
+
+  it('creates a screen whose GTS id an existing package carries only as a menu label', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+    writeExistingPackage('documents', {
+      mfeJson: {
+        manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.app.mfe.documents_manifest.v1' },
+        entries: [],
+        extensions: [
+          {
+            domain: FRONTX_SCREEN_DOMAIN,
+            route: '/documents',
+            presentation: { label: 'gts.a.b.c.d.v1~acme.app.mfe.files.v1' },
+          },
+        ],
+      },
+    });
+
+    const created = await run('files', 'Files');
+
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
+  });
+
+  it('creates a screen beside a package whose mfe.json holds collections of the wrong shape', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('broken', {
+      mfeJson: { manifest: null, exposes: { './a': null }, domains: {}, entries: [null, 5], extensions: [null] },
+    });
+
+    const created = await run('files', 'Files');
+
+    expect(created.directoryRelative).toBe('src-app/mfe_packages/files-mfe');
   });
 
   it('creates a screen whose slug an existing package carries only inside an array that names no route', async () => {
@@ -1583,6 +1615,43 @@ describe('staging', () => {
       expect(snapshotTree(workspace)).toEqual(before);
     });
   }
+
+  for (const [kind, instance] of [
+    ['gts-manifest-instance', 'acme.app.mfe.files_manifest.v1'],
+    ['gts-entry-instance', 'acme.app.mfe.files.v1'],
+    ['gts-extension-instance', 'acme.app.screens.files.v1'],
+  ]) {
+    it(`refuses a staged copy without the ${kind} substitution when only the menu label carries the id`, async () => {
+      writeSyntheticScaffold(workspace);
+      writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+      editSyntheticScaffold((scaffold) => {
+        scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== kind);
+      });
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', `gts.a.b.c.d.v1~${instance}`);
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(`does not hold the GTS id ${instance}:`);
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
+
+  it('accepts a staged screen route without its leading slash, as the router does', async () => {
+    writeSyntheticScaffold(workspace);
+    // The label substitution writes the route here, so the title is the route's text.
+    const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+    writeFileSync(mfeJsonPath, readFileSync(mfeJsonPath, 'utf8').replace('/blank-home', 'Blank Home'), 'utf8');
+    editSyntheticScaffold((scaffold) => {
+      scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== 'route');
+    });
+
+    await run('files', 'files');
+
+    const created = JSON.parse(
+      readFileSync(join(workspace, 'src-app/mfe_packages/files-mfe/mfe.json'), 'utf8')
+    ) as { extensions: Array<{ route: string }> };
+    expect(created.extensions[0]?.route).toBe('files');
+  });
 
   it('refuses a substitution target under dist, which the copy never takes', async () => {
     writeSyntheticScaffold(workspace);

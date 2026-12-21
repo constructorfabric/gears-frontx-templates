@@ -42,6 +42,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 import { FRONTX_SCREEN_DOMAIN } from '../../src/gts/constants.js';
+import { collectGtsIds } from '../lib/manifest-gts-ids.js';
 import { declaredPreviewPort, NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
@@ -892,11 +893,18 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
         `Update the scaffold and its scaffold.json together.`
     );
   }
-  const instances = manifestInstances(mfeJson);
-  const missing = gtsInstanceIds(values)
-    .filter((id) => !instances.has(id))
-    .map((id) => `the GTS id ${id}`);
-  if (!screenRoutes(mfeJson).includes(values.route)) missing.push(`the screen route ${values.route}`);
+  // Each id in the field that defines it: the same id elsewhere only refers to it.
+  const definingFields: Array<[id: string, field: RegExp]> = [
+    [values.gtsManifestInstance, /^manifest\.id$/],
+    [values.gtsEntryInstance, /^entries\[\d+\]\.id$/],
+    [values.gtsExtensionInstance, /^extensions\[\d+\]\.id$/],
+  ];
+  const missing = definingFields
+    .filter(([id, field]) => !manifestInstances(mfeJson, field).has(id))
+    .map(([id]) => `the GTS id ${id}`);
+  if (!screenRoutes(mfeJson).some((route) => normalizedRoute(route) === normalizedRoute(values.route))) {
+    missing.push(`the screen route ${values.route}`);
+  }
   if (missing.length > 0) {
     throw new ScreenError(
       'precondition',
@@ -944,27 +952,18 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
 }
 
 /**
- * Every string value in a parsed JSON document, at any depth, in document
- * order: GTS ids sit in plain string values, so the uniqueness scan reads
- * them where they are instead of over a serialized whole document.
+ * The instance segments of the GTS ids in a manifest's id fields, or only in
+ * the fields `field` matches, for exact comparison: a substring test would take
+ * an existing `.v10` instance for the new `.v1`, and any other string that
+ * merely contains the id as well.
  */
-function collectStringValues(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap((entry) => collectStringValues(entry));
-  if (typeof value === 'object' && value !== null) {
-    return Object.values(value).flatMap((entry) => collectStringValues(entry));
-  }
-  return [];
-}
-
-/**
- * The instance segments of the GTS ids in a manifest, for exact comparison: a
- * substring test would take an existing `.v10` instance for the new `.v1`, and
- * any other string that merely contains the id as well.
- */
-function manifestInstances(mfeJson: unknown): Set<string | undefined> {
+function manifestInstances(mfeJson: unknown, field = /^/): Set<string | undefined> {
   return new Set(
-    collectStringValues(mfeJson).map((value) => gtsInstanceSegment(value)?.segment.replace(/~$/, ''))
+    collectGtsIds(mfeJson).map((located) =>
+      typeof located.id === 'string' && field.test(located.field)
+        ? gtsInstanceSegment(located.id)?.segment.replace(/~$/, '')
+        : undefined
+    )
   );
 }
 
