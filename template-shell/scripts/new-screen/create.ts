@@ -430,8 +430,9 @@ function createIdentityFile(mfePackagesDir: string, identity: ProjectIdentity): 
  * different mounts (a Docker volume, a dev container) the rename throws
  * `EXDEV`, and the copy then goes through a scratch folder next to the target,
  * which is renamed onto it from the target's own file system. The rename fails
- * when a package appeared at the target meanwhile; that failure is a refusal,
- * and the package stays.
+ * when a non-empty folder appeared at the target meanwhile; that failure is a
+ * refusal, and the folder stays. On POSIX a rename replaces an empty folder, so
+ * an empty one that appeared there is replaced without a refusal.
  */
 function moveStagedCopy(stagingDir: string, targetDir: string): void {
   try {
@@ -445,7 +446,7 @@ function moveStagedCopy(stagingDir: string, targetDir: string): void {
         (path) => mkdirSync(path),
         (path) => {
           cpSync(stagingDir, path, { recursive: true });
-          chmodSync(path, statSync(stagingDir).mode & 0o777);
+          applyScaffoldModes(stagingDir, path);
           renameSync(path, targetDir);
         }
       );

@@ -110,7 +110,7 @@ export function resolveProjectIdentity(
     return {
       ok: false,
       reason:
-        `The project has own packages (${ownPackages.map((own) => `${own.name}: ${own.manifestId}`).join(', ')}), but none of ` +
+        `The project has own packages (${ownPackages.map((own) => `${own.name}: ${JSON.stringify(own.manifestId)}`).join(', ')}), but none of ` +
         `their manifest ids names a vendor and package pair this command can read. Create ` +
         `${PROJECT_IDENTITY_RELATIVE} by hand as { "vendor": "...", "package": "..." } and run the command again.`,
     };

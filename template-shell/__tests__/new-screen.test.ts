@@ -1254,11 +1254,22 @@ describe('project identity', () => {
       const error = await runRefused('files', 'Files');
       expect(error.kind).toBe('precondition');
       expect(error.message).toContain('none of their manifest ids names a vendor and package pair');
-      expect(error.message).toContain(`billing: ${id}`);
+      expect(error.message).toContain(`billing: ${JSON.stringify(id)}`);
       expect(error.message).toContain('Create src-app/mfe_packages/project.json by hand');
       expect(snapshotTree(workspace)).toEqual(before);
     });
   }
+
+  it('escapes control characters and line breaks of a manifest id it names', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', {
+      mfeJson: { manifest: { id: '\u001b[2J\nCreated ok' }, entries: [], extensions: [] },
+    });
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.message).toContain(String.raw`(billing: "\u001b[2J\nCreated ok")`);
+  });
 
   it('refuses own packages whose pairs disagree, listing the pairs', async () => {
     writeSyntheticScaffold(workspace);
@@ -1590,17 +1601,19 @@ describe('publishing where the file system differs', () => {
   /** The names in `src-app/mfe_packages` a finished run must not leave behind. */
   const scratchEntries = (): string[] => readdirSync(mfePackages()).filter((name) => name.startsWith('.'));
 
-  it('creates the package across volumes with the mode of the scaffold folder', async () => {
+  it('creates the package across volumes with the modes of the scaffold folder and its nested folders', async () => {
     writeSyntheticScaffold(workspace);
-    chmodSync(mfePackages('_blank-mfe'), 0o750);
+    const folders = ['.', 'src', 'src/slices'];
+    const modesOf = (name: string): string[] =>
+      folders.map((path) => `${path} ${(statSync(mfePackages(name, path)).mode & 0o777).toString(8)}`);
+    for (const path of folders) chmodSync(mfePackages('_blank-mfe', path), 0o750);
     putStagingOnAnotherVolume();
 
     await run('files', 'Files');
 
     expect(existsSync(mfePackages('files-mfe/src/slices/homeSlice.ts'))).toBe(true);
-    expect(statSync(mfePackages('files-mfe')).mode & 0o777).toBe(
-      statSync(mfePackages('_blank-mfe')).mode & 0o777
-    );
+    // Node 25 and later: cpSync creates nested folders with the umask default.
+    expect(modesOf('files-mfe')).toEqual(modesOf('_blank-mfe'));
     expect(scratchEntries()).toEqual([]);
   });
 
@@ -2112,13 +2125,19 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
     expect(created.route).toBe('/target');
   });
 
-  it('creates widgets beside the shipped demo, whose area takes "widgets" as a query parameter, and refuses its screen route', async () => {
+  it('creates widgets and sign-in beside the shipped demo, whose area and popup carry those routes, and refuses its screen route', async (ctx) => {
+    const demoSource = join(scaffoldDir, '../demo-mfe');
+    if (!existsSync(join(demoSource, 'mfe.json'))) {
+      ctx.skip('the project does not carry the shipped demo');
+      return;
+    }
     copyRealScaffold(workspace);
     const demo = join(workspace, 'src-app/mfe_packages/demo-mfe');
     mkdirSync(demo);
-    for (const file of ['mfe.json', 'package.json']) copyFileSync(join(scaffoldDir, '../demo-mfe', file), join(demo, file));
+    for (const file of ['mfe.json', 'package.json']) copyFileSync(join(demoSource, file), join(demo, file));
 
     expect((await run('widgets', 'Widgets')).route).toBe('/widgets');
+    expect((await run('sign-in', 'Sign in')).route).toBe('/sign-in');
 
     const error = await runRefused('widgets-host', 'Widgets host');
     expect(error.message).toContain('The route /widgets-host is already taken by src-app/mfe_packages/demo-mfe/mfe.json');
