@@ -409,8 +409,8 @@ The triggers, by level:
 1. [ ] - `p2` - Read both values: in an MFE, through the bridge's `getProperty`; in a single-page application, from the application. On a mount, read the current values; on a change, take the new value from the subscription. - `inst-dr-publish-read`
 2. [ ] - `p2` - Map the host theme id to the light or dark scope of `@gears-frontx/ui-kit` for the root's own chrome: the cell frame, the loaders, the overlay, and the close button. - `inst-dr-publish-map`
 3. [ ] - `p2` - Localize the root's own text for the host language. - `inst-dr-publish-localize`
-4. [ ] - `p2` - Publish unchanged on the `widgets` domain each of the two values that differs from the one the domain last accepted, updating its shared property. - `inst-dr-publish-update`
-5. [ ] - `p2` - On every mount, both values are on the domain before any extension mounts or mounts again, because every widget entry requires them; FrontX does not replay property updates when a bridge is activated again, so a change made while the root was unmounted reaches the domain through this republication. - `inst-dr-publish-before-mount`
+4. [ ] - `p2` - Try to publish each of the two values on the `widgets` domain separately and unchanged, only when it differs from the one last published successfully for its shared property. When the write of a value is rejected, its property keeps the previous value, and the other value is still published. - `inst-dr-publish-update`
+5. [ ] - `p2` - On every mount, the attempts to publish both values end before any extension mounts or mounts again, because every widget entry requires the two properties; FrontX does not replay property updates when a bridge is activated again, so a change made while the root was unmounted reaches the domain through these attempts. - `inst-dr-publish-before-mount`
 6. [ ] - `p2` - **RETURN**. A change sends no action, no loader shows again, and nothing is remounted. - `inst-dr-publish-return`
 
 ## 4. States (CDSL)
@@ -549,7 +549,7 @@ The root **MUST** show the cannot-be-shown state (the placeholder) on every fail
 
 - [ ] `p2` - **ID**: `cpt-frontx-dashboard-dod-dashboard-runtime-theme`
 
-The root **MUST** publish the host theme id and host language unchanged as the shared properties of the `widgets` domain, map the host theme id to a UI-kit scope for its own chrome (cell frame, loaders, overlay, close button), and localize its own text. On every mount, the root reads the current values and publishes them before any extension mounts. In an MFE, it reads through the bridge's `getProperty`; in a single-page application, from the application.
+The root **MUST** publish the host theme id and host language unchanged as the shared properties of the `widgets` domain, map the host theme id to a UI-kit scope for its own chrome (cell frame, loaders, overlay, close button), and localize its own text. On every mount, the root reads the current values and tries to publish each one separately, only when it differs from the one last published successfully for its property; when a write is rejected, the property keeps its previous value. These attempts end before any extension mounts. In an MFE, it reads through the bridge's `getProperty`; in a single-page application, from the application.
 
 **Implements**: `cpt-frontx-dashboard-algo-dashboard-runtime-publish-theme`, `cpt-frontx-dashboard-fr-theme`.
 
