@@ -24,6 +24,9 @@
  * - no copied file names `scaffold.json`, which a copy does not have, or a step
  *   of the `add-mfe-package` skill by its number, and the step the test files
  *   name is the one that lists their cases.
+ *
+ * The last block guards the first step of that skill: the command comes first,
+ * with the one decision that has to be made before it.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -207,4 +210,16 @@ describe('_blank-mfe scaffold.json', () => {
       expect(listing.map(({ name }) => name)).toEqual([expect.stringContaining(named)]);
     }
   );
+});
+
+describe('the "Create the package" step of the add-mfe-package skill', () => {
+  it('gives the command first, after the one decision to make before it, and the refusals below it', () => {
+    const { name, text } = skillSteps[0];
+    expect(name).toBe('Create the package');
+    const [before, after] = text.split('npm run new:screen -- <slug> "<Title>"');
+    expect(before).toContain('src-app/mfe_packages/project.json');
+    expect(before).toContain('before the first screen');
+    expect(before).not.toContain('refuses');
+    expect(after).toContain('The command refuses');
+  });
 });
