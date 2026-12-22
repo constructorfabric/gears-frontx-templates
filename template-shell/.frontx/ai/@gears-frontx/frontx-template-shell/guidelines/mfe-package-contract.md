@@ -337,20 +337,21 @@ stylesheets are still travelling:
   roots, so the error card and its Retry button stay usable without a
   reload. The fragment stays mounted behind the card, so for as long as the
   slot is failed the shell also ends every modal dialog and popover the
-  fragment opens later, a dialog before the browser paints it and a popover
-  on its `toggle` event. A fragment that opens its dialog again from the
-  dialog's `close` event has it closed again each time, and the page stays
-  usable; one that does it from its own mutation observer on the `open`
-  attribute never yields to the page and blocks it, so a fragment must not do
-  that. A dialog opened with `show()` and a `<details>` are left alone, and
-  so is everything the fragment opens while its stylesheets are pending or
-  applied. A fragment's own open state can then disagree with the DOM (its
-  dialog was closed by the shell), and a later stylesheet load that opens the screen shows it without
-  that dialog; one opened after that load stays open. The shell does not
-  reach a shadow root nested in the fragment: a native modal dialog or a
-  popover opened there, before or after the failure, stays open, and such a
-  dialog keeps the error card inert. A fragment should not open a native
-  modal before its stylesheets are applied.
+  fragment opens later in its shadow root, a dialog before the browser paints
+  it and a popover on its `toggle` event. A fragment that opens its dialog
+  again from the dialog's `close` event has it closed again each time, and
+  the page stays usable; one that does it from its own mutation observer on
+  the `open` attribute never yields to the page and blocks it, so a fragment
+  must not do that. A dialog opened with `show()` and a `<details>` are left
+  alone, and so is everything the fragment opens while its stylesheets are
+  pending or applied. A fragment's own open state can then disagree with the
+  DOM (its dialog was closed by the shell), and a later stylesheet load that
+  opens the screen shows it without that dialog; one opened after that load
+  stays open. Three places are out of the shell's reach: a shadow root nested
+  in the fragment, the document body (a portal) and the host's own light DOM.
+  A native modal dialog or a popover opened there, before or after the
+  failure, stays open, and such a dialog keeps the error card inert. A
+  fragment should not open a native modal before its stylesheets are applied.
 
 A host that loads fragments from other origins must allow their stylesheet
 origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A
