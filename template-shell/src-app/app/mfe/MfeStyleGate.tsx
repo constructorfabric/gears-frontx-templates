@@ -15,11 +15,17 @@
  * is not made `inert`: it stays focusable, so focus set during mount
  * survives the reveal, and the watch takes the pointer away instead. What
  * that costs the visitor, the package contract writes down in plain words.
+ *
+ * When the screen gate fails, the element that wraps the error card carries
+ * the page mark of a failed screen (`data-frontx-screen-load-*`, stage
+ * `styles`): a check run outside the page reads it from the settled
+ * document. It goes when a late stylesheet opens the screen, with the card.
  */
 
 import { useCallback, useState, type ComponentType, type ReactNode } from 'react';
 import { useShellWord } from '@/app/i18n/useShellWord';
 import type { LoadFailedProps } from './loadFailedText';
+import { SCREEN_LOAD_STAGE_MESSAGE } from './screenLoadStage';
 import { watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
 import { reloadPage } from './pageReload';
 import styles from './MfeStyleGate.module.css';
@@ -57,10 +63,26 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
     .filter(Boolean)
     .join(' ');
 
+  // The page mark of a failed screen, on the element that wraps the error
+  // card, for the screen gate only (the modal gate writes none): a check run
+  // outside the page reads it from the settled document. The stage is fixed,
+  // no extension id is known here, and the text carries no cause - an error
+  // may hold an address with a secret or application data, so it never goes
+  // into the page. The wrapper exists only while the state is failed, so the
+  // mark goes when a late stylesheet opens the screen.
+  const failedMark =
+    variant === 'screen' && state === 'failed'
+      ? {
+          'data-frontx-screen-load-failed': '',
+          'data-frontx-screen-load-stage': 'styles' as const,
+          'data-frontx-screen-load-message': SCREEN_LOAD_STAGE_MESSAGE.styles,
+        }
+      : undefined;
+
   return (
     <div className={frameClassName}>
       {state === 'failed' ? (
-        <div className={styles.failed}>
+        <div className={styles.failed} {...failedMark}>
           <LoadFailed onRetry={reloadPage} reason="styles" />
         </div>
       ) : null}
