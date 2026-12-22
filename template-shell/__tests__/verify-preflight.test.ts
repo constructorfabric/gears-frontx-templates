@@ -432,6 +432,7 @@ describe('viteConfigPort', () => {
     const causes: Array<[config: string, cause: string]> = [
       ['export default {\n  server: { port: 5630 ];\n', 'vite.config.ts:2: Expected "}" but found "]"'],
       ["throw new Error('broken fixture config\\nsecond line');\n", 'broken fixture config'],
+      ["throw new Error('first\\rsecond');\n", 'first'],
       ['process.exit(3);\n', 'the process that loads it ended with code 3'],
       // Without the temporary file Vite wrote the config to, which is gone by the time the line is read.
       ["import 'missing-fixture-package';\nexport default {};\n", "Cannot find package 'missing-fixture-package'"],

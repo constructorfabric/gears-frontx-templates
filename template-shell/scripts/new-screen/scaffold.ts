@@ -24,13 +24,15 @@ export const SUPPORTED_FORMAT_VERSION = 1;
  * What no copy takes from the scaffold, at any depth, a file or a folder:
  * installed packages, build output, caches and settings of one machine. The
  * same entries as the scaffold's own `.gitignore`; a `*` stands for the start
- * of the name.
+ * of the name. Case does not matter: a checkout whose file system ignores case
+ * ignores such names too.
  */
 export const NEVER_COPIED: readonly string[] = ['node_modules', 'dist', 'dist-ssr', '.vite', '*.local'];
 
 /** Whether the copy leaves out every file and folder of this name. */
 export function isNeverCopied(name: string): boolean {
-  return NEVER_COPIED.some((entry) => (entry.startsWith('*') ? name.endsWith(entry.slice(1)) : name === entry));
+  const lowerCase = name.toLowerCase();
+  return NEVER_COPIED.some((entry) => (entry.startsWith('*') ? lowerCase.endsWith(entry.slice(1)) : lowerCase === entry));
 }
 
 /** The substitution kinds this command knows how to compute a value for. */
