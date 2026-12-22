@@ -20,7 +20,10 @@
  *   covered by a substitution listed for that file. Implemented by deleting
  *   every listed `find` string from the file text in memory and asserting the
  *   remainder is clean - so a new `blank` literal in the scaffold fails here
- *   until it is either renamed or added to the substitutions with a kind.
+ *   until it is either renamed or added to the substitutions with a kind;
+ * - no copied file names `scaffold.json`, which a copy does not have, or a step
+ *   of the `add-mfe-package` skill by its number, and the step the test files
+ *   name is the one that lists their cases.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -35,6 +38,19 @@ const SCAFFOLD_DIR = path.resolve(
   'mfe_packages',
   '_blank-mfe'
 );
+
+const SKILL_FILE = path.resolve(
+  SCAFFOLD_DIR,
+  '../../../.frontx/ai/@gears-frontx/frontx-template-mfe/skills/add-mfe-package/SKILL.md'
+);
+
+/** The numbered steps of the skill, each with the bold name it opens with. */
+const skillSteps = readFileSync(SKILL_FILE, 'utf8')
+  .split(/^## Steps$/m)[1]
+  .split(/^## /m)[0]
+  .split(/^(?=\d+\. \*\*)/m)
+  .slice(1)
+  .map((text) => ({ name: text.match(/^\d+\. \*\*(.+?)\*\*/)[1], text }));
 
 const scaffoldManifest = JSON.parse(readFileSync(path.join(SCAFFOLD_DIR, 'scaffold.json'), 'utf8'));
 
@@ -172,4 +188,23 @@ describe('_blank-mfe scaffold.json', () => {
       expect(leftovers, `${relative} carries an unlisted blank literal`).toEqual([]);
     }
   });
+
+  it('copies no file that names scaffold.json or a step of the skill by its number', () => {
+    for (const file of allScaffoldFiles.filter((name) => !omittedAbsolute.has(name))) {
+      const text = readFileSync(file, 'utf8');
+      const relative = path.relative(SCAFFOLD_DIR, file);
+      expect(text, `${relative} names scaffold.json, which a copy does not have`).not.toContain('scaffold.json');
+      expect(text, `${relative} names a step by its number`).not.toMatch(/\bsteps? \d/i);
+    }
+  });
+
+  it.each(['src/lifecycle.test.tsx', 'src/screens/home/HomeScreen.test.tsx'])(
+    '%s names the step of the skill that lists its cases',
+    (file) => {
+      const named = readFileSync(path.join(SCAFFOLD_DIR, file), 'utf8').match(/The step "(.+?)" of the add-mfe-package skill/)?.[1];
+      const listing = skillSteps.filter(({ text }) => text.includes(`- \`${path.basename(file)}\`: `));
+      expect(named).toBeDefined();
+      expect(listing.map(({ name }) => name)).toEqual([expect.stringContaining(named)]);
+    }
+  );
 });

@@ -1,4 +1,4 @@
-// The add-mfe-package skill (step 7) lists which cases here go with the screen and which must keep passing.
+// The step "Build the screen's UI" of the add-mfe-package skill lists which cases here go with the screen and which must keep passing.
 import { act, render, screen } from '@testing-library/react';
 import { createMfeBridgeFixture } from '@frontx-test-utils/createMfeBridgeFixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
