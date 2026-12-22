@@ -321,6 +321,48 @@ export function exitCode(report, config, diff) {
 }
 
 /**
+ * The console lines that carry what the page itself reported as broken: an
+ * uncaught exception (`exception: ...`, runner/cdp.mjs) and a console error
+ * (`error: ...` from the console API, `log.error: ...` from the browser log).
+ */
+const ERROR_LINE = /^(?:exception|error|log\.error): /;
+
+/** The control characters a printed line cannot carry raw. */
+const CONTROL_CHARACTER = /\p{Cc}/gu;
+
+/** One printable form of a control character. @param {string} character */
+function escapeControl(character) {
+  if (character === '\n') return '\\n';
+  if (character === '\t') return '\\t';
+  if (character === '\r') return '\\r';
+  return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
+}
+
+/** How many characters of one console line an evidence entry keeps. */
+const EVIDENCE_LINE_MAX = 300;
+
+/** How many console lines an environment failure reports. */
+const EVIDENCE_LINE_COUNT = 3;
+
+/**
+ * The uncaught exceptions and console errors of one state's console window,
+ * in the order the page printed them, at most 3 lines and 300 characters
+ * each, control characters escaped so a multi-line stack stays one printable
+ * line. Evidence for an environment failure: its message names what the run
+ * could not do, these lines say what the page itself reported while it
+ * failed.
+ *
+ * @param {string[]} consoleLines
+ * @returns {string[]}
+ */
+export function errorEvidence(consoleLines) {
+  return consoleLines
+    .filter((line) => ERROR_LINE.test(line))
+    .slice(0, EVIDENCE_LINE_COUNT)
+    .map((line) => line.slice(0, EVIDENCE_LINE_MAX).replace(CONTROL_CHARACTER, escapeControl));
+}
+
+/**
  * One-paragraph terminal summary; the JSON is the full result.
  * @param {ReturnType<typeof buildReport>} report
  * @param {ReturnType<typeof diffReports>} [diff]

@@ -39,6 +39,7 @@ import { isUrlReachable, waitForUrl, startServer } from './server.mjs';
 import {
   buildReport,
   diffReports,
+  errorEvidence,
   exitCode,
   gateLookup,
   measuredScreens,
@@ -358,6 +359,14 @@ export async function main(argv = process.argv.slice(2)) {
       const count = record.findings?.length;
       const undecided = record.needsReview?.length ?? 0;
       const waivedCount = record.waived?.length ?? 0;
+      // An environment failure also prints what the page itself reported
+      // while it failed (runner/report.mjs errorEvidence): the console window
+      // is the record's own, so the lines are this state's, navigation
+      // included.
+      const evidence =
+        record.environmentError && (record.consoleLines?.length ?? 0) > 0
+          ? ` - page errors: ${errorEvidence(record.consoleLines ?? []).join(' | ')}`
+          : '';
       console.log(
         `design-verify: ${record.route} ${record.theme} ${record.width}px - ` +
           (record.environmentError
@@ -366,7 +375,8 @@ export async function main(argv = process.argv.slice(2)) {
               ? 'clean'
               : `${count} finding(s)` + (undecided > 0 ? `, ${undecided} needing review` : '')) +
           (waivedCount > 0 ? `, ${waivedCount} waived` : '') +
-          (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : ''),
+          (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : '') +
+          evidence,
       );
       return record;
     };

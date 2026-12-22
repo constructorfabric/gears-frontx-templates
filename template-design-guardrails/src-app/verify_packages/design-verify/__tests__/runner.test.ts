@@ -24,6 +24,7 @@ import {
 import {
   buildReport,
   diffReports,
+  errorEvidence,
   exitCode,
   gateLookup,
   measuredScreens,
@@ -1264,6 +1265,39 @@ describe('report', () => {
     // A captured screenshot is not a failure.
     const shotOk = { ...clean, screenshot: 'root-light-1440.png' };
     expect(buildReport(meta, [shotOk]).summary).toMatchObject({ statesClean: 1, screenshotFailures: 0 });
+  });
+});
+
+// The state's own console window is the evidence an environment failure
+// carries: the message says what the run could not do, the page's uncaught
+// exceptions and console errors say what the page itself reported while it
+// failed.
+describe('environment failure evidence', () => {
+  it('collects the uncaught exceptions and console errors of a state, three at most', () => {
+    const lines = [
+      'log: [design-defects] clean: no objective design defects detected',
+      'error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone',
+      'exception: TypeError: Cannot read properties of null\n    at sweep (checker.ts:12:9)',
+      'log.error: Uncaught [Timeout] the sweep took too long',
+      'log.error: fourth error nobody will read',
+      'warning: a warning is not an error',
+    ];
+    expect(errorEvidence(lines)).toEqual([
+      'error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone',
+      'exception: TypeError: Cannot read properties of null\\n    at sweep (checker.ts:12:9)',
+      'log.error: Uncaught [Timeout] the sweep took too long',
+    ]);
+    expect(errorEvidence([])).toEqual([]);
+  });
+
+  it('cuts each line to 300 characters and escapes the control characters in it', () => {
+    const long = `exception: ${'x'.repeat(400)}`;
+    const cut = errorEvidence([long])[0];
+    expect(cut.length).toBe(300);
+    expect(cut.endsWith('xxx')).toBe(true);
+    // A carriage return inside a progress line stays one printable line.
+    expect(errorEvidence(['error: 0%\r10%\r100%'])).toEqual(['error: 0%\\r10%\\r100%']);
+    expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\\there']);
   });
 });
 
