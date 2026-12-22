@@ -2304,11 +2304,76 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await cappedSettled;
   });
 
+  // A container read once makes the page one of this shell: a page that lost
+  // the container again after the grace must not read as a project without
+  // the shell and be swept clean.
+  it('never accepts a page without the container once a read of the same page load has seen it', async () => {
+    vi.useFakeTimers();
+    const withContainer = { container: true, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    const reads = [withContainer, bare];
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: reads.length > 1 ? reads.shift() : reads[0] }),
+    };
+    const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 60_000 });
+    const settled = expect(waited).resolves.toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/" within 60000ms',
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settled;
+  });
+
+  // The acceptance is the load's verdict for the page as it stood: once the
+  // container shows, the page is this shell's, and the widths after that are
+  // waited for by the normal rules again.
+  it('a page accepted without the shell is waited for again after its container showed', async () => {
+    vi.useFakeTimers();
+    const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    const withContainer = { container: true, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    // The load's wait accepts the page without the shell once the grace is
+    // over, and the page keeps that acceptance until a read sees the
+    // container.
+    const pageShell = { containerSeen: false, noShell: false };
+    const loadSession = { consoleLines: [], evaluate: async () => ({ value: bare }) };
+    const load = waitForScreen(loadSession as never, screenRequest('/'), {
+      timeoutMs: 60_000,
+      pageShell,
+    });
+    const loadSettled = expect(load).resolves.toEqual({ status: 'open', noShell: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await loadSettled;
+    expect(pageShell).toEqual({ containerSeen: false, noShell: true });
+
+    // The next width: the container shows and is gone again. The wait must
+    // hold the page to the shell's own rules, not read the old acceptance.
+    const reads = [withContainer, bare];
+    const widthSession = {
+      consoleLines: [],
+      evaluate: async () => ({ value: reads.length > 1 ? reads.shift() : reads[0] }),
+    };
+    const width = waitForScreen(widthSession as never, screenRequest('/'), {
+      timeoutMs: 60_000,
+      pageShell,
+    });
+    const widthSettled = expect(width).resolves.toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/" within 60000ms',
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await widthSettled;
+    expect(pageShell).toEqual({ containerSeen: true, noShell: false });
+  });
+
   it('sweeps a page the load already accepted without the shell, without waiting again', async () => {
     const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
     const session = fakeSession([bare]) as never;
     await expect(
-      screenForSweep(session, screenRequest('/'), { timeoutMs: 0, noShell: true }),
+      screenForSweep(session, screenRequest('/'), {
+        timeoutMs: 0,
+        pageShell: { containerSeen: false, noShell: true },
+      }),
     ).resolves.toEqual({ ok: true });
   });
 
