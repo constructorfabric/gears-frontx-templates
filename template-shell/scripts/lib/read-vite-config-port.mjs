@@ -1,19 +1,19 @@
 /**
  * The child process of `viteConfigPort` in `scripts/verify-preflight.ts`:
- * loads the Vite config of the folder given as the only argument and sends the
- * parent `{ port }`, or `{ cause }` with one line when the config, or Vite
- * itself, cannot be loaded. A process of its own, because a failed load is
- * printed twice on the way: by Vite's logger and by the esbuild service, which
- * writes to the stderr it inherits and takes no option from Vite. The parent
- * gives this process no stderr, so neither reaches the terminal. Plain
- * JavaScript, so it starts without a TypeScript loader.
+ * loads the Vite config of the folder given as the only argument and writes one
+ * line of JSON to the pipe at descriptor 3: `{ port }`, or `{ cause }` with one
+ * line when the config, or Vite itself, cannot be loaded. A process of its own,
+ * because a failed load is printed twice on the way: by Vite's logger and by
+ * the esbuild service, which writes to the stderr it inherits and takes no
+ * option from Vite. The parent gives this process no stderr, so neither reaches
+ * the terminal. Plain JavaScript, so it starts without a TypeScript loader.
  *
- * The config runs here as in a dev start, which has no `process.send`: a
- * message of its own would reach the parent as the result. The rest of the
- * channel (`connected`, `disconnect`, `channel`) stays visible, because Node
- * reads it from `process` to send and to notice that the parent is gone.
+ * The pipe is not Node's message channel, so the config finds on `process`
+ * what a dev start has. Node keeps the descriptor from the processes the config
+ * starts.
  */
 
+import { Socket } from 'node:net';
 import process from 'node:process';
 
 /** The first error esbuild reports, with its place in the user's file, or the first line of any other error. */
@@ -33,18 +33,20 @@ function firstLine(text) {
   return text.trim().split(/\r?\n/)[0];
 }
 
-const send = process.send.bind(process);
-delete process.send;
+const parent = new Socket({ fd: 3 });
 
-/** Sends the result and ends: the config may have left timers or servers open, which must not hold the run. */
+/** Sends the result. The parent closes the pipe once it has read all of it, and that ends this process. */
 function finish(result) {
-  send(result, () => process.exit(0));
+  // An error raised later must not break off the first result.
+  if (parent.writableEnded) return;
+  parent.end(`${JSON.stringify(result)}\n`);
 }
 
-// Nobody waits for the result once the parent is gone. The listener keeps the
-// channel open, and unref lets a config that never settles still end the process.
-process.on('disconnect', () => process.exit());
-process.channel.unref();
+// The pipe closes when the parent has the result or is gone. Either way nobody waits for this process, and the
+// config may have left timers or servers open. Unref lets a config that never settles still end the process.
+parent.on('close', () => process.exit());
+parent.resume();
+parent.unref();
 // An error thrown outside the load below; an unhandled rejection arrives here too.
 process.on('uncaughtException', (error) => finish({ cause: causeOf(error) }));
 
@@ -56,7 +58,8 @@ try {
     process.argv[2]
   );
   const port = loaded?.config.server?.port;
-  finish({ port: typeof port === 'number' ? port : undefined });
+  // As text, because JSON turns NaN into null, and the line that refuses the port would name null.
+  finish({ port: typeof port === 'number' ? String(port) : undefined });
 } catch (error) {
   finish({ cause: causeOf(error) });
 }
