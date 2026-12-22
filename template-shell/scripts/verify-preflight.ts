@@ -25,10 +25,11 @@
  * Flags: see helpText(), also printed by `--help`.
  */
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isProcessEntryPoint } from './lib/entry-point.js';
 import {
   getMFEPackages,
@@ -252,16 +253,18 @@ export type ViteConfigPortResolver = (root: string) => Promise<number | undefine
  * mode), and a `server` or a `port` spelled in a string or a comment stays
  * inert. The config is loaded with the full ConfigEnv a dev start passes
  * (command 'serve', mode 'development', isSsrBuild false, isPreview false),
- * and with NODE_ENV 'development' while it runs when the process had none or
- * had an empty one, which is what Vite's own dev start does: resolveConfig
- * treats a falsy NODE_ENV as unset and fills in development before it loads
- * the config. A function form config that reads isPreview or NODE_ENV then
- * names the same port here as it does in a dev run, instead of falling to a
- * port only this read would pick. The exact previous NODE_ENV is put back
- * afterwards, also when the load throws: an empty string stays empty and an
- * unset value stays unset, so this process
- * goes on with the environment it started with and the dev:all child it later
- * starts does not inherit a value this read supplied. No server is created and
+ * and with NODE_ENV 'development' when this process has none or an empty one,
+ * which is what Vite's own dev start does: resolveConfig treats a falsy
+ * NODE_ENV as unset and fills in development before it loads the config. A
+ * function form config that reads isPreview or NODE_ENV then names the same
+ * port here as it does in a dev run, instead of falling to a port only this
+ * read would pick. The load runs in a child process
+ * (lib/read-vite-config-port.mjs) that is given no stderr: a config that
+ * cannot be loaded rejects with its cause in one line, and the report Vite and
+ * esbuild print for it stays out of a run that goes on without the config. A
+ * fresh project is in that state until its packages are built. The supplied
+ * NODE_ENV stays in that child, so the dev:all this process later starts does
+ * not inherit it. No server is created and
  * no port is bound. loadConfigFromFile runs no plugin hook, which is why it is
  * used here instead of resolveConfig: resolveConfig runs every plugin's config
  * and configResolved hooks, and the module federation plugin in this template
@@ -271,30 +274,27 @@ export type ViteConfigPortResolver = (root: string) => Promise<number | undefine
  * reports source: default; a root with no config file reads the same way,
  * since nothing fills Vite's own 5173 in on this path. Whatever is returned is
  * used only after resolveHostPort has held it to the same 1..65535 rule
- * parsePort applies. The import is dynamic, so a caller that injects its own
- * resolver (the tests) loads no Vite at all.
+ * parsePort applies. This process loads no Vite at all.
  */
 export async function viteConfigPort(root: string): Promise<number | undefined> {
-  const { loadConfigFromFile } = await import('vite');
-  // The default Vite gives a dev start when the environment names no NODE_ENV
-  // or names an empty one: resolveConfig checks the value for truth, not for
-  // presence. Supplied for the load only: the config may read it, and the
-  // restore below gives back the exact value this process started with, empty
-  // string included, so nothing this read supplied reaches dev:all.
-  const previousNodeEnv = process.env.NODE_ENV;
-  if (!previousNodeEnv) process.env.NODE_ENV = 'development';
-  try {
-    const loaded = await loadConfigFromFile(
-      { command: 'serve', mode: 'development', isSsrBuild: false, isPreview: false },
-      undefined,
-      root,
-    );
-    const port: unknown = loaded?.config.server?.port;
-    return typeof port === 'number' ? port : undefined;
-  } finally {
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-  }
+  const child = fork(fileURLToPath(new URL('./lib/read-vite-config-port.mjs', import.meta.url)), [root], {
+    env: { ...process.env, NODE_ENV: process.env.NODE_ENV || 'development' },
+    // The options this process runs with (the loader of tsx among them) are not a dev start's.
+    execArgv: [],
+    serialization: 'advanced',
+    stdio: ['ignore', 'inherit', 'ignore', 'ipc'],
+  });
+  return new Promise((resolve, reject) => {
+    child.once('message', (result: { port?: number; cause?: string }) => {
+      if (result.cause !== undefined) reject(new Error(result.cause));
+      else resolve(result.port);
+    });
+    child.once('error', reject);
+    // A message sent before the end has settled the promise by then.
+    child.once('close', (code, signal) => {
+      reject(new Error(`the process that loads it ended with ${signal ?? `code ${code}`}`));
+    });
+  });
 }
 
 export interface HostPortResolutionInput {
@@ -315,6 +315,11 @@ export interface HostPortResolutionInput {
   resolveConfigPort: ViteConfigPortResolver;
   /** The script named at the start of the two fallback lines; verify-preflight by default. */
   scriptName?: string;
+  /**
+   * The line printed when the config cannot be loaded, for a caller whose reader
+   * needs more than the shared one: what the default means there, what to do.
+   */
+  configFailureLine?: (cause: string, port: number) => string;
 }
 
 /**
@@ -341,8 +346,10 @@ export async function resolveHostPort(input: HostPortResolutionInput): Promise<H
   try {
     configPort = await input.resolveConfigPort(input.configRoot);
   } catch (error) {
+    const cause = errorText(error);
     console.log(
-      `[${scriptName}] resolving the project's Vite config failed, using ${DEFAULT_HOST_PORT}: ${errorText(error)}`,
+      input.configFailureLine?.(cause, DEFAULT_HOST_PORT) ??
+        `[${scriptName}] resolving the project's Vite config failed, using ${DEFAULT_HOST_PORT}: ${cause}`,
     );
   }
   if (configPort !== undefined) {

@@ -515,7 +515,8 @@ setInterval(() => {
     const run = runDevAllToServers({ FRONTX_VERIFY_MOVE_PREVIEW_PORTS: '1' });
 
     expect(run.error).toBeUndefined();
-    expect(run.stdout, run.stderr).toContain("[dev-all] resolving the project's Vite config failed, using 5173:");
+    expect(run.stdout, run.stderr).toContain("[dev-all] resolving the project's Vite config failed, using 5173: broken fixture config\n");
+    expect(run.stderr).not.toContain('failed to load config');
     expect(run.stdout).not.toContain('[verify-preflight]');
   });
 

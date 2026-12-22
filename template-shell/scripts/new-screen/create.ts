@@ -50,6 +50,7 @@ import { declaredPreviewPort, listPackageDirectories, NODE_BIN_DIR } from '../li
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
 import {
   firstMissingFind,
+  isNeverCopied,
   loadScreenScaffold,
   resolveScaffoldEntry,
   scaffoldOmittedPaths,
@@ -461,7 +462,9 @@ function moveStagedCopy(stagingDir: string, targetDir: string): void {
  * it: the FRONTX_VERIFY_HOST_PORT variable, then the project's Vite config,
  * then Vite's own default. A screen never takes this port. A variable the
  * preflight refuses is refused here too: the run would otherwise pick a port
- * `dev:all` does not agree with.
+ * `dev:all` does not agree with. A Vite config that cannot be loaded is no
+ * reason to stop: in a project whose packages are not built yet it never can
+ * be, so one line says which port was assumed and why.
  */
 async function resolveHostDevPort(projectRoot: string): Promise<number> {
   const { resolveEnvHostPort, resolveHostPort, viteConfigPort } = await import('../verify-preflight.js');
@@ -473,6 +476,9 @@ async function resolveHostDevPort(projectRoot: string): Promise<number> {
     configRoot: projectRoot,
     resolveConfigPort: viteConfigPort,
     scriptName: 'new-screen',
+    configFailureLine: (cause, port) =>
+      `[new-screen] the project's Vite config could not be loaded, so port ${port} was assumed for the host: ` +
+      `${cause.replace(/\.$/, '')}. If the project's packages are not built yet, \`npm run build:packages\` fixes this.`,
   }).then((resolution) => resolution.port);
 }
 
@@ -663,7 +669,7 @@ function refuseTakenWorkspaceName(
 
 /**
  * Copies the scaffold into `stagingDir` without the omitted paths and without
- * `node_modules` or `dist` directories at any depth.
+ * what no copy takes (`NEVER_COPIED`).
  */
 function stageScaffoldCopy(scaffoldDir: string, scaffold: ScreenScaffold, stagingDir: string): void {
   const omitted = scaffoldOmittedPaths(scaffoldDir, scaffold);
@@ -679,7 +685,7 @@ function copyTree(
 ): void {
   for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
     const source = join(sourceDir, entry.name);
-    if (omitted.has(source)) continue;
+    if (omitted.has(source) || isNeverCopied(entry.name)) continue;
     // A link in the scaffold would be copied as the content of whatever it
     // names (or fail on a dangling one); the scaffold is a plain file tree.
     if (entry.isSymbolicLink()) {
@@ -690,7 +696,6 @@ function copyTree(
       );
     }
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
       const target = join(targetDir, entry.name);
       mkdirSync(target, { recursive: true });
       copyTree(source, scaffoldRoot, target, omitted);
