@@ -46,7 +46,7 @@ import {
   findChrome,
   parseDevtoolsEndpoint,
 } from '../runner/chrome.mjs';
-import { CdpSession } from '../runner/cdp.mjs';
+import { CdpSession, withoutAddressSecrets } from '../runner/cdp.mjs';
 import { isUrlReachable, startServer } from '../runner/server.mjs';
 import { SCREEN_STATE_EXPRESSION, failureCause, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
 
@@ -1347,21 +1347,22 @@ describe('environment failure evidence', () => {
       'warning: a warning is not an error',
     ];
     expect(errorEvidence(lines)).toEqual([
-      'exception: TypeError: Cannot read properties of null\\n    at sweep (checker.ts:12:9)',
+      'exception: TypeError: Cannot read properties of null\n    at sweep (checker.ts:12:9)',
       'log.error: Uncaught [Timeout] the sweep took too long',
       'log.error: fourth error nobody will read',
     ]);
     expect(errorEvidence([])).toEqual([]);
   });
 
-  it('cuts each line to 300 characters and escapes the control characters in it', () => {
+  it('cuts each line to 300 characters and leaves the control characters to the print point', () => {
     const long = `exception: ${'x'.repeat(400)}`;
     const cut = errorEvidence([long])[0];
     expect(cut.length).toBe(300);
     expect(cut.endsWith('xxx')).toBe(true);
-    // A carriage return inside a progress line stays one printable line.
-    expect(errorEvidence(['error: 0%\r10%\r100%'])).toEqual(['error: 0%\\r10%\\r100%']);
-    expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\\there']);
+    // The evidence is stored as the page said it; what is printed about a
+    // state goes through printable once, at the print point.
+    expect(errorEvidence(['error: 0%\r10%\r100%'])).toEqual(['error: 0%\r10%\r100%']);
+    expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\there']);
   });
 
   it('prints a page errors part only when the console window holds an error line', () => {
@@ -1523,6 +1524,101 @@ describe('CdpSession protocol handling', () => {
       },
     });
     await expect(pending).resolves.toEqual({ error: 'TypeError: not a function' });
+  });
+
+  // A screen's module can sit behind a signed address, and the browser's own
+  // errors name it whole. The capture cleans the line once, so no query, hash
+  // or login of an address can reach the state line, the summary or the
+  // report JSON.
+  it('cuts the query, hash and login of an address in a captured line and in a returned error', async () => {
+    const { session, ws } = await connected();
+    ws.reply({
+      method: 'Runtime.consoleAPICalled',
+      params: {
+        type: 'error',
+        args: [
+          {
+            value:
+              '[MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js?sig=DUMMY',
+          },
+        ],
+      },
+    });
+    expect(session.consoleLines[0]).toBe(
+      'error: [MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js',
+    );
+    const pending = session.evaluate('1');
+    const id = JSON.parse(ws.sent.at(-1) as string).id;
+    ws.reply({
+      id,
+      result: {
+        result: { type: 'object' },
+        exceptionDetails: {
+          text: 'Uncaught',
+          exception: { description: 'TypeError: cannot import https://user:secret@cdn.test/a.js' },
+        },
+      },
+    });
+    await expect(pending).resolves.toEqual({
+      error: 'TypeError: cannot import https://cdn.test/a.js',
+    });
+  });
+
+  it('keeps a trailing line and column and leaves text without an address alone', async () => {
+    expect(withoutAddressSecrets('at mount (https://cdn.test/a.js?sig=DUMMY:12:34)')).toBe(
+      'at mount (https://cdn.test/a.js:12:34)',
+    );
+    expect(withoutAddressSecrets('https://cdn.test/a.js#top')).toBe('https://cdn.test/a.js');
+    expect(withoutAddressSecrets('https://user:secret@cdn.test/a.js')).toBe('https://cdn.test/a.js');
+    expect(withoutAddressSecrets('https://cdn.test/a.js')).toBe('https://cdn.test/a.js');
+    expect(withoutAddressSecrets('TypeError: no address in this text')).toBe(
+      'TypeError: no address in this text',
+    );
+  });
+
+  // Every way the failure reaches a person reads the cleaned capture: the
+  // state line's cause, the page errors part, the summary and findings.json.
+  it('a mount failure with a signed address leaves the signature nowhere it prints or stores', async () => {
+    const { session, ws } = await connected();
+    ws.reply({
+      method: 'Runtime.consoleAPICalled',
+      params: {
+        type: 'error',
+        args: [
+          {
+            value:
+              '[MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js?sig=DUMMY',
+          },
+        ],
+      },
+    });
+    const mark = { extensionId: 'orders', stage: 'mount', message: 'the mark' };
+    const report = buildReport(
+      { baseUrl: 'u', themeKey: 'k' },
+      [
+        sweepState(
+          {
+            route: '/?screen=orders',
+            theme: 'light',
+            width: 320,
+            environmentError: `screen failed to load (mount, orders): ${failureCause(mark, session.consoleLines)}`,
+            consoleLines: session.consoleLines,
+          },
+          {
+            applied: { value: { id: 'light', attribute: 'light', stored: 'light' } },
+            themeKey: 'k',
+            sweep: { value: [] },
+            gateFor: () => 'APP-005',
+            waivers: [],
+            coversState: () => false,
+          },
+        ),
+      ],
+    );
+    const printed = summaryLines(report).join('\n');
+    expect(printed).not.toContain('DUMMY');
+    expect(printed).toContain('https://cdn.test/a.js');
+    expect(JSON.stringify(report)).not.toContain('DUMMY');
   });
 
   it('rejects in-flight commands when the socket closes or the session is closed', async () => {

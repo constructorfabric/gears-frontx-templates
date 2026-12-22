@@ -10,6 +10,30 @@
  * without a browser.
  */
 
+// A screen's module can sit behind a signed or session-bound address, and the
+// browser's own errors name such an address whole. What a query, a hash or a
+// login carries is the page's business; what the runner prints and stores is
+// not. The address itself stays, so the cause still names the module.
+const ADDRESS = /(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
+
+/**
+ * The text with every address cut to its path: a query, a hash or a login may
+ * hold a secret. A trailing :line:column stays.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function withoutAddressSecrets(text) {
+  return text.replace(ADDRESS, (address) => {
+    const cut = address.search(/[?#]/);
+    const kept =
+      cut === -1
+        ? address
+        : address.slice(0, cut) + (/(?::\d{1,9}){1,2}$/.exec(address.slice(cut))?.[0] ?? '');
+    return kept.replace(/^(\w+:\/\/)[^/@]*@/, '$1');
+  });
+}
+
 export class CdpSession {
   /**
    * @param {string} wsUrl target's webSocketDebuggerUrl
@@ -67,7 +91,7 @@ export class CdpSession {
       const text = (msg.params.args ?? [])
         .map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? a.type)))
         .join(' ');
-      this.consoleLines.push(`${msg.params.type}: ${text}`);
+      this.consoleLines.push(withoutAddressSecrets(`${msg.params.type}: ${text}`));
     } else if (msg.method === 'Runtime.exceptionThrown') {
       // An uncaught exception never passes through the console API. An Error
       // carries the browser's description with its stack; a thrown value that
@@ -81,9 +105,9 @@ export class CdpSession {
         (thrown?.value !== undefined ? `${details.text ?? 'Uncaught'} ${String(thrown.value)}` : undefined) ??
         details.text ??
         '';
-      this.consoleLines.push(`exception: ${text}`);
+      this.consoleLines.push(withoutAddressSecrets(`exception: ${text}`));
     } else if (msg.method === 'Log.entryAdded') {
-      this.consoleLines.push(`log.${msg.params.entry.level}: ${msg.params.entry.text}`);
+      this.consoleLines.push(withoutAddressSecrets(`log.${msg.params.entry.level}: ${msg.params.entry.text}`));
     }
   }
 
@@ -134,8 +158,9 @@ export class CdpSession {
     });
     if (result.exceptionDetails) {
       return {
-        error:
+        error: withoutAddressSecrets(
           result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
+        ),
       };
     }
     return { value: result.result?.value };
