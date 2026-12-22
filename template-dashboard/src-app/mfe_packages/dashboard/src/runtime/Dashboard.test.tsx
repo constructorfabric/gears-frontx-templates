@@ -3216,8 +3216,9 @@ describe('the overlay container of several views on one root', () => {
     const one = render(viewOf(root, REPORTED_ID, X));
     const two = render(viewOf(root, SECOND_ID, Y));
     const disposed = root.dispose();
-    const { overlayHolders } = root as unknown as { overlayHolders: Map<object, HTMLElement> };
+    const { overlayHolders, published } = root as unknown as { overlayHolders: Map<object, HTMLElement>; published: { overlays?: HTMLElement | null } };
     expect(overlayHolders.size).toBe(0);
+    expect(published.overlays).toBeUndefined();
     writes.length = 0;
     two.rerender(viewOf(root, SECOND_ID, X));
     two.unmount();
@@ -3226,6 +3227,7 @@ describe('the overlay container of several views on one root', () => {
     root.withdrawOverlayContainer(Y);
     expect(writes).toEqual([]);
     expect(overlayHolders.size).toBe(0);
+    expect(published.overlays).toBeUndefined();
     await disposed;
   });
 });

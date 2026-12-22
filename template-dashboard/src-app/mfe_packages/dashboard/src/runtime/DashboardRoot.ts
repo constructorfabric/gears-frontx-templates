@@ -391,6 +391,7 @@ export class DashboardRoot {
     this.refreshing?.controller.abort();
     this.listeners.clear();
     this.overlayHolders.clear();
+    this.published.overlays = undefined;
     for (const end of [...this.placing]) end();
     // A widget still mounting is unregistered once its mount ended, within the mount timeout, so its unmount runs.
     const mountsEnded = Promise.all([...this.mountWaiters.keys()].map((id) => this.mountEnded(id)));
