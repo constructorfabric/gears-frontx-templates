@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { checkContext, checkScript, collectFiles, main } from '../runner/static.mjs';
+import { checkContext, checkScript, collectFiles, main, withoutShellTokenFindings } from '../runner/static.mjs';
 import { designMdParser, readSkillJson } from '../runner/skill.mjs';
 
 // A small DESIGN.md of its own, so a token edit in the project DESIGN.md
@@ -737,7 +737,16 @@ describe('the shell transition tokens', () => {
     expect(findings.every((f) => f.gate === 'SYS-002')).toBe(true);
   });
 
-  it('reports a shell transition token read in a string that sets a style', async () => {
+  it('reports a shell transition token in a string value of a style attribute', async () => {
+    const { findings } = await check(
+      project({
+        'src/Moved.tsx': "export const M = () => <div style={{ transitionDelay: 'var(--transition-slower)' }} />;",
+      }),
+    );
+    expect(found(findings)).toEqual(['shell-token var(--transition-slower) in transition-delay']);
+  });
+
+  it('reports nothing for a shell transition token in an object literal outside JSX', async () => {
     const { findings } = await check(
       project({
         'src/Moved.tsx': [
@@ -749,14 +758,6 @@ describe('the shell transition tokens', () => {
     // itself is not read; the shell-token rule follows the same shape the
     // literal checks read.
     expect(found(findings)).toEqual([]);
-    const { findings: jsx } = await check(
-      project({
-        'src/Moved.tsx': [
-          "export const M = () => <div style={{ transitionDelay: 'var(--transition-slower)' }} />;",
-        ].join('\n'),
-      }),
-    );
-    expect(found(jsx)).toEqual(['shell-token var(--transition-slower) in transition-delay']);
   });
 
   it('does not report a screen token whose name only contains a shell name, nor the exempt shell files', async () => {
@@ -771,6 +772,23 @@ describe('the shell transition tokens', () => {
       }),
     );
     expect(found(findings)).toEqual([]);
+  });
+
+  // The shell's own source may use its own --transition-* tokens: files under
+  // src-app/app/ lose only that rule's findings, whatever other rules said.
+  describe('the exemption of the shell source', () => {
+    const shellToken = { gate: 'SYS-002', kind: 'shell-token', found: 'var(--transition-base) in transition', fix: 'use the kit motion tokens' };
+    const colour = { gate: 'COL-001', kind: 'color', found: '#fff in color', fix: 'use a colour token' };
+    const rules = { literals: { shellTokens: { gate: 'SYS-002', kind: 'shell-token' } } };
+
+    it('drops only the shell-token findings of the shell source, every other rule keeps reading it', () => {
+      expect(withoutShellTokenFindings('src-app/app/layout/Sidebar.tsx', [shellToken, colour], rules)).toEqual([colour]);
+      expect(withoutShellTokenFindings('src/Orders.tsx', [shellToken, colour], rules)).toEqual([shellToken, colour]);
+    });
+
+    it('exempts nothing when the rules file carries no shell-token rule', () => {
+      expect(withoutShellTokenFindings('src-app/app/layout/Sidebar.tsx', [colour], { literals: {} })).toEqual([colour]);
+    });
   });
 });
 

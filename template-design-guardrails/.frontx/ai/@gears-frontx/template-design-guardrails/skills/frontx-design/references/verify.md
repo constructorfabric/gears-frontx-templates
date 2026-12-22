@@ -43,12 +43,12 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
     `--transition-slower`, `--transition-easing`, the names live in
     `rules/static-check.json`): a `var(--transition-*)` in a CSS value or in
     a script style - behind another `var()`'s fallback, in a custom
-    property's value, in an inline style object and in a string that sets a
-    style included - and a declaration of one of the names in a screen's own
-    file. They are the shell themes' chrome, not for screens: use the kit's
-    `--duration-*` and `--ease-*` tokens. Files under `src-app/app/` are the
-    shell's own and are exempt from this rule only; every other rule still
-    reads them;
+    property's value and in the string value of a style-object property, an
+    inline `style={{ ... }}` included - and a declaration of one of the names
+    in a screen's own file. They are the shell themes' chrome, not for
+    screens: use the kit's `--duration-*` and `--ease-*` tokens. Files under
+    `src-app/app/` are the shell's own and are exempt from this rule only;
+    every other rule still reads them;
   - SYS-001: a native element or role the kit ships a component for, and an
     `<a>` with `onClick` and no link target.
 - What counts and what to use instead is data: `rules/static-check.json`.

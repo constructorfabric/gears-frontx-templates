@@ -607,6 +607,25 @@ function shellTokenFinding(ctx, found) {
 }
 
 /**
+ * The findings of one file with the shell's own source exempted from the
+ * shell-token rule: files under the shell's app directory are the chrome the
+ * shell ships, and a `--transition-*` there is the shell using its own
+ * tokens. Only that rule's findings go, whatever other rules said; and a
+ * rules file that carries no shell-token rule exempts nothing, so the
+ * exemption never hangs on the rule being there.
+ *
+ * @param {string} file root-relative path of the file the findings come from
+ * @param {Array<{kind: string}>} findings the file's findings
+ * @param {{literals: {shellTokens?: {kind: string}}}} rules rules/static-check.json
+ * @returns {Array<{kind: string}>}
+ */
+export function withoutShellTokenFindings(file, findings, rules) {
+  if (!file.startsWith(SHELL_APP_DIR)) return findings;
+  const kind = rules.literals.shellTokens?.kind;
+  return kind === undefined ? findings : findings.filter((finding) => finding.kind !== kind);
+}
+
+/**
  * The uses and declarations of the shell's own transition tokens in one
  * declaration value (names: rules/static-check.json, `shellTokens`). The
  * names are the shell themes' chrome: a screen reads the kit's motion
@@ -1386,11 +1405,7 @@ async function run(argv, io) {
     // The shell's own source uses its own --transition-* tokens: exempt from
     // the shell-token rule only, which this finding kind carries. Every
     // other rule keeps reading these files.
-    const findingsOfFile =
-      file.startsWith(SHELL_APP_DIR) && result.findings.some((f) => f.kind === rules.literals.shellTokens.kind)
-        ? result.findings.filter((f) => f.kind !== rules.literals.shellTokens.kind)
-        : result.findings;
-    findings.push(...findingsOfFile);
+    findings.push(...withoutShellTokenFindings(file, result.findings, rules));
     parseErrors.push(...result.parseErrors);
   }
 
