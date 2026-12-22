@@ -177,6 +177,9 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
     if (read.error !== undefined) {
       lastReadError = read.error;
     } else {
+      // A read that came back after a failed one replaces it: the timeout
+      // names an error only while the last read failed.
+      lastReadError = undefined;
       if (read.value?.container) {
         // The shell drew its container: the page is one of this shell from
         // here on, and an acceptance earned before the container came is

@@ -2424,6 +2424,30 @@ describe('the sweep checks a width runs on the loaded page', () => {
     expect(calls).toBe(3);
   });
 
+  // The timeout names a read error only while the last read failed: a read
+  // that succeeded after one says nothing about the screen any more, so it
+  // must not stand as the cause of the timeout.
+  it('forgets the last read error once a later read succeeds', async () => {
+    vi.useFakeTimers();
+    const waiting = { container: true, failed: null, mounted: null, search: '?screen=orders', anyShadowRoot: true };
+    let calls = 0;
+    const session = {
+      consoleLines: [],
+      evaluate: async () => {
+        calls += 1;
+        if (calls === 1) return { error: 'Execution context was destroyed' };
+        return { value: waiting };
+      },
+    };
+    const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 });
+    const settled = expect(waited).resolves.toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/?screen=orders" within 1000ms',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+  });
+
   it('fails at the deadline when no read succeeds, and names the last read error', async () => {
     vi.useFakeTimers();
     const cases = [
