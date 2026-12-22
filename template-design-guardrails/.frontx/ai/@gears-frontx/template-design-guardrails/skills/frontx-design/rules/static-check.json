@@ -85,6 +85,12 @@
       "shadow": {"properties": ["box-shadow", "text-shadow"], "group": "elevation", "keyPattern": "shadow"},
       "duration": {"properties": ["transition", "transition-duration", "transition-delay", "animation", "animation-duration", "animation-delay"], "group": "motion", "keyPattern": "^duration-"},
       "easing": {"properties": ["transition", "transition-timing-function", "animation", "animation-timing-function"], "group": "motion", "keyPattern": "^ease-"}
+    },
+    "shellTokens": {
+      "gate": "SYS-002",
+      "kind": "shell-token",
+      "description": "The shell's own transition tokens, declared by the shell themes under src-app/app/themes/ for the shell's chrome. A screen that reads one in a style value - behind another var()'s fallback included - or declares one of the names reports under this gate: a screen uses the kit's motion tokens. Files under src-app/app/ are the shell's own and are exempt from this rule only.",
+      "names": ["--transition-fast", "--transition-base", "--transition-slow", "--transition-slower", "--transition-easing"]
     }
   }
 }

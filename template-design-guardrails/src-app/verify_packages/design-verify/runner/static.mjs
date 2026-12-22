@@ -148,6 +148,13 @@ const ALWAYS_EXCLUDED = new Set(['node_modules', '.git']);
  * in a screen is.
  */
 const THEME_DIR = 'src-app/app/themes/';
+/**
+ * The shell's own source, root-relative: chrome the shell ships, screens
+ * excluded. Files under it are exempt from the shell-token rule only (a
+ * `--transition-*` there is the shell using its own tokens); every other
+ * rule keeps reading them.
+ */
+const SHELL_APP_DIR = 'src-app/app/';
 const SHOWN_TOKENS = 6;
 
 /**
@@ -205,6 +212,7 @@ export function checkContext(rules, front) {
     timeUnits: new Set(literals.timeUnits),
     easingKeywords: new Set(literals.easings.keywords),
     easingFunctions: new Set(literals.easings.functions),
+    shellTokens: new Set(literals.shellTokens?.names ?? []),
   };
 }
 
@@ -571,6 +579,67 @@ const VALUE_KEYWORDS = new Set([
 ]);
 
 /**
+ * The fix of a shell-token finding: the kit's motion tokens, which is what a
+ * screen times and eases with, listed from the DESIGN.md motion group the
+ * same way a literal kind's fix lists its tokens.
+ *
+ * @param {ReturnType<typeof checkContext>} ctx
+ */
+function shellTokenFix(ctx) {
+  const shown = (tokens) =>
+    tokens.slice(0, SHOWN_TOKENS).map((t) => `var(${t})`).join(', ') +
+    (tokens.length - SHOWN_TOKENS > 0 ? ` and ${tokens.length - SHOWN_TOKENS} more there` : '');
+  return (
+    `the shell's --transition-* tokens are the shell's own chrome and are not for screens: ` +
+    `use the kit's motion tokens from DESIGN.md motion - ${shown(ctx.tokens.get('duration')?.tokens ?? [])} ` +
+    `for durations, ${shown(ctx.tokens.get('easing')?.tokens ?? [])} for easing`
+  );
+}
+
+/** @param {ReturnType<typeof checkContext>} ctx @param {string} found */
+function shellTokenFinding(ctx, found) {
+  return {
+    gate: ctx.rules.literals.shellTokens.gate,
+    kind: ctx.rules.literals.shellTokens.kind,
+    found,
+    fix: shellTokenFix(ctx),
+  };
+}
+
+/**
+ * The uses and declarations of the shell's own transition tokens in one
+ * declaration value (names: rules/static-check.json, `shellTokens`). The
+ * names are the shell themes' chrome: a screen reads the kit's motion
+ * tokens, so every `var(--transition-*)` a value holds - behind another
+ * `var()`'s fallback included - reports, and so does a declaration of one of
+ * the names (`--transition-base: ...`), which would shadow the shell's own
+ * token. A name that only contains a shell name (`--transition-delay-own`)
+ * is the screen's own token and matches nothing.
+ *
+ * @param {ReturnType<typeof checkContext>} ctx
+ * @param {string} property
+ * @param {any} value a css-tree Value node
+ * @returns {Array<{found: string, loc?: {line: number, column: number}}>}
+ */
+export function shellTokenUses(ctx, property, value) {
+  if (ctx.shellTokens.size === 0) return [];
+  const out = [];
+  if (property.startsWith('--') && ctx.shellTokens.has(property)) {
+    out.push({ found: `${property} declared`, loc: value.loc?.start });
+  }
+  csstree.walk(value, function enter(node) {
+    // A plain walk, not the var()-skipping one: a use hides behind no
+    // indirection, and a fallback can hold one of its own.
+    if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+      const name = node.children.first?.type === 'Identifier' ? node.children.first.name : undefined;
+      if (name && ctx.shellTokens.has(name)) out.push({ found: `var(${name}) in ${property}`, loc: node.loc?.start });
+    }
+    return undefined;
+  });
+  return out;
+}
+
+/**
  * Where each local definition's references read in, for the kind a silent
  * name does not give: `var(--x)` under a declaration's property, and a bare
  * identifier reference of a CSS Modules `@value`. Only real properties count
@@ -641,6 +710,15 @@ export function checkCss(ctx, text, file, useSites) {
         const at = hit.loc ?? decl.loc.start;
         findings.push({
           ...literalFinding(ctx, hit.kind, hit.found, decl.property),
+          file,
+          line: at.line,
+          column: at.column,
+        });
+      }
+      for (const hit of shellTokenUses(ctx, decl.property, decl.value)) {
+        const at = hit.loc ?? decl.loc.start;
+        findings.push({
+          ...shellTokenFinding(ctx, hit.found),
           file,
           line: at.line,
           column: at.column,
@@ -788,6 +866,11 @@ export function checkScript(ctx, ts, text, file) {
         }
         for (const hit of literalsInValue(ctx, property, value, varUseSites.get(property.toLowerCase()))) {
           findings.push({ ...literalFinding(ctx, hit.kind, hit.found, property), ...at(init) });
+        }
+        for (const hit of shellTokenUses(ctx, property, value)) {
+          // The script path has no CSS positions (the value is parsed
+          // without them): the style value's own position stands in.
+          findings.push({ ...shellTokenFinding(ctx, hit.found), ...at(init) });
         }
         continue;
       }
@@ -1300,7 +1383,14 @@ async function run(argv, io) {
         result = { findings: result.findings.filter((finding) => finding.kind === 'element'), parseErrors: result.parseErrors };
       }
     }
-    findings.push(...result.findings);
+    // The shell's own source uses its own --transition-* tokens: exempt from
+    // the shell-token rule only, which this finding kind carries. Every
+    // other rule keeps reading these files.
+    const findingsOfFile =
+      file.startsWith(SHELL_APP_DIR) && result.findings.some((f) => f.kind === rules.literals.shellTokens.kind)
+        ? result.findings.filter((f) => f.kind !== rules.literals.shellTokens.kind)
+        : result.findings;
+    findings.push(...findingsOfFile);
     parseErrors.push(...result.parseErrors);
   }
 

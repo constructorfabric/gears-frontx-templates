@@ -691,6 +691,89 @@ describe('literal steps behind var()', () => {
   });
 });
 
+describe('the shell transition tokens', () => {
+  // The shell's themes declare `--transition-*` for their own chrome; a
+  // screen reads the kit's motion tokens instead (references/motion.md).
+  it('reports a use of a shell transition token in a screen stylesheet and names the kit motion tokens in the fix', async () => {
+    const { code, findings } = await check(
+      project({
+        'src/Orders.module.css': [
+          '.a { transition: opacity var(--transition-base) var(--ease-standard); }',
+        ].join('\n'),
+      }),
+    );
+    expect(code).toBe(0);
+    expect(found(findings)).toEqual(['shell-token var(--transition-base) in transition']);
+    expect(findings[0]).toMatchObject({ gate: 'SYS-002', file: 'src/Orders.module.css', line: 1, column: 26 });
+    expect(findings[0].fix).toContain('var(--duration-');
+    expect(findings[0].fix).toContain('var(--ease-');
+  });
+
+  it('reports the fallback use, a custom property value, a declaration of the name, and the script uses', async () => {
+    const { findings } = await check(
+      project({
+        'src/Orders.module.css': [
+          '.a { transition-delay: var(--x, var(--transition-slow)); }',
+          '.b { --own: var(--transition-fast); }',
+          '.c { --transition-easing: var(--ease-standard); }',
+        ].join('\n'),
+        'src/Orders.tsx': [
+          "export const Orders = () => (",
+          "  <div",
+          "    style={{ transition: 'var(--transition-base)', '--transition-slow': '300ms' }}",
+          "    className=\"x\"",
+          "  />",
+          ");",
+        ].join('\n'),
+      }),
+    );
+    expect(found(findings)).toEqual([
+      'shell-token var(--transition-slow) in transition-delay',
+      'shell-token var(--transition-fast) in --own',
+      'shell-token --transition-easing declared',
+      'shell-token var(--transition-base) in transition',
+      'shell-token --transition-slow declared',
+    ]);
+    expect(findings.every((f) => f.gate === 'SYS-002')).toBe(true);
+  });
+
+  it('reports a shell transition token read in a string that sets a style', async () => {
+    const { findings } = await check(
+      project({
+        'src/Moved.tsx': [
+          "export const move = { transition: 'width var(--transition-slower) var(--ease-standard)' };",
+        ].join('\n'),
+      }),
+    );
+    // A style object outside JSX is data of an unknown shape, so the string
+    // itself is not read; the shell-token rule follows the same shape the
+    // literal checks read.
+    expect(found(findings)).toEqual([]);
+    const { findings: jsx } = await check(
+      project({
+        'src/Moved.tsx': [
+          "export const M = () => <div style={{ transitionDelay: 'var(--transition-slower)' }} />;",
+        ].join('\n'),
+      }),
+    );
+    expect(found(jsx)).toEqual(['shell-token var(--transition-slower) in transition-delay']);
+  });
+
+  it('does not report a screen token whose name only contains a shell name, nor the exempt shell files', async () => {
+    const { findings } = await check(
+      project({
+        'src/Own.module.css': '.a { --transition-delay-own: var(--duration-micro); transition-delay: var(--transition-delay-own); }',
+        'src-app/app/layout/Sidebar.module.css': [
+          '.rail { transition: all var(--transition-base) var(--transition-easing); }',
+          '.rail { --transition-base: 200ms; }',
+        ].join('\n'),
+        'src-app/app/layout/Sidebar.tsx': "export const Sidebar = () => <nav style={{ transition: 'var(--transition-base)' }} />;",
+      }),
+    );
+    expect(found(findings)).toEqual([]);
+  });
+});
+
 describe('TSX and TS', () => {
   it('reports native elements, roles and anchors the kit covers, and inline style literals', async () => {
     const root = project({

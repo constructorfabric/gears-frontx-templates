@@ -38,6 +38,17 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
     `oklch(from var(--p) l c calc(h + 30))`, `rgb(from var(--p) r g b / 50%)`.
     These are findings: `rgb(from var(--x) 255 0 0)`,
     `rgb(from var(--x) 255 0 0 / alpha)`, `hwb(from var(--p) 0 0% 0% / alpha)`;
+  - SYS-002 also reports the shell's own transition tokens
+    (`--transition-fast`, `--transition-base`, `--transition-slow`,
+    `--transition-slower`, `--transition-easing`, the names live in
+    `rules/static-check.json`): a `var(--transition-*)` in a CSS value or in
+    a script style - behind another `var()`'s fallback, in a custom
+    property's value, in an inline style object and in a string that sets a
+    style included - and a declaration of one of the names in a screen's own
+    file. They are the shell themes' chrome, not for screens: use the kit's
+    `--duration-*` and `--ease-*` tokens. Files under `src-app/app/` are the
+    shell's own and are exempt from this rule only; every other rule still
+    reads them;
   - SYS-001: a native element or role the kit ships a component for, and an
     `<a>` with `onClick` and no link target.
 - What counts and what to use instead is data: `rules/static-check.json`.
