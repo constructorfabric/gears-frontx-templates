@@ -43,10 +43,10 @@ export interface WidgetContext {
   container: HTMLElement | null;
   /**
    * Sends the host's `pick_mark` action to the widgets domain with one mark pick, for a widget whose render carries
-   * `drill_down: "host"`; the payload carries the mark's `row`, its `series` when the widget knows one, and the row's
-   * delivered `values`, and names this extension and its role as the sender. `undefined` when the extension id or the
-   * role is not known (a direct mount outside the runtime, or no `render_widget` yet), so a renderer draws no
-   * host-picking mark then.
+   * `drill_down: "host"`; the payload carries the mark's `row`, its `series` when the widget knows one, and as
+   * `values` that row of the widget's values table, calculated columns included, and names this extension and its role
+   * as the sender. `undefined` when the extension id or the role is not known (a direct mount outside the runtime, or
+   * no `render_widget` yet), so a renderer draws no host-picking mark then.
    */
   pickMark?: (pick: Pick<MarkPick, 'row' | 'series' | 'values'>) => void;
 }

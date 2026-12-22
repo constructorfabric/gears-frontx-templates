@@ -239,8 +239,8 @@ export function TreemapChart({
   // The tile the roving tabindex holds: the treemap is one Tab stop, and the arrows move the hold from tile to
   // tile, so a treemap of up to 60 tiles does not lengthen the dashboard's tab order. The hold names the tile by its
   // `index`, the key of its element, so new data that adds or removes tiles before it leaves the Tab stop on the
-  // element that has the focus. `at`, the position in the set it was last drawn at, stands in
-  // while no drawn tile has that index.
+  // element that has the focus. `at`, the position the tile last had in the set of tiles with room, stands in
+  // while no tile of the set has that index.
   const [hold, setHold] = useState<{ index: number | null; at: number }>({ index: null, at: 0 });
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
@@ -411,13 +411,13 @@ export function TreemapChart({
    * One tile: an image named by its item and value, or with drill-down a button that picks its row. Hover and
    * keyboard focus show its tooltip, which names the group, the label and the value whatever the tile writes.
    * The tiles share one Tab stop: the held tile takes it, the others sit out of the tab order at `tabIndex` -1, and
-   * a focus puts the tile in the hold. When the held tile is no longer drawn, the tile at the position it was last
-   * drawn at takes the Tab stop, or the last tile when the set is shorter.
+   * a focus puts the tile in the hold. When the held tile is no longer in the set of tiles with room, the tile at the
+   * position it last had in that set takes the Tab stop, or the last tile when the set is shorter.
    */
   const rovingAt = new Map(roving.map((tile, at) => [tile, at] as const));
   const heldAt = roving.findIndex((tile) => tile.index === hold.index);
-  // New data can move the held tile, so its position follows it while it is drawn. The next pass finds the same position
-  // and sets nothing.
+  // New data can move the held tile, so its position follows it while it is in the set, also while the data view covers
+  // the chart. The next pass finds the same position and sets nothing.
   if (heldAt >= 0 && heldAt !== hold.at) setHold({ index: hold.index, at: heldAt });
   const held = heldAt >= 0 ? heldAt : Math.min(hold.at, Math.max(0, roving.length - 1));
   const tileOf = (tile: Tile, onPick: ((row: number) => void) | undefined) => {
