@@ -115,12 +115,12 @@ describe('CurrentThemeScreen', () => {
       // the hook reports the language on screen, and the direction follows it
       // rather than the request alone.
       useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'de');
     });
 
     await waitFor(() => {
       expect(host.getAttribute('dir')).toBe('rtl');
-      expect(screen.getByText('ar')).toBeTruthy();
+      expect(screen.getByText('de')).toBeTruthy();
     });
   });
 

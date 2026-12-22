@@ -71,6 +71,17 @@ async function setupSignInModal({ runtime = 'login', loginResult }: SetupOptions
 }
 
 describe('SignInModal', () => {
+  it('takes the host direction from the dictionary on screen', async () => {
+    const { SignInModal, bridgeFixture, host, rerender } = await setupSignInModal();
+
+    // The fixture publishes no language property, so the request stays `en`
+    // while the dictionary on screen is arabic; the direction follows the
+    // dictionary, not the request.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
+    rerender(<SignInModal bridge={bridgeFixture.bridge} auth={joinedRuntime('login')} />);
+    expect(host.dir).toBe(TextDirection.RightToLeft);
+  });
+
   beforeEach(() => {
     // The screen tests of this package assert the translation keys, not any
     // locale's wording, so the hook is a double like theirs; the locale files

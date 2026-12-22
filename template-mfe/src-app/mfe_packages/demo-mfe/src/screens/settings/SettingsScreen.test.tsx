@@ -121,6 +121,19 @@ async function renderDuringFirstLoad() {
 }
 
 describe('SettingsScreen', () => {
+  it('takes the host direction from the dictionary on screen, not from the request', async () => {
+    const { host, bridgeFixture } = await setupSettingsScreen();
+
+    await act(async () => {
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'de');
+    });
+    expect(host.dir).toBe(TextDirection.RightToLeft);
+  });
+
   beforeEach(() => {
     // The screen ships `en`, so the real hook reports `en` for the default
     // fixture; the setup helper re-mocks the language it opens on.
