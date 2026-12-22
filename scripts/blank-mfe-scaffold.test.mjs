@@ -152,13 +152,22 @@ describe('_blank-mfe scaffold.json', () => {
     expect(titleSubstitution.find).toBeUndefined();
 
     const matched = titleSubstitution.files.flatMap((entry) => resolveEntry(entry));
-    expect(matched.length).toBeGreaterThanOrEqual(36);
+    expect(matched).toEqual([path.join(SCAFFOLD_DIR, 'src/screens/home/i18n/en.json')]);
     for (const file of matched) {
       const parsed = JSON.parse(readFileSync(file, 'utf8'));
       expect(typeof parsed[titleSubstitution.jsonKey], `${file} carries no title key`).toBe(
         'string'
       );
     }
+  });
+
+  it('ships exactly one locale file, en.json', () => {
+    // A new package starts with English only: another language is added by
+    // hand when a person asks for it, so the scaffold carries no other
+    // locale file for the screen.
+    expect(readdirSync(path.join(SCAFFOLD_DIR, 'src/screens/home/i18n')).sort()).toEqual([
+      'en.json',
+    ]);
   });
 
   it('mfe.json still declares the scaffold as a template example', () => {
