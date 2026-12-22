@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { consoleWindow, loadAddress, main, screenForSweep, waitForScreen } from '../runner/cli.mjs';
+import { consoleWindow, loadAddress, main, screenshotState, screenForSweep, waitForScreen } from '../runner/cli.mjs';
 import {
   DEFAULTS,
   expandMatrix,
@@ -2248,6 +2248,42 @@ describe('the console window of a state', () => {
 
   it('gives a state that loads the page everything from its own start on', () => {
     expect(consoleWindow(lines, false, 0, 2, 2)).toEqual([lines[2], lines[3], lines[4]]);
+  });
+});
+
+// A state that fails during its page load never ran its own setWidth, so the
+// viewport still holds the previous state's width while its screenshot is
+// written under its own width's name.
+describe('the failure screenshot', () => {
+  it('is taken at the record\'s own width, the width set before the capture', async () => {
+    const calls: string[] = [];
+    const session = {
+      setWidth: async (width: number) => void calls.push(`width ${width}`),
+      screenshot: async () => {
+        calls.push('screenshot');
+        return 'png';
+      },
+    };
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dv-shot-'));
+    try {
+      const result = await screenshotState(session as never, { route: '/', theme: 'dark', width: 320 }, outDir);
+      expect(result).toEqual({ screenshot: shotName('/', 'dark', 320) });
+      expect(calls).toEqual(['width 320', 'screenshot']);
+      expect(fs.existsSync(path.join(outDir, shotName('/', 'dark', 320)))).toBe(true);
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a width or a capture that failed instead of throwing', async () => {
+    const session = {
+      setWidth: async () => {
+        throw new Error('no such target');
+      },
+      screenshot: async () => 'png',
+    };
+    const result = await screenshotState(session as never, { route: '/', theme: 'dark', width: 320 }, '/out');
+    expect(result).toEqual({ screenshotError: 'no such target' });
   });
 });
 

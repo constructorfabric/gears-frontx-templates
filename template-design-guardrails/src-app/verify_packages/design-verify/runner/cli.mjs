@@ -235,6 +235,30 @@ export function consoleWindow(lines, reusesPage, loadFromIndex, loadUntilIndex, 
 }
 
 /**
+ * The state's screenshot, written under its stable name. The width is set to
+ * the record's own first: a state that failed during its page load never ran
+ * its setWidth, so without this the file named with its width could hold the
+ * previous state's picture; for a state already at its width the call changes
+ * nothing. A capture that failed is reported, not thrown - a missing picture
+ * is evidence the report names, never a crashed run.
+ *
+ * @param {import('./cdp.mjs').CdpSession} session
+ * @param {{route: string, theme: string, width?: number}} record
+ * @param {string} outDir
+ * @returns {Promise<{screenshot: string} | {screenshotError: string}>}
+ */
+export async function screenshotState(session, record, outDir) {
+  const file = shotName(record.route, record.theme, record.width);
+  try {
+    if (record.width !== undefined) await session.setWidth(record.width);
+    fs.writeFileSync(path.join(outDir, file), Buffer.from(await session.screenshot(), 'base64'));
+    return { screenshot: file };
+  } catch (error) {
+    return { screenshotError: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * The runner. Inputs are checked before any server, browser or sweep work,
  * so an input the run cannot honour returns 2 at once.
  *
@@ -448,16 +472,7 @@ export async function main(argv = process.argv.slice(2)) {
     const finishState = async (record, windowLines) => {
       record.consoleLines = windowLines();
       if (config.screenshots) {
-        try {
-          const file = shotName(record.route, record.theme, record.width);
-          fs.writeFileSync(
-            path.join(config.outDir, file),
-            Buffer.from(await session.screenshot(), 'base64'),
-          );
-          record.screenshot = file;
-        } catch (error) {
-          record.screenshotError = error instanceof Error ? error.message : String(error);
-        }
+        Object.assign(record, await screenshotState(session, record, config.outDir));
       }
       states.push(record);
       const count = record.findings?.length;
@@ -512,6 +527,7 @@ export async function main(argv = process.argv.slice(2)) {
         const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
         if (set.error) {
           record.environmentError = `could not set theme: ${set.error}`;
+          currentKey = '';
           await finishState(record, windowLines);
           continue;
         }
@@ -527,6 +543,7 @@ export async function main(argv = process.argv.slice(2)) {
           .find((line) => VERIFY_PKG_FAILURE.test(line));
         if (failure) {
           record.environmentError = failure;
+          currentKey = '';
           await finishState(record, windowLines);
           continue;
         }
@@ -552,6 +569,7 @@ export async function main(argv = process.argv.slice(2)) {
               if (verdict.status === 'failed') marked = verdict.message;
             }
             record.environmentError = marked ?? activation.error;
+            currentKey = '';
             await finishState(record, windowLines);
             continue;
           }
@@ -564,11 +582,13 @@ export async function main(argv = process.argv.slice(2)) {
         });
         if (verdict.status === 'failed') {
           record.environmentError = verdict.message;
+          currentKey = '';
           await finishState(record, windowLines);
           continue;
         }
-        // A page that failed is loaded again for the next width: currentKey
-        // stays unset on every path above.
+        // The page of this route and theme is loaded and shows what was
+        // asked for, so the widths after this one can reuse it. Every failed
+        // path above cleared the key, so a broken page is never inherited.
         currentKey = pageKey;
         pageRequest = request;
         pageFromIndex = ownFrom;
