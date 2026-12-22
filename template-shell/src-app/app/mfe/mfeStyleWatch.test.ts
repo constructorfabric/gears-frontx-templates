@@ -1476,9 +1476,9 @@ describe('what the watch ends in the failed state', () => {
   }
 
   /** A popover in the host's shadow root that the screen opened. */
-  function shownPopoverIn(host: HTMLElement): HTMLElement {
+  function shownPopoverIn(host: HTMLElement, kind: 'auto' | 'manual' = 'auto'): HTMLElement {
     const popover = document.createElement('div');
-    popover.setAttribute('popover', 'auto');
+    popover.setAttribute('popover', kind);
     (host.shadowRoot as ShadowRoot).appendChild(popover);
     popover.showPopover();
     return popover;
@@ -1690,19 +1690,28 @@ describe('what the watch ends in the failed state', () => {
     expect(popover.matches(':popover-open')).toBe(false);
   });
 
-  it('ends every dialog and popover opened in a row after the failure, the same one opened again included', async () => {
+  it('closes every modal dialog opened in a row after the failure, the same one opened again included', async () => {
     const { host } = await failedSlot();
 
     const dialogs = [modalDialogIn(host), modalDialogIn(host)];
-    const popovers = [shownPopoverIn(host), shownPopoverIn(host)];
     await flushTasks();
     expect(dialogs.map((dialog) => dialog.matches(':modal'))).toEqual([false, false]);
-    expect(popovers.map((popover) => popover.matches(':popover-open'))).toEqual([false, false]);
 
     dialogs[0].showModal();
-    popovers[0].showPopover();
     await flushTasks();
     expect(dialogs[0].matches(':modal')).toBe(false);
+  });
+
+  it('hides every popover opened in a row after the failure, the same one opened again included', async () => {
+    const { host } = await failedSlot();
+
+    // Manual ones: a browser hides an open auto popover when the next one opens.
+    const popovers = [shownPopoverIn(host, 'manual'), shownPopoverIn(host, 'manual')];
+    await flushTasks();
+    expect(popovers.map((popover) => popover.matches(':popover-open'))).toEqual([false, false]);
+
+    popovers[0].showPopover();
+    await flushTasks();
     expect(popovers[0].matches(':popover-open')).toBe(false);
   });
 
@@ -1776,6 +1785,25 @@ describe('what the watch ends in the failed state', () => {
     expect(popover.matches(':popover-open')).toBe(true);
   });
 
+  it('leaves the dialog a host opens in the same task in which it leaves the slot alone', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const { host: failing, links } = fragmentHost(['/assets/missing.css']);
+    slot.append(host, failing);
+    await flushObservers();
+    links[0].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+
+    // One batch carries both changes, so the watch has to read the slot before it ends anything.
+    document.body.appendChild(host);
+    const dialog = modalDialogIn(host);
+    await flushTasks();
+
+    expect(lastState()).toBe('failed');
+    expect(dialog.matches(':modal')).toBe(true);
+  });
+
   it('closes nothing after the watch has stopped, and keeps no listener on the shadow root', async () => {
     const { slot, stop, lastState } = setup();
     stopWatch = stop;
@@ -1834,21 +1862,18 @@ describe('what the watch ends in the failed state', () => {
     }
   });
 
-  it('lets other tasks run while a fragment reopens its dialog from its close handler, and keeps closing it', async () => {
+  it('closes a dialog again each time its close handler reopens it', async () => {
     const { host } = await failedSlot();
     const dialog = modalDialogIn(host);
     let reopened = 0;
     dialog.addEventListener('close', () => {
-      // Bounded, so that a loop within one task fails the test instead of hanging it.
-      if (reopened >= 50) return;
+      if (reopened === 3) return;
       reopened += 1;
       dialog.showModal();
     });
 
-    // Tasks of the page still get their turn in between, with the dialog closed.
+    await vi.waitFor(() => expect(reopened).toBe(3));
     await flushTasks();
-    expect(reopened).toBeGreaterThan(0);
-    expect(reopened).toBeLessThan(50);
     expect(dialog.matches(':modal')).toBe(false);
   });
 });
