@@ -203,6 +203,30 @@ function stateLabel(state) {
 }
 
 /**
+ * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
+ * CSS-escaped colon form wherever a selector carries them) change on every
+ * run and name nothing a person can act on, so the diff replaces each with
+ * one placeholder before comparing; the report keeps the target as seen.
+ * src/designDefects.ts carries the same definition and leaves such an id out
+ * of its targets altogether; the copies are held equal by a test, since the
+ * page bundle the checker runs in cannot import this module.
+ */
+export const GENERATED_ID_PATTERN = /_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
+
+const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
+const GENERATED_ID_PLACEHOLDER = '<generated-id>';
+
+/**
+ * The target with every generated id replaced by one placeholder, so two
+ * runs that differ only in what React named an element compare equal.
+ *
+ * @param {string} target
+ */
+export function normalizeGeneratedIds(target) {
+  return target.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
+}
+
+/**
  * Identity of a finding across runs: the render state plus rule id plus
  * target locator. The detail string is deliberately excluded - it carries
  * measured pixels that jitter between runs and would make every finding
@@ -218,7 +242,7 @@ function findingKey(state, finding) {
     state.theme,
     keyWidth(state),
     finding.id ?? 'unknown-rule',
-    finding.target ?? '',
+    normalizeGeneratedIds(finding.target ?? ''),
   ]);
 }
 

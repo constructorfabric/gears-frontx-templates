@@ -1243,6 +1243,39 @@ describe('report', () => {
     expect(exitCode(current, { failOnFindings: true }, diff)).toBe(2);
   });
 
+  // React's generated ids (useId) change on every run and stand inside longer
+  // targets, so they must not make a finding read as new; the report keeps
+  // the target as seen.
+  it('compares targets with React-generated ids as one, and keeps the target as seen', () => {
+    const meta = { baseUrl: 'u', themeKey: 'k' };
+    const state = (findings: object[]) => ({ route: '/a', theme: 'light', width: 320, findings });
+    const run = (target: string) => buildReport(meta, [state([{ id: 'tiny-text', target, detail: 'd' }])]);
+
+    // The same finding, React having rolled its id between the runs: the
+    // underscore form inside a longer id, the bare colon form, and the
+    // CSS-escaped colon form a selector carries.
+    for (const [before, after] of [
+      ['div#base-ui-_r_1i_.card', 'div#base-ui-_r_7f_.card'],
+      ['li\\:r3\\: > p', 'li\\:rk\\: > p'],
+      ['[data-testid="x"]:r4:', '[data-testid="x"]:ra:'],
+    ] as const) {
+      const diff = diffReports(run(before), run(after));
+      expect(diff.new).toEqual([]);
+      expect(diff.resolved).toEqual([]);
+      expect(diff.carriedOver).toBe(1);
+    }
+
+    // findings.json keeps the target as the page gave it.
+    const kept = run('div#base-ui-_r_1i_.card');
+    expect(kept.states[0]?.findings?.[0]?.target).toBe('div#base-ui-_r_1i_.card');
+
+    // What differs outside a generated id is still a different finding.
+    const changed = diffReports(run('div#_r_1i_.card'), run('div#_r_1i_.row'));
+    expect(changed.new).toHaveLength(1);
+    expect(changed.new[0]).toMatchObject({ target: 'div#_r_1i_.row' });
+    expect(changed.resolved).toHaveLength(1);
+  });
+
   it('exit codes: environment failure always wins; findings gate only when asked', () => {
     const meta = { baseUrl: 'u', themeKey: 'k' };
     expect(exitCode(buildReport(meta, [clean, dirty]), { failOnFindings: false })).toBe(0);

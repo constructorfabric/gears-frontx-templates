@@ -30,6 +30,7 @@ import {
   findPageScrollers,
   findTouchingSectionPairs,
   installDesignDefectCheck,
+  GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_CHECKER,
   isClippedText,
   isControlSurfaceDefect,
   isFilledAccentControl,
@@ -47,6 +48,7 @@ import {
   spacingProbeSpec,
 } from '../src/designDefects';
 import type { DesignDefectFinding, LayoutRole, Rgba, SectionSurface } from '../src/designDefects';
+import { GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_REPORT } from '../runner/report.mjs';
 
 // axe-core's run is stubbed per test: the sweep-failure test below (K-002)
 // makes it reject to assert the rejection is caught, not left as an
@@ -765,6 +767,34 @@ describe('collectHeadingSkipFindings', () => {
     expect(findings[0]).toMatchObject({ id: 'skipped-heading', detail: 'heading level jumps h1 → h3', target: 'h3#first-h3' });
     expect(findings[1]).toMatchObject({ id: 'skipped-heading', detail: 'heading level jumps h1 → h3', target: 'h3#second-h3' });
     expect(findings[0].target).not.toBe(findings[1].target);
+  });
+
+  // An id React generated for useId is different on every run and names
+  // nothing about the element, so it must not stand in the target a person
+  // reads and the baseline diff compares.
+  it('leaves an id React generated out of the target, whatever form it takes', () => {
+    for (const id of ['_r_1i_', ':r3:', 'base-ui-_r_1i_', '\\:r3\\:']) {
+      const h3 = document.createElement('h3');
+      h3.id = id;
+      const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+      expect(findings[0].target).toBe('h3');
+    }
+  });
+});
+
+// The checker leaves a generated id out of its targets; the report layer
+// normalizes what is left of them in the baseline diff. The page bundle this
+// file compiles into cannot import the runner's module, so the definition
+// lives twice, and this test is what keeps the two copies one definition.
+describe('the generated-id pattern, one definition held in two files', () => {
+  it('the checker and the report layer carry the same pattern', () => {
+    expect(GENERATED_ID_PATTERN_CHECKER.source).toBe(GENERATED_ID_PATTERN_REPORT.source);
+    expect(GENERATED_ID_PATTERN_CHECKER.flags).toBe(GENERATED_ID_PATTERN_REPORT.flags);
+    // And it matches what React generates, in the forms both layers name.
+    for (const id of ['_r_1i_', ':r3:', '\\:r3\\:', 'base-ui-_r_1i_']) {
+      expect(GENERATED_ID_PATTERN_CHECKER.test(id)).toBe(true);
+    }
+    expect(GENERATED_ID_PATTERN_CHECKER.test('checkout')).toBe(false);
   });
 });
 
