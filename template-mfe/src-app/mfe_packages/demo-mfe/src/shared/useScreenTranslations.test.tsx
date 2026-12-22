@@ -1,7 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge } from '@gears-frontx/react/mfe';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useLayoutEffect, useRef } from 'react';
 import { useScreenTranslations } from './useScreenTranslations';
+import { useHostDirection } from './useHostDirection';
 import { FRONTX_SHARED_PROPERTY_LANGUAGE } from '../shellContract';
 
 function screenTranslationsTestBridge(
@@ -621,5 +623,121 @@ describe('useScreenTranslations', () => {
     expect(result.current.loading).toBe(false);
     expect(renderLog.length).toBeGreaterThan(0);
     expect(renderLog.every((loading) => loading === false)).toBe(true);
+  });
+});
+
+/*
+ * The direction cases run the two hooks together the way a screen wires them:
+ * the direction hook takes the language the translations hook reports. Each
+ * commit logs the words and the host direction its layout phase saw, and the
+ * probe's own layout effect runs after the direction hook's, so a logged
+ * direction is the one that commit paints.
+ */
+const commitLog: Array<{ word: string; dir: string }> = [];
+
+function DirectionScreenProbe({
+  languageModules,
+  bridge,
+}: {
+  languageModules: Parameters<typeof useScreenTranslations>[0];
+  bridge: ChildMfeBridge;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { t, language } = useScreenTranslations(languageModules, bridge);
+  useHostDirection(containerRef, language);
+  useLayoutEffect(() => {
+    const rootNode = containerRef.current?.getRootNode();
+    const dir = rootNode && 'host' in rootNode ? (rootNode.host as HTMLElement).dir : '';
+    commitLog.push({ word: t('greeting'), dir });
+  });
+  return <div ref={containerRef}>{t('greeting')}</div>;
+}
+
+const shadowHosts: HTMLElement[] = [];
+
+function shadowMountNode() {
+  const host = document.createElement('div');
+  const shadowRoot = host.attachShadow({ mode: 'open' });
+  const mountNode = document.createElement('div');
+  shadowRoot.appendChild(mountNode);
+  document.body.appendChild(host);
+  shadowHosts.push(host);
+  return { host, mountNode };
+}
+
+afterEach(() => {
+  for (const host of shadowHosts.splice(0)) {
+    host.remove();
+  }
+});
+
+describe('a screen whose direction follows the language on screen', () => {
+  it('stays ltr when an en-only screen is asked for arabic', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const languageModules = {
+      './i18n/en.json': async () => ({ default: { greeting: 'Hello' } }),
+    };
+    const { host, mountNode } = shadowMountNode();
+
+    render(<DirectionScreenProbe languageModules={languageModules} bridge={screenTranslationsTestBridge({ getProperty: vi.fn(() => languageProperty('ar')) })} />, {
+      container: mountNode,
+    });
+
+    await waitFor(() => expect(commitLog[commitLog.length - 1]?.word).toBe('Hello'));
+
+    expect(host.dir).toBe('ltr');
+  });
+
+  it('turns rtl when the arabic dictionary is on screen, on the commit that brings the words', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const arImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((resolve) => {
+          resolveArabic = resolve;
+        })
+    );
+    const languageModules = {
+      './i18n/en.json': enImporter,
+      './i18n/ar.json': arImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('en')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+    const { host, mountNode } = shadowMountNode();
+
+    render(<DirectionScreenProbe languageModules={languageModules} bridge={bridge} />, {
+      container: mountNode,
+    });
+    await waitFor(() => expect(commitLog[commitLog.length - 1]?.word).toBe('Hello'));
+    expect(host.dir).toBe('ltr');
+    commitLog.length = 0;
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('ar'));
+    });
+
+    // The Arabic import is still in flight: the English words stay, and with
+    // them the left-to-right direction.
+    expect(host.dir).toBe('ltr');
+
+    await act(async () => {
+      resolveArabic({ default: { greeting: 'Marhaba' } });
+    });
+
+    await waitFor(() => expect(host.dir).toBe('rtl'));
+
+    // The commit that brought the Arabic words is the one that brought rtl,
+    // and no commit painted English words with the Arabic direction.
+    const arabicCommit = commitLog.find((entry) => entry.word === 'Marhaba');
+    expect(arabicCommit).toBeDefined();
+    expect(arabicCommit?.dir).toBe('rtl');
+    expect(commitLog.some((entry) => entry.word === 'Hello' && entry.dir === 'rtl')).toBe(false);
   });
 });

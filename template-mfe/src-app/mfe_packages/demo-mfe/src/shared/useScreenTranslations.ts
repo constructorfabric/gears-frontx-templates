@@ -233,7 +233,8 @@ export function useScreenTranslations(
    * The initial state only reads the cache: a language already loaded puts its
    * dictionary straight into state, so the first committed frame carries real
    * text with `loading` false. A miss leaves the loading frame up; the import
-   * for it starts from the effect below.
+   * for it starts from the effect below. Either way the language on screen
+   * starts as the one the request resolves to.
    */
   const [state, setState] = useState<{
     dictionary: Record<string, string>;
