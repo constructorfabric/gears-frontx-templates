@@ -1493,6 +1493,30 @@ describe('CdpSession protocol handling', () => {
     ).resolves.toContain('[design-defects] clean');
     await expect(session.waitForConsoleLine(/\[design-defects\]/, 1, 50)).resolves.toBeUndefined();
   });
+
+  // An uncaught exception never passes through consoleAPICalled, so without
+  // this the page's own crashes stayed out of the console window an
+  // environment failure reports.
+  it('collects uncaught exceptions as exception lines, first line and stack as the browser gives them', async () => {
+    const { session, ws } = await connected();
+    ws.reply({
+      method: 'Runtime.exceptionThrown',
+      params: {
+        exceptionDetails: {
+          text: 'Uncaught',
+          exception: { description: 'TypeError: boom\n    at sweep (checker.ts:12:9)' },
+        },
+      },
+    });
+    expect(session.consoleLines).toEqual(['exception: TypeError: boom\n    at sweep (checker.ts:12:9)']);
+    // A thrown value that is not an Error carries no description: the
+    // details text is what the browser gives instead.
+    ws.reply({
+      method: 'Runtime.exceptionThrown',
+      params: { exceptionDetails: { text: 'Uncaught 42 is out of range' } },
+    });
+    expect(session.consoleLines[1]).toBe('exception: Uncaught 42 is out of range');
+  });
 });
 
 // Both runners gate through gate.mjs, so one baseline case reads the same in

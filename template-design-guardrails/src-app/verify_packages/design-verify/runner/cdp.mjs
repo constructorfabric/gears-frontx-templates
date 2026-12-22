@@ -68,6 +68,12 @@ export class CdpSession {
         .map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? a.type)))
         .join(' ');
       this.consoleLines.push(`${msg.params.type}: ${text}`);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      // An uncaught exception never passes through the console API. The
+      // description is the browser's own first line and stack; a thrown value
+      // that is not an Error carries none, and the details text stands in.
+      const details = msg.params.exceptionDetails ?? {};
+      this.consoleLines.push(`exception: ${details.exception?.description ?? details.text ?? ''}`);
     } else if (msg.method === 'Log.entryAdded') {
       this.consoleLines.push(`log.${msg.params.entry.level}: ${msg.params.entry.text}`);
     }
