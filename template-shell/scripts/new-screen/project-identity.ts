@@ -9,7 +9,9 @@
  * has own packages and no file yet derives the pair from those packages'
  * manifest ids; when they disagree, the command refuses rather than picking
  * a side, because either choice would silently rewrite nothing but leave two
- * screens under different vendors.
+ * screens under different vendors. When none of them gives a pair, a manifest
+ * that cannot be read included, it refuses too: a generated pair would name
+ * the new screen apart from packages the project already has.
  *
  * Existing packages' ids are never touched by this module.
  */
@@ -99,7 +101,7 @@ export function resolveProjectIdentity(
 
   const pairs = new Map<string, string[]>();
   for (const own of ownPackages) {
-    const instance = gtsInstanceSegment(own.manifestId);
+    const instance = own.manifestId === undefined ? undefined : gtsInstanceSegment(own.manifestId);
     // An instance named by a UUID carries no vendor and package either.
     if (!instance?.vendor) continue;
     const key = `${instance.vendor}.${instance.package}`;
@@ -110,7 +112,7 @@ export function resolveProjectIdentity(
     return {
       ok: false,
       reason:
-        `The project has own packages (${ownPackages.map((own) => `${own.name}: ${JSON.stringify(own.manifestId)}`).join(', ')}), but none of ` +
+        `The project has own packages (${ownPackages.map((own) => `${own.name}: ${own.problem ?? JSON.stringify(own.manifestId)}`).join(', ')}), but none of ` +
         `their manifest ids names a vendor and package pair this command can read. Create ` +
         `${PROJECT_IDENTITY_RELATIVE} by hand as { "vendor": "...", "package": "..." } and run the command again.`,
     };
@@ -144,18 +146,21 @@ export function resolveProjectIdentity(
   return { ok: true, identity: { vendor, package: pkg }, existed: false };
 }
 
-/** One own package: its directory name and the manifest id its `mfe.json` carries. */
+/** One own package: its directory name and the manifest id its `mfe.json` carries, or why it carries none. */
 interface OwnPackage {
   name: string;
-  manifestId: string;
+  manifestId?: string;
+  problem?: string;
 }
 
 /**
  * The packages of the project that are not template example content: an own
  * package's `mfe.json` does not carry `"templateExample": true`. The scaffold
- * and the shipped examples carry the flag; a package without an `mfe.json`,
- * or with one that does not parse, is not an own package here. The environment
- * flag that puts the examples into the discovered set changes nothing here.
+ * and the shipped examples carry the flag; a folder without an `mfe.json` is no
+ * package here. A package whose `mfe.json` does not parse or has no manifest id
+ * is listed with that problem, so it is never taken for a project without own
+ * packages. The environment flag that puts the examples into the discovered set
+ * changes nothing here.
  */
 function collectOwnPackages(mfePackagesDir: string): OwnPackage[] {
   const own: OwnPackage[] = [];
@@ -168,16 +173,11 @@ function collectOwnPackages(mfePackagesDir: string): OwnPackage[] {
     try {
       parsed = JSON.parse(readFileSync(mfeJsonPath, 'utf8'));
     } catch {
+      own.push({ name, problem: 'mfe.json does not parse as JSON' });
       continue;
     }
-    if (typeof parsed !== 'object' || parsed === null) continue;
-    const manifestId = (parsed as Record<string, unknown>).manifest;
-    const id =
-      typeof manifestId === 'object' && manifestId !== null
-        ? (manifestId as Record<string, unknown>).id
-        : undefined;
-    if (typeof id !== 'string') continue;
-    own.push({ name, manifestId: id });
+    const id = (parsed as { manifest?: { id?: unknown } | null } | null)?.manifest?.id;
+    own.push(typeof id === 'string' ? { name, manifestId: id } : { name, problem: 'mfe.json has no manifest.id string' });
   }
   return own;
 }

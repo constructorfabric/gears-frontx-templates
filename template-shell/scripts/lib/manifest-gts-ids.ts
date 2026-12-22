@@ -20,11 +20,13 @@ export interface LocatedGtsId {
  * to edit: the same entry id is repeated in several fields, so reporting only
  * the string sends a reader looking through the whole file for it.
  *
- * The input is parsed JSON of any shape and never makes this throw. What is
- * malformed stays in the result as a value that is no string (`undefined` for a
- * collection that is no array), so a caller that validates the ids still
- * refuses it, and a caller that only looks for ids passes over it. An absent or
- * `null` collection gives nothing: whether it is required is the caller's rule.
+ * The input is parsed JSON of any shape and never makes this throw. A malformed
+ * id stays in the result as the value it is, and a collection that is no array
+ * as `undefined`, so a caller that validates the ids still refuses them, and a
+ * caller that only looks for ids passes over them. Not everything malformed is
+ * in the result: an absent or `null` collection gives nothing, and neither does
+ * an enriched expose that is a string, a number or a boolean, or an object
+ * without `entries`. Whether those are required is the caller's rule.
  *
  * The `schemas` documents are deliberately left out. Their `$id` and
  * `x-gts-type-ref` and `x-gts-instance-ref` values are URI-prefixed and nested at arbitrary depth, and the

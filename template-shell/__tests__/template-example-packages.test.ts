@@ -271,6 +271,7 @@ describe('listPackageDirectories - the entries every package scan starts from', 
     try {
       symlinkSync(elsewhere, join(mfePackagesDir, 'linked-mfe'), 'junction');
       symlinkSync(join(workspace, 'gone'), join(mfePackagesDir, 'dangling-mfe'), 'junction');
+      symlinkSync(join(mfePackagesDir, 'project.json', 'x'), join(mfePackagesDir, 'through-file-mfe'), 'junction');
     } catch (error) {
       ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
     }

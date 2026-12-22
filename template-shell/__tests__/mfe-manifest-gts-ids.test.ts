@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { Gts } from '@globaltypesystem/gts-ts';
 
 import { publishPackages } from '../scripts/publish-packages';
+import { assertGtsIdsAreValid } from '../scripts/publish-packages/gts-ids';
 
 const MFE_MANIFEST_PATH = 'dist/mfe-manifest.json';
 
@@ -498,14 +499,30 @@ describe('publishPackages - GTS identifier validation', () => {
     }],
   ];
   for (const [what, edit] of malformed) {
-    it(`refuses ${what}`, () => {
+    // The gate is called on its own: a later publish step may fail on the same
+    // manifest for its own reasons, which would pass for a refusal.
+    it(`refuses ${what} in the id gate itself`, () => {
+      const packagePath = join(mfePackagesDir, PACKAGE_NAME);
+      const manifestPath = join(packagePath, MFE_MANIFEST_PATH);
+      const checkIds = (): void =>
+        assertGtsIdsAreValid(JSON.parse(readFileSync(manifestPath, 'utf-8')), packagePath, PACKAGE_NAME, manifestPath);
       mfePackageWithIds({});
+      expect(checkIds).not.toThrow();
+
       editBuiltManifest(edit);
 
-      expect(() => generate()).toThrow();
-      expect(existsSync(outputFile)).toBe(false);
+      expect(checkIds).toThrow();
     });
   }
+
+  it('writes nothing when an entry has no id', () => {
+    mfePackageWithIds({});
+    editBuiltManifest((built) => { delete built.entries[0].id; });
+
+    expect(() => generate()).toThrow();
+    expect(existsSync(outputFile)).toBe(false);
+    expect(existsSync(join(workspace, 'public', 'mfe'))).toBe(false);
+  });
 
   it('accepts an id carrying the optional minor version, which a five-token-exact rule would reject', () => {
     mfePackageWithIds({ manifestId: `${MANIFEST_TYPE}~fixture.billing.mfe.manifest.v1.2` });

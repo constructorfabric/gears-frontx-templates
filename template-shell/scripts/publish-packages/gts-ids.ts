@@ -42,8 +42,10 @@ export function assertGtsIdsAreValid(
 ): void {
   // `entries` and `extensions` are present: `assertRequiredCollectionsArePresent`
   // has already refused a manifest missing either, which the collector would
-  // read as nothing to check. A value that is no string goes to the parser too,
-  // which rejects it, so a missing or malformed id never passes.
+  // read as nothing to check. A value that is no string goes to the parser too.
+  // The parser does not report it: it reads `value.includes` first and throws a
+  // TypeError, so a missing or malformed id stops the publish step here, but
+  // without the message below that names the field.
   const invalid = collectGtsIds(mfeJson)
     .map(({ field, id }) => ({ field, id, result: Gts.validateGtsID(id as string) }))
     .filter(({ result }) => !result.ok);

@@ -703,6 +703,22 @@ describe('precondition: existing packages', () => {
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
+  it('counts the preview port and the GTS id of a package that is a directory link', async (ctx) => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+    writeExistingPackage('other', {
+      port: 3010,
+      mfeJson: { manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.app.mfe.files.v1' } },
+    });
+    linkExistingPackage(ctx, 'other');
+
+    expect(declaredPreviewPorts(join(workspace, 'src-app/mfe_packages')).get('other')).toBe(3010);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain(
+      'The GTS id acme.app.mfe.files.v1 is already present in src-app/mfe_packages/other/mfe.json'
+    );
+  });
+
   it('refuses a slug whose instance an existing open reference (ending with ~) carries', async () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
@@ -856,6 +872,7 @@ describe('precondition: existing packages', () => {
 
   it('creates a screen beside a package whose mfe.json holds collections of the wrong shape', async () => {
     writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
     writeExistingPackage('broken', {
       mfeJson: { manifest: null, exposes: { './a': null }, domains: {}, entries: [null, 5], extensions: [null] },
     });
@@ -1361,6 +1378,73 @@ describe('project identity', () => {
     });
   }
 
+  // `text` replaces the mfe.json of a package that is otherwise complete.
+  const manifestsWithoutId: Array<[what: string, text: string, reason: string]> = [
+    ['does not parse', '{ "manifest": ', 'mfe.json does not parse as JSON'],
+    ['holds no object', 'null', 'mfe.json has no manifest.id string'],
+    ['has no manifest', '{ "entries": [], "extensions": [] }', 'mfe.json has no manifest.id string'],
+    ['has a manifest.id that is a number', '{ "manifest": { "id": 5 } }', 'mfe.json has no manifest.id string'],
+  ];
+  for (const [what, text, reason] of manifestsWithoutId) {
+    it(`refuses when the mfe.json of the only own package ${what}, naming the package and the reason`, async () => {
+      writeSyntheticScaffold(workspace);
+      writeExistingPackage('billing');
+      writeFileSync(join(workspace, 'src-app/mfe_packages/billing/mfe.json'), text, 'utf8');
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(`(billing: ${reason})`);
+      expect(error.message).toContain('Create src-app/mfe_packages/project.json by hand');
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
+
+  it('names every own package with its own reason when none of them gives a pair', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', { mfeJson: { manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1' } } });
+    writeExistingPackage('orders', { mfeJson: { entries: [] } });
+    writeExistingPackage('reports');
+    writeFileSync(join(workspace, 'src-app/mfe_packages/reports/mfe.json'), '{', 'utf8');
+
+    const error = await runRefused('files', 'Files');
+
+    expect(error.message).toContain('billing: "gts.frontx.mfes.mfe.mf_manifest.v1"');
+    expect(error.message).toContain('orders: mfe.json has no manifest.id string');
+    expect(error.message).toContain('reports: mfe.json does not parse as JSON');
+  });
+
+  it('takes the pair of a readable own package beside packages that give none', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('billing', {
+      mfeJson: { manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.billing_manifest.v1' } },
+    });
+    writeExistingPackage('orders', { mfeJson: { entries: [] } });
+    writeExistingPackage('reports');
+    writeFileSync(join(workspace, 'src-app/mfe_packages/reports/mfe.json'), '{', 'utf8');
+
+    expect((await run('files', 'Files')).identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+  });
+
+  it('generates a pair beside a folder without an mfe.json and a template example without a manifest', async () => {
+    writeSyntheticScaffold(workspace);
+    mkdirSync(join(workspace, 'src-app/mfe_packages/notes'));
+    writeExistingPackage('demo', { mfeJson: { templateExample: true } });
+
+    expect((await run('files', 'Files')).identity.vendor).toMatch(/^project_[0-9a-f]{12}$/);
+  });
+
+  it('takes no pair and no preview port from the shared folder, which is no package', async () => {
+    writeSyntheticScaffold(workspace);
+    writeExistingPackage('shared', {
+      port: 3010,
+      mfeJson: { manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.shared_manifest.v1' } },
+    });
+
+    expect((await run('files', 'Files')).identity.vendor).toMatch(/^project_[0-9a-f]{12}$/);
+    expect([...declaredPreviewPorts(join(workspace, 'src-app/mfe_packages')).keys()]).not.toContain('shared');
+  });
+
   it('escapes control characters and line breaks of a manifest id it names', async () => {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('billing', {
@@ -1540,6 +1624,20 @@ describe('staging', () => {
     expect(createdMode).toBe(scaffoldMode);
   });
 
+  it('does not take over the setgid bit of a scaffold folder', async (ctx) => {
+    writeSyntheticScaffold(workspace);
+    const modeOf = (name: string): number =>
+      statSync(join(workspace, 'src-app/mfe_packages', name, 'src')).mode & 0o7777;
+    chmodSync(join(workspace, 'src-app/mfe_packages/_blank-mfe/src'), 0o2755);
+    if (modeOf('_blank-mfe') !== 0o2755) {
+      ctx.skip('the system refuses the setgid bit');
+    }
+
+    await run('files', 'Files');
+
+    expect(modeOf('files-mfe').toString(8)).toBe('755');
+  });
+
   it('copies a read-only scaffold and keeps the permissions of its folders and files', async (ctx) => {
     if (process.platform === 'win32' || process.getuid?.() === 0) {
       ctx.skip('neither Windows nor root is held back by permission bits');
@@ -1698,6 +1796,34 @@ describe('staging', () => {
 
       const before = snapshotTree(workspace);
       const error = await runRefused('files', `gts.a.b.c.d.v1~${instance}`);
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(`does not hold the GTS id ${instance}:`);
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
+
+  for (const [kind, instance] of [
+    ['gts-manifest-instance', 'acme.app.mfe.files_manifest.v1'],
+    ['gts-entry-instance', 'acme.app.mfe.files.v1'],
+    ['gts-extension-instance', 'acme.app.screens.files.v1'],
+  ]) {
+    it(`refuses a staged copy whose ${kind} lands only in a field that refers to an id`, async () => {
+      writeSyntheticScaffold(workspace);
+      writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+      // The defining field keeps a fixed id, which every screen made from this scaffold would share.
+      let find = '';
+      editSyntheticScaffold((scaffold) => {
+        find = syntheticSubstitution(scaffold, kind).find ?? '';
+      });
+      const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+      const mfeJson = JSON.parse(
+        readFileSync(mfeJsonPath, 'utf8').replaceAll(find, 'frontx.blank.mfe.fixed.v1')
+      ) as { entries: Array<{ domainActions: string[] }> };
+      mfeJson.entries[0]!.domainActions = [`gts.frontx.mfes.comm.action.v1~${find}`];
+      writeFileSync(mfeJsonPath, JSON.stringify(mfeJson, null, 2), 'utf8');
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
       expect(error.kind).toBe('precondition');
       expect(error.message).toContain(`does not hold the GTS id ${instance}:`);
       expect(snapshotTree(workspace)).toEqual(before);
