@@ -2,7 +2,7 @@
   "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "pick_mark",
-  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the series the mark belongs to when the widget knows one, and the row's delivered values. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
+  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the index of the data series the mark belongs to when it comes with the pick, and the row's delivered values. The series comes with a pointer click on a bar of a cartesian_chart, and from the keyboard when the chart's only series is a bar series; every other mark gives only the row, with no series: a line, an area or a place beside a bar in a cartesian_chart, a pie slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile and a heatmap tile. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
   "allOf": [
     {
       "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
@@ -47,7 +47,7 @@
             "series": {
               "type": "integer",
               "minimum": 0,
-              "description": "The index of the data series the mark belongs to, when the widget knows one for it: a bar, a slice or a point."
+              "description": "The index of the data series the mark belongs to. The series comes with a pointer click on a bar of a cartesian_chart, and from the keyboard when the chart's only series is a bar series; every other mark gives only the row, with no series: a line, an area or a place beside a bar in a cartesian_chart, a pie slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile and a heatmap tile."
             },
             "values": {
               "type": "array",

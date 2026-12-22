@@ -1028,6 +1028,47 @@ describe('cartesian_chart', () => {
       expect(enterHeld).toBe(true);
     });
 
+    /** Draws the chart under drill_down "host", moves to its second category and answers the picks of Space and of Enter there. */
+    const keyboardPicksOf = async (options: CartesianRender, data: CartesianData) => {
+      const user = userEvent.setup();
+      const picks = vi.fn();
+      const { container } = render(<CartesianChart payload={{ render: { ...options, drill_down: 'host' }, data }} label="Orders per day" pickMark={picks} />);
+      container.querySelector<SVGElement>('svg.recharts-surface')!.focus();
+      // The chart library moves to the next category of a horizontal chart, whose categories run down, with the left arrow.
+      await user.keyboard(options.orientation === 'horizontal' ? '{ArrowLeft}' : '{ArrowRight}');
+      // Space first: the chart's own Enter ends the activation of the mark.
+      await user.keyboard(' ');
+      await user.keyboard('{Enter}');
+      expect(picks).toHaveBeenCalledTimes(2);
+      return { user, picks, container, sent: picks.mock.calls.map(([pick]) => pick as unknown) };
+    };
+
+    it.each(['vertical', 'horizontal'] as const)('sends from the keyboard the same message as a click on the same bar when the only series is a bar series, in the %s orientation', async (orientation) => {
+      const data: CartesianData = { series: [{ name: 'Orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 }, { x: 'Wed', y: 9 }] }] };
+      const { user, picks, container, sent } = await keyboardPicksOf({ series: [{ name: 'Orders', type: 'bar' }], orientation }, data);
+      picks.mockClear();
+      const bars = container.querySelectorAll('.recharts-bar-rectangle');
+      await user.click(bars[1].querySelector('path') ?? bars[1]);
+      expect(picks).toHaveBeenCalledTimes(1);
+      const clicked = picks.mock.calls[0][0] as unknown;
+      expect(clicked).toStrictEqual({ row: 1, series: 0, values: ['Tue', 7] });
+      expect(sent).toStrictEqual([clicked, clicked]);
+    });
+
+    it.each([
+      ['a bar series beside a line', ['bar', 'line']],
+      ['a bar series beside an area', ['bar', 'area']],
+      ['two bar series', ['bar', 'bar']],
+      ['a line alone', ['line']],
+      ['an area alone', ['area']],
+    ] as const)('sends only the row and its values from the keyboard, with no series key, for %s', async (_name, types) => {
+      const names = ['Orders', 'Target'];
+      const data: CartesianData = { series: types.map((_, index) => ({ name: names[index], points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 + index }] })) };
+      const { sent } = await keyboardPicksOf({ series: types.map((type, index) => ({ name: names[index], type })) }, data);
+      const row = { row: 1, values: ['Tue', ...types.map((_, index) => 7 + index)] };
+      expect(sent).toStrictEqual([row, row]);
+    });
+
     it.each(['altKey', 'ctrlKey', 'metaKey'] as const)('leaves Enter and Space with %s held to the browser: no pick, the default kept', async (modifier) => {
       const picks = vi.fn();
       render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
