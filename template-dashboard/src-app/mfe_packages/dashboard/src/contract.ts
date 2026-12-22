@@ -112,12 +112,9 @@ export interface RenderWidgetPayload<TRender = Record<string, unknown>, TData = 
 /**
  * What `<Dashboard>` hands the host's `onMarkPick` when a widget sends the `pick_mark` action: one mark of one widget
  * whose render carries `drill_down: "host"`. `row` is the row of the widget's values table the mark stands for;
- * `series` is the index of the data series the mark belongs to; `values` is the picked row's delivered values. `series`
- * comes with a pointer click on a bar of a `cartesian_chart`, and from the keyboard when the chart's only series is a
- * bar series; every other mark gives only the row, with no `series`: a line, an area or a place beside a bar in a
- * `cartesian_chart`, a pie slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile and a heatmap tile.
- * `dashboardId`, `widgetId` and `role` name the cell, as the root read them out of the generated extension the action
- * names.
+ * `series` is optional: the index of the data series the mark belongs to, when the widget sends one (its own comment
+ * says when the widgets the template ships do); `values` is the picked row's delivered values. `dashboardId`,
+ * `widgetId` and `role` name the cell, as the root read them out of the generated extension the action names.
  */
 export interface MarkPick {
   dashboardId: string;
@@ -125,10 +122,11 @@ export interface MarkPick {
   role: Role;
   row: number;
   /**
-   * The index of the data series the mark belongs to. `series` comes with a pointer click on a bar of a
-   * `cartesian_chart`, and from the keyboard when the chart's only series is a bar series; every other mark gives only
-   * the row, with no `series`: a line, an area or a place beside a bar in a `cartesian_chart`, a pie slice, a radar
-   * spoke, a waterfall bar, a funnel stage, a treemap tile and a heatmap tile.
+   * Optional: the index of the data series the mark belongs to, when the widget sends one. In the widgets the template
+   * ships, `series` comes with a pointer click on a bar of a `cartesian_chart`, and from the keyboard when the chart's
+   * only series is a bar series; every other mark gives only the row, with no `series`: a line, an area or a place
+   * beside a bar in a `cartesian_chart`, a pie slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile
+   * and a heatmap tile.
    */
   series?: number;
   /** The picked row's delivered values, as the widget's data carried them. */
