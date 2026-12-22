@@ -517,6 +517,8 @@ function DescriptionLine({ text }: { text: string }) {
     toggle();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // With Alt, Ctrl or Meta held the key is a shortcut of the browser.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     // A held key repeats its keydown: the line toggles once per press, so a repeat only skips the toggle. The keydown
     // itself is cancelled either way, or a held Space would keep the browser's own scroll of the page.
     if (event.key !== 'Enter' && event.key !== ' ') return;

@@ -81,7 +81,9 @@ export function ChartShell({
         className={styles.chart}
         onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
           // The chart keeps its own Tab stop, arrows and tooltip; here only a pick of the active mark takes Enter or
-          // Space, and only then is the default held, so Space still scrolls the page wherever nothing is picked.
+          // Space, and only then is the default held, so Space still scrolls the page wherever nothing is picked. With
+          // Alt, Ctrl or Meta held the key is a shortcut of the browser and picks nothing.
+          if (event.altKey || event.ctrlKey || event.metaKey) return;
           if ((event.key === 'Enter' || event.key === ' ') && keyboard.current?.()) event.preventDefault();
         }}
       >

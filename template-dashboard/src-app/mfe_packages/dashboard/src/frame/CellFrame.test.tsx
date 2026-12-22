@@ -472,6 +472,27 @@ describe('CellFrame', () => {
     }
   });
 
+  it.each(['altKey', 'ctrlKey', 'metaKey'] as const)('leaves Enter and Space with %s held on a cut description to the browser', (modifier) => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      for (const key of ['Enter', ' ']) {
+        // fireEvent answers whether the browser default survived.
+        expect(fireEvent.keyDown(toggle, { key, [modifier]: true })).toBe(true);
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      }
+      // Shift is not a shortcut of the browser here: the key toggles as it does alone.
+      expect(fireEvent.keyDown(toggle, { key: 'Enter', shiftKey: true })).toBe(false);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('cancels every accepted Space keydown, so a held Space that repeats cannot scroll the page', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);

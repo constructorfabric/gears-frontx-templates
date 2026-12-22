@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { PolarAngleAxis, PolarRadiusAxis, Radar, RadarChart as RechartsRadarChart, PieChart as RechartsPieChart, Pie } from 'recharts';
 import userEvent from '@testing-library/user-event';
@@ -1026,6 +1026,23 @@ describe('cartesian_chart', () => {
       await waitFor(() => expect(picks).toHaveBeenCalledTimes(1));
       expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Tue', 7, 10] });
       expect(enterHeld).toBe(true);
+    });
+
+    it.each(['altKey', 'ctrlKey', 'metaKey'] as const)('leaves Enter and Space with %s held to the browser: no pick, the default kept', async (modifier) => {
+      const picks = vi.fn();
+      render(<CartesianChart payload={{ render: { ...RENDER, drill_down: 'host' }, data: DATA }} label="Orders per day" pickMark={picks} />);
+      const svg = screen.getByRole('figure', { name: 'Orders per day' }).querySelector<SVGElement>('svg.recharts-surface')!;
+      act(() => svg.focus());
+      // With Shift alone the active mark is picked, so a mark is there to pick in the presses below.
+      await waitFor(() => expect(fireEvent.keyDown(svg, { key: ' ', shiftKey: true })).toBe(false));
+      expect(picks).toHaveBeenCalledTimes(1);
+      picks.mockClear();
+      // Space first: the chart's own Enter ends the activation of the mark.
+      for (const key of [' ', 'Enter']) {
+        expect(fireEvent.keyDown(svg, { key, [modifier]: true })).toBe(true);
+        await Promise.resolve();
+      }
+      expect(picks).not.toHaveBeenCalled();
     });
 
     // A widget mounted outside the runtime has no host to pick for (its context carries no pick function), so under
@@ -2293,6 +2310,31 @@ describe('treemap_chart', () => {
     expect(document.activeElement).toBe(list[3]);
     await user.keyboard('{Home}');
     expect(document.activeElement).toBe(list[0]);
+  });
+
+  // Alt+Left and Alt+Right (Cmd with the arrows on macOS) are the browser's own back and forward.
+  it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey', null] as const)('takes the arrows, Home and End with %s held only when it is Shift or nothing', (modifier) => {
+    const taken = modifier === null || modifier === 'shiftKey';
+    sized(100, 100);
+    const { container } = draw([1, 2, 3, 4].map((at) => ({ label: `v${at}`, value: 1, group: null })));
+    const list = tiles(container);
+    // Four equal tiles in a square: each key starts on a tile it can leave.
+    const moves = [
+      { key: 'ArrowRight', from: 0, to: 1 },
+      { key: 'ArrowDown', from: 0, to: 2 },
+      { key: 'End', from: 0, to: 3 },
+      { key: 'ArrowLeft', from: 3, to: 2 },
+      { key: 'ArrowUp', from: 3, to: 1 },
+      { key: 'Home', from: 3, to: 0 },
+    ];
+    for (const { key, from, to } of moves) {
+      act(() => list[from]!.focus());
+      // fireEvent answers whether the browser default survived.
+      const kept = fireEvent.keyDown(list[from]!, { key, ...(modifier === null ? {} : { [modifier]: true }) });
+      expect(kept, `${key} keeps its default`).toBe(!taken);
+      expect(list.indexOf(document.activeElement as HTMLElement), `the focus after ${key}`).toBe(taken ? to : from);
+      expect(list.findIndex((tile) => tile.getAttribute('tabindex') === '0'), `the Tab stop after ${key}`).toBe(taken ? to : from);
+    }
   });
 
   it('keeps the group headers out of the roving set, and the roving set in the drawn order of the tiles', async () => {
