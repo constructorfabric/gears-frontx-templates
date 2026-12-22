@@ -521,33 +521,6 @@ export async function main(argv = process.argv.slice(2)) {
               `at ${route} (${theme}) - attempting on-demand sweep anyway`,
           );
         }
-        // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
-        // the first page that theme loads.
-        if (themeTracker.shouldProbe(theme)) {
-          await session.setWidth(width);
-          await new Promise((r) => setTimeout(r, config.settleMs));
-          const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
-          const probe = await session.evaluate(probeExpression(pairs));
-          const contrast = contrastState({
-            theme,
-            width,
-            pairs,
-            applied,
-            themeKey: config.themeKey,
-            probe,
-            spec: contrastSpec,
-            gateFor,
-          });
-          contrast.consoleLines = session.consoleLines.slice(fromIndex);
-          states.push(contrast);
-          console.log(
-            `design-verify: DESIGN.md contrast ${theme} - ` +
-              (contrast.environmentError
-                ? `ENVIRONMENT: ${contrast.environmentError}`
-                : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
-                  (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
-          );
-        }
         if (menuMode) {
           const activation = await activateMenu(session, route);
           if (activation.error) {
@@ -585,6 +558,35 @@ export async function main(argv = process.argv.slice(2)) {
         pageRequest = request;
         pageFromIndex = fromIndex;
         pageNoShell = verdict.noShell === true;
+        // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
+        // the first page of that theme whose screen the wait saw open. A page
+        // that never shows its screen costs its theme nothing; a page accepted
+        // without the shell counts, since it is the page the project shows.
+        if (themeTracker.shouldProbe(theme)) {
+          await session.setWidth(width);
+          await new Promise((r) => setTimeout(r, config.settleMs));
+          const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+          const probe = await session.evaluate(probeExpression(pairs));
+          const contrast = contrastState({
+            theme,
+            width,
+            pairs,
+            applied,
+            themeKey: config.themeKey,
+            probe,
+            spec: contrastSpec,
+            gateFor,
+          });
+          contrast.consoleLines = session.consoleLines.slice(fromIndex);
+          states.push(contrast);
+          console.log(
+            `design-verify: DESIGN.md contrast ${theme} - ` +
+              (contrast.environmentError
+                ? `ENVIRONMENT: ${contrast.environmentError}`
+                : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
+                  (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+          );
+        }
       }
 
       await session.setWidth(width);
@@ -624,7 +626,7 @@ export async function main(argv = process.argv.slice(2)) {
       await finishState(record, fromIndex);
     }
 
-    // A theme whose every page failed to load was never probed: say so
+    // A theme left with no page whose screen opened was never probed: say so
     // rather than leave its pairs out of the report.
     states.push(...themeTracker.unprobedStates());
 

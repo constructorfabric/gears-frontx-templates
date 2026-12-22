@@ -208,11 +208,12 @@ export const CONTRAST_CHECK = 'design-md-contrast';
 /**
  * Which themes the DESIGN.md contrast probe measures, and which it never
  * reached. Token contrast does not depend on the route or the width, so each
- * theme is probed once, on the first page that loads in it; a theme whose
- * every page failed keeps its pairs out of the report unless the report says
- * so, which `unprobedStates` makes it do. The sweep asks `shouldProbe` only
- * for a page that loaded, so a failed page costs its theme nothing. No
- * browser here: the CLI owns every page interaction.
+ * theme is probed once, on the first page of that theme whose screen the wait
+ * saw open; a theme left with no such page keeps its pairs out of the report
+ * unless the report says so, which `unprobedStates` makes it do. The runner
+ * asks `shouldProbe` only for a page whose screen opened, so a page that
+ * never shows its screen costs its theme nothing. No browser here: the CLI
+ * owns every page interaction.
  *
  * @param {string[]} themes the run's themes, probed only when the run has
  *   DESIGN.md pairs (the CLI passes an empty list without them)
@@ -223,8 +224,8 @@ export function contrastThemeTracker(themes) {
   const probed = new Set();
   return {
     /**
-     * Whether this theme's probe belongs on the page just loaded: the first
-     * loaded page of a theme in the run's list. Asking consumes the theme.
+     * Whether this theme's probe belongs on the page just measured: the first
+     * page of the theme whose screen opened. Asking consumes the theme.
      *
      * @param {string} theme
      */
@@ -234,8 +235,10 @@ export function contrastThemeTracker(themes) {
       return true;
     },
     /**
-     * One state per theme no page loaded, so the report says why its pairs
-     * are missing instead of passing silently.
+     * One state per theme with no page whose screen opened, so the report says
+     * why its pairs are missing instead of passing silently. Every path here
+     * has pages behind it - they loaded, but never showed the theme's screen -
+     * so the message names a shown screen, not a load.
      */
     unprobedStates() {
       return [...wanted]
@@ -244,7 +247,7 @@ export function contrastThemeTracker(themes) {
           check: CONTRAST_CHECK,
           route: 'DESIGN.md',
           theme,
-          environmentError: 'contrast not measured: no page of this theme loaded',
+          environmentError: 'contrast not measured: no page of this theme showed its screen',
         }));
     },
   };

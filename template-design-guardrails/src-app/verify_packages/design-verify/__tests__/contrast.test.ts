@@ -215,32 +215,36 @@ describe('contrastState', () => {
 });
 
 describe('contrastThemeTracker', () => {
-  // The sweep asks the tracker only for a page that loaded, so a page that
-  // fails costs its theme nothing: the next loaded page is the first ask.
-  it('probes each theme once, on the first page that loads in it, whatever the widths', () => {
+  // The runner asks the tracker only for a page whose screen the wait saw
+  // open, so a page that never shows its screen costs its theme nothing: the
+  // next page of the theme whose screen opens is the first ask.
+  it('probes each theme once, on the first page of it whose screen opened, whatever the widths', () => {
     const tracker = contrastThemeTracker(['light', 'dark']);
     const sweep = [
-      { theme: 'light', width: 1440, loaded: true },
-      { theme: 'light', width: 768, loaded: true },
-      { theme: 'dark', width: 1440, loaded: true },
-      { theme: 'light', width: 390, loaded: true },
-      { theme: 'dark', width: 390, loaded: true },
+      { theme: 'light', width: 1440, screenOpen: true },
+      { theme: 'light', width: 768, screenOpen: true },
+      { theme: 'dark', width: 1440, screenOpen: true },
+      { theme: 'light', width: 390, screenOpen: true },
+      { theme: 'dark', width: 390, screenOpen: true },
     ];
-    expect(sweep.filter((page) => page.loaded).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
+    expect(sweep.filter((page) => page.screenOpen).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
   });
 
-  it('probes a theme whose first page failed on its next loaded page', () => {
+  it('probes a theme on its next page whose screen opens, after pages that never showed one', () => {
     const tracker = contrastThemeTracker(['light', 'dark']);
     const sweep = [
-      { theme: 'light', loaded: true },
-      { theme: 'dark', loaded: false },
-      { theme: 'dark', loaded: true },
+      { theme: 'light', screenOpen: true },
+      { theme: 'dark', screenOpen: false },
+      { theme: 'dark', screenOpen: true },
     ];
-    expect(sweep.filter((page) => page.loaded).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, true]);
+    expect(sweep.filter((page) => page.screenOpen).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, true]);
     expect(tracker.unprobedStates()).toEqual([]);
   });
 
-  it('gives a theme no page loaded exactly one state with the present message, in theme order', () => {
+  // Every path that leaves a theme unprobed - a page that never showed its
+  // screen, a theme seed that failed - has pages behind it, so the message
+  // says what is actually missing: a page of this theme showing its screen.
+  it('gives a theme with no page whose screen opened exactly one state with the true message, in theme order', () => {
     const tracker = contrastThemeTracker(['light', 'dark']);
     expect(tracker.shouldProbe('dark')).toBe(true);
     expect(tracker.unprobedStates()).toEqual([
@@ -248,7 +252,7 @@ describe('contrastThemeTracker', () => {
         check: 'design-md-contrast',
         route: 'DESIGN.md',
         theme: 'light',
-        environmentError: 'contrast not measured: no page of this theme loaded',
+        environmentError: 'contrast not measured: no page of this theme showed its screen',
       },
     ]);
   });
