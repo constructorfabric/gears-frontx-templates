@@ -25,8 +25,9 @@ import { createWidgetsRegistry, WidgetEntryHandler, type WidgetEntries } from '.
  * The dashboard root of the single-page hosting form: one registry with the
  * `widgets` domain, the served file and the dashboards it loaded, and the
  * flow of every cell (runtime FEATURE "Open a dashboard"). A product creates
- * one root and renders `<Dashboard root={...} />` wherever a dashboard shows;
- * one `Dashboard` at a time per root (DESIGN §2.2, one root per registry).
+ * one root and renders `<Dashboard root={...} />` wherever a dashboard shows,
+ * several at once if it needs to (DESIGN §2.2, one root per registry); the
+ * theme and the language it publishes are the same for all of them.
  */
 
 /**
