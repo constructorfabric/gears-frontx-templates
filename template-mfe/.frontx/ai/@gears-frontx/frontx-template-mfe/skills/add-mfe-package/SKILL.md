@@ -67,7 +67,7 @@ menu.
 
 ## Steps
 
-1. **Create the package**: a project that needs its own GTS vendor and package names creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen. Without that file the command takes the pair from the manifest ids of the project's own packages (the folders with an `mfe.json` that is no template example; `shared` and folders whose name starts with a dot are not own packages), refuses when they give none (an `mfe.json` that does not parse or has no `manifest.id` gives none, and neither does a type id, which ends with `~`, or an id with a UUID or a wildcard in place of the instance name), disagree, or give a pair that is not two tokens of the form `[a-z][a-z0-9_]*` (write `project.json` by hand, then run the command again), and generates a pair only when there are no own packages; it then writes the file (on a file system without hard links, such as exFAT, it stops and prints the file to create by hand). Run from the project root:
+1. **Create the package**: run the command from the project root. Only a project that needs its own GTS vendor and package names does something first: it creates `src-app/mfe_packages/project.json` as `{ "vendor": "...", "package": "..." }` before the first screen, because the ids of every screen are built from that pair.
 
    ```bash
    npm run new:screen -- <slug> "<Title>"
@@ -75,7 +75,11 @@ menu.
 
    Choose the slug (lowercase, hyphens) and the title from the person's task. The command prints the package folder and the file to edit. Then implement the task in that package and restart `npm run dev:all`.
 
-   The command has already done, so nothing below repeats it:
+   Without `project.json` the command takes the pair from the `manifest.id` of the project's own packages, or generates one when there are none, and writes the file. Own packages are the folders with an `mfe.json` that is no template example; `shared` and folders whose name starts with a dot are not among them.
+
+   The command refuses, while there is no `project.json`, when the own packages give no pair, disagree about it, or give one that is not two tokens of the form `[a-z][a-z0-9_]*`, and on a file system without hard links, such as exFAT. The message names the cause; the way on is the same each time: create `project.json` by hand, then run the command again. A refusal over a taken slug, route, id or package name asks for another slug.
+
+   A successful run has already done all of this, so nothing below repeats it:
 
    - copied the `_blank-mfe` scaffold to `src-app/mfe_packages/<slug>-mfe` and named the package `@gears-frontx/<slug>-mfe`; the copy is staged and verified before it is renamed into place, so no half-copied workspace ever exists under the scaffold's name;
    - removed `"templateExample": true` from the copy's `mfe.json`, the flag that would otherwise keep the screen out of the menu;
