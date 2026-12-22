@@ -196,6 +196,17 @@ describe('one place for a SHOULD deviation', () => {
   });
 });
 
+describe('DESIGN.md names its release', () => {
+  const designRaw = readText(path.join(template, 'DESIGN.md'));
+  const manifest = JSON.parse(readText(path.join(template, 'frontx-template.json')));
+
+  // DESIGN.md is the entry point people and agents read first, so the release
+  // line at its head must move with the manifest that ships it.
+  it('the Template version line names the version frontx-template.json carries', () => {
+    expect(designRaw).toContain(`Template version: \`${manifest.version}\``);
+  });
+});
+
 describe('DESIGN.md is written by hand and checked', () => {
   const designRaw = readText(path.join(template, 'DESIGN.md'));
   const design = designRaw.slice(designRaw.indexOf('---\n\n#') + 1).replaceAll(/\s+/g, ' ');
@@ -203,20 +214,31 @@ describe('DESIGN.md is written by hand and checked', () => {
   const designMd = designMdRaw.replaceAll(/\s+/g, ' ');
 
   // A reader of either file should learn up front that no step generates it
-  // and that a machine check keeps its names against the installed kit.
+  // and that a machine check keeps its names against the installed kit, run
+  // by the template's own repository in CI and by a project itself.
   it('DESIGN.md says near its head that it is hand-written, checked, and not generated', () => {
-    const head = design.slice(0, design.indexOf('## The design skill'));
+    const end = design.indexOf('## The design skill');
+    expect(end).toBeGreaterThan(-1);
+    const head = design.slice(0, end);
     expect(head).toContain(
       'The file is written by hand: `scripts/check-design-md.mjs` compares its token names and kit version ' +
-        'with the installed kit, and CI runs it',
+        'with the installed kit',
+    );
+    expect(head).toContain(
+      "The template's own repository runs that check in CI, and a project that installs the template " +
+        'runs the command above itself, or adds the same command to its own CI',
     );
     expect(head).toContain('there is no generator, because the choice of components and the rules are decisions, not data of the kit');
   });
 
   it('design-md.md says the same where it introduces the file', () => {
-    const head = designMd.slice(0, designMd.indexOf('## Format'));
+    const end = designMd.indexOf('## Format');
+    expect(end).toBeGreaterThan(-1);
+    const head = designMd.slice(0, end);
     expect(head).toContain('`DESIGN.md` is written by hand');
-    expect(head).toContain('compares its token names and kit version with the installed kit and CI runs it');
+    expect(head).toContain('compares its token names and kit version with the installed kit');
+    expect(head).toContain("The template's own repository runs the check in CI");
+    expect(head).toContain('a project that installs the template runs the command of "Check it" itself, or adds it to its own CI');
     expect(head).toContain('There is no generator, because the choice of components and the rules are decisions, not data of the kit');
   });
 });
