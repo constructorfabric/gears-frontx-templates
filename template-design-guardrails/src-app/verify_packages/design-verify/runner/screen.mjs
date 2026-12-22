@@ -133,8 +133,14 @@ const FAILURE_CONSOLE_PREFIX = {
 /**
  * The error behind a failure mark: the last console line of this page load
  * that carries the shell's prefix for the mark's stage, its first line
- * without the prefix. With no such line, the mark's own message. The mark
- * never carries the error, so the console is the only place the cause lives.
+ * without the prefix. A mount line names the screen it belongs to
+ * (`Failed to load screen <id>:`), so with a known extension id only that
+ * screen's line counts and another screen's failure in the same page is not
+ * read as the cause. A prefixed line with no text after the prefix says
+ * nothing (the styles line printed without the sheet addresses), so it is
+ * skipped like a line of another stage. With no line left, the mark's own
+ * message. The mark never carries the error, so the console is the only
+ * place the cause lives.
  *
  * @param {{extensionId: string, stage: string, message: string}} mark
  * @param {string[]} consoleLines the console lines of this page load
@@ -142,16 +148,25 @@ const FAILURE_CONSOLE_PREFIX = {
  */
 export function failureCause(mark, consoleLines) {
   const prefix = FAILURE_CONSOLE_PREFIX[mark.stage] ?? '';
+  const id = mark.extensionId ?? '';
   for (let i = consoleLines.length - 1; i >= 0; i -= 1) {
     const line = consoleLines[i];
     const at = prefix === '' ? -1 : line.indexOf(prefix);
     if (at === -1) continue;
-    // The mount prefix ends before the id it names; the cause starts after
-    // the colon that closes it.
-    const colon = mark.stage === 'mount' ? line.indexOf(':', at + prefix.length) : line.length - 1;
-    if (colon === -1) continue;
-    const rest = mark.stage === 'mount' ? line.slice(colon + 1) : line.slice(at + prefix.length);
-    return rest.trim().split('\n')[0].trim();
+    const rest = line.slice(at + prefix.length);
+    let cause;
+    if (mark.stage === 'mount') {
+      // The id stands between the prefix and its closing colon, the cause
+      // after the colon.
+      const colon = rest.indexOf(':');
+      if (colon === -1) continue;
+      if (id && rest.slice(0, colon).trim() !== id) continue;
+      cause = rest.slice(colon + 1);
+    } else {
+      cause = rest;
+    }
+    cause = cause.trim().split('\n')[0].trim();
+    if (cause) return cause;
   }
   return mark.message ?? '';
 }

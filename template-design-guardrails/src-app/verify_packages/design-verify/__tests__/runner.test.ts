@@ -46,7 +46,7 @@ import {
 } from '../runner/chrome.mjs';
 import { CdpSession } from '../runner/cdp.mjs';
 import { isUrlReachable, startServer } from '../runner/server.mjs';
-import { SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
+import { SCREEN_STATE_EXPRESSION, failureCause, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
 
 // The CLI's own wiring up to the first browser or server step: every input
 // it cannot honour exits 2 before the server wait and the Chrome lookup. A
@@ -1832,6 +1832,31 @@ describe('screen state', () => {
       ],
     });
     expect(evaluate(doc).mounted).toBe('first');
+  });
+
+  describe('failureCause', () => {
+    const STYLES_PREFIX = '[MFE Bootstrap] Failed to load the styles of a screen';
+
+    it('falls back to the mark message when the stage line carries no text after the prefix', () => {
+      // The styles line is printed without the sheet addresses it could not
+      // load; the empty text it leaves is no cause, the mark's own message is.
+      expect(failureCause({ extensionId: 'orders', stage: 'styles', message: 'the mark text' }, [
+        `error: ${STYLES_PREFIX}`,
+      ])).toBe('the mark text');
+    });
+
+    it('reads the mount cause only from the line that names the mark extension id', () => {
+      // Another screen of the same page may have failed earlier; its line
+      // names another id and is not this mark's cause.
+      const lines = ['error: [MFE Bootstrap] Failed to load screen other: TypeError: other broke'];
+      expect(failureCause({ extensionId: 'orders', stage: 'mount', message: 'the mark' }, lines)).toBe('the mark');
+      expect(
+        failureCause(
+          { extensionId: 'orders', stage: 'mount', message: 'the mark' },
+          [...lines, 'error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone'],
+        ),
+      ).toBe('TypeError: gone');
+    });
   });
 
   describe('screenRequest', () => {
