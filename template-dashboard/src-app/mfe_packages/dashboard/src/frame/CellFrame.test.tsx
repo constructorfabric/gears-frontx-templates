@@ -302,28 +302,6 @@ describe('CellFrame', () => {
     }
   });
 
-  it('toggles on a click with no press after a press that was released outside the line', () => {
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
-    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
-    try {
-      const long = 'Merge commits are left out, and a repository counts from its first sync';
-      render(<CellFrame title="Orders" description={long} state="shown" />);
-      const toggle = screen.getByRole('button', { name: long, expanded: false });
-      const node = toggle.firstChild!;
-      // The release lands on the title, so no click reaches the line for that press.
-      fireEvent.mouseDown(toggle);
-      fireEvent.mouseUp(screen.getByText('Orders'));
-      document.getSelection()!.setBaseAndExtent(node, 2, node, 20);
-      // A screen reader activates the line with no mousedown.
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    } finally {
-      document.getSelection()?.removeAllRanges();
-      scroll.mockRestore();
-      client.mockRestore();
-    }
-  });
-
   it('keeps the press through a release on the line until its click, and forgets it on a release outside', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
@@ -352,14 +330,75 @@ describe('CellFrame', () => {
     }
   });
 
-  it('tells a release on the line from one beside it inside a shadow root', () => {
+  it('toggles on a click with no press after a right press and release on the line that selected a word', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      // A right click brings no click, and some systems select the word under it.
+      fireEvent.mouseDown(toggle, { button: 2 });
+      document.getSelection()!.setBaseAndExtent(node, 0, node, 5);
+      fireEvent.contextMenu(toggle, { button: 2 });
+      fireEvent.mouseUp(toggle, { button: 2 });
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      // A right press also replaces an earlier press whose release was lost.
+      fireEvent.mouseDown(toggle);
+      fireEvent.mouseDown(toggle, { button: 2 });
+      document.getSelection()!.setBaseAndExtent(node, 6, node, 13);
+      fireEvent.mouseUp(toggle, { button: 2 });
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('hears the release on the line and the one outside it in a page that stops mouseup from bubbling', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const page = document.body.appendChild(document.createElement('div'));
+      const beside = page.appendChild(document.createElement('p'));
+      const container = page.appendChild(document.createElement('div'));
+      onTestFinished(() => page.remove());
+      render(<CellFrame title="Orders" description={long} state="shown" />, { container });
+      const toggle = within(container).getByRole('button', { name: long, expanded: false });
+      // One stops the release on the line below React's own listener, the other a release anywhere in the page.
+      for (const part of [toggle.parentElement!, page]) part.addEventListener('mouseup', (event) => event.stopPropagation());
+      const node = toggle.firstChild!;
+      const selection = document.getSelection()!;
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 2, node, 20);
+      fireEvent.mouseUp(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 4, node, 12);
+      fireEvent.mouseUp(beside);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it.each(['open', 'closed'] as const)('tells a release on the line from one beside it inside a shadow root (%s)', (mode) => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
     try {
       const long = 'Merge commits are left out, and a repository counts from its first sync';
       const host = document.body.appendChild(document.createElement('div'));
       onTestFinished(() => host.remove());
-      const shadow = host.attachShadow({ mode: 'open' });
+      const shadow = host.attachShadow({ mode });
       const container = shadow.appendChild(document.createElement('div'));
       render(<CellFrame title="Orders" description={long} state="shown" />, { container });
       const toggle = within(container).getByRole('button', { name: long, expanded: false });
@@ -370,7 +409,7 @@ describe('CellFrame', () => {
         configurable: true,
         value: () => ({ isCollapsed: end === 0, anchorNode: node, anchorOffset: 0, focusNode: node, focusOffset: end }),
       });
-      // The document sees both releases retargeted to the host.
+      // The document sees both releases retargeted to the host, and in a closed root their path leaves the line out.
       fireEvent.mouseDown(toggle);
       end = 20;
       fireEvent.mouseUp(toggle);

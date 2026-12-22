@@ -502,26 +502,37 @@ function DescriptionLine({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [expanded, text]);
   const toggle = () => setExpanded((open) => !open);
-  // The press on the line, with the selection that lay on it then. A click on the line always toggles it, except when
-  // the press began on this line and, at the click, a non-collapsed selection on the line differs from the one noted at
-  // the press, so a click with no press on the line (a screen reader's) always toggles. A press released outside the line
-  // brings it no click and is forgotten at the release; one whose release never reaches the document stays until the
-  // next press on the line replaces it.
+  // The primary button's press on the line, with the selection that lay on it then. A click on the line always toggles
+  // it, except when such a press is noted and, at the click, a non-collapsed selection on the line differs from the one
+  // noted at the press. The click takes the press, and a release outside the line, which brings it no click, forgets it,
+  // so a click with no press on the line (a screen reader's) toggles after either. A press of another button brings no
+  // click and is not noted. A primary press that brings no click and no release outside the line, such as one whose
+  // release never reaches the document, stays until the next press on the line replaces it.
   const pressed = useRef<{ span: SelectedSpan | null } | null>(null);
   useEffect(() => {
     const element = line.current;
     if (!element) return undefined;
-    // The release comes before its click, so one on the line keeps the press. The document sees a target inside a shadow
-    // root as the shadow host, so the event's path tells whether the release was on the line.
-    const forget = (event: Event) => {
-      if (!event.composedPath().includes(element)) pressed.current = null;
+    // The release comes before its click. The document hears it first and sets the press aside; one on the line then
+    // reaches the line, which puts the press back. No event path is read: a closed shadow root leaves the line out of it.
+    // The line listens itself, not through React, whose listener on its root misses a release stopped on the way up.
+    let aside: typeof pressed.current = null;
+    const setAside = () => {
+      aside = pressed.current;
+      pressed.current = null;
+    };
+    const putBack = () => {
+      pressed.current = aside;
     };
     const page = element.ownerDocument;
-    page.addEventListener('mouseup', forget, true);
-    return () => page.removeEventListener('mouseup', forget, true);
+    page.addEventListener('mouseup', setAside, true);
+    element.addEventListener('mouseup', putBack);
+    return () => {
+      page.removeEventListener('mouseup', setAside, true);
+      element.removeEventListener('mouseup', putBack);
+    };
   }, []);
   const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
-    pressed.current = { span: selectedSpan(event.currentTarget) };
+    pressed.current = event.button === 0 ? { span: selectedSpan(event.currentTarget) } : null;
   };
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const span = selectedSpan(event.currentTarget);
