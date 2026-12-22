@@ -2394,6 +2394,74 @@ describe('treemap_chart', () => {
     expect(tiles(container).map((tile) => tile.getAttribute('tabindex'))).toEqual(['0', '-1', '-1', '-1']);
   });
 
+  describe('the Tab stop after new data', () => {
+    type Item = TreemapData['items'][number];
+    const item = (label: string, value: number, group: string | null = null): Item => ({ label, value, group });
+    const chart = (items: Item[], options: TreemapRender = {}) => <TreemapChart payload={{ render: options, data: { items } }} label="Commits" />;
+    const labelOf = (tile: Element | null) => tile?.getAttribute('aria-label')?.split(':')[0];
+    const stopsOf = (container: HTMLElement) => tiles(container).filter((tile) => tile.tabIndex === 0).map(labelOf);
+    /** Draws `before`, focuses the tile `focused`, and draws `after` in its place. */
+    const redraw = (before: Item[], focused: string, after: Item[], options: TreemapRender = {}) => {
+      sized(400, 300);
+      const { container, rerender } = render(chart(before, options));
+      const tile = tiles(container).find((candidate) => labelOf(candidate) === focused)!;
+      act(() => tile.focus());
+      expect(stopsOf(container)).toEqual([focused]);
+      rerender(chart(after, options));
+      return { container, tile, rerender };
+    };
+
+    it.each([
+      ['a tile before it is no longer drawn', [item('A', 3), item('B', 2), item('C', 1)], [item('A', 0), item('B', 2), item('C', 1)]],
+      ['a tile before it is drawn for the first time', [item('A', 0), item('B', 2), item('C', 1)], [item('A', 3), item('B', 2), item('C', 1)]],
+      [
+        'a group before it is no longer drawn',
+        [item('A', 3, 'Web'), item('B', 2, 'Data'), item('C', 1, 'Data')],
+        [item('A', 0, 'Web'), item('B', 2, 'Data'), item('C', 1, 'Data')],
+      ],
+      [
+        'a tile joins a group before it',
+        [item('A', 3, 'Web'), item('B', 2, 'Data'), item('C', 1, 'Data'), item('D', 0, 'Web')],
+        [item('A', 3, 'Web'), item('B', 2, 'Data'), item('C', 1, 'Data'), item('D', 4, 'Web')],
+      ],
+    ])('stays with the focus when %s', (_change, before, after) => {
+      for (const options of [{}, { drill_down: 'host' }] as TreemapRender[]) {
+        const { container, tile } = redraw(before, 'B', after, options);
+        expect(document.activeElement).toBe(tile);
+        expect(labelOf(tile)).toBe('B');
+        expect(stopsOf(container)).toEqual(['B']);
+        cleanup();
+      }
+    });
+
+    // The element of a tile is the one of its row, so with a row gone the focused element shows the next row's item.
+    it('stays with the focused element when a row before it leaves the data', () => {
+      const { container, tile } = redraw([item('A', 0), item('B', 4), item('C', 3), item('D', 2)], 'C', [item('B', 4), item('C', 3), item('D', 2)]);
+      expect(document.activeElement).toBe(tile);
+      expect(labelOf(tile)).toBe('D');
+      expect(stopsOf(container)).toEqual(['D']);
+    });
+
+    it('starts the arrows from the focused tile and takes the Tab stop along', () => {
+      const { container, tile } = redraw([item('A', 4), item('B', 3), item('C', 2), item('D', 1)], 'C', [item('A', 0), item('B', 3), item('C', 2), item('D', 1)]);
+      expect(stopsOf(container)).toEqual(['C']);
+      fireEvent.keyDown(tile, { key: 'ArrowRight' });
+      expect(labelOf(document.activeElement)).toBe('D');
+      expect(stopsOf(container)).toEqual(['D']);
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+      expect(document.activeElement).toBe(tile);
+      expect(stopsOf(container)).toEqual(['C']);
+    });
+
+    it('goes to the tile at the same position, or to the last one, when the held tile is no longer drawn', () => {
+      const all = [item('A', 4), item('B', 3), item('C', 2), item('D', 1)];
+      const { container, rerender } = redraw(all, 'B', [item('A', 4), item('B', 0), item('C', 2), item('D', 1)]);
+      expect(stopsOf(container)).toEqual(['C']);
+      rerender(chart([item('A', 4)]));
+      expect(stopsOf(container)).toEqual(['A']);
+    });
+  });
+
   // Only the tile the roving index holds takes the Tab stop, so a tile the arrow keys never reach is out of the
   // keyboard's reach. From every tile, the arrows alone must reach every other tile, whatever the layout: a
   // nearest-tile rule can leave a tile no key leads to without any tie, so these layouts left one out before.

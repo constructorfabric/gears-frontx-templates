@@ -237,8 +237,10 @@ export function TreemapChart({
   // The tiles share the box's own measure, which leaves out the data view button of a chart with drill-down.
   const [measureBox, box] = useElementSize<HTMLDivElement>();
   // The tile the roving tabindex holds: the treemap is one Tab stop, and the arrows move the hold from tile to
-  // tile, so a treemap of up to 60 tiles does not lengthen the dashboard's tab order.
-  const [activeAt, setActiveAt] = useState(0);
+  // tile, so a treemap of up to 60 tiles does not lengthen the dashboard's tab order. The hold names the tile by its
+  // `index`, the key of its element, so new data that adds or removes tiles before it leaves the Tab stop on the
+  // element that has the focus. Its position in the set, `at`, stands in while no drawn tile has that index.
+  const [hold, setHold] = useState<{ index: number | null; at: number }>({ index: null, at: 0 });
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -400,18 +402,20 @@ export function TreemapChart({
     );
     if (next === at) return;
     event.preventDefault();
-    setActiveAt(next);
+    setHold({ index: roving[next].index, at: next });
     event.currentTarget.querySelector<HTMLElement>(`[data-tile="${next}"]`)?.focus();
   };
 
   /**
    * One tile: an image named by its item and value, or with drill-down a button that picks its row. Hover and
    * keyboard focus show its tooltip, which names the group, the label and the value whatever the tile writes.
-   * The tiles share one Tab stop: the tile the roving index holds takes it, the others sit out of the tab order
-   * at `tabIndex` -1, and a focus puts the tile in the hold.
+   * The tiles share one Tab stop: the held tile takes it, the others sit out of the tab order at `tabIndex` -1, and
+   * a focus puts the tile in the hold. When the held tile is no longer drawn, the tile at its position takes the Tab
+   * stop, or the last tile when the set is shorter.
    */
   const rovingAt = new Map(roving.map((tile, at) => [tile, at] as const));
-  const held = Math.min(activeAt, Math.max(0, roving.length - 1));
+  const heldAt = roving.findIndex((tile) => tile.index === hold.index);
+  const held = heldAt >= 0 ? heldAt : Math.min(hold.at, Math.max(0, roving.length - 1));
   const tileOf = (tile: Tile, onPick: ((row: number) => void) | undefined) => {
     if (!hasRoom(tile.box)) return null;
     const at = rovingAt.get(tile);
@@ -469,7 +473,7 @@ export function TreemapChart({
         data-share={share}
         data-tile={at}
         tabIndex={at === held ? 0 : -1}
-        onFocus={() => setActiveAt(at)}
+        onFocus={() => setHold({ index: tile.index, at })}
         onClick={() => onPick(tile.index)}
       />
     ) : (
@@ -481,7 +485,7 @@ export function TreemapChart({
         aria-label={name}
         data-share={share}
         data-tile={at}
-        onFocus={() => setActiveAt(at)}
+        onFocus={() => setHold({ index: tile.index, at })}
       />
     );
     return (
