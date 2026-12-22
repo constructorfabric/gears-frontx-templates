@@ -265,51 +265,6 @@ describe('useScreenTranslations', () => {
     expect(result.current.language).toBe('ar');
   });
 
-  it('keeps the language still shown when a switch fails to load', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    let rejectArabic: (error: Error) => void = () => {};
-    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
-    const arabicImporter = vi.fn(
-      () =>
-        new Promise<{ default: Record<string, string> }>((_resolve, reject) => {
-          rejectArabic = reject;
-        })
-    );
-    const bridge = screenTranslationsTestBridge({
-      getProperty: vi.fn(() => languageProperty('en')),
-      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
-        subscriptionCallback = callback;
-        return vi.fn();
-      }),
-    });
-    const languageModules = {
-      './i18n/en.json': englishImporter,
-      './i18n/ar.json': arabicImporter,
-    };
-    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
-
-    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
-    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
-
-    await act(async () => {
-      subscriptionCallback?.(languageProperty('ar'));
-      rejectArabic(new Error('chunk load failed'));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    // The failure path ran: the Arabic import was made and its rejection was
-    // reported, so the still-shown English words come from the failure branch
-    // and not from a load that never ended.
-    expect(arabicImporter).toHaveBeenCalledTimes(1);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('Failed to load translations for ar'),
-      expect.any(Error),
-    );
-    expect(result.current.t('title')).toBe('Home');
-    expect(result.current.loading).toBe(false);
-    expect(result.current.language).toBe('en');
-  });
-
   it('reports the language on screen on a cache hit', async () => {
     const arabicImporter = vi.fn(async () => ({ default: { title: 'الرئيسية' } }));
     const languageModules = { './i18n/ar.json': arabicImporter };
@@ -632,6 +587,7 @@ describe('useScreenTranslations', () => {
    * later import for some language actually lands.
    */
   it('keeps the words on screen when a language switch fails to load', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     let rejectGerman: (error: Error) => void = () => {};
     const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
     const germanImporter = vi.fn(
@@ -672,6 +628,14 @@ describe('useScreenTranslations', () => {
     expect(result.current.loading).toBe(false);
     expect(renderLog.length).toBeGreaterThan(0);
     expect(renderLog.every((loading) => loading === false)).toBe(true);
+    // The failure path ran: the German import was made and its rejection was
+    // reported, and the language already on screen stays reported.
+    expect(germanImporter).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load translations for de'),
+      expect.any(Error),
+    );
+    expect(result.current.language).toBe('en');
   });
 });
 

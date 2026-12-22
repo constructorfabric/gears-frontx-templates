@@ -2025,6 +2025,20 @@ describe('the States to build and Data fields of a selected record against the p
     }
   });
 
+  it('takes "none: <reason>" for no page at all: a chosen page needs its states, reason or not', () => {
+    const page = copyOf();
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', NONE_REASON));
+    rmSync(path.join(page, 'r2', 'proposal.html'));
+    // The revision folder alone: no page beside the record, so the field has
+    // nothing to be held against and "none" cannot be, whatever reason says.
+    expect(run(path.join(page, 'r2')).lines).toEqual([
+      'proposal.html: [record] missing',
+      'CHOICE.md: [choice] "States to build" cannot be "none" once selected: the build of the chosen page needs it',
+      '2 finding(s)',
+    ]);
+  });
+
   it('holds Data fields against the page the same way: no Data section, no fields the list could come from', () => {
     const page = copyOf();
     select(page);

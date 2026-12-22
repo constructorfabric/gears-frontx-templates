@@ -2650,6 +2650,23 @@ describe('the checks of the target, the record against its page, and the transfo
       expect(recordFindings(gone)).toEqual([]);
     });
 
+    it('holds "none", with or without a reason, against a page that has a States section', () => {
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), selected);
+      const finding = 'CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)';
+      for (const value of ['none', NONE_REASON]) {
+        writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', value));
+        expect(recordFindings(dir), value).toEqual([finding]);
+      }
+    });
+
+    it('takes "none: <reason>" for no page at all: a chosen page needs its states, reason or not', () => {
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', NONE_REASON));
+      rmSync(path.join(dir, 'proposal.html'));
+      expect(recordFindings(dir)).toEqual(['CHOICE.md: [choice] "States to build" cannot be "none" once selected: the build of the chosen page needs it']);
+    });
+
     it('holds Data fields against the page the same way: no Data section, no fields the list could come from', () => {
       const gone = withoutSection('data');
       writeFileSync(path.join(gone, 'CHOICE.md'), selected);

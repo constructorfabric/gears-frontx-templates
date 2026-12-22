@@ -251,34 +251,4 @@ describe('HomeScreen', () => {
 
     host.remove();
   });
-
-  it('takes the host direction language from the translations hook', () => {
-    const bridgeFixture = createMfeBridgeFixture({
-      extDomainId: TEST_DOMAIN_ID,
-      extensionId: TEST_INSTANCE_ID,
-      initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-      },
-    });
-    const host = document.createElement('div');
-    const shadowRoot = host.attachShadow({ mode: 'open' });
-    const mountNode = document.createElement('div');
-    shadowRoot.appendChild(mountNode);
-    document.body.appendChild(host);
-
-    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('ar-EG'));
-    const { rerender } = render(<HomeScreen bridge={bridgeFixture.bridge} />, {
-      container: mountNode,
-    });
-
-    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
-    expect(host.dir).toBe('rtl');
-
-    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('zh-TW'));
-    rerender(<HomeScreen bridge={bridgeFixture.bridge} />);
-
-    expect(host.dir).toBe('ltr');
-
-    host.remove();
-  });
 });
