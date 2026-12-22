@@ -25,6 +25,8 @@ Create one dashboard root for the application, then render `<Dashboard>` whereve
 
 One root can show several dashboards at once, one `<Dashboard>` view each. Showing one widget id in two dashboards of one root at once is not supported: the root keeps one mounted extension and one container per widget id and does not refuse the second cell, so one cell draws the widget and the other can be left without it and without a failure state; a pick of such a widget is refused with one dev console line, so give each shown dashboard its own widget id.
 
+Pass the same `theme` and `language` to every view of one root. The root publishes one theme and one language to all its widgets, so with different values the last one published reaches the widgets of every view, while the frame of each view (its cell headers and loaders) keeps the values of its own props.
+
 ```tsx
 import '@gears-frontx/ui-kit/theme.css';
 import { Dashboard, DashboardRoot, fetchHost } from '@gears-frontx/frontx-dashboard-root';
