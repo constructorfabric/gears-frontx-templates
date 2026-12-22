@@ -181,6 +181,21 @@ describe('who writes a waiver accepted in a review', () => {
   });
 });
 
+describe('one place for a SHOULD deviation', () => {
+  const design = readText(path.join(template, 'DESIGN.md')).replaceAll(/\s+/g, ' ');
+
+  // design-waivers.json is the one record a check or a review reads, so a
+  // reason recorded anywhere else is a reason nothing reads back.
+  it('DESIGN.md sends the recorded reason to design-waivers.json, not to a comment or a PR description', () => {
+    expect(design).toContain(
+      '**SHOULD** rules may be changed only when the reason is recorded as an entry ' +
+        "in the project's `design-waivers.json`, the file the checks and the review read",
+    );
+    expect(design).not.toContain('source comment');
+    expect(design).not.toContain('PR description');
+  });
+});
+
 describe('the SKILL.md map', () => {
   const named = new Set(skillMd.match(SKILL_PATH) ?? []);
 
