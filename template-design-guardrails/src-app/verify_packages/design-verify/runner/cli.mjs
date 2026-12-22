@@ -120,8 +120,11 @@ async function activateMenu(session, label) {
 /**
  * The wait every screen state gets: poll the page's screen state
  * (runner/screen.mjs) every 250 ms up to `timeoutMs`, ending at once on an
- * open or failed verdict. A timeout is a failure like any other: the state
- * was never shown what was asked for, so it is never reported as a pass.
+ * open or failed verdict. A read that fails says nothing about the screen, so
+ * it counts as waiting and is tried again until the deadline; the timeout
+ * message then carries the last read error. A timeout is a failure like any
+ * other: the state was never shown what was asked for, so it is never
+ * reported as a pass.
  *
  * A page that lost the container race - the shell still behind its start or
  * sign-in state - is waited for like any other: an address that names a
@@ -143,27 +146,40 @@ async function activateMenu(session, label) {
 export async function waitForScreen(session, request, { fromIndex, timeoutMs, label, noShell }) {
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
+  // The last read error is what the timeout names: a read that fails is not a
+  // verdict, and after the deadline it is the only evidence the wait holds.
+  let lastReadError;
   for (;;) {
-    const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
-    if (read.error !== undefined) {
-      return { status: 'failed', message: `could not read the screen state: ${read.error}` };
+    let read;
+    try {
+      read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+    } catch (error) {
+      // The read runs right after the theme reload and the menu click, so the
+      // page's context can still be destroyed by a router or an auth redirect
+      // that is still moving it. Such a read says nothing about the screen.
+      read = { error: error instanceof Error ? error.message : String(error) };
     }
-    const verdict = screenVerdict(
-      { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
-      request,
-      {
-        withoutContainerMs: noShell ? Number.POSITIVE_INFINITY : Date.now() - startedAt,
-        acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
-      },
-    );
-    if (verdict.status !== 'waiting') return verdict;
+    if (read.error !== undefined) {
+      lastReadError = read.error;
+    } else {
+      const verdict = screenVerdict(
+        { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
+        request,
+        {
+          withoutContainerMs: noShell ? Number.POSITIVE_INFINITY : Date.now() - startedAt,
+          acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
+        },
+      );
+      if (verdict.status !== 'waiting') return verdict;
+    }
     if (Date.now() >= deadline) {
+      const why = lastReadError === undefined ? '' : `: ${lastReadError}`;
       return {
         status: 'failed',
         message:
           request.mode === 'menu'
-            ? `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms`
-            : `no screen opened at "${request.route}" within ${timeoutMs}ms`,
+            ? `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms${why}`
+            : `no screen opened at "${request.route}" within ${timeoutMs}ms${why}`,
       };
     }
     await new Promise((r) => setTimeout(r, 250));

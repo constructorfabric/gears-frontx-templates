@@ -2159,6 +2159,50 @@ describe('the sweep checks a width runs on the loaded page', () => {
       screenForSweep(session, screenRequest('/'), { fromIndex: 0, timeoutMs: 0, noShell: true }),
     ).resolves.toEqual({ ok: true });
   });
+
+  // A read that fails is not a verdict: right after the theme reload and the
+  // menu click the page can still be moving, and a read that would succeed a
+  // few hundred ms later must not end the wait.
+  it('treats a read that fails as waiting and keeps polling', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const session = {
+      consoleLines: [],
+      evaluate: async () => {
+        calls += 1;
+        if (calls < 3) throw new Error('Execution context was destroyed');
+        return { value: open };
+      },
+    };
+    const waited = waitForScreen(session as never, request, { fromIndex: 0, timeoutMs: 5_000 });
+    const settled = expect(waited).resolves.toEqual({ status: 'open' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+    expect(calls).toBe(3);
+  });
+
+  it('fails at the deadline when no read succeeds, and names the last read error', async () => {
+    vi.useFakeTimers();
+    const cases = [
+      {
+        evaluate: async () => {
+          throw new Error('Cannot find context with specified id');
+        },
+        error: 'Cannot find context with specified id',
+      },
+      { evaluate: async () => ({ error: 'TypeError: gone' }), error: 'TypeError: gone' },
+    ];
+    for (const { evaluate, error } of cases) {
+      const session = { consoleLines: [], evaluate };
+      const waited = waitForScreen(session as never, request, { fromIndex: 0, timeoutMs: 500 });
+      const settled = expect(waited).resolves.toEqual({
+        status: 'failed',
+        message: `no screen opened at "/?screen=orders" within 500ms: ${error}`,
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      await settled;
+    }
+  });
 });
 
 describe('the console window of a state', () => {
