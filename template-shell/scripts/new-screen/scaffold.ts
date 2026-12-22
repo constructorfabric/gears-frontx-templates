@@ -15,10 +15,23 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 /** The only manifest format this command drives. */
 export const SUPPORTED_FORMAT_VERSION = 1;
+
+/**
+ * What no copy takes from the scaffold, at any depth, a file or a folder:
+ * installed packages, build output, caches and settings of one machine. The
+ * same entries as the scaffold's own `.gitignore`; a `*` stands for the start
+ * of the name.
+ */
+export const NEVER_COPIED: readonly string[] = ['node_modules', 'dist', 'dist-ssr', '.vite', '*.local'];
+
+/** Whether the copy leaves out every file and folder of this name. */
+export function isNeverCopied(name: string): boolean {
+  return NEVER_COPIED.some((entry) => (entry.startsWith('*') ? name.endsWith(entry.slice(1)) : name === entry));
+}
 
 /** The substitution kinds this command knows how to compute a value for. */
 export const KNOWN_SUBSTITUTION_KINDS = [
@@ -108,12 +121,20 @@ function scaffoldEntryProblem(scaffoldDir: string, entry: string): string | unde
  * precondition failure: the run stops before anything is written. The
  * validation covers every path entry the manifest lists (`files`, `omit` and
  * `removeJsonKeys[].file`), so an entry this command cannot resolve is
- * refused with its name before the copy starts.
+ * refused with its name before the copy starts. A folder without the manifest
+ * comes from a template version that has none, so its refusal asks for matching
+ * versions and not for a template the project already has.
  */
 export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
   const scaffoldDir = dirname(scaffoldPath);
 
   if (!existsSync(scaffoldPath)) {
+    if (existsSync(scaffoldDir)) {
+      return {
+        ok: false,
+        reason: `${formatMismatchReason('unknown')} The folder ${basename(scaffoldDir)} has no ${basename(scaffoldPath)}.`,
+      };
+    }
     return {
       ok: false,
       reason:
@@ -248,12 +269,12 @@ export function loadScreenScaffold(scaffoldPath: string): LoadedScaffold {
     for (const file of resolveScaffoldEntry(scaffoldDir, entry)) {
       const skipped = relative(scaffoldDir, file)
         .split(sep)
-        .find((segment) => segment === 'node_modules' || segment === 'dist');
+        .find(isNeverCopied);
       if (skipped !== undefined) {
         return {
           ok: false,
           reason:
-            `The screen scaffold lists "${entry}" in ${where}, which lies under ${skipped}; ` +
+            `The screen scaffold lists "${entry}" in ${where}, but ` +
             `the copy never takes ${skipped}. Fix the scaffold's scaffold.json.`,
         };
       }

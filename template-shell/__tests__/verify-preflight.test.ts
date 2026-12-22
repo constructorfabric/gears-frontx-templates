@@ -362,8 +362,8 @@ describe('viteConfigPort', () => {
       delete process.env.NODE_ENV;
       try {
         await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
-        // Put back, not left set: the run goes on to start dev:all, and that
-        // child inherits this process's environment.
+        // Not left set: the run goes on to start dev:all, and that child
+        // inherits this process's environment.
         expect(process.env.NODE_ENV).toBeUndefined();
       } finally {
         if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -392,12 +392,11 @@ describe('viteConfigPort', () => {
     });
   });
 
-  it('an empty NODE_ENV counts as unset for the load, and is put back empty', async () => {
+  it('an empty NODE_ENV counts as unset for the load, and stays empty in this process', async () => {
     // Vite's resolveConfig tests the value for truth, not for presence, so an
     // empty NODE_ENV is one it fills with development before the config runs.
     // A read that defaults only an unset value lands on 4173 here while a dev
-    // run lands on 5630, and the restore has to give back the empty string
-    // rather than deleting the variable or keeping development.
+    // run lands on 5630, and this process keeps the empty string it has.
     const content = [
       'export default () => ({',
       "  server: { port: process.env.NODE_ENV === 'development' ? 5630 : 4173 },",
@@ -421,6 +420,24 @@ describe('viteConfigPort', () => {
     await withViteConfig('export default {};\n', async (dir) => {
       await expect(preflight.viteConfigPort(dir)).resolves.toBeUndefined();
     });
+  });
+
+  it('rejects with one short line when the config cannot be loaded', async () => {
+    const causes: Array<[config: string, cause: string]> = [
+      ['export default {\n  server: { port: 5630 ];\n', 'vite.config.ts:2: Expected "}" but found "]"'],
+      ["throw new Error('broken fixture config\\nsecond line');\n", 'broken fixture config'],
+      ['process.exit(3);\n', 'the process that loads it ended with code 3'],
+    ];
+    for (const [config, cause] of causes) {
+      await withViteConfig(config, async (dir) => {
+        const error = await preflight.viteConfigPort(dir).then(
+          (port) => `resolved to ${port}`,
+          (reason: Error) => reason.message,
+        );
+        expect(error.endsWith(cause), error).toBe(true);
+        expect(error).not.toContain('\n');
+      });
+    }
   });
 });
 

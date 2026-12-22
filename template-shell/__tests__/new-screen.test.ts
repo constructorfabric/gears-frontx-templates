@@ -43,6 +43,8 @@ import {
   ScreenError,
   STAGING_ROOT_RELATIVE,
 } from '../scripts/new-screen/create';
+import { NEVER_COPIED } from '../scripts/new-screen/scaffold';
+import { DEFAULT_HOST_PORT } from '../scripts/verify-preflight';
 import {
   packageTokenFromDirectoryName,
   PROJECT_IDENTITY_RELATIVE,
@@ -447,6 +449,18 @@ describe('precondition: the scaffold', () => {
     expect(error.kind).toBe('precondition');
     expect(error.message).toContain('No screen scaffold in this project');
     expect(error.message).toContain('frontx add @gears-frontx/frontx-template-mfe .');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  it('asks for matching template versions when the scaffold folder is there without its scaffold.json', async () => {
+    writeSyntheticScaffold(workspace);
+    rmSync(join(workspace, 'src-app/mfe_packages/_blank-mfe/scaffold.json'));
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.kind).toBe('precondition');
+    expect(error.message).toContain('Update both templates to matching versions.');
+    expect(error.message).toContain('has no scaffold.json');
+    expect(error.message).not.toContain('Add the screen template');
     expect(snapshotTree(workspace)).toEqual(before);
   });
 
@@ -1750,20 +1764,43 @@ describe('staging', () => {
     }
   });
 
-  it('copies the scaffold without the omitted files and without node_modules or dist', async () => {
+  it('copies the scaffold without the omitted files and without installed, built and local files at any depth', async () => {
     writeSyntheticScaffold(workspace);
     const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
-    mkdirSync(join(scaffoldDir, 'dist'), { recursive: true });
-    writeFileSync(join(scaffoldDir, 'dist', 'junk.js'), 'junk\n', 'utf8');
-    mkdirSync(join(scaffoldDir, 'node_modules/left-pad'), { recursive: true });
-    writeFileSync(join(scaffoldDir, 'node_modules/left-pad/index.js'), 'x\n', 'utf8');
+    const packageDir = join(workspace, 'src-app/mfe_packages/files-mfe');
+    // What the copy takes besides: names that only resemble the skipped ones.
+    writeFileSync(join(scaffoldDir, 'src/local.ts'), 'export {};\n', 'utf8');
+    writeFileSync(join(scaffoldDir, 'src/distance.ts'), 'export {};\n', 'utf8');
+    await run('expected', 'Expected');
+    const expected = snapshotTree(join(workspace, 'src-app/mfe_packages/expected-mfe')).map((line) => line.split(' ')[0]);
+
+    for (const folder of ['node_modules/left-pad', 'dist', 'dist-ssr', '.vite/deps', 'certs.local', 'src/dist', 'src/.vite']) {
+      mkdirSync(join(scaffoldDir, folder), { recursive: true });
+      writeFileSync(join(scaffoldDir, folder, 'junk.js'), 'junk\n', 'utf8');
+    }
+    for (const file of ['.env.local', 'src/settings.local']) writeFileSync(join(scaffoldDir, file), 'KEY=1\n', 'utf8');
 
     await run('files', 'Files');
-    const packageDir = join(workspace, 'src-app/mfe_packages/files-mfe');
-    expect(existsSync(join(packageDir, 'scaffold.json'))).toBe(false);
-    expect(existsSync(join(packageDir, 'dist'))).toBe(false);
+
     expect(existsSync(join(packageDir, 'node_modules'))).toBe(false);
-    expect(existsSync(join(packageDir, 'src/slices/homeSlice.ts'))).toBe(true);
+    expect(snapshotTree(packageDir).map((line) => line.split(' ')[0])).toEqual(expected);
+    expect(expected).toEqual(expect.arrayContaining(['src/local.ts', 'src/distance.ts', 'src/slices/homeSlice.ts']));
+    expect(expected).not.toContain('scaffold.json');
+  });
+
+  it('leaves out a linked node_modules folder instead of refusing the scaffold for the link', async (ctx) => {
+    writeSyntheticScaffold(workspace);
+    const linked = join(workspace, 'elsewhere');
+    mkdirSync(linked);
+    try {
+      symlinkSync(linked, join(workspace, 'src-app/mfe_packages/_blank-mfe/node_modules'), 'junction');
+    } catch (error) {
+      ctx.skip(`the system refuses to create a directory link: ${String(error)}`);
+    }
+
+    await run('files', 'Files');
+
+    expect(existsSync(join(workspace, 'src-app/mfe_packages/files-mfe/node_modules'))).toBe(false);
   });
 
   it('removes the templateExample key from the created mfe.json', async () => {
@@ -2026,23 +2063,29 @@ describe('staging', () => {
     expect(created.extensions.map(({ route }) => route)).toEqual(['/second', '/files']);
   });
 
-  it('refuses a substitution target under dist, which the copy never takes', async () => {
-    writeSyntheticScaffold(workspace);
-    const scaffoldDir = join(workspace, 'src-app/mfe_packages/_blank-mfe');
-    mkdirSync(join(scaffoldDir, 'dist'), { recursive: true });
-    writeFileSync(join(scaffoldDir, 'dist/en.json'), JSON.stringify({ title: 'Home' }), 'utf8');
-    editSyntheticScaffold((scaffold) => {
-      const title = scaffold.substitutions.find((entry) => entry.kind === 'screen-title');
-      title?.files.push('dist/en.json');
-    });
+  for (const [entry, skipped] of [
+    ['dist/en.json', 'dist'],
+    ['dist-ssr/en.json', 'dist-ssr'],
+    ['src/.vite/en.json', '.vite'],
+    ['src/en.local', 'en.local'],
+  ]) {
+    it(`refuses the substitution target ${entry}, which the copy never takes`, async () => {
+      writeSyntheticScaffold(workspace);
+      const file = join(workspace, 'src-app/mfe_packages/_blank-mfe', entry);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ title: 'Home' }), 'utf8');
+      editSyntheticScaffold((scaffold) => {
+        syntheticSubstitution(scaffold, 'screen-title').files.push(entry);
+      });
 
-    const before = snapshotTree(workspace);
-    const error = await runRefused('files', 'Files');
-    expect(error.kind).toBe('precondition');
-    expect(error.message).toContain('dist/en.json');
-    expect(error.message).toContain('the copy never takes dist');
-    expect(snapshotTree(workspace)).toEqual(before);
-  });
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(`"${entry}"`);
+      expect(error.message).toContain(`the copy never takes ${skipped}`);
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -2294,6 +2337,55 @@ describe('success output', () => {
     ]);
   });
 
+  describe("when the project's Vite config cannot be loaded", () => {
+    /** Runs the CLI in a child process and returns everything it wrote: esbuild writes to stderr by itself. */
+    function runCliWithViteConfig(config: string): { status: number | null; stderr: string; firstLine: string; rest: string[] } {
+      writeSyntheticScaffold(workspace);
+      writeFileSync(join(workspace, 'vite.config.ts'), config, 'utf8');
+      // Node reports an unreadable extra certificate file on stderr, which is not this command's output.
+      const env = { ...process.env, NODE_EXTRA_CA_CERTS: '' };
+      delete env.FRONTX_VERIFY_HOST_PORT;
+      const result = spawnSync(
+        process.execPath,
+        [createRequire(import.meta.url).resolve('tsx/cli'), join(SHELL_ROOT, 'scripts/new-screen.ts'), 'files', 'Files', '--no-install'],
+        { cwd: workspace, encoding: 'utf8', env }
+      );
+      const [firstLine = '', ...rest] = result.stdout.split('\n');
+      return { status: result.status, stderr: result.stderr, firstLine, rest };
+    }
+
+    const assumed = `[new-screen] the project's Vite config could not be loaded, so port ${DEFAULT_HOST_PORT} was assumed for the host: `;
+    const advice = " If the project's packages are not built yet, `npm run build:packages` fixes this.";
+
+    it('creates the screen and says in one line that a package is not built, with nothing on stderr', () => {
+      const plugin = join(workspace, 'node_modules/unbuilt-plugin');
+      mkdirSync(plugin, { recursive: true });
+      writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'unbuilt-plugin', type: 'module', main: './dist/index.js' }));
+
+      const result = runCliWithViteConfig("import plugin from 'unbuilt-plugin';\nexport default { plugins: [plugin()] };\n");
+
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      expect(result.firstLine.startsWith(`${assumed}Failed to resolve entry for package "unbuilt-plugin".`), result.firstLine).toBe(true);
+      expect(result.firstLine.endsWith(advice), result.firstLine).toBe(true);
+      expect(result.rest[0]).toBe('Created @gears-frontx/files-mfe');
+    });
+
+    for (const [what, config, cause] of [
+      ['does not parse', 'export default {\n  server: { port: 5630 ];\n', 'vite.config.ts:2: Expected "}" but found "]".'],
+      ['throws', "throw new Error('broken fixture config\\nsecond line');\n", 'broken fixture config.'],
+    ] as const) {
+      it(`names the cause in the line when the config ${what}`, () => {
+        const result = runCliWithViteConfig(config);
+
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
+        expect(result.firstLine).toBe(`${assumed}${cause}${advice}`);
+        expect(result.rest[0]).toBe('Created @gears-frontx/files-mfe');
+      });
+    }
+  });
+
   it('runs the CLI end to end: exit code 2 with the reason and the usage line on stderr', () => {
     writeSyntheticScaffold(workspace);
     const require_ = createRequire(import.meta.url);
@@ -2350,6 +2442,13 @@ describe('the install failure', () => {
 
 describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold', () => {
   const scaffoldDir = REAL_SCAFFOLD_DIR ?? '';
+
+  it('leaves out of a copy exactly what the .gitignore of the scaffold ignores', () => {
+    const ignored = readFileSync(join(scaffoldDir, '.gitignore'), 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '' && !line.startsWith('#'));
+    expect([...NEVER_COPIED].sort()).toEqual(ignored.sort());
+  });
 
   /** Copies the real scaffold into the fixture project (no node_modules, no dist). */
   function copyRealScaffold(projectRoot: string): void {

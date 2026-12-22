@@ -44,6 +44,10 @@
  *   Edit: <the source file to edit first>
  *   Run: npm run dev:all (restart it if it is running)
  *
+ * A line before these names the host port the run assumed when the project's
+ * Vite config cannot be loaded, which is so until the project's packages are
+ * built, and the cause.
+ *
  * The address is the one that opens the screen in the shell: the `screen`
  * query parameter takes the route without its leading slash, so the screen
  * with the route `/files` opens at `/?screen=files`.
