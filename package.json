@@ -21,6 +21,7 @@
     "policy:token-format": "node scripts/token-format-check.mjs",
     "policy:template-mfes-import-boundary": "node scripts/template-mfes-import-boundary-check.mjs",
     "policy:seeded-gitignore": "node scripts/seeded-gitignore-check.mjs",
+    "policy:root-rules-files": "node scripts/root-rules-file-check.mjs",
     "policy:evaluation-scope": "node scripts/evaluation-scope-check.mjs",
     "policy:size-metric": "node scripts/size-metric-check.mjs",
     "policy:version-bump-on-change": "node scripts/version-bump-on-change-check.mjs",
