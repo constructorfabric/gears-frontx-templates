@@ -91,16 +91,16 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
  * as they gave it - before any navigation, since the router rewrites the
  * page's address. `screen` is the name from the `screen` query entry (the
  * value is the name, then optional `;key=value` parameters), or null when the
- * address names none. `isRoot` is true when the path part is empty or `/`.
+ * address names none; a `#fragment` is never part of the name, or the request
+ * would never match the screen the page settled on. `isRoot` is true when the
+ * path is empty or `/`.
  *
  * @param {string} route
  * @returns {{mode: 'route', route: string, screen: string | null, isRoot: boolean}}
  */
 export function screenRequest(route) {
-  const [pathPart, query = ''] = route.split('?');
-  const raw = new URLSearchParams(query).get('screen');
-  const screen = raw ? raw.split(';')[0] || null : null;
-  return { mode: 'route', route, screen, isRoot: pathPart === '' || pathPart === '/' };
+  const url = new URL(route || '/', 'http://x');
+  return { mode: 'route', route, screen: searchNames(url.search), isRoot: url.pathname === '/' };
 }
 
 /**

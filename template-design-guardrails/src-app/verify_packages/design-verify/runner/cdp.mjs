@@ -69,11 +69,19 @@ export class CdpSession {
         .join(' ');
       this.consoleLines.push(`${msg.params.type}: ${text}`);
     } else if (msg.method === 'Runtime.exceptionThrown') {
-      // An uncaught exception never passes through the console API. The
-      // description is the browser's own first line and stack; a thrown value
-      // that is not an Error carries none, and the details text stands in.
+      // An uncaught exception never passes through the console API. An Error
+      // carries the browser's description with its stack; a thrown value that
+      // is not an Error carries only a remote object with a value, so the
+      // details text and that value stand in - the line must name the thrown
+      // value, not stop at "Uncaught".
       const details = msg.params.exceptionDetails ?? {};
-      this.consoleLines.push(`exception: ${details.exception?.description ?? details.text ?? ''}`);
+      const thrown = details.exception;
+      const text =
+        thrown?.description ??
+        (thrown?.value !== undefined ? `${details.text ?? 'Uncaught'} ${String(thrown.value)}` : undefined) ??
+        details.text ??
+        '';
+      this.consoleLines.push(`exception: ${text}`);
     } else if (msg.method === 'Log.entryAdded') {
       this.consoleLines.push(`log.${msg.params.entry.level}: ${msg.params.entry.text}`);
     }

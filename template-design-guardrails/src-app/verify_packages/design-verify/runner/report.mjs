@@ -215,6 +215,11 @@ export const GENERATED_ID_PATTERN = /_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:
 
 const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
 const GENERATED_ID_PLACEHOLDER = '<generated-id>';
+// A generated id that is a target's whole `#id` part. The checker leaves such
+// an id out of its targets altogether, so an older report that still holds
+// the `#<generated>` form must drop the `#` with the id to compare equal; an
+// id anywhere else keeps the placeholder below.
+const GENERATED_HASH_ID = new RegExp(`#(?:${GENERATED_ID_PATTERN.source})(?=[.\\s>+~\\[:]|$)`, 'g');
 
 /**
  * The target with every generated id replaced by one placeholder, so two
@@ -223,7 +228,7 @@ const GENERATED_ID_PLACEHOLDER = '<generated-id>';
  * @param {string} target
  */
 export function normalizeGeneratedIds(target) {
-  return target.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
+  return target.replace(GENERATED_HASH_ID, '').replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
 }
 
 /**

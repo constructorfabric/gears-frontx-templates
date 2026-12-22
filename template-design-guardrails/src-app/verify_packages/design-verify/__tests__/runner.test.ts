@@ -29,6 +29,7 @@ import {
   exitCode,
   gateLookup,
   measuredScreens,
+  normalizeGeneratedIds,
   pageErrorsSuffix,
   splitSweep,
   summaryLines,
@@ -1277,6 +1278,25 @@ describe('report', () => {
     expect(changed.resolved).toHaveLength(1);
   });
 
+  // describeElement leaves a generated id out of its target, so an older
+  // report that still holds the `#<generated>` form must compare equal to the
+  // bare element the current run names.
+  it('drops a generated id that is the whole #id part, keeps the placeholder elsewhere', () => {
+    expect(normalizeGeneratedIds('h3#_r_1i_')).toBe('h3');
+    expect(normalizeGeneratedIds('h3#\\:r3\\:')).toBe('h3');
+    expect(normalizeGeneratedIds('h3#_r_1i_.card')).toBe('h3.card');
+    // Not an id part, or not at its end: the placeholder stays.
+    expect(normalizeGeneratedIds('[aria-labelledby=_r_1i_]')).toBe('[aria-labelledby=<generated-id>]');
+    expect(normalizeGeneratedIds('a#_r_1i_b')).toBe('a#<generated-id>b');
+    // The old form against the new one is the same finding, not a new one.
+    const meta = { baseUrl: 'u', themeKey: 'k' };
+    const run = (target: string) =>
+      buildReport(meta, [{ route: '/a', theme: 'light', width: 320, findings: [{ id: 'tiny-text', target, detail: 'd' }] }]);
+    const diff = diffReports(run('h3#_r_1i_'), run('h3'));
+    expect(diff.new).toEqual([]);
+    expect(diff.carriedOver).toBe(1);
+  });
+
   it('exit codes: environment failure always wins; findings gate only when asked', () => {
     const meta = { baseUrl: 'u', themeKey: 'k' };
     expect(exitCode(buildReport(meta, [clean, dirty]), { failOnFindings: false })).toBe(0);
@@ -1577,6 +1597,21 @@ describe('CdpSession protocol handling', () => {
       params: { exceptionDetails: { text: 'Uncaught 42 is out of range' } },
     });
     expect(session.consoleLines[1]).toBe('exception: Uncaught 42 is out of range');
+    // A thrown primitive carries its value in the remote object, not in a
+    // description: without it the line would say "exception: Uncaught" and
+    // name nothing.
+    ws.reply({
+      method: 'Runtime.exceptionThrown',
+      params: { exceptionDetails: { text: 'Uncaught', exception: { type: 'string', value: 'token expired' } } },
+    });
+    expect(session.consoleLines[2]).toBe('exception: Uncaught token expired');
+    ws.reply({
+      method: 'Runtime.exceptionThrown',
+      params: {
+        exceptionDetails: { text: 'Uncaught (in promise)', exception: { type: 'string', value: 'x' } },
+      },
+    });
+    expect(session.consoleLines[3]).toBe('exception: Uncaught (in promise) x');
   });
 });
 
@@ -1903,6 +1938,11 @@ describe('screen state', () => {
       expect(screenRequest('/?other=1')).toEqual({ mode: 'route', route: '/?other=1', screen: null, isRoot: true });
       // A value that only carries parameters names no screen.
       expect(screenRequest('/?screen=;tab=open').screen).toBeNull();
+      // A fragment is not part of the screen name: with it in, the request
+      // never matches the screen the page settled on and only the sweep
+      // timeout could end the wait.
+      expect(screenRequest('/?screen=orders#top').screen).toBe('orders');
+      expect(screenRequest('/#top').isRoot).toBe(true);
     });
   });
 
