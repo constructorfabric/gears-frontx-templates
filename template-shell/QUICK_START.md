@@ -31,7 +31,10 @@ per `src-app/mfe_packages/README.md`.
 > asynchronously after the package list loads, then the menu populates. An MFE's
 > manifest is fetched later, when the entry's package has no registered manifest, on a mount or on `load_ext`.
 
-Coding agents: start from [AGENTS.md](AGENTS.md).
+Coding agents: the project's root `AGENTS.md` is written by `frontx init` and
+leads to this template's guidance in `.frontx/ai/@gears-frontx/frontx-template-shell/`.
+Run `frontx init` in the project root if it has not been run there (the `frontx`
+command comes from `npm install -g @gears-frontx/cli`).
 
 ## Project structure
 

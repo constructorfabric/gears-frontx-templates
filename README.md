@@ -28,7 +28,7 @@ frontx add @gears-frontx/frontx-template-mfe ./my-app
 cd my-app && npm install
 ```
 
-Then follow `AGENTS.md` in the project root.
+Then run `frontx init` in the project root if it has not been run there. The root `AGENTS.md` it writes points to the installed FrontX rules and lists the guidance folder of each applied template, `.frontx/ai/<template-identity>/`.
 
 The part after `@` is a tag, branch, or commit. Pin it in anything meant to be reproducible - a floating branch ref (`@main`) will move under you.
 
