@@ -203,4 +203,59 @@ describe(I18nRegistryImpl, () => {
     expect(registry.getNamespaces()).toContain('common');
     expect(registry.t('common:title')).toBe('common:title');
   });
+
+  it('notifies subscribers once for a language change with no translations to load, after the language and the document attributes are set', async () => {
+    const registry = createI18nRegistry({
+      defaultLanguage: Language.English,
+      fallbackLanguage: Language.English,
+    });
+    const seenAtNotification: Array<{ language: Language | null; lang: string | null }> = [];
+    registry.subscribe(() => {
+      seenAtNotification.push({
+        language: registry.getLanguage(),
+        lang: document.documentElement.getAttribute('lang'),
+      });
+    });
+
+    await registry.setLanguage(Language.French);
+
+    expect(seenAtNotification).toEqual([{ language: Language.French, lang: Language.French }]);
+  });
+
+  it('notifies nothing when the language is set to the one already current', async () => {
+    const registry = createI18nRegistry({
+      defaultLanguage: Language.English,
+      fallbackLanguage: Language.English,
+    });
+    const subscriber = vi.fn();
+    registry.subscribe(subscriber);
+
+    await registry.setLanguage(Language.French);
+    expect(subscriber).toHaveBeenCalledTimes(1);
+
+    await registry.setLanguage(Language.French);
+
+    expect(subscriber).toHaveBeenCalledTimes(1);
+  });
+
+  it('still notifies through register when the language change loads a dictionary', async () => {
+    const registry = createI18nRegistry({
+      defaultLanguage: Language.English,
+      fallbackLanguage: Language.English,
+    });
+    const subscriber = vi.fn();
+    registry.subscribe(subscriber);
+    const wordsAtNotification: string[] = [];
+    registry.subscribe(() => {
+      wordsAtNotification.push(registry.t('common:title'));
+    });
+    registry.registerLoader('common', vi.fn(async () => ({ title: 'Bonjour' })));
+
+    await registry.setLanguage(Language.French);
+
+    // One notification for the change, one for the dictionary that arrived
+    // through `register`: the new words are there only at the second.
+    expect(subscriber).toHaveBeenCalledTimes(2);
+    expect(wordsAtNotification).toEqual(['common:title', 'Bonjour']);
+  });
 });

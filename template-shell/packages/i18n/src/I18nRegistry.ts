@@ -329,12 +329,24 @@ export class I18nRegistryImpl implements II18nRegistry {
   // @cpt-begin:cpt-frontx-state-i18n-infrastructure-registry:p1:inst-1
   /**
    * Set current language and load translations.
+   *
+   * A real language change notifies the subscribers once, after the current
+   * language and the document's lang and dir attributes are set, even when no
+   * translations load for it: what reads the language (a header control, the
+   * menu) re-renders with it and does not wait for the dictionaries. Setting
+   * the language that is already current notifies nothing for the change; a
+   * dictionary the load brings in still notifies through `register` as usual.
    */
   async setLanguage(language: Language): Promise<void> {
+    const changed = this.currentLanguage !== language;
     this.currentLanguage = language;
 
     // Update HTML attributes
     this.updateHtmlAttributes(language);
+
+    if (changed) {
+      this.notifySubscribers();
+    }
 
     // Load translations for the language
     await this.loadLanguage(language);
