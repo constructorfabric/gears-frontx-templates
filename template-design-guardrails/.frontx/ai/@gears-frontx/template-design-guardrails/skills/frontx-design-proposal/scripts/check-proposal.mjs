@@ -2776,8 +2776,15 @@ const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
 /** The kit the record names in Kit version, and the version a release of it carries (0.7.1, 1.0.0-alpha.2). */
 const KIT_PACKAGE = '@gears-frontx/ui-kit';
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-/** A value the placeholder rule already reports (the template's "<...>" left in the field), so one finding is named, never two. */
-const isPlaceholderValue = (v) => /^<[a-z@][^<>\n]*>$/i.test(v);
+// The version half of a "Kit version" value: everything after the package name and one space.
+const KIT_PREFIX = new RegExp(`^${KIT_PACKAGE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\s+(.*)$`);
+// One `<...>` placeholder as the template leaves it. The placeholder rule and the Kit version check
+// share this one pattern, so a value holding a placeholder is reported once, by the rule alone.
+const PLACEHOLDER_SOURCE = '<[a-z@][^<>\\n]*>';
+const PLACEHOLDER_GLOBAL = new RegExp(PLACEHOLDER_SOURCE, 'gi');
+const PLACEHOLDER = new RegExp(PLACEHOLDER_SOURCE, 'i');
+/** A value the placeholder rule already reports (the template's "<...>" left in the field, at any place in the value), so one finding is named, never two. */
+const isPlaceholderValue = (v) => PLACEHOLDER.test(v);
 const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
 // The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
 const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
@@ -2963,7 +2970,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
   const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
   const lineFields = fieldsOfLines(text);
-  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
+  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(PLACEHOLDER_GLOBAL) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`, 'Page id');
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`, 'Revision');
   // In a revision folder the record names the page beside it, which is always proposal.html.
@@ -2973,7 +2980,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   // of their own, so neither is named here twice.
   const kit = fields.get('Kit version');
   if (kit && !isPlaceholderValue(kit)) {
-    const version = new RegExp(`^${KIT_PACKAGE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\s+(.*)$`).exec(kit)?.[1] ?? kit;
+    const version = KIT_PREFIX.exec(kit)?.[1] ?? kit;
     if (!SEMVER.test(version)) add(`"Kit version" is not "${KIT_PACKAGE} <version>" or a bare "<version>", a full semantic version (0.7.1, 1.0.0-alpha.2): ${snippet(kit)}`, 'Kit version');
   }
   // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read

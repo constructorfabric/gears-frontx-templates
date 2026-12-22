@@ -1933,7 +1933,13 @@ describe('the Kit version of the record', () => {
   });
 
   it('reports a placeholder value once, by the placeholder rule alone', () => {
-    for (const value of ['<@gears-frontx/ui-kit version from node_modules/@gears-frontx/ui-kit/package.json>', '<@gears-frontx/ui-kit version from its package.json>']) {
+    for (const value of [
+      '<@gears-frontx/ui-kit version from node_modules/@gears-frontx/ui-kit/package.json>',
+      '<@gears-frontx/ui-kit version from its package.json>',
+      // The form the finding message itself suggests: a value that holds a placeholder
+      // but is not entirely one is still the placeholder rule's finding alone.
+      '@gears-frontx/ui-kit <version>',
+    ]) {
       const list = check.checkChoice(set(selected, 'Kit version', value), { options: null });
       expect(list.filter((f) => f.includes('placeholder')), value).toHaveLength(1);
       expect(found(set(selected, 'Kit version', value)), value).toEqual([]);
