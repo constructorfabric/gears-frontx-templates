@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { checkContext, checkScript, collectFiles, main, withoutShellTokenFindings } from '../runner/static.mjs';
+import { checkContext, checkScript, collectFiles, main } from '../runner/static.mjs';
 import { designMdParser, readSkillJson } from '../runner/skill.mjs';
 
 // A small DESIGN.md of its own, so a token edit in the project DESIGN.md
@@ -760,36 +760,26 @@ describe('the shell transition tokens', () => {
     expect(found(findings)).toEqual([]);
   });
 
-  it('does not report a screen token whose name only contains a shell name, nor the exempt shell files', async () => {
+  // The case reads the shell files for real: a --src that stops short of
+  // src-app/app/ would prove nothing about the exemption, since the rule
+  // would never see a shell file to exempt.
+  it('does not report a screen token whose name only contains a shell name, and exempts the shell files of the shell-token rule only', async () => {
     const { findings } = await check(
       project({
         'src/Own.module.css': '.a { --transition-delay-own: var(--duration-micro); transition-delay: var(--transition-delay-own); }',
         'src-app/app/layout/Sidebar.module.css': [
           '.rail { transition: all var(--transition-base) var(--transition-easing); }',
-          '.rail { --transition-base: 200ms; }',
+          '.rail { --transition-base: 200ms; color: #fff; }',
         ].join('\n'),
         'src-app/app/layout/Sidebar.tsx': "export const Sidebar = () => <nav style={{ transition: 'var(--transition-base)' }} />;",
       }),
+      ['--src', 'src-app'],
     );
-    expect(found(findings)).toEqual([]);
+    // The shell file keeps every other rule's findings: its colour literal is
+    // reported, its shell-token uses are not.
+    expect(findings.map((f) => [f.file, f.kind])).toEqual([['src-app/app/layout/Sidebar.module.css', 'color']]);
   });
 
-  // The shell's own source may use its own --transition-* tokens: files under
-  // src-app/app/ lose only that rule's findings, whatever other rules said.
-  describe('the exemption of the shell source', () => {
-    const shellToken = { gate: 'SYS-002', kind: 'shell-token', found: 'var(--transition-base) in transition', fix: 'use the kit motion tokens' };
-    const colour = { gate: 'COL-001', kind: 'color', found: '#fff in color', fix: 'use a colour token' };
-    const rules = { literals: { shellTokens: { gate: 'SYS-002', kind: 'shell-token' } } };
-
-    it('drops only the shell-token findings of the shell source, every other rule keeps reading it', () => {
-      expect(withoutShellTokenFindings('src-app/app/layout/Sidebar.tsx', [shellToken, colour], rules)).toEqual([colour]);
-      expect(withoutShellTokenFindings('src/Orders.tsx', [shellToken, colour], rules)).toEqual([shellToken, colour]);
-    });
-
-    it('exempts nothing when the rules file carries no shell-token rule', () => {
-      expect(withoutShellTokenFindings('src-app/app/layout/Sidebar.tsx', [colour], { literals: {} })).toEqual([colour]);
-    });
-  });
 });
 
 describe('TSX and TS', () => {

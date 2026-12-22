@@ -1327,7 +1327,7 @@ function collectSectionGapFindings(
 export const GENERATED_ID_PATTERN = /_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
 
 /** Best-effort CSS-path-ish locator for console output. */
-export function describeElement(el: Element): string {
+function describeElement(el: Element): string {
   const id = el.id && !GENERATED_ID_PATTERN.test(el.id) ? `#${el.id}` : '';
   const cls = el.classList.length > 0 ? `.${Array.from(el.classList).slice(0, 2).join('.')}` : '';
   return `${el.tagName.toLowerCase()}${id}${cls}`;

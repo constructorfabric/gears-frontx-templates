@@ -20,7 +20,6 @@ import {
   resolveServerCwd,
   routeSlug,
   shotName,
-  USAGE,
 } from '../runner/config.mjs';
 import {
   buildReport,
@@ -762,13 +761,13 @@ describe('config', () => {
     expect(parseArgs([]).config.menus).toEqual([]);
   });
 
-  // The usage names the two ways a run addresses a screen: --routes takes
-  // composed addresses, --menu walks the person's path; neither suggests that
-  // a screen's address can show an empty shell.
-  it('documents composed --routes addresses and --menu as the walk of the user path', () => {
-    expect(USAGE).toContain('--routes "/?screen=login,/?screen=tasks"');
-    expect(USAGE).toMatch(/--menu "A,B".*labels/s);
-    expect(USAGE).not.toMatch(/empty shell/);
+  // A run addresses a screen either by a composed --routes address or by
+  // walking --menu; the address list is what the loop loads, so a comma list
+  // must come out as one request per screen.
+  it('takes every address of a comma --routes list as the screen to open', () => {
+    const { config, errors } = parseArgs(['--routes', '/?screen=login,/?screen=tasks']);
+    expect(errors).toEqual([]);
+    expect(config.routes).toEqual(['/?screen=login', '/?screen=tasks']);
   });
 
   it('runs --start-server from the flag, then npm invocation dir, then cwd', () => {
@@ -1366,6 +1365,14 @@ describe('environment failure evidence', () => {
     expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\there']);
   });
 
+  // Terminal escape codes are the practical case: the page's own error text
+  // can carry one, and the printed line must hold its escape, neither the
+  // raw character nor the text dropped.
+  it('escapes a control character it has no name for as its unicode escape', () => {
+    expect(printable('error: \u001b[31mred')).toBe('error: \\u001b[31mred');
+    expect(printable('error: next\u0007line')).toBe('error: next\\u0007line');
+  });
+
   // A page can put escape sequences in an error it reports, and the terminal
   // obeys them: a printed line is made printable once, at the print point,
   // so no state line, summary line or page errors part can redraw the run.
@@ -1904,16 +1911,18 @@ describe('screen state', () => {
         }
       }
       if (mark) {
-        const marked = el('div', {
+        const attributes = {
           'data-frontx-screen-load-failed': mark.extensionId ?? '',
           'data-frontx-screen-load-stage': mark.stage ?? '',
           'data-frontx-screen-load-message': mark.message ?? '',
-        });
+        };
         if (mark.on === 'container') {
-          append(box, marked);
+          // The shell writes its bootstrap and mount marks on the container
+          // element itself, so the box carries the attributes.
+          Object.assign(box.attributes, attributes);
         } else {
           const holder = el('div');
-          append(holder, marked);
+          append(holder, el('div', attributes));
           append(box, holder);
         }
       }
@@ -2034,6 +2043,16 @@ describe('screen state', () => {
           [...lines, 'error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone'],
         ),
       ).toBe('TypeError: gone');
+    });
+
+    it('reads the styles cause from the line of the sheet that failed', () => {
+      // The styles line names the sheet whose load failed (the runner cuts the
+      // address it may carry to its path), so the cause says which sheet.
+      expect(
+        failureCause({ extensionId: 'orders', stage: 'styles', message: 'the mark' }, [
+          `error: ${STYLES_PREFIX} https://host/missing.css`,
+        ]),
+      ).toBe('https://host/missing.css');
     });
   });
 

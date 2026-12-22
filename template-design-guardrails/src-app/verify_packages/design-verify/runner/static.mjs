@@ -619,7 +619,7 @@ function shellTokenFinding(ctx, found) {
  * @param {{literals: {shellTokens?: {kind: string}}}} rules rules/static-check.json
  * @returns {Array<{kind: string}>}
  */
-export function withoutShellTokenFindings(file, findings, rules) {
+function withoutShellTokenFindings(file, findings, rules) {
   if (!file.startsWith(SHELL_APP_DIR)) return findings;
   const kind = rules.literals.shellTokens?.kind;
   return kind === undefined ? findings : findings.filter((finding) => finding.kind !== kind);
