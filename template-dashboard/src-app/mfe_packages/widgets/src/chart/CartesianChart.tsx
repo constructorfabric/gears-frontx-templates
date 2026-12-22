@@ -1503,6 +1503,11 @@ export function CartesianChart({
     return horizontal ? { xAxisId: side, yAxisId: CATEGORY_AXIS } : { yAxisId: side };
   };
 
+  // The keyboard moves the active category, not a bar, so its pick names a series only where a category has one mark: in
+  // a chart whose only series is a bar series, by the index a click on that bar sends.
+  const barSeries = data.series.flatMap((series, index) => (typeOf(series.name) === 'bar' ? [index] : []));
+  const keyboardSeries = data.series.length === 1 ? barSeries[0] : undefined;
+
   return (
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
@@ -1544,7 +1549,7 @@ export function CartesianChart({
                   onPick={onPick}
                   rowOf={(point) => {
                     const row = rows.indexOf(point as Row);
-                    return row < 0 ? undefined : { row };
+                    return row < 0 ? undefined : { row, series: keyboardSeries };
                   }}
                 />
               ) : null}
