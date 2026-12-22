@@ -1740,6 +1740,15 @@ describe('funnel_chart', () => {
     expect(picks).toHaveBeenLastCalledWith({ row: 3, values: ['Merged', 96, 0.8] });
   });
 
+  it('hands the host null for a conversion beyond the largest number, which it draws as a hyphen', () => {
+    const picks = vi.fn();
+    const stages = [{ label: 'Opened', value: 1e-10 }, { label: 'Merged', value: 1e308 }];
+    const { container } = render(<FunnelChart payload={{ render: { drill_down: 'host' }, data: { stages } }} label="Pull requests" pickMark={picks} />);
+    expect(parts(container, 'conversion')).toEqual([null, '-']);
+    fireEvent.click(container.querySelector('button[data-stage="1"]')!);
+    expect(picks).toHaveBeenCalledWith({ row: 1, values: ['Merged', 1e308, null] });
+  });
+
   it('draws no stage button with drill-down off, the list staying hidden from assistive technology', () => {
     const { container } = draw(STAGES);
     expect(container.querySelectorAll('button[data-stage]')).toHaveLength(0);
@@ -2397,7 +2406,8 @@ describe('treemap_chart', () => {
   describe('the Tab stop after new data', () => {
     type Item = TreemapData['items'][number];
     const item = (label: string, value: number, group: string | null = null): Item => ({ label, value, group });
-    const chart = (items: Item[], options: TreemapRender = {}) => <TreemapChart payload={{ render: options, data: { items } }} label="Commits" />;
+    // The pick function lets `drill_down: 'host'` draw its buttons; without drill-down it changes nothing.
+    const chart = (items: Item[], options: TreemapRender = {}) => <TreemapChart payload={{ render: options, data: { items } }} label="Commits" pickMark={() => {}} />;
     const labelOf = (tile: Element | null) => tile?.getAttribute('aria-label')?.split(':')[0];
     const stopsOf = (container: HTMLElement) => tiles(container).filter((tile) => tile.tabIndex === 0).map(labelOf);
     /** Draws `before`, focuses the tile `focused`, and draws `after` in its place. */
@@ -2427,6 +2437,7 @@ describe('treemap_chart', () => {
     ])('stays with the focus when %s', (_change, before, after) => {
       for (const options of [{}, { drill_down: 'host' }] as TreemapRender[]) {
         const { container, tile } = redraw(before, 'B', after, options);
+        expect(tile.tagName).toBe(options.drill_down ? 'BUTTON' : 'SPAN');
         expect(document.activeElement).toBe(tile);
         expect(labelOf(tile)).toBe('B');
         expect(stopsOf(container)).toEqual(['B']);
@@ -2459,6 +2470,15 @@ describe('treemap_chart', () => {
       expect(stopsOf(container)).toEqual(['C']);
       rerender(chart([item('A', 4)]));
       expect(stopsOf(container)).toEqual(['A']);
+    });
+
+    it('goes to the tile at the position the held tile was last drawn at, after new data moved it', () => {
+      const without = (gone: string) => [...'ABCDEF'].map((label) => item(label, gone.includes(label) ? 0 : 5));
+      const { container, rerender } = redraw(without(''), 'D', without('A'));
+      expect(stopsOf(container)).toEqual(['D']);
+      rerender(chart(without('AD')));
+      expect(tiles(container).map(labelOf)).toEqual(['B', 'C', 'E', 'F']);
+      expect(stopsOf(container)).toEqual(['E']);
     });
   });
 
