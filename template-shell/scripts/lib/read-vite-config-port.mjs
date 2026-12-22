@@ -30,7 +30,7 @@ function causeOf(error) {
 }
 
 function firstLine(text) {
-  return text.trim().split(/\r?\n/)[0];
+  return text.trim().split(/[\r\n]/)[0];
 }
 
 const parent = new Socket({ fd: 3 });

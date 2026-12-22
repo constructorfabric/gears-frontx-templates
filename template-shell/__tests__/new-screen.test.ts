@@ -1778,7 +1778,12 @@ describe('staging', () => {
       mkdirSync(join(scaffoldDir, folder), { recursive: true });
       writeFileSync(join(scaffoldDir, folder, 'junk.js'), 'junk\n', 'utf8');
     }
-    for (const file of ['.env.local', 'src/settings.local']) writeFileSync(join(scaffoldDir, file), 'KEY=1\n', 'utf8');
+    // The same names in capitals, in folders of their own: a file system that ignores case would merge them with the ones above.
+    for (const folder of ['src/slices/Dist', 'src/slices/Node_Modules']) {
+      mkdirSync(join(scaffoldDir, folder));
+      writeFileSync(join(scaffoldDir, folder, 'junk.js'), 'junk\n', 'utf8');
+    }
+    for (const file of ['.env.local', 'src/settings.local', 'src/.ENV.LOCAL', 'src/slices/settings.LOCAL']) writeFileSync(join(scaffoldDir, file), 'KEY=1\n', 'utf8');
 
     await run('files', 'Files');
 
@@ -2068,6 +2073,8 @@ describe('staging', () => {
     ['dist-ssr/en.json', 'dist-ssr'],
     ['src/.vite/en.json', '.vite'],
     ['src/en.local', 'en.local'],
+    ['Dist/en.json', 'Dist'],
+    ['src/en.LOCAL', 'en.LOCAL'],
   ]) {
     it(`refuses the substitution target ${entry}, which the copy never takes`, async () => {
       writeSyntheticScaffold(workspace);
