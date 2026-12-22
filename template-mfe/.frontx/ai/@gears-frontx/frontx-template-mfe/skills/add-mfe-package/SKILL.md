@@ -84,7 +84,19 @@ menu.
    - derived the manifest, entry and screen-extension GTS instance ids from the project's vendor and package pair, which the first screen writes to `src-app/mfe_packages/project.json` and every later screen reuses (the `gts-id-conventions` guideline in this bundle spells the shapes);
    - run `npm install` at the project root, which links the package as a workspace and records it in `package-lock.json` (`--no-install` skips this; run the install once yourself, after the last run of the command).
 
-   **The contract of the command.** In the new package the new ids stand in the fields that define them (`manifest.id`, the `id` of an entry, the `id` of an extension) and the screen has a route the router accepts. The vendor and package pair the command writes to `project.json` never comes from a type id, only from the id of an instance. No new id equals one that an `mfe.json` under `src-app/mfe_packages` already defines or refers to as an instance; an id that ends with `~` is a type and takes no name away. Folders that are no packages by the project's rule (a name that starts with a dot) are not read, while `shared` is. The command does not read ids in action payload fields other than `subject`, since only the schema of that action says what they hold, or ids in the code of the host or of a package. Whether a scaffold you changed yourself is otherwise complete is for the build and the start of the app to tell, not for this command: a scaffold without `exposes`, for example, is created and then stops the build.
+   **The contract of the command.** In the new package the new ids stand in the fields that define them: `manifest.id`, the `id` of an entry, the `id` of an extension. The extension with the new id is in the screen domain and has the route `/<slug>` or `<slug>`, the two spellings the router accepts. The vendor and package pair the command writes to `project.json` comes from the `manifest.id` of the project's own packages, never from a type id; in a project without own packages the command generates it.
+
+   No new id equals an instance id that an `mfe.json` under `src-app/mfe_packages` holds in one of the fields the command reads:
+
+   - `manifest.id`, the entry ids in `exposes`, and the `id` of every domain, entry and extension;
+   - the `domain` and `entry` of an extension;
+   - the lists of actions, properties and lifecycle stages of a domain, and the lists of actions and properties of an entry;
+   - in the lifecycle hooks of domains and extensions, the `stage` of a hook and the `target` and `payload.subject` of every action in its chain, `next` and `fallback` included;
+   - every `x-gts-instance-ref` in `schemas`.
+
+   An id that ends with `~` is a type and takes no name away. Folders that are no packages by the project's rule (a name that starts with a dot) are not read, while `shared` is. An `mfe.json` that cannot be read or parsed is passed over in this search; the build of that package reports it. No other field is searched for ids, a field that a package adds with its own schema included, and neither are ids in the code of the host or of a package. If your own code resolves an id from such a field, that id can lead to the new screen once it exists.
+
+   Whether a scaffold you changed yourself is otherwise complete is for the build and the start of the app to tell, not for this command. A scaffold without `exposes`, for example, is created and then stops the build. A scaffold with two screens on the same route is created and reported as a success; the router then takes the first of them, and the host disables the second and writes the reason to the browser console.
 
    For several screens in one task, `workflows/add-mfe-packages-parallel.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet; `AGENTS.md` at the project root lists the three `frontx` commands that apply it.
 
