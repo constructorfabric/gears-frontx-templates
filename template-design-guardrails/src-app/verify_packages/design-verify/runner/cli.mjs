@@ -49,6 +49,7 @@ import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
 import { CONTRAST_CHECK, contrastPairs, contrastState, ContrastInputError, probeExpression } from './contrast.mjs';
 import { coversRendered, loadWaivers, waiverReport, WaiverError } from './waivers.mjs';
+import { SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from './screen.mjs';
 
 const SWEEP_LINE = /\[design-defects\]/;
 /** The pause before a second look at a started command that the URL answered for. */
@@ -65,38 +66,69 @@ function joinUrl(base, route) {
 }
 
 /**
- * Menu-mode activation: click the sidebar item with this label, then wait
- * for a screen to actually mount (an open shadow root appearing). Shells
- * that mount screens on menu action render only the empty shell for a
- * deep-linked URL - sweeping that measures nothing while reporting clean.
+ * Menu-mode activation: click the sidebar item with this label and report
+ * which screen it stands for. Menu mode walks the person's path one item at a
+ * time - the click is what opens the screen, so the item's extension id, read
+ * from its `menu-item-` test id, is what the screen state is judged against.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {string} label
- * @param {number} timeoutMs
- * @returns {Promise<string | undefined>} error message, or undefined on success
+ * @returns {Promise<{extensionId?: string | null, error?: string}>}
+ *   the clicked item's extension id (null when its test id carries none), or
+ *   why the item could not be clicked
  */
-async function activateMenu(session, label, timeoutMs) {
+async function activateMenu(session, label) {
   const click = await session.evaluate(
     `(() => {
       const wanted = ${JSON.stringify(label)}.trim().toLowerCase();
       const el = Array.from(document.querySelectorAll('li,button,a'))
         .find((e) => e.textContent.trim().toLowerCase() === wanted);
       if (!el) return 'not-found';
-      (el.querySelector('button,a') ?? el).click();
-      return 'clicked';
+      const target = el.querySelector('button,a') ?? el;
+      target.click();
+      const testId = target.getAttribute('data-testid') ?? '';
+      return testId.startsWith('menu-item-') ? testId.slice('menu-item-'.length) : '';
     })()`,
   );
-  if (click.error !== undefined || click.value !== 'clicked') {
-    return `menu item "${label}" could not be clicked: ${click.error ?? click.value}`;
+  if (click.error !== undefined || click.value === 'not-found') {
+    return { error: `menu item "${label}" could not be clicked: ${click.error ?? click.value}` };
   }
+  return { extensionId: click.value === '' ? null : String(click.value) };
+}
+
+/**
+ * The wait every screen state gets: poll the page's screen state
+ * (runner/screen.mjs) every 250 ms up to `timeoutMs`, ending at once on an
+ * open or failed verdict. A timeout is a failure like any other: the state
+ * was never shown what was asked for, so it is never reported as a pass.
+ *
+ * @param {import('./cdp.mjs').CdpSession} session
+ * @param {Parameters<typeof screenVerdict>[1]} request
+ * @param {{fromIndex: number, timeoutMs: number, label?: string}} timing
+ *   `fromIndex`: the first console line of this page load, where the failure
+ *   cause is read from; `label`: the clicked menu item, for the menu timeout
+ * @returns {Promise<ReturnType<typeof screenVerdict>>}
+ */
+export async function waitForScreen(session, request, { fromIndex, timeoutMs, label }) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const mounted = await session.evaluate(
-      `Array.from(document.querySelectorAll('*')).some((e) => e.shadowRoot)`,
+    const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+    if (read.error !== undefined) {
+      return { status: 'failed', message: `could not read the screen state: ${read.error}` };
+    }
+    const verdict = screenVerdict(
+      { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
+      request,
     );
-    if (mounted.value === true) return undefined;
+    if (verdict.status !== 'waiting') return verdict;
     if (Date.now() >= deadline) {
-      return `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms`;
+      return {
+        status: 'failed',
+        message:
+          request.mode === 'menu'
+            ? `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms`
+            : `no screen opened at "${request.route}" within ${timeoutMs}ms`,
+      };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -293,25 +325,75 @@ export async function main(argv = process.argv.slice(2)) {
     const menuMode = config.menus.length > 0;
     const states = [];
     let currentKey = '';
+    /** The screen request the loaded page is judged against, kept across the widths that reuse the page. */
+    let pageRequest = menuMode ? menuRequest(null) : screenRequest(config.routes[0] ?? '/');
+    /** The first console line of the loaded page's evidence window. */
+    let pageFromIndex = 0;
+
+    /**
+     * Finishes one sweep state: stores the console window it covers, takes
+     * its screenshot when screenshots are on, pushes it and prints its line.
+     * Every path of the loop ends here, the ones that `continue` too, so an
+     * environment failure carries the same evidence as a measured state.
+     *
+     * @param {StateRecord} record
+     * @param {number} fromIndex first console line of this state's window
+     * @returns {Promise<StateRecord>}
+     */
+    const finishState = async (record, fromIndex) => {
+      record.consoleLines = session.consoleLines.slice(fromIndex);
+      if (config.screenshots) {
+        try {
+          const file = shotName(record.route, record.theme, record.width);
+          fs.writeFileSync(
+            path.join(config.outDir, file),
+            Buffer.from(await session.screenshot(), 'base64'),
+          );
+          record.screenshot = file;
+        } catch (error) {
+          record.screenshotError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      states.push(record);
+      const count = record.findings?.length;
+      const undecided = record.needsReview?.length ?? 0;
+      const waivedCount = record.waived?.length ?? 0;
+      console.log(
+        `design-verify: ${record.route} ${record.theme} ${record.width}px - ` +
+          (record.environmentError
+            ? `ENVIRONMENT: ${record.environmentError}`
+            : count === 0 && undecided === 0
+              ? 'clean'
+              : `${count} finding(s)` + (undecided > 0 ? `, ${undecided} needing review` : '')) +
+          (waivedCount > 0 ? `, ${waivedCount} waived` : '') +
+          (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : ''),
+      );
+      return record;
+    };
+
     for (const state of expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes })) {
       const { route, theme, width } = state;
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route, theme, width };
 
-      // A route/theme change reloads the page; width changes reuse it.
       if (pageKey !== currentKey) {
-        const beforeNav = session.consoleLines.length;
+        // The address as the person gave it, read before any navigation: the
+        // router rewrites the page's address once a screen opens.
+        let request = menuMode ? menuRequest(null) : screenRequest(route);
+        // The state's console window starts here, before its own page load,
+        // so lines printed while navigating and reloading are in it.
+        const fromIndex = session.consoleLines.length;
         await session.navigate(menuMode ? config.url : joinUrl(config.url, route));
         // The app restores its theme from localStorage at boot, so store it on
         // the app's origin and reload for it to take effect (the checker
         // re-sweeps). runner/theme.mjs says which keys and how each state
         // checks that the theme took.
-        await session.waitForConsoleLine(SWEEP_LINE, beforeNav, config.sweepTimeoutMs);
+        await session.waitForConsoleLine(SWEEP_LINE, fromIndex, config.sweepTimeoutMs);
         const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
         if (set.error) {
           record.environmentError = `could not set theme: ${set.error}`;
-          states.push(record);
+          await finishState(record, fromIndex);
           continue;
         }
         const beforeReload = session.consoleLines.length;
@@ -326,7 +408,7 @@ export async function main(argv = process.argv.slice(2)) {
           .find((line) => VERIFY_PKG_FAILURE.test(line));
         if (failure) {
           record.environmentError = failure;
-          states.push(record);
+          await finishState(record, fromIndex);
           continue;
         }
         if (!sweepLine) {
@@ -353,6 +435,7 @@ export async function main(argv = process.argv.slice(2)) {
             spec: contrastSpec,
             gateFor,
           });
+          contrast.consoleLines = session.consoleLines.slice(fromIndex);
           states.push(contrast);
           console.log(
             `design-verify: DESIGN.md contrast ${theme} - ` +
@@ -363,20 +446,71 @@ export async function main(argv = process.argv.slice(2)) {
           );
         }
         if (menuMode) {
-          const activationError = await activateMenu(session, route, config.sweepTimeoutMs);
-          if (activationError) {
-            record.environmentError = activationError;
-            states.push(record);
+          const activation = await activateMenu(session, route);
+          if (activation.error) {
+            // The item is not there, so no click opened anything; but the
+            // shell's own failure mark for an unknown screen (an empty id) is
+            // still this state's failure, not the activation's.
+            const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+            let marked;
+            if (read.error === undefined) {
+              const verdict = screenVerdict(
+                { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
+                menuRequest(null),
+              );
+              if (verdict.status === 'failed') marked = verdict.message;
+            }
+            record.environmentError = marked ?? activation.error;
+            await finishState(record, fromIndex);
             continue;
           }
-          await new Promise((r) => setTimeout(r, config.settleMs));
+          request = menuRequest(activation.extensionId);
         }
+        const verdict = await waitForScreen(session, request, {
+          fromIndex,
+          timeoutMs: config.sweepTimeoutMs,
+          label: route,
+        });
+        if (verdict.status === 'failed') {
+          record.environmentError = verdict.message;
+          await finishState(record, fromIndex);
+          continue;
+        }
+        // A page that failed is loaded again for the next width: currentKey
+        // stays unset on every path above.
         currentKey = pageKey;
+        pageRequest = request;
+        pageFromIndex = fromIndex;
+      } else {
+        // A width that reuses the page: its window starts at the width change.
+        pageFromIndex = session.consoleLines.length;
       }
 
       await session.setWidth(width);
       await new Promise((r) => setTimeout(r, config.settleMs));
-      const before = session.consoleLines.length;
+      // The screen state is read once more right before the sweep, at every
+      // width: a screen that failed after it opened is a failure of this
+      // state too, not only of the one that loaded the page.
+      const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+      if (read.error !== undefined) {
+        record.environmentError = `could not read the screen state: ${read.error}`;
+        currentKey = '';
+        await finishState(record, pageFromIndex);
+        continue;
+      }
+      const screen = screenVerdict(
+        { ...read.value, consoleLines: session.consoleLines.slice(pageFromIndex) },
+        pageRequest,
+      );
+      if (screen.status === 'failed') {
+        record.environmentError = screen.message;
+        // This page failed, so the next width loads its own page again rather
+        // than inherit the broken one and repeat its failure.
+        currentKey = '';
+        await finishState(record, pageFromIndex);
+        continue;
+      }
+
       const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
       const sweep = await session.evaluate('window.__frontxDesignDefects()', {
         awaitPromise: true,
@@ -389,34 +523,7 @@ export async function main(argv = process.argv.slice(2)) {
         waivers: waivers.waivers,
         coversState,
       });
-      record.consoleLines = session.consoleLines.slice(before);
-
-      if (config.screenshots) {
-        try {
-          const file = shotName(route, theme, width);
-          fs.writeFileSync(
-            path.join(config.outDir, file),
-            Buffer.from(await session.screenshot(), 'base64'),
-          );
-          record.screenshot = file;
-        } catch (error) {
-          record.screenshotError = error instanceof Error ? error.message : String(error);
-        }
-      }
-      states.push(record);
-      const count = record.findings?.length;
-      const undecided = record.needsReview?.length ?? 0;
-      const waivedCount = record.waived?.length ?? 0;
-      console.log(
-        `design-verify: ${route} ${theme} ${width}px - ` +
-          (record.environmentError
-            ? `ENVIRONMENT: ${record.environmentError}`
-            : count === 0 && undecided === 0
-              ? 'clean'
-              : `${count} finding(s)` + (undecided > 0 ? `, ${undecided} needing review` : '')) +
-          (waivedCount > 0 ? `, ${waivedCount} waived` : '') +
-          (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : ''),
-      );
+      await finishState(record, pageFromIndex);
     }
 
     // A theme whose every page failed to load was never probed: say so

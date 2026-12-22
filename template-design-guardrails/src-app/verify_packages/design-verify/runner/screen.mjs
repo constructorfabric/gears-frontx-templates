@@ -1,0 +1,218 @@
+/**
+ * Whether a state's page shows its screen, in the composed app the shell
+ * renders. Everything here is pure: the page expression is evaluated over
+ * CDP, the rest decides on what the page and the console gave back.
+ *
+ * The shell (template-shell src-app/app/mfe/MfeScreenContainer.tsx) holds the
+ * screen in a `[data-mfe-screen-container]` element. The mounted screen's host
+ * inside it carries `data-extension-id="<extension id>"`, and the screen is
+ * shown when the host's shadow root (or the host itself without one) holds a
+ * child that is not the style gate's parked sheet
+ * (`style[data-mfe-style-gate-sheet]`) and the host's nearest
+ * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`; without such a
+ * gate the content is enough. e2e/mountedScreen.ts (waitForRevealedScreen)
+ * decides the same way for the sample specs.
+ *
+ * A screen the shell could not load leaves a failure mark - on the container
+ * itself or on an element inside it: `data-frontx-screen-load-failed` holds
+ * the extension id (empty when none is known), `data-frontx-screen-load-stage`
+ * the stage (bootstrap, mount or styles) and `data-frontx-screen-load-message`
+ * a fixed text of that stage. The mark never carries the error itself, which
+ * may hold private data: the shell prints the error on the console, so the
+ * cause is read from there (see failureCause).
+ */
+
+/** The attribute naming the screen container the shell renders. */
+export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
+
+/** The attribute naming a mounted screen's host element. */
+export const EXTENSION_ID_ATTRIBUTE = 'data-extension-id';
+
+/** The sheet the shell's style watch parks in a shadow root while the gate is closed. */
+const GATE_SHEET_SELECTOR = 'style[data-mfe-style-gate-sheet]';
+
+/** The element whose `data-mfe-styles` says whether the fragment's stylesheets are in. */
+const GATE_ATTRIBUTE = 'data-mfe-style-gate';
+
+const FAILURE_ID_ATTRIBUTE = 'data-frontx-screen-load-failed';
+const FAILURE_STAGE_ATTRIBUTE = 'data-frontx-screen-load-stage';
+const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
+
+/**
+ * The page expression that reads the screen state. Returns
+ * `{container, failed, mounted, search, anyShadowRoot}`:
+ *
+ *   container     whether the page has the shell's screen container
+ *   failed        the failure mark as `{extensionId, stage, message}`, or null
+ *   mounted       the extension id of the shown screen's host, or null
+ *   search        the page's address query, which the router rewrites
+ *   anyShadowRoot whether any element on the page has a shadow root
+ *
+ * Deliberately free of `instanceof` and helpers: the runner evaluates it in
+ * the page, and the tests run it in a `vm` context over another realm's DOM.
+ */
+export const SCREEN_STATE_EXPRESSION = `(() => {
+  const container = document.querySelector('[${SCREEN_CONTAINER_ATTRIBUTE}]');
+  let failed = null;
+  if (container) {
+    const marked = [container, ...container.querySelectorAll('*')].find((el) =>
+      el.hasAttribute('${FAILURE_ID_ATTRIBUTE}'),
+    );
+    if (marked) {
+      failed = {
+        extensionId: marked.getAttribute('${FAILURE_ID_ATTRIBUTE}') ?? '',
+        stage: marked.getAttribute('${FAILURE_STAGE_ATTRIBUTE}') ?? '',
+        message: marked.getAttribute('${FAILURE_MESSAGE_ATTRIBUTE}') ?? '',
+      };
+    }
+  }
+  let mounted = null;
+  if (container) {
+    for (const host of container.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')) {
+      const root = host.shadowRoot ?? host;
+      if (!Array.from(root.children).some((child) => !child.matches('${GATE_SHEET_SELECTOR}'))) continue;
+      const gate = host.closest('[${GATE_ATTRIBUTE}]');
+      if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
+      mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
+      break;
+    }
+  }
+  return {
+    container: container !== null,
+    failed,
+    mounted,
+    search: location.search,
+    anyShadowRoot: Array.from(document.querySelectorAll('*')).some((el) => el.shadowRoot !== undefined && el.shadowRoot !== null),
+  };
+})()`;
+
+/**
+ * What the person asked the runner to show, read from the routes-mode address
+ * as they gave it - before any navigation, since the router rewrites the
+ * page's address. `screen` is the name from the `screen` query entry (the
+ * value is the name, then optional `;key=value` parameters), or null when the
+ * address names none. `isRoot` is true when the path part is empty or `/`.
+ *
+ * @param {string} route
+ * @returns {{mode: 'route', route: string, screen: string | null, isRoot: boolean}}
+ */
+export function screenRequest(route) {
+  const [pathPart, query = ''] = route.split('?');
+  const raw = new URLSearchParams(query).get('screen');
+  const screen = raw ? raw.split(';')[0] || null : null;
+  return { mode: 'route', route, screen, isRoot: pathPart === '' || pathPart === '/' };
+}
+
+/**
+ * The menu-mode request: the extension id of the clicked item, from its test
+ * id, or null when the item carries none.
+ *
+ * @param {string | null} extensionId
+ * @returns {{mode: 'menu', extensionId: string | null}}
+ */
+export function menuRequest(extensionId) {
+  return { mode: 'menu', extensionId };
+}
+
+/** The screen name the page's own query names, or null. @param {string} search */
+function searchNames(search) {
+  const raw = new URLSearchParams(search).get('screen');
+  return raw ? raw.split(';')[0] || null : null;
+}
+
+/**
+ * The console line the shell prints when a screen load fails, per stage. The
+ * mount line carries the extension id between the prefix and its colon.
+ */
+const FAILURE_CONSOLE_PREFIX = {
+  bootstrap: '[MFE Bootstrap] Failed to bootstrap MFE:',
+  mount: '[MFE Bootstrap] Failed to load screen',
+  styles: '[MFE Bootstrap] Failed to load the styles of a screen',
+};
+
+/**
+ * The error behind a failure mark: the last console line of this page load
+ * that carries the shell's prefix for the mark's stage, its first line
+ * without the prefix. With no such line, the mark's own message. The mark
+ * never carries the error, so the console is the only place the cause lives.
+ *
+ * @param {{extensionId: string, stage: string, message: string}} mark
+ * @param {string[]} consoleLines the console lines of this page load
+ * @returns {string}
+ */
+export function failureCause(mark, consoleLines) {
+  const prefix = FAILURE_CONSOLE_PREFIX[mark.stage] ?? '';
+  for (let i = consoleLines.length - 1; i >= 0; i -= 1) {
+    const line = consoleLines[i];
+    const at = prefix === '' ? -1 : line.indexOf(prefix);
+    if (at === -1) continue;
+    // The mount prefix ends before the id it names; the cause starts after
+    // the colon that closes it.
+    const colon = mark.stage === 'mount' ? line.indexOf(':', at + prefix.length) : line.length - 1;
+    if (colon === -1) continue;
+    const rest = mark.stage === 'mount' ? line.slice(colon + 1) : line.slice(at + prefix.length);
+    return rest.trim().split('\n')[0].trim();
+  }
+  return mark.message ?? '';
+}
+
+/**
+ * Why a screen is not shown, or whether it is. Decides on one read of the
+ * page (`SCREEN_STATE_EXPRESSION`) plus the console lines of this page load,
+ * and the request (`screenRequest` or `menuRequest`).
+ *
+ *   open     the page shows what was asked for; the state may be swept
+ *   waiting  nothing decided yet; the caller may poll and try again
+ *   failed   a failure mark, or an address that can name no screen
+ *
+ * A failure mark wins over everything: a screen that failed after it opened
+ * is still a failure. In menu mode only a mark for the clicked item, or one
+ * whose item is unknown, counts - the page's first screen may have failed on
+ * its own, which is not the clicked screen's failure.
+ *
+ * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
+ *   mounted: string | null, search: string, anyShadowRoot: boolean, consoleLines?: string[]}} read
+ * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
+ *   | {mode: 'menu', extensionId: string | null}} request
+ * @returns {{status: 'open' | 'waiting' | 'failed', message?: string}}
+ */
+export function screenVerdict(read, request) {
+  const mark = read.failed;
+  if (mark) {
+    const id = mark.extensionId ?? '';
+    const counts =
+      request.mode === 'route' ||
+      (request.extensionId === null ? id === '' : id === '' || id === request.extensionId);
+    if (counts) {
+      const known = id ? `, ${id}` : '';
+      return {
+        status: 'failed',
+        message: `screen failed to load (${mark.stage}${known}): ${failureCause(mark, read.consoleLines ?? [])}`,
+      };
+    }
+  }
+  if (!read.container) {
+    // A project without this shell has no container to read: routes mode
+    // measures the page as today, menu mode falls back to a mounted shadow
+    // root, which is what its old wait looked for.
+    if (request.mode === 'route') return { status: 'open' };
+    return read.anyShadowRoot ? { status: 'open' } : { status: 'waiting' };
+  }
+  if (request.mode === 'route') {
+    if (request.screen === null) {
+      if (!request.isRoot) {
+        return {
+          status: 'failed',
+          message: `the address "${request.route}" names no screen; a screen's address is "/?screen=<name>"`,
+        };
+      }
+      return read.mounted !== null ? { status: 'open' } : { status: 'waiting' };
+    }
+    const named = searchNames(read.search);
+    return read.mounted !== null && named === request.screen ? { status: 'open' } : { status: 'waiting' };
+  }
+  if (request.extensionId === null) {
+    return read.mounted !== null ? { status: 'open' } : { status: 'waiting' };
+  }
+  return read.mounted === request.extensionId ? { status: 'open' } : { status: 'waiting' };
+}

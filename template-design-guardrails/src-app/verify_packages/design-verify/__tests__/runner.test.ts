@@ -44,6 +44,7 @@ import {
 } from '../runner/chrome.mjs';
 import { CdpSession } from '../runner/cdp.mjs';
 import { isUrlReachable, startServer } from '../runner/server.mjs';
+import { SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
 
 // The CLI's own wiring up to the first browser or server step: every input
 // it cannot honour exits 2 before the server wait and the Chrome lookup. A
@@ -1506,5 +1507,362 @@ describe('baseline diff shared by both runners', () => {
     }
     expect(exitCode(renderReport, { failOnFindings: true }, renderDiff)).toBe(1);
     expect(exitCode(renderReport, { failOnFindings: true }, { ...renderDiff, new: [] })).toBe(0);
+  });
+});
+
+// Whether a state's page shows its screen. The page expression is what the
+// runner evaluates over CDP; e2e/mountedScreen.ts (waitForRevealedScreen)
+// decides the same way, so the two stay one definition of "shown".
+describe('screen state', () => {
+  type Host = {
+    id: string;
+    reveal?: boolean;
+    shadow?: boolean;
+    gate?: 'applied' | 'pending' | 'none';
+  };
+  type Mark = { on: 'container' | 'inside'; extensionId?: string; stage?: string; message?: string };
+
+  // A DOM good enough for SCREEN_STATE_EXPRESSION: elements with attributes,
+  // children, a shadow root and parents, matching only the selector forms the
+  // expression uses (a tag, a tag with one attribute, a bare attribute). A
+  // querySelectorAll never descends into a shadow root, as in a real page;
+  // `anyShadowRoot` reads the shadowRoot property off the hosts themselves.
+  type FakeElement = {
+    tag: string;
+    attributes: Record<string, string>;
+    children: FakeElement[];
+    parent: FakeElement | null;
+    shadowRoot: FakeElement | null;
+    hasAttribute(name: string): boolean;
+    getAttribute(name: string): string | null;
+    matches(selector: string): boolean;
+    closest(selector: string): FakeElement | null;
+    querySelectorAll(selector: string): FakeElement[];
+  };
+
+  const matchesSelector = (node: FakeElement, selector: string): boolean => {
+    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)\])?$/.exec(selector);
+    if (!parts) throw new Error(`the test DOM cannot match the selector ${selector}`);
+    const [, tag, attribute] = parts;
+    if (tag !== undefined && node.tag !== tag) return false;
+    if (attribute !== undefined && !(attribute in node.attributes)) return false;
+    return true;
+  };
+
+  function el(tag: string, attributes: Record<string, string> = {}, children: FakeElement[] = []): FakeElement {
+    const node: FakeElement = {
+      tag,
+      attributes,
+      children,
+      parent: null,
+      shadowRoot: null,
+      hasAttribute: (name) => name in node.attributes,
+      getAttribute: (name) => (name in node.attributes ? node.attributes[name] : null),
+      matches: (selector) => matchesSelector(node, selector),
+      closest(selector) {
+        for (let at: FakeElement | null = node; at !== null; at = at.parent) {
+          if (matchesSelector(at, selector)) return at;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const descendants: FakeElement[] = [];
+        const walk = (at: FakeElement) => {
+          for (const child of at.children) {
+            descendants.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return selector === '*' ? descendants : descendants.filter((at) => matchesSelector(at, selector));
+      },
+    };
+    for (const child of children) child.parent = node;
+    return node;
+  }
+
+  /** Attaches a child in the light DOM, where the parent link is what makes it a child. */
+  const append = (parent: FakeElement, child: FakeElement) => {
+    child.parent = parent;
+    parent.children.push(child);
+  };
+
+  /** A page with the shell's screen container, its hosts, and an optional failure mark. */
+  function screenDom({
+    hosts = [],
+    mark,
+    search = '',
+    strayShadow = false,
+    container = true,
+  }: {
+    hosts?: Host[];
+    mark?: Mark;
+    search?: string;
+    strayShadow?: boolean;
+    container?: boolean;
+  }): { document: object; location: object } {
+    const body = el('body');
+    if (container) {
+      const box = el('div', { 'data-mfe-screen-container': '' });
+      append(body, box);
+      for (const host of hosts) {
+        let parent: FakeElement = box;
+        if (host.gate !== 'none') {
+          const gate = el('div', {
+            'data-mfe-style-gate': '',
+            'data-mfe-styles': host.gate === 'pending' ? 'pending' : 'applied',
+          });
+          append(box, gate);
+          parent = gate;
+        }
+        const element = el('div', { 'data-extension-id': host.id });
+        append(parent, element);
+        if (host.shadow) {
+          const child = host.reveal ? el('div') : el('style', { 'data-mfe-style-gate-sheet': '' });
+          element.shadowRoot = el('#shadow-root', {}, [child]);
+        } else if (host.reveal) {
+          append(element, el('div'));
+        }
+      }
+      if (mark) {
+        const marked = el('div', {
+          'data-frontx-screen-load-failed': mark.extensionId ?? '',
+          'data-frontx-screen-load-stage': mark.stage ?? '',
+          'data-frontx-screen-load-message': mark.message ?? '',
+        });
+        if (mark.on === 'container') {
+          append(box, marked);
+        } else {
+          const holder = el('div');
+          append(holder, marked);
+          append(box, holder);
+        }
+      }
+    }
+    if (strayShadow) {
+      const stray = el('div');
+      stray.shadowRoot = el('#shadow-root', {}, [el('div')]);
+      append(body, stray);
+    }
+    const all: FakeElement[] = [];
+    const walk = (node: FakeElement) => {
+      all.push(node);
+      for (const child of node.children) walk(child);
+    };
+    walk(body);
+    const found = (selector: string) => (selector === '*' ? all : all.filter((node) => matchesSelector(node, selector)));
+    return {
+      document: {
+        querySelector: (selector: string) => found(selector)[0] ?? null,
+        querySelectorAll: (selector: string) => found(selector),
+      },
+      location: { search },
+    };
+  }
+
+  const evaluate = (page: ReturnType<typeof screenDom>) =>
+    JSON.parse(
+      JSON.stringify(
+        vm.runInNewContext(SCREEN_STATE_EXPRESSION, {
+          document: page.document,
+          location: page.location,
+        }),
+      ),
+    );
+
+  it('reads the revealed screen of the container, the failure mark, the address and the shadow roots', () => {
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, reveal: true, gate: 'applied' }],
+      mark: { on: 'container', extensionId: 'orders', stage: 'styles', message: 'the mark' },
+      search: '?screen=orders',
+    });
+    expect(evaluate(doc)).toEqual({
+      container: true,
+      failed: { extensionId: 'orders', stage: 'styles', message: 'the mark' },
+      mounted: 'orders',
+      search: '?screen=orders',
+      anyShadowRoot: true,
+    });
+  });
+
+  it('takes content in the shadow root as the shown screen only when the gate opened', () => {
+    const open = screenDom({ hosts: [{ id: 'orders', shadow: true, reveal: true, gate: 'applied' }] });
+    expect(evaluate(open).mounted).toBe('orders');
+    const closed = screenDom({ hosts: [{ id: 'orders', shadow: true, reveal: true, gate: 'pending' }] });
+    expect(evaluate(closed).mounted).toBeNull();
+    // The sheet the style watch parks in a closed shadow root is not content.
+    const sheetOnly = screenDom({ hosts: [{ id: 'orders', shadow: true, reveal: false, gate: 'applied' }] });
+    expect(evaluate(sheetOnly).mounted).toBeNull();
+    // A host without a shadow root shows its own children.
+    const bare = screenDom({ hosts: [{ id: 'orders', shadow: false, reveal: true, gate: 'applied' }] });
+    expect(evaluate(bare).mounted).toBe('orders');
+  });
+
+  it('takes content as the shown screen when no style gate is around the host', () => {
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, reveal: true, gate: 'none' }] });
+    expect(evaluate(doc).mounted).toBe('orders');
+  });
+
+  it('reads a failure mark on an element inside the container too', () => {
+    const doc = screenDom({
+      mark: { on: 'inside', stage: 'bootstrap', message: 'the mark' },
+    });
+    const read = evaluate(doc);
+    expect(read.failed).toEqual({ extensionId: '', stage: 'bootstrap', message: 'the mark' });
+    expect(read.mounted).toBeNull();
+  });
+
+  it('reads a page without the shell container as such, keeping other shadow roots visible', () => {
+    const doc = screenDom({ container: false, strayShadow: true, search: '?screen=orders' });
+    expect(evaluate(doc)).toEqual({
+      container: false,
+      failed: null,
+      mounted: null,
+      search: '?screen=orders',
+      anyShadowRoot: true,
+    });
+  });
+
+  it('keeps the first revealed host when several are mounted', () => {
+    const doc = screenDom({
+      hosts: [
+        { id: 'first', shadow: false, reveal: true, gate: 'none' },
+        { id: 'second', shadow: false, reveal: true, gate: 'none' },
+      ],
+    });
+    expect(evaluate(doc).mounted).toBe('first');
+  });
+
+  describe('screenRequest', () => {
+    it('reads the screen name and the root from the address as the person gave it', () => {
+      expect(screenRequest('/')).toEqual({ mode: 'route', route: '/', screen: null, isRoot: true });
+      expect(screenRequest('')).toEqual({ mode: 'route', route: '', screen: null, isRoot: true });
+      expect(screenRequest('/?screen=orders;tab=open')).toEqual({
+        mode: 'route',
+        route: '/?screen=orders;tab=open',
+        screen: 'orders',
+        isRoot: true,
+      });
+      expect(screenRequest('/?screen=orders')).toEqual({
+        mode: 'route',
+        route: '/?screen=orders',
+        screen: 'orders',
+        isRoot: true,
+      });
+      expect(screenRequest('/login')).toEqual({ mode: 'route', route: '/login', screen: null, isRoot: false });
+      expect(screenRequest('/login?other=1')).toEqual({
+        mode: 'route',
+        route: '/login?other=1',
+        screen: null,
+        isRoot: false,
+      });
+      expect(screenRequest('/?other=1')).toEqual({ mode: 'route', route: '/?other=1', screen: null, isRoot: true });
+      // A value that only carries parameters names no screen.
+      expect(screenRequest('/?screen=;tab=open').screen).toBeNull();
+    });
+  });
+
+  describe('screenVerdict', () => {
+    const read = (over: object) => ({
+      container: true,
+      failed: null,
+      mounted: null,
+      search: '',
+      anyShadowRoot: false,
+      consoleLines: [] as string[],
+      ...over,
+    });
+    const BOOTSTRAP_LINE = 'error: [MFE Bootstrap] Failed to bootstrap MFE: TypeError: no registry';
+    const MOUNT_LINE = 'error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone\n    at mount';
+
+    it('fails on a failure mark, with the last console line of that stage as the cause', () => {
+      const verdict = screenVerdict(
+        read({
+          failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' },
+          consoleLines: ['error: before', MOUNT_LINE, 'error: after'],
+        }),
+        screenRequest('/?screen=orders'),
+      );
+      expect(verdict).toEqual({
+        status: 'failed',
+        message: 'screen failed to load (mount, orders): TypeError: gone',
+      });
+    });
+
+    it('keeps the last matching line and only its first line, without the prefix', () => {
+      const verdict = screenVerdict(
+        read({
+          failed: { extensionId: 'orders', stage: 'bootstrap', message: 'the mark' },
+          consoleLines: [BOOTSTRAP_LINE, 'error: [MFE Bootstrap] Failed to bootstrap MFE: first\nsecond\nthird'],
+        }),
+        screenRequest('/'),
+      );
+      expect(verdict.message).toBe('screen failed to load (bootstrap, orders): first');
+    });
+
+    it('falls back to the mark message when the console carries no line of that stage', () => {
+      const verdict = screenVerdict(
+        read({ failed: { extensionId: 'orders', stage: 'styles', message: 'the mark text' } }),
+        screenRequest('/?screen=orders'),
+      );
+      expect(verdict.message).toBe('screen failed to load (styles, orders): the mark text');
+    });
+
+    it('finds the mount cause even when the mark carries no extension id', () => {
+      const verdict = screenVerdict(
+        read({
+          failed: { extensionId: '', stage: 'mount', message: 'the mark' },
+          consoleLines: [MOUNT_LINE],
+        }),
+        screenRequest('/'),
+      );
+      expect(verdict.message).toBe('screen failed to load (mount): TypeError: gone');
+    });
+
+    it('fails an address that names no screen and is not the root', () => {
+      expect(screenVerdict(read({}), screenRequest('/login'))).toEqual({
+        status: 'failed',
+        message: 'the address "/login" names no screen; a screen\'s address is "/?screen=<name>"',
+      });
+    });
+
+    it('opens the root and a named screen only when the page shows them', () => {
+      const request = screenRequest('/?screen=orders');
+      expect(screenVerdict(read({ mounted: 'orders', search: '?screen=orders' }), request)).toEqual({ status: 'open' });
+      // Mounted, but the address the page settled on names another screen.
+      expect(screenVerdict(read({ mounted: 'orders', search: '?screen=other' }), request)).toEqual({ status: 'waiting' });
+      expect(screenVerdict(read({ mounted: null, search: '?screen=orders' }), request)).toEqual({ status: 'waiting' });
+      expect(screenVerdict(read({ mounted: 'orders' }), screenRequest('/'))).toEqual({ status: 'open' });
+      expect(screenVerdict(read({}), screenRequest('/'))).toEqual({ status: 'waiting' });
+    });
+
+    it('opens a page without the shell container: always in routes mode, with a shadow root in menu mode', () => {
+      const bare = read({ container: false });
+      expect(screenVerdict(bare, screenRequest('/?screen=orders')).status).toBe('open');
+      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest('orders')).status).toBe('open');
+      expect(screenVerdict(bare, menuRequest('orders')).status).toBe('waiting');
+    });
+
+    it('opens menu mode when the clicked item is the mounted screen', () => {
+      expect(screenVerdict(read({ mounted: 'orders' }), menuRequest('orders'))).toEqual({ status: 'open' });
+      expect(screenVerdict(read({ mounted: 'other' }), menuRequest('orders')).status).toBe('waiting');
+      expect(screenVerdict(read({ mounted: null }), menuRequest('orders')).status).toBe('waiting');
+      // An item whose test id carries no extension id: any shown screen counts.
+      expect(screenVerdict(read({ mounted: 'other' }), menuRequest(null))).toEqual({ status: 'open' });
+      expect(screenVerdict(read({}), menuRequest(null)).status).toBe('waiting');
+    });
+
+    it('counts a menu-mode mark only for the clicked item or for an unknown item', () => {
+      // The page's first screen may have failed on its own; that is not the clicked screen's failure.
+      const other = read({ failed: { extensionId: 'other', stage: 'mount', message: 'the mark' }, consoleLines: [MOUNT_LINE] });
+      expect(screenVerdict(other, menuRequest('orders')).status).toBe('waiting');
+      const unknown = read({ failed: { extensionId: '', stage: 'bootstrap', message: 'the mark' }, consoleLines: [BOOTSTRAP_LINE] });
+      expect(screenVerdict(unknown, menuRequest('orders')).status).toBe('failed');
+      const clicked = read({ failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' }, consoleLines: [MOUNT_LINE] });
+      expect(screenVerdict(clicked, menuRequest('orders')).status).toBe('failed');
+      // With no clicked id at all, only an unknown-item mark counts.
+      expect(screenVerdict(other, menuRequest(null)).status).toBe('waiting');
+      expect(screenVerdict(unknown, menuRequest(null)).status).toBe('failed');
+    });
   });
 });
