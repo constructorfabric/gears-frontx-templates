@@ -239,11 +239,11 @@
   min-inline-size: 0;
 }
 
-/* A metric card: the headline value with its trend and caption on top, the sparkline taking the room left. */
+/* A metric card: the headline value with its trend and caption on top, the sparkline taking the room left. The spaces over
+   and under the sparkline are tracks that give way in a low card, not gaps, so a card whose head fits does not scroll for them. */
 .metric {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: var(--space-2);
+  grid-template-rows: auto minmax(0, var(--space-2)) minmax(0, 1fr) minmax(0, var(--space-2)) auto;
   flex: 1;
   min-block-size: 0;
   /* The sparkline takes only the room the number leaves; nothing draws past the card, and a head and foot taller than a low card scroll. */
@@ -268,12 +268,13 @@
 }
 
 .spark {
+  grid-row: 3;
   min-block-size: 0;
 }
 
 /* A card's foot link: the last row of the card, under the sparkline or the room it leaves; a long text wraps. */
 .cardFoot {
-  grid-row: 3;
+  grid-row: 5;
   margin: 0;
   min-inline-size: 0;
   overflow-wrap: anywhere;
