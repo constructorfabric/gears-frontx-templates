@@ -61,13 +61,16 @@ export function checkFunnel(data: FunnelData): string | null {
 
 /**
  * The conversion of each stage, its value over the previous stage's value: undefined for the first stage, which has
- * none, and null where there is no share to show (either value null, or a previous value of 0).
+ * none, and null where there is no share to show (either value null, a previous value of 0, or a share beyond
+ * the largest number).
  */
 function conversionsOf(stages: FunnelData['stages']): Array<number | null | undefined> {
   return stages.map((stage, index) => {
     if (index === 0) return undefined;
     const previous = stages[index - 1].value;
-    return stage.value === null || previous === null || previous === 0 ? null : (stage.value || 0) / previous;
+    if (stage.value === null || previous === null || previous === 0) return null;
+    const share = (stage.value || 0) / previous;
+    return Number.isFinite(share) ? share : null;
   });
 }
 
@@ -113,8 +116,7 @@ export function FunnelChart({
   const valueLabels = render.value_labels ?? 'auto';
   const conversions = conversionsOf(stages);
   const valueOf = (value: number | null) => (value === null ? HYPHEN : formatValue(value || 0, value_format, locale));
-  // A share beyond the largest number is no share to show either: formatValue leaves it empty.
-  const conversionOf = (share: number | null | undefined) => (share === undefined ? '' : (share !== null && formatValue(share, { value_type: 'percent' }, locale)) || HYPHEN);
+  const conversionOf = (share: number | null | undefined) => (share === undefined ? '' : share === null ? HYPHEN : formatValue(share, { value_type: 'percent' }, locale));
 
   const compact = isCompact(height);
   const { textAt, bar } = funnelLayout(list.height, stages.length);
