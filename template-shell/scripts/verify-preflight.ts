@@ -297,9 +297,14 @@ export async function viteConfigPort(root: string): Promise<number | undefined> 
         reject(new Error(`the process that loads it ended with ${signal ?? `code ${code}`}`));
         return;
       }
-      const { port, cause } = JSON.parse(answer) as { port?: string; cause?: string };
-      if (cause !== undefined) reject(new Error(cause));
-      else resolve(port === undefined ? undefined : Number(port));
+      try {
+        const { port, cause } = JSON.parse(answer) as { port?: string; cause?: string };
+        if (cause !== undefined) reject(new Error(cause));
+        else resolve(port === undefined ? undefined : Number(port));
+      } catch {
+        // Thrown from this handler, the error would end the command. The parser's message would quote what was written.
+        reject(new Error('the config, or something it loads, wrote to descriptor 3, which is reserved for the answer'));
+      }
     });
   });
 }

@@ -441,6 +441,10 @@ describe('viteConfigPort', () => {
       [`setTimeout(() => { throw new Error('second'); });\nthrow new Error('x'.repeat(1_000_000) + 'end of a long cause');\n`, 'xend of a long cause'],
       // Nothing is left to wait for, and the pipe to this process must not count as something.
       ['await new Promise(() => {});\n', 'the process that loads it ended with code 13'],
+      [
+        "import { writeSync } from 'node:fs';\nwriteSync(3, 'junk\\n');\nexport default { server: { port: 5630 } };\n",
+        'the config, or something it loads, wrote to descriptor 3, which is reserved for the answer',
+      ],
     ];
     for (const [config, cause] of causes) {
       await withViteConfig(config, async (dir) => {
@@ -560,14 +564,17 @@ describe('viteConfigPort', () => {
     const config = `${WRITE_PID}setInterval(() => {}, 1000);\nawait new Promise(() => {});\n`;
     await withViteConfig(config, async (dir) => {
       // With a message channel of its own, as under a runner that forks: the reader must not take it over.
-      const parentScript = `import { viteConfigPort } from ${JSON.stringify(PREFLIGHT)}; await viteConfigPort(process.argv[1]);`;
-      const parent = spawn(
-        process.execPath,
-        ['--import', TSX_LOADER, '--input-type=module', '-e', parentScript, dir],
-        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
-      );
+      // A file and not `-e`: a reader that inherits the Node options of its parent would run an `-e` script again, without end.
+      const parentScript = join(dir, 'parent.mjs');
+      writeFileSync(parentScript, `import { viteConfigPort } from ${JSON.stringify(PREFLIGHT)};\nawait viteConfigPort(process.argv[2]);\n`);
+      const parent = spawn(process.execPath, ['--import', TSX_LOADER, parentScript, dir], {
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      });
       try {
-        await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), { timeout: COLD_START_TIMEOUT_MS });
+        // Half of the test's own limit, so that this check fails first and names the cause.
+        await vi.waitFor(() => expect(existsSync(join(dir, 'pid')), 'the config was never loaded').toBe(true), {
+          timeout: COLD_START_TIMEOUT_MS / 2,
+        });
       } finally {
         parent.kill('SIGKILL');
       }
