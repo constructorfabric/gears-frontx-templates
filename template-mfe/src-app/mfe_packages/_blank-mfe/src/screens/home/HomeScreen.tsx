@@ -35,7 +35,6 @@ interface HomeScreenProps {
  * - A component from @gears-frontx/ui-kit, styled from its design tokens
  *
  * Replace the heading and the paragraph with the real screen; keep the wiring.
- * `scaffold.json` beside this file lists the values that change in a copy.
  */
 export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
