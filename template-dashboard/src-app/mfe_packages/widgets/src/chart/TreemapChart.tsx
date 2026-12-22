@@ -386,8 +386,9 @@ export function TreemapChart({
   const roving = (grouped ? groups.flatMap((group) => group.tiles) : flat).filter((tile) => hasRoom(tile.box));
   // Left and Right move the hold to the previous and the next tile of the set, Up and Down to the nearest tile
   // above and below, Home and End to the first and the last, and the focus follows the hold, which opens the
-  // tile's tooltip.
+  // tile's tooltip. With Alt, Ctrl or Meta held the key is a shortcut of the browser (Alt+Left goes back) and stays with it.
   const onTileKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const key = event.key;
     if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
     const at = Number((event.target as HTMLElement).getAttribute('data-tile'));
