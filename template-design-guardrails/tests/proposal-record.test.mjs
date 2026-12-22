@@ -1940,3 +1940,35 @@ describe('the Kit version of the record', () => {
     }
   });
 });
+
+describe('the Kit version of the bundled example records', () => {
+  // template-shell/package.json pins the kit the examples were drawn with: every bundled record names that pin, so
+  // a kit update that moves the pin cannot leave a record behind.
+  const pin = JSON.parse(readText(path.join(here, '../../template-shell/package.json'))).dependencies['@gears-frontx/ui-kit'];
+  const records = readdirSync(path.join(skill, 'assets/proposals')).flatMap((page) => {
+    const dir = path.join(skill, 'assets/proposals', page);
+    return ['CHOICE.selected.md', ...readdirSync(dir).filter((n) => /^r\d+$/.test(n)).map((n) => `${n}/CHOICE.md`)]
+      .filter((n) => existsSync(path.join(dir, n)))
+      .map((n) => [`${page}/${n}`, readText(path.join(dir, n))]);
+  });
+  const kitFindings = (text) => check.checkChoice(text, { options: null }).filter((f) => f.includes('Kit version'));
+
+  it('holds the six records the skill ships', () => {
+    expect(records.map(([name]) => name).sort()).toEqual([
+      'account-settings/r1/CHOICE.md',
+      'docs-redesign/r1/CHOICE.md',
+      'invite-teammate/r1/CHOICE.md',
+      'team-tasks/CHOICE.selected.md',
+      'team-tasks/r1/CHOICE.md',
+      'team-tasks/r2/CHOICE.md',
+    ]);
+  });
+
+  it('names the pinned version in every one of them, in the form the check takes', () => {
+    for (const [name, text] of records) {
+      const value = /^- Kit version: (.*)$/m.exec(text)?.[1];
+      expect(value, name).toBe(`@gears-frontx/ui-kit ${pin}`);
+      expect(kitFindings(text), name).toEqual([]);
+    }
+  });
+});
