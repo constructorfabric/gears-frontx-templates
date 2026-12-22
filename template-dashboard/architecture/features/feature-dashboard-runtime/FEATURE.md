@@ -409,7 +409,7 @@ The triggers, by level:
 1. [ ] - `p2` - Read both values: in an MFE, through the bridge's `getProperty`; in a single-page application, from the application. On a mount, read the current values; on a change, take the new value from the subscription. - `inst-dr-publish-read`
 2. [ ] - `p2` - Map the host theme id to the light or dark scope of `@gears-frontx/ui-kit` for the root's own chrome: the cell frame, the loaders, the overlay, and the close button. - `inst-dr-publish-map`
 3. [ ] - `p2` - Localize the root's own text for the host language. - `inst-dr-publish-localize`
-4. [ ] - `p2` - Publish both values unchanged on the `widgets` domain, updating the shared property. - `inst-dr-publish-update`
+4. [ ] - `p2` - Publish unchanged on the `widgets` domain each of the two values that differs from the one the domain last accepted, updating its shared property. - `inst-dr-publish-update`
 5. [ ] - `p2` - On every mount, both values are on the domain before any extension mounts or mounts again, because every widget entry requires them; FrontX does not replay property updates when a bridge is activated again, so a change made while the root was unmounted reaches the domain through this republication. - `inst-dr-publish-before-mount`
 6. [ ] - `p2` - **RETURN**. A change sends no action, no loader shows again, and nothing is remounted. - `inst-dr-publish-return`
 
