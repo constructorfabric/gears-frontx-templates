@@ -189,8 +189,14 @@ function closeTopLayerContent(root: ShadowRoot): void {
 }
 
 export interface MfeStylesWatchOptions {
-  /** Told the state once at the start and each time it changes. */
-  readonly onState?: (state: MfeStylesState) => void;
+  /**
+   * Told the state once at the start and each time it changes. In the
+   * `failed` state the second argument holds the addresses of the sheets that
+   * did not arrive - the ones that failed, and, once the bound has passed, the
+   * ones still on their way - as the watch read them from the links; a style
+   * element's failed `@import` has no address and names nothing here.
+   */
+  readonly onState?: (state: MfeStylesState, failedSheetAddresses: string[]) => void;
   /** The bound in milliseconds; `MFE_STYLES_BOUND_MS` unless a test sets it. */
   readonly boundMs?: number;
 }
@@ -546,6 +552,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // What did not arrive, for the console line a failure writes.
     const failedSources: string[] = [];
     const pendingSources: string[] = [];
+    // The addresses of the same sheets, for the failure report: links only, a
+    // style element's `@import` carries none.
+    const failedSheetAddresses: string[] = [];
+    const pendingSheetAddresses: string[] = [];
     for (const host of hosts) {
       const root = host.shadowRoot;
       if (root === null) continue;
@@ -566,9 +576,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         if (reading === 'failed') {
           failed = true;
           failedSources.push(link.href);
+          failedSheetAddresses.push(link.href);
         } else if (reading === 'pending') {
           pending = true;
           pendingSources.push(link.href);
+          pendingSheetAddresses.push(link.href);
         }
       }
       // Style elements: the ones the framework clones from the host
@@ -665,7 +677,12 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         ];
         console.warn(`[mfeStyleWatch] a fragment stays hidden: its stylesheets did not load: ${missing.join(', ')}`);
       }
-      options.onState?.(state);
+      options.onState?.(
+        state,
+        state === 'failed'
+          ? [...failedSheetAddresses, ...(boundPassed ? pendingSheetAddresses : [])]
+          : [],
+      );
     }
   }
 

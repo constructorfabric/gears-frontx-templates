@@ -115,6 +115,10 @@ class ScreenDomainImpl extends ExtensionDomainImplementation {
           const subject = p?.subject;
           if (mount === this.latestMount && typeof subject === 'string') {
             screenLoadFailure.report(subject, readHistoryIntent(p), visit);
+            // The page mark and the card carry no cause: an error may hold an
+            // address with a secret or application data. The console is where
+            // the cause is named, once, for the mount this shell reports.
+            console.error(`[MFE Bootstrap] Failed to load screen ${subject}:`, error);
           }
           throw error;
         }

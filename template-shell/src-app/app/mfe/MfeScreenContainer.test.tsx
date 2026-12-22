@@ -396,6 +396,100 @@ describe('MfeScreenContainer', () => {
       }
     });
 
+    it('logs the cause of a failed screen gate once, with the sheet addresses without their query and hash', async () => {
+      vi.useFakeTimers();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        render(<MfeScreenContainer />);
+        await settleBootstrap();
+        const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+        await act(async () => {
+          mountFragment(slot, ['/assets/missing.css?token=secret#frag']);
+        });
+        // The bound passes without the sheet: the gate fails, and the bound
+        // names the sheet that never arrived.
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const [cause, ...addresses] = errorSpy.mock.calls[0];
+        expect(cause).toBe('[MFE Bootstrap] Failed to load the styles of a screen');
+        expect(addresses).toHaveLength(1);
+        expect(String(addresses[0])).toContain('/assets/missing.css');
+        // The address may hold a secret: the log names the sheet without its
+        // query and hash.
+        expect(String(addresses[0])).not.toContain('token=secret');
+        expect(String(addresses[0])).not.toContain('frag');
+
+        // The failure stands: no second line while nothing changes.
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('logs a failed screen gate without addresses when the watch knows none', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      // A style element whose import failed: the watch knows that an import
+      // did not arrive, and no address of it.
+      let style: HTMLStyleElement;
+      await act(async () => {
+        const host = document.createElement('div');
+        const root = host.attachShadow({ mode: 'open' });
+        style = document.createElement('style');
+        style.textContent = '@import url("/assets/x.css");';
+        root.appendChild(style);
+        slot.appendChild(host);
+      });
+      await act(async () => {
+        style!.dispatchEvent(new Event('error'));
+      });
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith('[MFE Bootstrap] Failed to load the styles of a screen');
+    });
+
+    it('the modal gate logs nothing when its stylesheets fail', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const MODAL_ID =
+        'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.example.modals.terms.v1';
+      app.mfeRegistry = {
+        getExtensionsForDomain: (domainId: string) =>
+          domainId === POPUP_DOMAIN_ID
+            ? [{ id: MODAL_ID, presentation: { label: 'Terms of use', size: 'medium', cancelable: false } }]
+            : [],
+        executeActionsChain: vi.fn(),
+      } as never;
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { modalState } = await import('./modalDomain');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(popupSlot, ['/assets/missing.css']);
+        modalState.set(MODAL_ID);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+      within(screen.getByRole('dialog')).getByRole('alert');
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
     it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
       const MODAL_ID =
         'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.example.modals.terms.v1';
