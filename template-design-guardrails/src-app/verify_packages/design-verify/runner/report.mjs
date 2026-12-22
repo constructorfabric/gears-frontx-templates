@@ -372,9 +372,11 @@ const EVIDENCE_LINE_COUNT = 3;
  * The uncaught exceptions and console errors of one state's console window,
  * in the order the page printed them, at most 3 lines and 300 characters
  * each, control characters escaped so a multi-line stack stays one printable
- * line. Evidence for an environment failure: its message names what the run
- * could not do, these lines say what the page itself reported while it
- * failed.
+ * line. The last ones are kept: a width that reuses its page carries the
+ * load's errors in its window too, and the error that just happened at this
+ * state is the one an environment failure is about. Evidence for an
+ * environment failure: its message names what the run could not do, these
+ * lines say what the page itself reported while it failed.
  *
  * @param {string[]} consoleLines
  * @returns {string[]}
@@ -382,7 +384,7 @@ const EVIDENCE_LINE_COUNT = 3;
 export function errorEvidence(consoleLines) {
   return consoleLines
     .filter((line) => ERROR_LINE.test(line))
-    .slice(0, EVIDENCE_LINE_COUNT)
+    .slice(-EVIDENCE_LINE_COUNT)
     .map((line) => line.slice(0, EVIDENCE_LINE_MAX).replace(CONTROL_CHARACTER, escapeControl));
 }
 

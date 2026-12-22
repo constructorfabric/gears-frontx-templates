@@ -137,13 +137,17 @@ async function activateMenu(session, label) {
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{fromIndex: number, timeoutMs: number, label?: string, noShell?: boolean}} timing
- *   `fromIndex`: the first console line of this page load, where the failure
- *   cause is read from; `label`: the clicked menu item, for the menu timeout;
- *   `noShell`: the loaded page was already accepted without the shell
+ * @param {{timeoutMs: number, label?: string, noShell?: boolean,
+ *   consoleLines?: () => string[]}} timing
+ *   `consoleLines`: the console lines this state's evidence covers, where the
+ *   failure cause is read from (runner/cli.mjs consoleWindow); the whole
+ *   session console when not given; `label`: the clicked menu item, for the
+ *   menu timeout; `noShell`: the loaded page was already accepted without the
+ *   shell
  * @returns {Promise<ReturnType<typeof screenVerdict>>}
  */
-export async function waitForScreen(session, request, { fromIndex, timeoutMs, label, noShell }) {
+export async function waitForScreen(session, request, { timeoutMs, label, noShell, consoleLines }) {
+  const windowLines = consoleLines ?? (() => session.consoleLines);
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
   // The last read error is what the timeout names: a read that fails is not a
@@ -163,7 +167,7 @@ export async function waitForScreen(session, request, { fromIndex, timeoutMs, la
       lastReadError = read.error;
     } else {
       const verdict = screenVerdict(
-        { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
+        { ...read.value, consoleLines: windowLines() },
         request,
         {
           withoutContainerMs: noShell ? Number.POSITIVE_INFINITY : Date.now() - startedAt,
@@ -199,7 +203,8 @@ export async function waitForScreen(session, request, { fromIndex, timeoutMs, la
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{fromIndex: number, timeoutMs: number, label?: string, noShell?: boolean}} timing
+ * @param {{timeoutMs: number, label?: string, noShell?: boolean,
+ *   consoleLines?: () => string[]}} timing
  *   as for waitForScreen
  * @returns {Promise<{ok: true} | {ok: false, message: string}>}
  */
@@ -209,20 +214,24 @@ export async function screenForSweep(session, request, timing) {
 }
 
 /**
- * The first console line of a state's console window. A state that loads its
- * page starts before the navigation, so the lines printed while the page
- * loads are its own. A width that reuses the loaded page starts at that
- * load's index too: the page it is about to sweep is the one that load
- * produced, so the load's console lines are this state's evidence as well,
- * not only the loading state's.
+ * The console lines one state's evidence window covers. A state that loads
+ * its page owns everything from its own start on, the navigation included.
+ * A width that reuses the loaded page owns the page load's lines - the load
+ * is what produced the page it is about to sweep - and its own lines, not
+ * the other widths' sweep lines between the two, which are those widths'
+ * evidence and would repeat here once per width.
  *
+ * @param {string[]} lines the session console
  * @param {boolean} reusesPage whether the state keeps the page already loaded
  * @param {number} loadFromIndex the window start the page load recorded
- * @param {number} consoleEnd the current end of the session console
- * @returns {number}
+ * @param {number} loadUntilIndex the console end the page load recorded
+ * @param {number} ownFrom the first line printed while this state ran
+ * @returns {string[]}
  */
-export function consoleWindowStart(reusesPage, loadFromIndex, consoleEnd) {
-  return reusesPage ? loadFromIndex : consoleEnd;
+export function consoleWindow(lines, reusesPage, loadFromIndex, loadUntilIndex, ownFrom) {
+  return reusesPage
+    ? [...lines.slice(loadFromIndex, loadUntilIndex), ...lines.slice(ownFrom)]
+    : lines.slice(ownFrom);
 }
 
 /**
@@ -420,6 +429,8 @@ export async function main(argv = process.argv.slice(2)) {
     let pageRequest = menuMode ? menuRequest(null) : screenRequest(config.routes[0] ?? '/');
     /** The first console line of the loaded page's evidence window. */
     let pageFromIndex = 0;
+    /** The console end of the loaded page's evidence window. */
+    let pageUntilIndex = 0;
     /** Whether the loaded page was accepted as one of a project without this shell. */
     let pageNoShell = false;
 
@@ -430,11 +441,12 @@ export async function main(argv = process.argv.slice(2)) {
      * environment failure carries the same evidence as a measured state.
      *
      * @param {StateRecord} record
-     * @param {number} fromIndex first console line of this state's window
+     * @param {() => string[]} windowLines the console lines of this state's
+     *   window, read once here
      * @returns {Promise<StateRecord>}
      */
-    const finishState = async (record, fromIndex) => {
-      record.consoleLines = session.consoleLines.slice(fromIndex);
+    const finishState = async (record, windowLines) => {
+      record.consoleLines = windowLines();
       if (config.screenshots) {
         try {
           const file = shotName(record.route, record.theme, record.width);
@@ -476,10 +488,13 @@ export async function main(argv = process.argv.slice(2)) {
       /** @type {StateRecord} */
       const record = { route, theme, width };
       // The state's console window starts before its own page load, so lines
-      // printed while the page loads are in it; a width that reuses
-      // the loaded page starts at that load's index (consoleWindowStart).
+      // printed while the page loads are in it. A width that reuses the
+      // loaded page covers the load's window and its own lines only
+      // (consoleWindow): the other widths' sweep lines are their evidence.
       const reusesPage = pageKey === currentKey;
-      const fromIndex = consoleWindowStart(reusesPage, pageFromIndex, session.consoleLines.length);
+      const ownFrom = session.consoleLines.length;
+      const windowLines = () =>
+        consoleWindow(session.consoleLines, reusesPage, pageFromIndex, pageUntilIndex, ownFrom);
 
       if (!reusesPage) {
         // The address as the person gave it, read before any navigation: the
@@ -493,11 +508,11 @@ export async function main(argv = process.argv.slice(2)) {
         // reload: the router may have rewritten the page's address once a
         // screen opened or failed. runner/theme.mjs says which keys and how
         // each state checks that the theme took.
-        await session.waitForConsoleLine(SWEEP_LINE, fromIndex, config.sweepTimeoutMs);
+        await session.waitForConsoleLine(SWEEP_LINE, ownFrom, config.sweepTimeoutMs);
         const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
         if (set.error) {
           record.environmentError = `could not set theme: ${set.error}`;
-          await finishState(record, fromIndex);
+          await finishState(record, windowLines);
           continue;
         }
         const beforeSecondLoad = session.consoleLines.length;
@@ -512,7 +527,7 @@ export async function main(argv = process.argv.slice(2)) {
           .find((line) => VERIFY_PKG_FAILURE.test(line));
         if (failure) {
           record.environmentError = failure;
-          await finishState(record, fromIndex);
+          await finishState(record, windowLines);
           continue;
         }
         if (!sweepLine) {
@@ -531,32 +546,32 @@ export async function main(argv = process.argv.slice(2)) {
             let marked;
             if (read.error === undefined) {
               const verdict = screenVerdict(
-                { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
+                { ...read.value, consoleLines: windowLines() },
                 menuRequest(null),
               );
               if (verdict.status === 'failed') marked = verdict.message;
             }
             record.environmentError = marked ?? activation.error;
-            await finishState(record, fromIndex);
+            await finishState(record, windowLines);
             continue;
           }
           request = menuRequest(activation.extensionId);
         }
         const verdict = await waitForScreen(session, request, {
-          fromIndex,
+          consoleLines: windowLines,
           timeoutMs: config.sweepTimeoutMs,
           label: route,
         });
         if (verdict.status === 'failed') {
           record.environmentError = verdict.message;
-          await finishState(record, fromIndex);
+          await finishState(record, windowLines);
           continue;
         }
         // A page that failed is loaded again for the next width: currentKey
         // stays unset on every path above.
         currentKey = pageKey;
         pageRequest = request;
-        pageFromIndex = fromIndex;
+        pageFromIndex = ownFrom;
         pageNoShell = verdict.noShell === true;
         // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
         // the first page of that theme whose screen the wait saw open. A page
@@ -577,7 +592,7 @@ export async function main(argv = process.argv.slice(2)) {
             spec: contrastSpec,
             gateFor,
           });
-          contrast.consoleLines = session.consoleLines.slice(fromIndex);
+          contrast.consoleLines = windowLines();
           states.push(contrast);
           console.log(
             `design-verify: DESIGN.md contrast ${theme} - ` +
@@ -587,6 +602,9 @@ export async function main(argv = process.argv.slice(2)) {
                   (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
           );
         }
+        // Where the load's own evidence ends: a width that reuses the page
+        // takes the load's lines up to here, not the widths swept since.
+        pageUntilIndex = session.consoleLines.length;
       }
 
       await session.setWidth(width);
@@ -597,7 +615,7 @@ export async function main(argv = process.argv.slice(2)) {
       // of this state too, not only of the one that loaded the page. A page
       // the load accepted without the shell is not waited for again.
       const screen = await screenForSweep(session, pageRequest, {
-        fromIndex,
+        consoleLines: windowLines,
         timeoutMs: config.sweepTimeoutMs,
         label: route,
         noShell: pageNoShell,
@@ -607,7 +625,7 @@ export async function main(argv = process.argv.slice(2)) {
         // This page failed, so the next width loads its own page again rather
         // than inherit the broken one and repeat its failure.
         currentKey = '';
-        await finishState(record, fromIndex);
+        await finishState(record, windowLines);
         continue;
       }
 
@@ -623,7 +641,7 @@ export async function main(argv = process.argv.slice(2)) {
         waivers: waivers.waivers,
         coversState,
       });
-      await finishState(record, fromIndex);
+      await finishState(record, windowLines);
     }
 
     // A theme left with no page whose screen opened was never probed: say so
