@@ -210,6 +210,8 @@ export class DashboardRoot {
   private readonly pickHandlers = new Map<string, Set<(pick: MarkPick) => void>>();
   /** The last theme id and language the `widgets` domain accepted, each on its own. */
   private readonly published: { theme?: string; language?: string; overlays?: HTMLElement | null } = {};
+  /** The element each holder (a `Dashboard` view, or the root for a host's own call) holds for the widgets' overlays, the latest publication last. */
+  private readonly overlayHolders = new Map<object, HTMLElement>();
   /** The release still running for a dashboard id. */
   private readonly releasing = new Map<string, Promise<void>>();
   /** The running release that lists each extension id, until it ends: a cell of that id waits for it. */
@@ -388,6 +390,7 @@ export class DashboardRoot {
     this.disposal.abort();
     this.refreshing?.controller.abort();
     this.listeners.clear();
+    this.overlayHolders.clear();
     for (const end of [...this.placing]) end();
     // A widget still mounting is unregistered once its mount ended, within the mount timeout, so its unmount runs.
     const mountsEnded = Promise.all([...this.mountWaiters.keys()].map((id) => this.mountEnded(id)));
@@ -424,14 +427,21 @@ export class DashboardRoot {
   }
 
   /**
-   * Publishes the element the widgets open their overlays in (the host's `overlayContainer`), or null for none, on the
-   * `widgets` domain. Each widget then moves its overlays there; with null they stay inside its own shadow root. The
-   * element goes out in a holder the type store does not walk (`OverlayContainerValue` in the contract), and the same
-   * element again publishes nothing. Any value without an element (undefined from untyped code) is null.
+   * Records `value` as the element `holder` holds for the widgets' overlays (a view's `overlayContainer`), in place of
+   * the one it held, or releases its record for null, and publishes the element of the holder that published last on
+   * the `widgets` domain, or null when none holds one. Each `<Dashboard>` is a holder of its own; a host's own call
+   * without `holder` stands for the root itself, one holder too. Each widget then moves its overlays there; with null
+   * they stay inside its own shadow root. The element goes out in a holder object the type store does not walk
+   * (`OverlayContainerValue` in the contract). An element already published is not written again, though the call
+   * still counts as the holder's latest. Any value without an element (undefined from untyped code) is null.
    */
-  publishOverlayContainer(value: HTMLElement | null): void {
-    const element = value || null;
-    if (!this.registry || this.disposed || (this.published.overlays ?? null) === element) return;
+  publishOverlayContainer(value: HTMLElement | null, holder: object = this): void {
+    if (!this.registry || this.disposed) return;
+    // Deleted first: a Map keeps the place of a key that is set again, and the order here is that of the publications.
+    this.overlayHolders.delete(holder);
+    if (value) this.overlayHolders.set(holder, value);
+    const element = [...this.overlayHolders.values()].at(-1) ?? null;
+    if ((this.published.overlays ?? null) === element) return;
     try {
       this.registry.updateSharedProperty(OVERLAY_CONTAINER_PROPERTY_ID, element ? new OverlayContainer(element) : null);
       this.published.overlays = element;
@@ -440,9 +450,12 @@ export class DashboardRoot {
     }
   }
 
-  /** Publishes null in place of `element` while it is still the element published: one another view published since stays. */
-  withdrawOverlayContainer(element: HTMLElement | null): void {
-    if ((this.published.overlays ?? null) === element) this.publishOverlayContainer(null);
+  /**
+   * Releases the record of `holder` (the root itself without one) while it still holds `element`; the element of the
+   * remaining holder that published last is published, or null when none is left. Any other call changes nothing.
+   */
+  withdrawOverlayContainer(element: HTMLElement | null, holder: object = this): void {
+    if (element && this.overlayHolders.get(holder) === element) this.publishOverlayContainer(null, holder);
   }
 
   /**

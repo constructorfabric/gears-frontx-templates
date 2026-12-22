@@ -591,6 +591,8 @@ describe('Dashboard on the real registry', () => {
       view.rerender(<Host root={root} />);
       root.publishOverlayContainer(overlays);
       expect(writes.mock.calls.filter(([id]) => id === OVERLAY_CONTAINER_PROPERTY_ID)).toEqual([]);
+      // The call above is a record of the host's own, beside the view's.
+      root.withdrawOverlayContainer(overlays);
       view.unmount();
       expect(root.registry?.getDomainProperty(WIDGETS_DOMAIN_ID, OVERLAY_CONTAINER_PROPERTY_ID)).toBeNull();
       await root.dispose();
@@ -602,14 +604,14 @@ describe('Dashboard on the real registry', () => {
       // The time the root takes to publish the element, which runs in a layout effect of the host's render.
       let spent = 0;
       const publish = root.publishOverlayContainer.bind(root);
-      const timed = vi.spyOn(root, 'publishOverlayContainer').mockImplementation((element) => {
+      const timed = vi.spyOn(root, 'publishOverlayContainer').mockImplementation((...given) => {
         const start = performance.now();
-        publish(element);
+        publish(...given);
         spent += performance.now() - start;
       });
       const view = render(<Host root={root} rows={2000} />);
       const overlays = screen.getByTestId('overlays');
-      expect(timed).toHaveBeenCalledWith(overlays);
+      expect(timed).toHaveBeenCalledWith(overlays, expect.anything());
       expect(elementIn(root.registry?.getDomainProperty(WIDGETS_DOMAIN_ID, OVERLAY_CONTAINER_PROPERTY_ID))).toBe(overlays);
       expect(errors.mock.calls.filter(([line]) => String(line).includes('cannot be published'))).toEqual([]);
       // In this simulated DOM the test proves the element is published next to a large tree: a publish that walks the
@@ -3036,6 +3038,197 @@ const fileWithTwo = (cells: unknown[], second: unknown[]): ServedFile => ({
 
 /** The served file with one more dashboard of its own under the given id, so a load of it succeeds: a heading cell alone. */
 const withMissing = (id: string): ServedFile => ({ ...fileWithTwo([], []), instances: [...fileWithTwo([], []).instances, { id, title: 'Returned', layout: { cells: [heading] } }] });
+
+describe('the overlay container of several views on one root', () => {
+  /**
+   * A root with two dashboards of two widgets each, no widget id in both, and named elements for the views to pass.
+   * `received` keeps every container each widget got, by its extension: the one it read on mount, then each update.
+   */
+  const setup = () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const element = (name: string) => {
+      const made = document.body.appendChild(document.createElement('div'));
+      made.dataset.name = name;
+      onTestFinished(() => made.remove());
+      return made;
+    };
+    const nameOf = (value: unknown) => (elementIn(value) as HTMLElement | null | undefined)?.dataset.name ?? null;
+    const received = new Map<string, (string | null)[]>();
+    const entry = (): MfeEntryLifecycle => {
+      let stop: (() => void) | undefined;
+      return {
+        mount(_container, bridge, context) {
+          const got = [nameOf(bridge.getProperty(OVERLAY_CONTAINER_PROPERTY_ID)?.value)];
+          received.set(context!.extensionId!, got);
+          stop = bridge.subscribeToProperty(OVERLAY_CONTAINER_PROPERTY_ID, (property) => got.push(nameOf(property.value)));
+          bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => undefined));
+        },
+        unmount() {
+          stop?.();
+        },
+      };
+    };
+    const file: ServedFile = {
+      ...DEMO_SERVED_FILE,
+      instances: [
+        ...DEMO_SERVED_FILE.instances,
+        { id: REPORTED_ID, title: 'One', layout: { cells: [cellOf('c0a1', STATIC), cellOf('c0a2', STATIC)] } },
+        { id: SECOND_ID, title: 'Two', layout: { cells: [cellOf('c0b1', STATIC), cellOf('c0b2', STATIC)] } },
+      ],
+    };
+    /** A root with the names of the containers it wrote to the domain, in order, and the one the domain holds. */
+    const rootOf = () => {
+      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: Object.fromEntries(TYPES.map((type) => [`${ENTRY}${type}.v1`, entry])), origin: 'http://localhost' });
+      onTestFinished(() => root.dispose());
+      const writes: (string | null)[] = [];
+      const update = root.registry!.updateSharedProperty.bind(root.registry!);
+      vi.spyOn(root.registry!, 'updateSharedProperty').mockImplementation((id, value) => {
+        if (id === OVERLAY_CONTAINER_PROPERTY_ID) writes.push(nameOf(value));
+        return update(id, value);
+      });
+      const current = () => nameOf(root.registry!.getDomainProperty(WIDGETS_DOMAIN_ID, OVERLAY_CONTAINER_PROPERTY_ID));
+      return { root, writes, current };
+    };
+    const viewOf = (root: DashboardRoot, dashboardId: string, overlayContainer?: HTMLElement | null) => (
+      <Dashboard root={root} dashboardId={dashboardId} theme="light" language="en" overlayContainer={overlayContainer} />
+    );
+    /** What each of the two widgets of a view got, once all four widgets are mounted. */
+    const widgetsOf = async (view: { container: HTMLElement }) => {
+      const ids = () => [...view.container.querySelectorAll('[data-widget-extension]')].map((host) => host.getAttribute('data-widget-extension')!);
+      await waitFor(() => expect([received.size, ids().length]).toEqual([4, 2]), { timeout: 5000 });
+      return ids().map((id) => received.get(id)!);
+    };
+    return { X: element('X'), Y: element('Y'), Z: element('Z'), ...rootOf(), rootOf, viewOf, widgetsOf };
+  };
+
+  it.each([
+    ['the first of two views with one element leaves', 'X', 'one', 'X', []],
+    ['the second of two views with one element leaves', 'X', 'two', 'X', []],
+    ['the view that published last leaves', 'Y', 'two', 'X', ['X']],
+    ['the view that published first leaves', 'Y', 'one', 'Y', []],
+  ] as const)('leaves the widgets of the staying view the element it passes when %s', async (_name, second, leaves, stays, written) => {
+    const { root, writes, viewOf, widgetsOf, current, ...elements } = setup();
+    const one = render(viewOf(root, REPORTED_ID, elements.X));
+    const two = render(viewOf(root, SECOND_ID, elements[second]));
+    const [gone, staying] = leaves === 'one' ? [one, two] : [two, one];
+    const widgets = await widgetsOf(staying);
+    const before = widgets.map((got) => [...got]);
+    writes.length = 0;
+    gone.unmount();
+    expect(widgets.map((got) => got.at(-1))).toEqual([stays, stays]);
+    expect(widgets).toEqual(before.map((got) => [...got, ...written]));
+    expect(writes).toEqual(written);
+    staying.unmount();
+    expect(current()).toBeNull();
+  }, 15_000);
+
+  it('keeps the element of one view while a view without a container opens and leaves', async () => {
+    const { root, writes, viewOf, widgetsOf, X } = setup();
+    const one = render(viewOf(root, REPORTED_ID, X));
+    const without = render(viewOf(root, SECOND_ID));
+    expect(await widgetsOf(one)).toEqual([['X'], ['X']]);
+    expect(await widgetsOf(without)).toEqual([['X'], ['X']]);
+    without.unmount();
+    expect(await widgetsOf(one)).toEqual([['X'], ['X']]);
+    expect(writes).toEqual(['X']);
+  }, 15_000);
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+  ])('goes back to the element of the other view when a view changes its own to %s', async (_name, nothing) => {
+    const { root, writes, viewOf, widgetsOf, current, X, Y } = setup();
+    const one = render(viewOf(root, REPORTED_ID, X));
+    const two = render(viewOf(root, SECOND_ID, Y));
+    const widgets = [...(await widgetsOf(one)), ...(await widgetsOf(two))];
+    two.rerender(viewOf(root, SECOND_ID, nothing));
+    expect(widgets.map((got) => got.at(-1))).toEqual(['X', 'X', 'X', 'X']);
+    writes.length = 0;
+    two.unmount();
+    expect(writes).toEqual([]);
+    one.unmount();
+    expect(current()).toBeNull();
+  }, 15_000);
+
+  it('follows the order of the publications, not of the mounts, and never goes back to an element a view replaced', () => {
+    const { root, viewOf, current, X, Y, Z } = setup();
+    const one = render(viewOf(root, REPORTED_ID, X));
+    const two = render(viewOf(root, SECOND_ID, Y));
+    one.rerender(viewOf(root, REPORTED_ID, Z));
+    expect(current()).toBe('Z');
+    // Z was published after Y, so the leave of the view mounted last changes nothing; X is held by no view.
+    two.unmount();
+    expect(current()).toBe('Z');
+    const three = render(viewOf(root, SECOND_ID, Y));
+    one.rerender(viewOf(root, REPORTED_ID, X));
+    one.unmount();
+    expect(current()).toBe('Y');
+    three.unmount();
+    expect(current()).toBeNull();
+  });
+
+  it('counts a publication of the element already published: the holder moves to the end and nothing is written', () => {
+    const { root, writes, viewOf, current, X, Y } = setup();
+    // The host's own calls, without a view, are one holder of their own.
+    root.publishOverlayContainer(X);
+    const one = render(viewOf(root, REPORTED_ID, Y));
+    const two = render(viewOf(root, SECOND_ID, X));
+    writes.length = 0;
+    root.publishOverlayContainer(X);
+    two.unmount();
+    expect(writes).toEqual([]);
+    expect(current()).toBe('X');
+    // An element the holder no longer has releases nothing; its own releases the one record its two calls left.
+    root.withdrawOverlayContainer(Y);
+    expect(current()).toBe('X');
+    root.withdrawOverlayContainer(X);
+    expect(current()).toBe('Y');
+    root.withdrawOverlayContainer(X);
+    expect(current()).toBe('Y');
+    one.unmount();
+    expect(current()).toBeNull();
+  });
+
+  it('holds one record per view under StrictMode, which runs the effects of a new tree twice', () => {
+    const { root, viewOf, current, X, Y } = setup();
+    const one = render(<StrictMode>{viewOf(root, REPORTED_ID, X)}</StrictMode>);
+    const two = render(<StrictMode>{viewOf(root, SECOND_ID, Y)}</StrictMode>);
+    expect(current()).toBe('Y');
+    two.unmount();
+    expect(current()).toBe('X');
+    one.unmount();
+    expect(current()).toBeNull();
+  });
+
+  it('releases the record on the root a view leaves for another root', () => {
+    const { root, rootOf, viewOf, current, X, Y } = setup();
+    const other = rootOf();
+    render(viewOf(root, REPORTED_ID, X));
+    const moving = render(viewOf(root, SECOND_ID, Y));
+    moving.rerender(viewOf(other.root, SECOND_ID, Y));
+    expect([current(), other.current()]).toEqual(['X', 'Y']);
+    moving.unmount();
+    expect([current(), other.current()]).toEqual(['X', null]);
+  });
+
+  it('writes nothing and holds nothing once the root is disposed', async () => {
+    const { root, writes, viewOf, X, Y } = setup();
+    const one = render(viewOf(root, REPORTED_ID, X));
+    const two = render(viewOf(root, SECOND_ID, Y));
+    const disposed = root.dispose();
+    const { overlayHolders } = root as unknown as { overlayHolders: Map<object, HTMLElement> };
+    expect(overlayHolders.size).toBe(0);
+    writes.length = 0;
+    two.rerender(viewOf(root, SECOND_ID, X));
+    two.unmount();
+    one.unmount();
+    root.publishOverlayContainer(Y);
+    root.withdrawOverlayContainer(Y);
+    expect(writes).toEqual([]);
+    expect(overlayHolders.size).toBe(0);
+    await disposed;
+  });
+});
 
 // The host hears of every failure the viewer sees, once, after it shows; the viewer sees what they saw without it.
 describe('failure reports to the host', () => {
