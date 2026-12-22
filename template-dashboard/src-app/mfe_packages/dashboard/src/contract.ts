@@ -207,7 +207,9 @@ export const LANGUAGE_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~fro
 /**
  * The element a host names for overlays (the `overlayContainer` of `<Dashboard>`), or null for none. The `widgets`
  * domain shares it like the theme and the language; a widget opens its overlays (menus, popovers, dialogs) there, and
- * inside its own shadow root without one. No widget entry requires it.
+ * inside its own shadow root without one. The property is common to the root: with several views it holds the element
+ * published last among the views still shown, also for the widgets of a view that passes none, and null only when no
+ * view passes one. No widget entry requires it.
  *
  * The value is an {@link OverlayContainerValue} that holds the element, or null for none; never the element itself.
  * The type store reads every value it is given: it walks the own enumerable fields of each nested object for

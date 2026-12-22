@@ -41,7 +41,8 @@ export interface DashboardProps {
    * sits in its own stacking context, under a fixed sidebar for example, passes `document.body`. The overlay then takes
    * its kit theme scope (`data-theme`) and `lang` from that element and its ancestors, not from the dashboard. The
    * widgets open their own overlays (the sort menu of a table, for one) in the same element, each in a shadow root of
-   * its own that carries the widget's styles, theme scope and language.
+   * its own that carries the widget's styles, theme scope and language. The widgets of all views of one root share one
+   * such element, the one a view still shown published last, also those of a view without an `overlayContainer`.
    */
   overlayContainer?: HTMLElement | null;
   /**
@@ -149,13 +150,14 @@ function callHost(name: string, call: () => unknown): void {
 export function Dashboard({ root, dashboardId, theme, language, texts, variables, overlayContainer, onFailure, cellActions, onMarkPick }: DashboardProps) {
   // The values are on the domain before any cell mounts: a layout effect runs before the cells' own effects.
   useLayoutEffect(() => root.publish(theme, language), [root, theme, language]);
-  // On unmount the root keeps no element of a page the host may remove, unless another view on the root published its
-  // own since. A changed container is published by the next effect of the same commit, and a widget's own state settles
-  // on that last value.
+  // The root keeps one overlay container per view, so on unmount it drops this view's element, of a page the host may
+  // remove, and goes back to that of another view. A changed container is published by the next effect of the same
+  // commit, and a widget's own state settles on that last value.
+  const [overlayHolder] = useState(() => ({}));
   useLayoutEffect(() => {
-    root.publishOverlayContainer(overlayContainer ?? null);
-    return () => root.withdrawOverlayContainer(overlayContainer ?? null);
-  }, [root, overlayContainer]);
+    root.publishOverlayContainer(overlayContainer ?? null, overlayHolder);
+    return () => root.withdrawOverlayContainer(overlayContainer ?? null, overlayHolder);
+  }, [root, overlayContainer, overlayHolder]);
   const [outcome, setOutcome] = useState<{ id: string; outcome: LoadOutcome }>();
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const previous = useRef<string | undefined>(undefined);
