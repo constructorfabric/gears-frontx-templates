@@ -43,6 +43,7 @@ import {
   gateLookup,
   measuredScreens,
   pageErrorsSuffix,
+  printable,
   summaryLines,
   sweepState,
 } from './report.mjs';
@@ -483,16 +484,20 @@ export async function main(argv = process.argv.slice(2)) {
       // window is the record's own, so the lines are this state's,
       // navigation included.
       const evidence = pageErrorsSuffix(record);
+      // One printable pass per printed line: the page's own words may carry
+      // control characters and the terminal must not obey them.
       console.log(
-        `design-verify: ${record.route} ${record.theme} ${record.width}px - ` +
-          (record.environmentError
-            ? `ENVIRONMENT: ${record.environmentError}`
-            : count === 0 && undecided === 0
-              ? 'clean'
-              : `${count} finding(s)` + (undecided > 0 ? `, ${undecided} needing review` : '')) +
-          (waivedCount > 0 ? `, ${waivedCount} waived` : '') +
-          (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : '') +
-          evidence,
+        printable(
+          `design-verify: ${record.route} ${record.theme} ${record.width}px - ` +
+            (record.environmentError
+              ? `ENVIRONMENT: ${record.environmentError}`
+              : count === 0 && undecided === 0
+                ? 'clean'
+                : `${count} finding(s)` + (undecided > 0 ? `, ${undecided} needing review` : '')) +
+            (waivedCount > 0 ? `, ${waivedCount} waived` : '') +
+            (record.screenshotError ? ` - SCREENSHOT FAILED: ${record.screenshotError}` : '') +
+            evidence,
+        ),
       );
       return record;
     };
@@ -549,8 +554,10 @@ export async function main(argv = process.argv.slice(2)) {
         }
         if (!sweepLine) {
           console.warn(
-            `design-verify: no [design-defects] line within ${config.sweepTimeoutMs}ms ` +
-              `at ${route} (${theme}) - attempting on-demand sweep anyway`,
+            printable(
+              `design-verify: no [design-defects] line within ${config.sweepTimeoutMs}ms ` +
+                `at ${route} (${theme}) - attempting on-demand sweep anyway`,
+            ),
           );
         }
         if (menuMode) {
@@ -615,11 +622,13 @@ export async function main(argv = process.argv.slice(2)) {
           contrast.consoleLines = windowLines();
           states.push(contrast);
           console.log(
-            `design-verify: DESIGN.md contrast ${theme} - ` +
-              (contrast.environmentError
-                ? `ENVIRONMENT: ${contrast.environmentError}`
-                : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
-                  (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+            printable(
+              `design-verify: DESIGN.md contrast ${theme} - ` +
+                (contrast.environmentError
+                  ? `ENVIRONMENT: ${contrast.environmentError}`
+                  : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
+                    (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+            ),
           );
         }
         // Where the load's own evidence ends: a width that reuses the page

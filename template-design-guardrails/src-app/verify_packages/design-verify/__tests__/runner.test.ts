@@ -31,6 +31,7 @@ import {
   measuredScreens,
   normalizeGeneratedIds,
   pageErrorsSuffix,
+  printable,
   splitSweep,
   summaryLines,
   sweepState,
@@ -1363,6 +1364,23 @@ describe('environment failure evidence', () => {
     // state goes through printable once, at the print point.
     expect(errorEvidence(['error: 0%\r10%\r100%'])).toEqual(['error: 0%\r10%\r100%']);
     expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\there']);
+  });
+
+  // A page can put escape sequences in an error it reports, and the terminal
+  // obeys them: a printed line is made printable once, at the print point,
+  // so no state line, summary line or page errors part can redraw the run.
+  it('a mount cause with escape sequences prints with no control character left', () => {
+    const cause = 'screen failed to load (mount): TypeError: \u001b[2J\u001b]0;owned\u0007\r\u009b';
+    const stateLine =
+      `design-verify: /?screen=a light 320px - ENVIRONMENT: ${cause}` +
+      ` - page errors: ${errorEvidence([`error: ${cause}`]).join(' | ')}`;
+    expect(printable(stateLine)).not.toMatch(/\p{Cc}/u);
+    const report = buildReport({ baseUrl: 'u', themeKey: 'k' }, [
+      { route: '/?screen=a', theme: 'light', width: 320, environmentError: cause },
+    ]);
+    for (const line of summaryLines(report)) expect(line).not.toMatch(/\p{Cc}/u);
+    // The stored record stays as the page gave it; the JSON escapes it.
+    expect(report.states[0]?.environmentError).toBe(cause);
   });
 
   it('prints a page errors part only when the console window holds an error line', () => {

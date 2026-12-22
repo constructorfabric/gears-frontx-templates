@@ -367,6 +367,18 @@ function escapeControl(character) {
   return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
 }
 
+/**
+ * The one printable form of a line the runner prints about a state or in the
+ * summary: a page can put escape sequences in an error it reports and the
+ * terminal would obey them, so every printed line passes through here once,
+ * at the print point. The stored record stays as the page gave it - the JSON
+ * escapes control characters by itself.
+ *
+ * @param {string} text one printed line
+ * @returns {string}
+ */
+export const printable = (text) => text.replace(CONTROL_CHARACTER, escapeControl);
+
 /** How many characters of one console line an evidence entry keeps. */
 const EVIDENCE_LINE_MAX = 300;
 
@@ -376,12 +388,13 @@ const EVIDENCE_LINE_COUNT = 3;
 /**
  * The uncaught exceptions and console errors of one state's console window,
  * in the order the page printed them, at most 3 lines and 300 characters
- * each, control characters escaped so a multi-line stack stays one printable
- * line. The last ones are kept: a width that reuses its page carries the
+ * each. The last ones are kept: a width that reuses its page carries the
  * load's errors in its window too, and the error that just happened at this
- * state is the one an environment failure is about. Evidence for an
- * environment failure: its message names what the run could not do, these
- * lines say what the page itself reported while it failed.
+ * state is the one an environment failure is about. The lines are printed
+ * through printable at the print point, so no control character of the page
+ * survives into the terminal. Evidence for an environment failure: its
+ * message names what the run could not do, these lines say what the page
+ * itself reported while it failed.
  *
  * @param {string[]} consoleLines
  * @returns {string[]}
@@ -390,7 +403,7 @@ export function errorEvidence(consoleLines) {
   return consoleLines
     .filter((line) => ERROR_LINE.test(line))
     .slice(-EVIDENCE_LINE_COUNT)
-    .map((line) => line.slice(0, EVIDENCE_LINE_MAX).replace(CONTROL_CHARACTER, escapeControl));
+    .map((line) => line.slice(0, EVIDENCE_LINE_MAX));
 }
 
 /**
@@ -469,5 +482,6 @@ export function summaryLines(report, diff) {
       );
     }
   }
-  return lines;
+  // One printable pass over everything that goes to the terminal.
+  return lines.map(printable);
 }
