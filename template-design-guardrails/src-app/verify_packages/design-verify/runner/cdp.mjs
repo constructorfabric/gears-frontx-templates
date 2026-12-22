@@ -13,12 +13,18 @@
 // A screen's module can sit behind a signed or session-bound address, and the
 // browser's own errors name such an address whole. What a query, a hash or a
 // login carries is the page's business; what the runner prints and stores is
-// not. The address itself stays, so the cause still names the module.
-const ADDRESS = /(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
+// not. The address itself stays, so the cause still names the module. An
+// address runs to the next white space, quote or angle bracket: `)` and `'`
+// are legal in a query and end nothing, so the cut below puts back what a
+// stack line needs.
+const ADDRESS = /(?:https?|wss?):\/\/[^\s"<>]+/gi;
+/** A trailing :line:column of a stack frame, with its closing `)`. */
+const FRAME_TAIL = /(?::\d{1,9}){1,2}\)?$/;
 
 /**
  * The text with every address cut to its path: a query, a hash or a login may
- * hold a secret. A trailing :line:column stays.
+ * hold a secret. A trailing :line:column and the closing `)` of a stack line
+ * stay.
  *
  * @param {string} text
  * @returns {string}
@@ -29,7 +35,7 @@ export function withoutAddressSecrets(text) {
     const kept =
       cut === -1
         ? address
-        : address.slice(0, cut) + (/(?::\d{1,9}){1,2}$/.exec(address.slice(cut))?.[0] ?? '');
+        : address.slice(0, cut) + (FRAME_TAIL.exec(address.slice(cut))?.[0] ?? '');
     return kept.replace(/^(\w+:\/\/)[^/@]*@/, '$1');
   });
 }

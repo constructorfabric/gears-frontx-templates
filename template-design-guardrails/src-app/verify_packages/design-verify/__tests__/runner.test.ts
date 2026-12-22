@@ -1582,6 +1582,17 @@ describe('CdpSession protocol handling', () => {
     });
   });
 
+  // A query may hold `)` and `'`: they end nothing, or the cut stops in the
+  // middle of the query and leaves the rest of it in the line.
+  it('cuts a query past the characters a stack line needs, and keeps its line and column', () => {
+    expect(withoutAddressSecrets('error: module https://h/a.js?x=(1)&token=S did not load')).toBe(
+      'error: module https://h/a.js did not load',
+    );
+    expect(withoutAddressSecrets("https://h/a.js?x='v'&token=S")).toBe('https://h/a.js');
+    expect(withoutAddressSecrets('at f (https://h/a.js?t=S:3:4)')).toBe('at f (https://h/a.js:3:4)');
+    expect(withoutAddressSecrets('at f (https://h/a.js:3:4)')).toBe('at f (https://h/a.js:3:4)');
+  });
+
   it('keeps a trailing line and column and leaves text without an address alone', async () => {
     expect(withoutAddressSecrets('at mount (https://cdn.test/a.js?sig=DUMMY:12:34)')).toBe(
       'at mount (https://cdn.test/a.js:12:34)',
