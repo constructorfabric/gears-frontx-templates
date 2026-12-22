@@ -136,6 +136,43 @@ export async function waitForScreen(session, request, { fromIndex, timeoutMs, la
 }
 
 /**
+ * The screen check right before a sweep, at every width. The same wait the
+ * page load used, not a single read: a screen that left the page or whose
+ * styles gate closed again reads waiting, and a container that appeared only
+ * after the load's first read still arrives while the wait polls. Only an
+ * open verdict lets the sweep run; a waiting one that never opens, a failed
+ * one or an unreadable page is an environment failure, so a page without the
+ * screen is never swept and never reported clean.
+ *
+ * @param {import('./cdp.mjs').CdpSession} session
+ * @param {Parameters<typeof screenVerdict>[1]} request
+ * @param {{fromIndex: number, timeoutMs: number, label?: string}} timing
+ *   as for waitForScreen
+ * @returns {Promise<{ok: true} | {ok: false, message: string}>}
+ */
+export async function screenForSweep(session, request, timing) {
+  const verdict = await waitForScreen(session, request, timing);
+  return verdict.status === 'open' ? { ok: true } : { ok: false, message: verdict.message };
+}
+
+/**
+ * The first console line of a state's console window. A state that loads its
+ * page starts before the navigation, so the lines printed while navigating
+ * and reloading are its own. A width that reuses the loaded page starts at
+ * that load's index too: the page it is about to sweep is the one that load
+ * produced, so the load's console lines, the reload's included, are this
+ * state's evidence as well, not only the loading state's.
+ *
+ * @param {boolean} reusesPage whether the state keeps the page already loaded
+ * @param {number} loadFromIndex the window start the page load recorded
+ * @param {number} consoleEnd the current end of the session console
+ * @returns {number}
+ */
+export function consoleWindowStart(reusesPage, loadFromIndex, consoleEnd) {
+  return reusesPage ? loadFromIndex : consoleEnd;
+}
+
+/**
  * The runner. Inputs are checked before any server, browser or sweep work,
  * so an input the run cannot honour returns 2 at once.
  *
@@ -386,14 +423,16 @@ export async function main(argv = process.argv.slice(2)) {
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route, theme, width };
+      // The state's console window starts before its own page load, so lines
+      // printed while navigating and reloading are in it; a width that reuses
+      // the loaded page starts at that load's index (consoleWindowStart).
+      const reusesPage = pageKey === currentKey;
+      const fromIndex = consoleWindowStart(reusesPage, pageFromIndex, session.consoleLines.length);
 
-      if (pageKey !== currentKey) {
+      if (!reusesPage) {
         // The address as the person gave it, read before any navigation: the
         // router rewrites the page's address once a screen opens.
         let request = menuMode ? menuRequest(null) : screenRequest(route);
-        // The state's console window starts here, before its own page load,
-        // so lines printed while navigating and reloading are in it.
-        const fromIndex = session.consoleLines.length;
         await session.navigate(menuMode ? config.url : joinUrl(config.url, route));
         // The app restores its theme from localStorage at boot, so store it on
         // the app's origin and reload for it to take effect (the checker
@@ -490,33 +529,25 @@ export async function main(argv = process.argv.slice(2)) {
         currentKey = pageKey;
         pageRequest = request;
         pageFromIndex = fromIndex;
-      } else {
-        // A width that reuses the page: its window starts at the width change.
-        pageFromIndex = session.consoleLines.length;
       }
 
       await session.setWidth(width);
       await new Promise((r) => setTimeout(r, config.settleMs));
-      // The screen state is read once more right before the sweep, at every
-      // width: a screen that failed after it opened is a failure of this
-      // state too, not only of the one that loaded the page.
-      const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
-      if (read.error !== undefined) {
-        record.environmentError = `could not read the screen state: ${read.error}`;
-        currentKey = '';
-        await finishState(record, pageFromIndex);
-        continue;
-      }
-      const screen = screenVerdict(
-        { ...read.value, consoleLines: session.consoleLines.slice(pageFromIndex) },
-        pageRequest,
-      );
-      if (screen.status === 'failed') {
+      // The screen is checked once more right before the sweep, at every
+      // width, with the same wait the load used: a screen that failed after it
+      // opened, left the page or whose styles gate closed again is a failure
+      // of this state too, not only of the one that loaded the page.
+      const screen = await screenForSweep(session, pageRequest, {
+        fromIndex,
+        timeoutMs: config.sweepTimeoutMs,
+        label: route,
+      });
+      if (!screen.ok) {
         record.environmentError = screen.message;
         // This page failed, so the next width loads its own page again rather
         // than inherit the broken one and repeat its failure.
         currentKey = '';
-        await finishState(record, pageFromIndex);
+        await finishState(record, fromIndex);
         continue;
       }
 
@@ -532,7 +563,7 @@ export async function main(argv = process.argv.slice(2)) {
         waivers: waivers.waivers,
         coversState,
       });
-      await finishState(record, pageFromIndex);
+      await finishState(record, fromIndex);
     }
 
     // A theme whose every page failed to load was never probed: say so

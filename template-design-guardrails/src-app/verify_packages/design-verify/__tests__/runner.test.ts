@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { main } from '../runner/cli.mjs';
+import { consoleWindowStart, main, screenForSweep, waitForScreen } from '../runner/cli.mjs';
 import {
   DEFAULTS,
   expandMatrix,
@@ -1965,5 +1965,72 @@ describe('screen state', () => {
       expect(screenVerdict(other, menuRequest(null)).status).toBe('waiting');
       expect(screenVerdict(unknown, menuRequest(null)).status).toBe('failed');
     });
+  });
+});
+
+// The screen check right before a sweep, at every width, and the console
+// window every state covers. Both run on the same session the page load used,
+// so the tests drive them over a fake session whose page reads are queued.
+describe('the sweep checks a width runs on the loaded page', () => {
+  const open = { container: true, failed: null, mounted: 'orders', search: '?screen=orders', anyShadowRoot: true };
+  const waiting = { container: true, failed: null, mounted: null, search: '?screen=orders', anyShadowRoot: true };
+  const request = screenRequest('/?screen=orders');
+
+  // A session whose page reads come back in the queued order; the last read
+  // repeats, so a poll that never recovers keeps reading the same page.
+  function fakeSession(reads: object[]) {
+    const queue = [...reads];
+    return {
+      consoleLines: ['error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone'],
+      evaluate: async () => ({ value: queue.length > 1 ? queue.shift() : queue[0] }),
+    };
+  }
+
+  it('fails the sweep of a screen that left the page after the load, instead of sweeping without it', async () => {
+    // The load's wait reads the screen open; by the width's own check it has
+    // gone (the page navigated away, the styles gate closed again) and stays
+    // gone, so the sweep must not run on that page.
+    const session = fakeSession([open, waiting]) as never;
+    await expect(waitForScreen(session, request, { fromIndex: 0, timeoutMs: 1000 })).resolves.toEqual({
+      status: 'open',
+    });
+    await expect(screenForSweep(session, request, { fromIndex: 0, timeoutMs: 0 })).resolves.toEqual({
+      ok: false,
+      message: 'no screen opened at "/?screen=orders" within 0ms',
+    });
+  });
+
+  it('sweeps when the screen arrives while the pre-sweep check polls', async () => {
+    // A container that appeared only after the load's first read is caught by
+    // the same wait, not read once and swept blind.
+    const session = fakeSession([waiting, open]) as never;
+    await expect(screenForSweep(session, request, { fromIndex: 0, timeoutMs: 1000 })).resolves.toEqual({
+      ok: true,
+    });
+  });
+
+  it('fails the sweep when the page reads a failure mark at the width', async () => {
+    const failed = {
+      container: true,
+      failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' },
+      mounted: null,
+      search: '?screen=orders',
+      anyShadowRoot: true,
+    };
+    const session = fakeSession([failed]) as never;
+    await expect(screenForSweep(session, request, { fromIndex: 0, timeoutMs: 0 })).resolves.toEqual({
+      ok: false,
+      message: 'screen failed to load (mount, orders): TypeError: gone',
+    });
+  });
+});
+
+describe('the console window of a state', () => {
+  it('starts a width that reuses the page at the page load, so its record holds the reload lines', () => {
+    // 7 is the window start the page load recorded (before the navigation and
+    // the reload), 40 the end of the console now: a state that loads the page
+    // starts there, one that reuses it keeps the load's index.
+    expect(consoleWindowStart(true, 7, 40)).toBe(7);
+    expect(consoleWindowStart(false, 7, 40)).toBe(40);
   });
 });
