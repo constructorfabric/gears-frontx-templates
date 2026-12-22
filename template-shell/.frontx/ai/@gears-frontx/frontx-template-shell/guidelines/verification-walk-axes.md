@@ -1,9 +1,10 @@
 # Guideline: The Verification Axes This Shell Declares
 
-This walk needs the kit's `verify-walk.mjs` driver. A project that does not
-have it does the visual review of the add-a-screen skill's last step instead:
-open the screen, look at it at its target widths and themes, and read the
-browser console.
+This walk needs the kit's `verify-walk.mjs` driver, which `frontx init` installs
+at `.frontx/base/skills/ui-verification/scripts/verify-walk.mjs`. A project that
+does not have it does the visual review of the add-a-screen skill's last step
+instead: open the screen, look at it at its target widths and themes, and read
+the browser console.
 
 The kit's verification walk is shaped by two caller-declared axes and assumes
 neither: a **checkpoint axis** naming the points the walk visits and how each one
@@ -234,7 +235,7 @@ separate invocations instead**, each with a capture directory of its own and bot
 appending to the same coverage file:
 
 ```bash
-DRIVER=<installed kit root>/skills/project-scaffolding/scripts/verify-walk.mjs
+DRIVER=<targetDir>/.frontx/base/skills/ui-verification/scripts/verify-walk.mjs
 
 node "$DRIVER" \
   --host <dev server origin> \

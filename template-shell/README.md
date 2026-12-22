@@ -14,7 +14,9 @@ frontx install github:constructorfabric/gears-frontx-templates//template-shell@m
 frontx seed @gears-frontx/frontx-template-shell ./my-app
 ```
 
-Coding agents: start from [AGENTS.md](AGENTS.md).
+Coding agents: the project's root `AGENTS.md` is written by `frontx init` and
+leads to this template's guidance in `.frontx/ai/@gears-frontx/frontx-template-shell/`.
+Run `frontx init` in the project root if it has not been run there.
 
 From here on, this repository is **your application**. This template gives you a
 working starting point; what you build on top is yours.

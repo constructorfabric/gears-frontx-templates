@@ -219,8 +219,8 @@ export const Menu: React.FC<MenuProps> = ({ children }) => {
               <code className={styles.hintCode}>npm run new:screen -- &lt;slug&gt; &quot;&lt;Title&gt;&quot;</code>{' '}
               from the project root; if the project has no{' '}
               <code className={styles.hintCode}>src-app/mfe_packages/</code> directory, apply the
-              microfrontend template first (<code className={styles.hintCode}>AGENTS.md</code> lists the
-              commands).
+              microfrontend template first (the &quot;Add a microfrontend&quot; section of{' '}
+              <code className={styles.hintCode}>QUICK_START.md</code> gives the commands).
             </li>
           ) : (
             screens?.map((ext) => {

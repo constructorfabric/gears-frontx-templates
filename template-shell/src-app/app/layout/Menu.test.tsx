@@ -206,6 +206,10 @@ describe('Menu', () => {
     expect(screen.getByText(/npm run new:screen/)).toBeTruthy();
     expect(screen.getByText(/microfrontend template first/)).toBeTruthy();
     expect(screen.queryByText(/_blank-mfe/)).toBeNull();
+    // The commands are found in a file every seeded project carries: the
+    // shell's QUICK_START.md, not a root rules file the shell does not write.
+    expect(screen.getByText('QUICK_START.md')).toBeTruthy();
+    expect(screen.queryByText(/AGENTS\.md/)).toBeNull();
   });
 
   it('shows the empty state when bootstrap fails', async () => {

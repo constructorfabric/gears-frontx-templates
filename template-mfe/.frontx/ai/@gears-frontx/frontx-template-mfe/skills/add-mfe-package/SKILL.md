@@ -98,7 +98,7 @@ menu.
 
    Whether a scaffold you changed yourself is otherwise complete is for the build and the start of the app to tell, not for this command. A scaffold without `exposes`, for example, is created and then stops the build. A scaffold with two screens on the same route is created and reported as a success; the router then takes the first of them, and the host disables the second and writes the reason to the browser console.
 
-   For several screens in one task, `workflows/add-mfe-packages-parallel.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet; `AGENTS.md` at the project root lists the three `frontx` commands that apply it.
+   For several screens in one task, `workflows/add-mfe-packages-parallel.md` in this bundle sequences the runs. When the project has no `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not applied yet: the installed `frontx-project-scaffolding` skill applies it, as the section "Add a screen" of `.frontx/ai/@gears-frontx/frontx-template-shell/guidelines/project-guide.md` says.
 
 2. **Check the federation identity**: the Module Federation name derives from
    the package name the command set (`@gears-frontx/<slug>-mfe`). `vitePluginMfeGts` owns federation, so the

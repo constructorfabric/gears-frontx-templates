@@ -74,6 +74,7 @@ npm run validate:templates
 npm run policy:template-pin-drift     # registry mode locally; set FRONTX_ECOSYSTEM_DIR for sibling mode
 npm run policy:token-format
 npm run policy:template-mfes-import-boundary
+npm run policy:root-rules-files       # no template declares or ships a root AGENTS.md or CLAUDE.md
 ```
 
 The former `policy:guideline-index` check is gone with the generated index: `template-design-guardrails/tests/design-skill.test.mjs`, run by `npm test`, checks the design skill's `SKILL.md` map instead. A file added to the skill's `references/`, `rules/` or `templates/` needs a line in that map.

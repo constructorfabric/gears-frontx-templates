@@ -3,6 +3,11 @@
   "contractVersion": "1.0.0",
   "entries": [
     {
+      "id": "project-guide",
+      "category": "guidelines",
+      "path": "guidelines/project-guide.md"
+    },
+    {
       "id": "mfe-package-contract",
       "category": "guidelines",
       "path": "guidelines/mfe-package-contract.md"

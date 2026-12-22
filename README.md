@@ -28,7 +28,7 @@ frontx add @gears-frontx/frontx-template-mfe ./my-app
 cd my-app && npm install
 ```
 
-Then follow `AGENTS.md` in the project root.
+Then run `frontx init` in the project root if it has not been run there. The root `AGENTS.md` it writes points to the installed FrontX rules and lists the guidance folder of each applied template, `.frontx/ai/<template-identity>/`.
 
 The part after `@` is a tag, branch, or commit. Pin it in anything meant to be reproducible - a floating branch ref (`@main`) will move under you.
 
@@ -48,6 +48,7 @@ npm run policy:template-pin-drift     # every exact ecosystem pin is a real publ
 npm run policy:token-format
 npm run policy:template-mfes-import-boundary  # ADR-0003 consumer half - no template may import a concrete @gears-frontx/mfes name
 npm run policy:seeded-gitignore      # no .gitignore a template ships may ignore a path any template declares
+npm run policy:root-rules-files      # no template declares or ships a root AGENTS.md or CLAUDE.md
 ```
 
 The design-guardrails bundle has no generated index: its one skill's `SKILL.md` map is the index, and `template-design-guardrails/tests/design-skill.test.mjs` (part of `npm test`) checks that the map names every file of the skill, that every gate id the skill cites exists, and that the `SKILL.md` description stays within 300 characters.
