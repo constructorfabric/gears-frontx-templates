@@ -20,7 +20,9 @@ const { builds, initLoaded, join, useScreenTranslationsMock } = vi.hoisted(() =>
   builds: [] as string[][],
   initLoaded: { value: false },
   join: { error: null as Error | null, login: (() => Promise.resolve({ type: 'none' })) as () => Promise<unknown> },
-  useScreenTranslationsMock: (() => ({ t: (key: string) => key, loading: false })) as () => unknown,
+  // The sign-in fixture publishes no language property, so the real hook
+  // resolves the request to `en`.
+  useScreenTranslationsMock: (() => ({ t: (key: string) => key, loading: false, language: 'en' })) as () => unknown,
 }));
 
 type TestPlugin = {

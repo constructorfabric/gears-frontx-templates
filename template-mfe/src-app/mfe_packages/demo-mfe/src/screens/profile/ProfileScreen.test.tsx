@@ -151,7 +151,9 @@ describe('ProfileScreen', () => {
     mockUseApiMutation.mockReset();
     mockUseApiQuery.mockReset();
     mockUseScreenTranslations.mockReset();
-    mockUseScreenTranslations.mockReturnValue({ t: (key: string) => key, loading: false });
+    // The fixture asks for `sv`, the screen ships an `sv` dictionary, so the
+    // real hook would report `sv` as the language on screen.
+    mockUseScreenTranslations.mockReturnValue({ t: (key: string) => key, loading: false, language: 'sv' });
   });
 
   afterEach(() => {
@@ -291,12 +293,16 @@ describe('ProfileScreen', () => {
     });
   });
 
-  it('updates the language value and host direction', async () => {
+  it('turns the host direction with the dictionary on screen', async () => {
     const { host, bridgeFixture } = await setupProfileScreen();
 
     expect(host.dir).toBe(TextDirection.LeftToRight);
 
     await act(async () => {
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      mockUseScreenTranslations.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
 

@@ -43,7 +43,9 @@ async function setupCurrentThemeScreen() {
 
 describe('CurrentThemeScreen', () => {
   beforeEach(() => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    // The fixture asks for `fr`, the screen ships an `fr` dictionary, so the
+    // real hook would report `fr` as the language on screen.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'fr' });
   });
 
   afterEach(() => {
@@ -103,12 +105,16 @@ describe('CurrentThemeScreen', () => {
     });
   });
 
-  it('updates the language value and host direction', async () => {
+  it('turns the host direction with the dictionary on screen', async () => {
     const { host, bridgeFixture } = await setupCurrentThemeScreen();
 
     expect(host.dir).toBe('ltr');
 
     await act(async () => {
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
 

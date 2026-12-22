@@ -61,19 +61,22 @@ async function setupSignInModal({ runtime = 'login', loginResult }: SetupOptions
   // its direction on. Attached afterwards, that first pass reaches no host at
   // all and the initial LTR direction would be asserted by nothing.
   const { host } = mockShadowHost(HTMLDivElement);
-  render(<SignInModal bridge={bridgeFixture.bridge} auth={joinedRuntime(runtime)} />);
+  const { rerender, unmount } = render(
+    <SignInModal bridge={bridgeFixture.bridge} auth={joinedRuntime(runtime)} />
+  );
 
   await screen.findByRole('heading', { level: 1 });
 
-  return { executeActionsChain, bridgeFixture, host };
+  return { SignInModal, executeActionsChain, bridgeFixture, host, rerender, unmount };
 }
 
 describe('SignInModal', () => {
   beforeEach(() => {
     // The screen tests of this package assert the translation keys, not any
     // locale's wording, so the hook is a double like theirs; the locale files
-    // themselves are data, not this file's subject.
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    // themselves are data, not this file's subject. The fixture publishes no
+    // language property, so the real hook resolves the request to `en`.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'en' });
     login.mockResolvedValue({ type: 'none' });
   });
 
@@ -212,7 +215,7 @@ describe('SignInModal', () => {
   });
 
   it('keeps the form in the document with the focus kept when a later load begins', async () => {
-    const { bridgeFixture } = await setupSignInModal();
+    const { SignInModal, bridgeFixture, rerender } = await setupSignInModal();
 
     // A keyboard user has just reached the password field, so it holds the focus.
     const password = screen.getByLabelText('password_label');
@@ -222,10 +225,14 @@ describe('SignInModal', () => {
     // The language property comes back changed while the dictionary for it is
     // still loading. That is a later load, not the first one: the form stays
     // mounted and keeps the focus instead of giving way to the placeholder,
-    // and the busy mark on the screen announces the load.
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+    // and the busy mark on the screen announces the load. The modal reads no
+    // language property of its own, so the re-render that carries the hook's
+    // report of the load is delivered here, the way the hook's own state
+    // change would; the mock keeps the language already on screen.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
     await act(async () => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'de');
+      rerender(<SignInModal bridge={bridgeFixture.bridge} auth={joinedRuntime('login')} />);
     });
 
     expect(screen.getByLabelText('password_label')).toBe(password);
