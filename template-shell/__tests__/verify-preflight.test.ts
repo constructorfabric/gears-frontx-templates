@@ -22,8 +22,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -326,12 +326,14 @@ describe('viteConfigPort', () => {
   /**
    * The real reader against a real config file: a temporary directory holds a
    * small vite.config.ts and the reader runs Vite the way the run does. The
-   * directory is removed again whether the check passes or fails. The config
-   * imports nothing, so the reader's bundler has nothing to resolve from a
-   * directory that has no node_modules of its own.
+   * directory is removed again whether the check passes or fails. It has no
+   * node_modules of its own, so a config here imports nothing but what Node
+   * ships, or a package that is meant to be missing.
    */
   async function withViteConfig(content: string, check: (dir: string) => Promise<void>): Promise<void> {
     const dir = mkdtempSync(join(tmpdir(), 'frontx-vite-config-'));
+    // The template is an ES module package too; without this Vite loads the config as CommonJS.
+    writeFileSync(join(dir, 'package.json'), '{ "type": "module" }\n');
     writeFileSync(join(dir, 'vite.config.ts'), content);
     try {
       await check(dir);
@@ -427,6 +429,12 @@ describe('viteConfigPort', () => {
       ['export default {\n  server: { port: 5630 ];\n', 'vite.config.ts:2: Expected "}" but found "]"'],
       ["throw new Error('broken fixture config\\nsecond line');\n", 'broken fixture config'],
       ['process.exit(3);\n', 'the process that loads it ended with code 3'],
+      // Without the temporary file Vite wrote the config to, which is gone by the time the line is read.
+      ["import 'missing-fixture-package';\nexport default {};\n", "Cannot find package 'missing-fixture-package'"],
+      ["Promise.reject(new Error('late fixture failure'));\nawait new Promise(() => {});\n", 'late fixture failure'],
+      ["setTimeout(() => { throw new Error('late fixture throw'); });\nawait new Promise(() => {});\n", 'late fixture throw'],
+      // Nothing is left to wait for, and the channel to this process must not count as something.
+      ['await new Promise(() => {});\n', 'the process that loads it ended with code 13'],
     ];
     for (const [config, cause] of causes) {
       await withViteConfig(config, async (dir) => {
@@ -439,6 +447,96 @@ describe('viteConfigPort', () => {
       });
     }
   });
+
+  it.each(["'ready'", 'null', '{ port: 4173 }'])('a config that calls process.send?.(%s) keeps its port', async (message) => {
+    await withViteConfig(`process.send?.(${message});\nexport default { server: { port: 5630 } };\n`, async (dir) => {
+      await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
+    });
+  });
+
+  /** Config lines that leave the pid of the process loading the config in the file `pid` of its folder. */
+  const WRITE_PID = [
+    "import { renameSync, writeFileSync } from 'node:fs';",
+    'const pidFile = `${process.argv[2]}/pid`;',
+    'writeFileSync(`${pidFile}.tmp`, String(process.pid));',
+    'renameSync(`${pidFile}.tmp`, pidFile);',
+    '',
+  ].join('\n');
+
+  function isAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Waits for the process to end, and ends it itself when it does not, so a failed check leaves none behind. */
+  async function expectToEnd(pid: number): Promise<void> {
+    try {
+      await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 5_000 });
+    } finally {
+      if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  }
+
+  it('a config that leaves a timer open does not hold the run', async () => {
+    const config = `${WRITE_PID}setInterval(() => {}, 1000);\nexport default { server: { port: 5630 } };\n`;
+    await withViteConfig(config, async (dir) => {
+      await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
+      // A process that stays keeps the command that started it from ending.
+      await expectToEnd(Number(readFileSync(join(dir, 'pid'), 'utf8')));
+    });
+  }, 10_000);
+
+  it('a port that is NaN stays NaN, so the refusal names what the config computed', async () => {
+    await withViteConfig("export default { server: { port: Number('none') } };\n", async (dir) => {
+      await expect(preflight.viteConfigPort(dir)).resolves.toBeNaN();
+    });
+  });
+
+  it('the config is loaded without the Node options of this process', async () => {
+    const previousExecArgv = process.execArgv;
+    process.execArgv = ['--no-warnings'];
+    try {
+      await withViteConfig('export default { server: { port: process.execArgv.length === 0 ? 5630 : 4173 } };\n', async (dir) => {
+        await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
+      });
+    } finally {
+      process.execArgv = previousExecArgv;
+    }
+  });
+
+  const READER = fileURLToPath(new URL('../scripts/lib/read-vite-config-port.mjs', import.meta.url));
+
+  it('names Vite itself as the cause when it is not installed', async () => {
+    await withViteConfig('export default {};\n', async (dir) => {
+      // A copy outside the project, where no node_modules holds a Vite.
+      const reader = join(dir, 'reader.mjs');
+      copyFileSync(READER, reader);
+      const child = fork(reader, [dir], { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      const outcome = await new Promise<unknown>((resolve) => {
+        child.once('message', resolve);
+        child.once('close', (code) => resolve(`ended with code ${code}`));
+      });
+      expect(outcome).toEqual({ cause: expect.stringMatching(/^Cannot find package 'vite'/) });
+    });
+  });
+
+  it('the process that loads the config ends when the one that asked is killed', async () => {
+    const config = `${WRITE_PID}setInterval(() => {}, 1000);\nawait new Promise(() => {});\n`;
+    await withViteConfig(config, async (dir) => {
+      const parentScript = "require('node:child_process').fork(process.argv[1], [process.argv[2]], { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });";
+      const parent = spawn(process.execPath, ['-e', parentScript, READER, dir], { stdio: 'ignore' });
+      try {
+        await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), { timeout: 10_000 });
+      } finally {
+        parent.kill('SIGKILL');
+      }
+      await expectToEnd(Number(readFileSync(join(dir, 'pid'), 'utf8')));
+    });
+  }, 20_000);
 });
 
 describe('resolveBrowserExecutable', () => {
