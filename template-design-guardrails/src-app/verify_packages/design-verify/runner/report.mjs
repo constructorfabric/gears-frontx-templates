@@ -387,6 +387,22 @@ export function errorEvidence(consoleLines) {
 }
 
 /**
+ * The " - page errors: ..." part of a state's printed line: what the page
+ * itself reported while an environment failure happened, and only that. A
+ * console window without a single error or uncaught exception (the sweep
+ * line and ordinary output are none) carries no part at all, so no empty
+ * "page errors:" is printed.
+ *
+ * @param {{environmentError?: string, consoleLines?: string[]}} record
+ * @returns {string}
+ */
+export function pageErrorsSuffix(record) {
+  if (!record.environmentError) return '';
+  const errors = errorEvidence(record.consoleLines ?? []);
+  return errors.length > 0 ? ` - page errors: ${errors.join(' | ')}` : '';
+}
+
+/**
  * One-paragraph terminal summary; the JSON is the full result.
  * @param {ReturnType<typeof buildReport>} report
  * @param {ReturnType<typeof diffReports>} [diff]

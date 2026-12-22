@@ -39,10 +39,10 @@ import { isUrlReachable, waitForUrl, startServer } from './server.mjs';
 import {
   buildReport,
   diffReports,
-  errorEvidence,
   exitCode,
   gateLookup,
   measuredScreens,
+  pageErrorsSuffix,
   summaryLines,
   sweepState,
 } from './report.mjs';
@@ -397,13 +397,10 @@ export async function main(argv = process.argv.slice(2)) {
       const undecided = record.needsReview?.length ?? 0;
       const waivedCount = record.waived?.length ?? 0;
       // An environment failure also prints what the page itself reported
-      // while it failed (runner/report.mjs errorEvidence): the console window
-      // is the record's own, so the lines are this state's, navigation
-      // included.
-      const evidence =
-        record.environmentError && (record.consoleLines?.length ?? 0) > 0
-          ? ` - page errors: ${errorEvidence(record.consoleLines ?? []).join(' | ')}`
-          : '';
+      // while it failed (runner/report.mjs pageErrorsSuffix): the console
+      // window is the record's own, so the lines are this state's,
+      // navigation included.
+      const evidence = pageErrorsSuffix(record);
       console.log(
         `design-verify: ${record.route} ${record.theme} ${record.width}px - ` +
           (record.environmentError

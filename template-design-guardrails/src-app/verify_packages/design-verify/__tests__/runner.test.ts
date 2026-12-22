@@ -29,6 +29,7 @@ import {
   exitCode,
   gateLookup,
   measuredScreens,
+  pageErrorsSuffix,
   splitSweep,
   summaryLines,
   sweepState,
@@ -1341,6 +1342,23 @@ describe('environment failure evidence', () => {
     // A carriage return inside a progress line stays one printable line.
     expect(errorEvidence(['error: 0%\r10%\r100%'])).toEqual(['error: 0%\\r10%\\r100%']);
     expect(errorEvidence(['error: tab\there'])).toEqual(['error: tab\\there']);
+  });
+
+  it('prints a page errors part only when the console window holds an error line', () => {
+    const errors = ['error: [MFE Bootstrap] Failed to load screen orders: TypeError: gone'];
+    expect(pageErrorsSuffix({ environmentError: 'no screen opened', consoleLines: errors })).toBe(
+      ` - page errors: ${errors[0]}`,
+    );
+    // The sweep line and other ordinary output are no page errors: with none
+    // in the window the failure line carries no page errors part at all.
+    expect(
+      pageErrorsSuffix({
+        environmentError: 'no screen opened',
+        consoleLines: ['log: [design-defects] clean: no objective design defects detected'],
+      }),
+    ).toBe('');
+    expect(pageErrorsSuffix({ environmentError: 'no screen opened', consoleLines: [] })).toBe('');
+    expect(pageErrorsSuffix({ consoleLines: errors })).toBe('');
   });
 });
 
