@@ -102,6 +102,148 @@ describe('useScreenTranslations', () => {
     expect(warnSpy.mock.calls[0]?.[0]).toContain('missing_key');
   });
 
+  it('reports the language the request resolves to before a dictionary is on screen', async () => {
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const languageModules = { './i18n/en.json': englishImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('fr')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    // No dictionary is on screen yet and French has no file, so the language
+    // on screen is the one the request resolves to: en.
+    expect(result.current.language).toBe('en');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('title')).toBe('Home');
+  });
+
+  it('reports the requested language while its own dictionary loads', async () => {
+    const arabicImporter = vi.fn(async () => ({ default: { title: 'الرئيسية' } }));
+    const languageModules = { './i18n/ar.json': arabicImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    // Arabic has a file of its own, so the request resolves to it even while
+    // the cold first frame is up.
+    expect(result.current.language).toBe('ar');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('keeps the language still shown while a switch loads and lands it with the dictionary', async () => {
+    let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const arabicImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((resolve) => {
+          resolveArabic = resolve;
+        })
+    );
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('en')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/ar.json': arabicImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+    expect(result.current.language).toBe('en');
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('ar'));
+    });
+
+    // The Arabic import is still in flight: the English words and their
+    // language stay on screen.
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('title')).toBe('Home');
+
+    await act(async () => {
+      resolveArabic({ default: { title: 'الرئيسية' } });
+    });
+
+    await waitFor(() => expect(result.current.t('title')).toBe('الرئيسية'));
+    // The language arrives in the same state update as the dictionary: no
+    // render shows Arabic words with a non-Arabic language or the reverse.
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('keeps the language still shown when a switch fails to load', async () => {
+    let rejectArabic: (error: Error) => void = () => {};
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const arabicImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((_resolve, reject) => {
+          rejectArabic = reject;
+        })
+    );
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('en')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/ar.json': arabicImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('ar'));
+      rejectArabic(new Error('chunk load failed'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(result.current.t('title')).toBe('Home');
+    expect(result.current.loading).toBe(false);
+    expect(result.current.language).toBe('en');
+  });
+
+  it('reports the language on screen on a cache hit', async () => {
+    const arabicImporter = vi.fn(async () => ({ default: { title: 'الرئيسية' } }));
+    const languageModules = { './i18n/ar.json': arabicImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const cold = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(cold.result.current.loading).toBe(false));
+    cold.unmount();
+
+    const warm = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    expect(warm.result.current.loading).toBe(false);
+    expect(warm.result.current.language).toBe('ar');
+    expect(warm.result.current.t('title')).toBe('الرئيسية');
+    warm.unmount();
+  });
+
   it('reloads translations when the bridge language changes', async () => {
     const englishImporter = vi.fn(async () => ({
       default: {

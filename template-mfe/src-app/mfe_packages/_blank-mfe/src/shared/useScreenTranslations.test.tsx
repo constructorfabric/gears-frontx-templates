@@ -95,6 +95,158 @@ describe('useScreenTranslations', () => {
     expect(result.current.t('greeting')).toBe('Hello');
   });
 
+  it('reports the language the request resolves to before a dictionary is on screen', async () => {
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const languageModules = { './i18n/en.json': enImporter };
+
+    const { result } = renderHook(() =>
+      useScreenTranslations(languageModules, makeBridge('fr')),
+    );
+
+    // No dictionary is on screen yet and French has no file, so the language
+    // on screen is the one the request resolves to: en.
+    expect(result.current.language).toBe('en');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('greeting')).toBe('Hello');
+  });
+
+  it('reports the requested language while its own dictionary loads', async () => {
+    const arImporter = vi.fn(async () => ({ default: { greeting: 'Marhaba' } }));
+    const languageModules = { './i18n/ar.json': arImporter };
+
+    const { result } = renderHook(() =>
+      useScreenTranslations(languageModules, makeBridge('ar')),
+    );
+
+    // Arabic has a file of its own, so the request resolves to it even while
+    // the cold first frame is up.
+    expect(result.current.language).toBe('ar');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('keeps the language still shown while a switch loads and lands it with the dictionary', async () => {
+    let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const arImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((resolve) => {
+          resolveArabic = resolve;
+        })
+    );
+    const languageModules = {
+      './i18n/en.json': enImporter,
+      './i18n/ar.json': arImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge: ChildMfeBridge = {
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
+      getProperty: vi.fn(() => ({
+        id: FRONTX_SHARED_PROPERTY_LANGUAGE,
+        value: 'en',
+      })),
+      subscribeToProperty: vi.fn(
+        (_propertyName: string, callback: (property: LanguageProperty) => void) => {
+          subscriptionCallback = callback;
+          return vi.fn();
+        },
+      ),
+      executeActionsChain: vi.fn().mockReturnValue(undefined),
+      registerActionHandler: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
+    expect(result.current.language).toBe('en');
+
+    await act(async () => {
+      subscriptionCallback?.({ id: FRONTX_SHARED_PROPERTY_LANGUAGE, value: 'ar' });
+    });
+
+    // The Arabic import is still in flight: the English words and their
+    // language stay on screen.
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('greeting')).toBe('Hello');
+
+    await act(async () => {
+      resolveArabic({ default: { greeting: 'Marhaba' } });
+    });
+
+    await waitFor(() => expect(result.current.t('greeting')).toBe('Marhaba'));
+    // The language arrives in the same state update as the dictionary: no
+    // render shows Arabic words with a non-Arabic language or the reverse.
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('keeps the language still shown when a switch fails to load', async () => {
+    let rejectArabic: (error: Error) => void = () => {};
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const arImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((_resolve, reject) => {
+          rejectArabic = reject;
+        })
+    );
+    const languageModules = {
+      './i18n/en.json': enImporter,
+      './i18n/ar.json': arImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge: ChildMfeBridge = {
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
+      getProperty: vi.fn(() => ({
+        id: FRONTX_SHARED_PROPERTY_LANGUAGE,
+        value: 'en',
+      })),
+      subscribeToProperty: vi.fn(
+        (_propertyName: string, callback: (property: LanguageProperty) => void) => {
+          subscriptionCallback = callback;
+          return vi.fn();
+        },
+      ),
+      executeActionsChain: vi.fn().mockReturnValue(undefined),
+      registerActionHandler: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
+
+    await act(async () => {
+      subscriptionCallback?.({ id: FRONTX_SHARED_PROPERTY_LANGUAGE, value: 'ar' });
+      rejectArabic(new Error('chunk load failed'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(result.current.t('greeting')).toBe('Hello');
+    expect(result.current.loading).toBe(false);
+    expect(result.current.language).toBe('en');
+  });
+
+  it('reports the language on screen on a cache hit', async () => {
+    const arImporter = vi.fn(async () => ({ default: { greeting: 'Marhaba' } }));
+    const languageModules = { './i18n/ar.json': arImporter };
+
+    const cold = renderHook(() => useScreenTranslations(languageModules, makeBridge('ar')));
+    await waitFor(() => expect(cold.result.current.loading).toBe(false));
+    cold.unmount();
+
+    const warm = renderHook(() => useScreenTranslations(languageModules, makeBridge('ar')));
+
+    expect(warm.result.current.loading).toBe(false);
+    expect(warm.result.current.language).toBe('ar');
+    expect(warm.result.current.t('greeting')).toBe('Marhaba');
+    warm.unmount();
+  });
+
   it('reloads translations when the bridge language changes', async () => {
     const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
     const frImporter = vi.fn(async () => ({ default: { greeting: 'Bonjour' } }));

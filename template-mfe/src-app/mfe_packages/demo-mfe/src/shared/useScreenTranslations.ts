@@ -24,8 +24,15 @@
  * Usage in screen component:
  * ```tsx
  * const languageModules = import.meta.glob('./i18n/*.json');
- * const { t, loading } = useScreenTranslations(languageModules, bridge);
+ * const { t, loading, language } = useScreenTranslations(languageModules, bridge);
+ * useHostDirection(containerRef, language);
  * ```
+ *
+ * The returned `language` is the language of the dictionary on screen: before
+ * a dictionary is shown it is the language the request resolves to (the
+ * requested one when the screen ships a file for it, else en), and a switch
+ * or a failed import keeps the language still shown until a dictionary for
+ * another language actually lands, in the same state update as the words.
  *
  * `_blank-mfe` carries a copy of this module at the same path, for the same
  * reason its copy of `kitThemeScope` exists: an MFE package never imports from
@@ -53,6 +60,16 @@ const EMPTY_DICTIONARY: Record<string, string> = {};
 
 function moduleKeyFor(language: string): string {
   return `./i18n/${language}.json`;
+}
+
+/**
+ * The language a request resolves to: the requested one when the map carries
+ * a module file for it, else the fallback. This is the language on screen
+ * while nothing better is shown: a screen that ships only en resolves every
+ * language to en.
+ */
+function resolvedLanguage(languageModules: LanguageModuleMap, language: string): string {
+  return languageModules[moduleKeyFor(language)] ? language : FALLBACK_LANGUAGE;
 }
 
 /**
@@ -191,6 +208,12 @@ function requestDictionary(
 interface UseScreenTranslationsReturn {
   t: (key: string) => string;
   loading: boolean;
+  /**
+   * The language of the dictionary on screen. Before a dictionary is shown
+   * it is the language the request resolves to; a switch that is still
+   * loading, and a failed import, keep the language still shown.
+   */
+  language: string;
 }
 
 /**
@@ -199,7 +222,8 @@ interface UseScreenTranslationsReturn {
  * @param languageModules - Language module map from `import.meta.glob('./i18n/*.json')`,
  *   held at module level in the screen so every mount shares one cache entry
  * @param bridge - ChildMfeBridge instance
- * @returns Object with `t(key)` function and `loading` state
+ * @returns Object with `t(key)` and `loading`, and `language`, the language of
+ *   the dictionary on screen
  */
 export function useScreenTranslations(
   languageModules: LanguageModuleMap,
@@ -211,11 +235,17 @@ export function useScreenTranslations(
    * text with `loading` false. A miss leaves the loading frame up; the import
    * for it starts from the effect below.
    */
-  const [state, setState] = useState<{ dictionary: Record<string, string>; loading: boolean }>(() => {
-    const dictionary = peekDictionary(languageModules, readBridgeLanguage(bridge));
+  const [state, setState] = useState<{
+    dictionary: Record<string, string>;
+    loading: boolean;
+    language: string;
+  }>(() => {
+    const requested = readBridgeLanguage(bridge);
+    const dictionary = peekDictionary(languageModules, requested);
+    const language = resolvedLanguage(languageModules, requested);
     return dictionary
-      ? { dictionary, loading: false }
-      : { dictionary: EMPTY_DICTIONARY, loading: true };
+      ? { dictionary, loading: false, language }
+      : { dictionary: EMPTY_DICTIONARY, loading: true, language };
   });
 
   const latestRequestRef = useRef<TranslationRequest | null>(null);
@@ -241,17 +271,21 @@ export function useScreenTranslations(
         // the empty one it started with. Either way the load ends instead
         // of hanging on `loading`.
         setState((prev) =>
-          prev.loading ? { dictionary: prev.dictionary, loading: false } : prev
+          prev.loading
+            ? { dictionary: prev.dictionary, loading: false, language: prev.language }
+            : prev
         );
         return;
       }
       // The dictionary the cache holds may already be the one in state, on a
       // mount whose first render read exactly this entry; serving it again
-      // would cost a commit for identical state.
+      // would cost a commit for identical state. The language on screen goes
+      // out with the words, in the same state update.
+      const language = resolvedLanguage(request.modules, request.language);
       setState((prev) =>
-        prev.dictionary === dictionary && !prev.loading
+        prev.dictionary === dictionary && !prev.loading && prev.language === language
           ? prev
-          : { dictionary, loading: false }
+          : { dictionary, loading: false, language }
       );
     },
     []
@@ -271,7 +305,11 @@ export function useScreenTranslations(
         // No module for this language and no en fallback either: nothing is in
         // flight that could end this load, so end it here with an empty
         // dictionary instead of leaving `loading` stuck on true.
-        setState({ dictionary: EMPTY_DICTIONARY, loading: false });
+        setState({
+          dictionary: EMPTY_DICTIONARY,
+          loading: false,
+          language: resolvedLanguage(languageModules, language),
+        });
         return;
       }
       if (entry.dictionary) {
@@ -347,5 +385,5 @@ export function useScreenTranslations(
     [state.dictionary]
   );
 
-  return { t, loading: state.loading };
+  return { t, loading: state.loading, language: state.language };
 }
