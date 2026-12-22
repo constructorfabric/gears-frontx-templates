@@ -281,6 +281,7 @@ export async function viteConfigPort(root: string): Promise<number | undefined> 
     env: { ...process.env, NODE_ENV: process.env.NODE_ENV || 'development' },
     // The options this process runs with (the loader of tsx among them) are not a dev start's.
     execArgv: [],
+    // JSON turns a port that is NaN into null, and the line that refuses it would name null.
     serialization: 'advanced',
     stdio: ['ignore', 'inherit', 'ignore', 'ipc'],
   });

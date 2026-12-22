@@ -2368,6 +2368,8 @@ describe('success output', () => {
       expect(result.status).toBe(0);
       expect(result.firstLine.startsWith(`${assumed}Failed to resolve entry for package "unbuilt-plugin".`), result.firstLine).toBe(true);
       expect(result.firstLine.endsWith(advice), result.firstLine).toBe(true);
+      // The cause ends with a full stop of its own, and the line adds one.
+      expect(result.firstLine).not.toContain('..');
       expect(result.rest[0]).toBe('Created @gears-frontx/files-mfe');
     });
 
@@ -2383,6 +2385,22 @@ describe('success output', () => {
         expect(result.firstLine).toBe(`${assumed}${cause}${advice}`);
         expect(result.rest[0]).toBe('Created @gears-frontx/files-mfe');
       });
+    }
+  });
+
+  it('keeps the port of the host for the host when the Vite config sends a message while it loads', async () => {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, 'vite.config.ts'), "process.send?.('ready');\nexport default { server: { port: 3010 } };\n", 'utf8');
+    vi.stubEnv('FRONTX_VERIFY_HOST_PORT', '');
+    try {
+      const created = await run('files', 'Files');
+      const portLine = created.lines.find((line) => line.startsWith('Preview port: '));
+      // 3020, or a later port of the sequence when a process of this machine holds that one.
+      const port = Number(portLine?.slice('Preview port: '.length));
+      expect(isInPreviewPortSequence(port)).toBe(true);
+      expect(port).not.toBe(3010);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
