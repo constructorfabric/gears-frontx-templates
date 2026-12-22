@@ -883,10 +883,13 @@ export function parseCssRules(css, file = '', full = null) {
         // A rule opens: its own declarations are gathered afresh, so nothing of a rule before it is kept.
         f.own = [];
       }
-      if (f.depth >= 1) {
-        // A block nested in the rule opens: the declarations read so far are the rule's own, the block and its
-        // prelude are not. A declaration before a nested block ends with ";", so the own text is cut after its
-        // last ";" or "}" and the prelude before the "{" is left out.
+      if (f.depth === 1) {
+        // A block nested directly in the rule opens: the declarations read so
+        // far are the rule's own, the block and its prelude are not. A block
+        // nested one level deeper opens inside text another block already
+        // owns, so nothing there belongs to the rule. A declaration before a
+        // nested block ends with ";", so the own text is cut after its last
+        // ";" or "}" and the prelude before the "{" is left out.
         const seg = text.slice(f.start, i);
         const cut = Math.max(seg.lastIndexOf(';'), seg.lastIndexOf('}'));
         f.own.push(cut < 0 ? '' : seg.slice(0, cut + 1));

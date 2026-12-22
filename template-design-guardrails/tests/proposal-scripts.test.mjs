@@ -245,6 +245,7 @@ describe('survey-app.mjs', () => {
     ['the own width after a nested @starting-style', '@media(max-width:800px){.menuSlot{@starting-style{width:240px}width:56px}}'],
     ['a nested &:hover after the own width', '@media(max-width:800px){.menuSlot{width:56px;&:hover{width:240px}}}'],
     ['a nested &:hover before the own width', '@media(max-width:800px){.menuSlot{&:hover{width:240px}width:56px}}'],
+    ['a nested block inside the nested &:hover', '@media(max-width:800px){.menuSlot{width:56px;&:hover{width:240px;&.open{color:red}}}}'],
   ])('draws the icon rail when the narrow menu rule holds a wider width only in %s', (what, css) => {
     const rail = writeProposalApp(tempDir());
     writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), css);
