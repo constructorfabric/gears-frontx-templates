@@ -196,6 +196,31 @@ describe('one place for a SHOULD deviation', () => {
   });
 });
 
+describe('DESIGN.md is written by hand and checked', () => {
+  const designRaw = readText(path.join(template, 'DESIGN.md'));
+  const design = designRaw.slice(designRaw.indexOf('---\n\n#') + 1).replaceAll(/\s+/g, ' ');
+  const designMdRaw = readText(path.join(skill, 'references/design-md.md'));
+  const designMd = designMdRaw.replaceAll(/\s+/g, ' ');
+
+  // A reader of either file should learn up front that no step generates it
+  // and that a machine check keeps its names against the installed kit.
+  it('DESIGN.md says near its head that it is hand-written, checked, and not generated', () => {
+    const head = design.slice(0, design.indexOf('## The design skill'));
+    expect(head).toContain(
+      'The file is written by hand: `scripts/check-design-md.mjs` compares its token names and kit version ' +
+        'with the installed kit, and CI runs it',
+    );
+    expect(head).toContain('there is no generator, because the choice of components and the rules are decisions, not data of the kit');
+  });
+
+  it('design-md.md says the same where it introduces the file', () => {
+    const head = designMd.slice(0, designMd.indexOf('## Format'));
+    expect(head).toContain('`DESIGN.md` is written by hand');
+    expect(head).toContain('compares its token names and kit version with the installed kit and CI runs it');
+    expect(head).toContain('There is no generator, because the choice of components and the rules are decisions, not data of the kit');
+  });
+});
+
 describe('the SKILL.md map', () => {
   const named = new Set(skillMd.match(SKILL_PATH) ?? []);
 

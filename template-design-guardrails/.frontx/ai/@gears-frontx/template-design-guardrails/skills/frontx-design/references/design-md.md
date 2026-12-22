@@ -4,6 +4,11 @@
 what the app looks like, which rules bind it and where the detail lives. Any
 agent can read it as a plain file, with or without this skill.
 
+`DESIGN.md` is written by hand. `scripts/check-design-md.mjs` compares its
+token names and kit version with the installed kit and CI runs it ("Check
+it"). There is no generator, because the choice of components and the rules
+are decisions, not data of the kit.
+
 ## Format
 
 Two parts:
