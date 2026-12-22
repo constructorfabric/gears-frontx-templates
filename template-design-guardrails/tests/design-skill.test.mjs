@@ -154,6 +154,33 @@ describe('gate ids cited in prose', () => {
   });
 });
 
+describe('who writes a waiver accepted in a review', () => {
+  const review = readText(path.join(skill, 'references/review.md')).replaceAll(/\s+/g, ' ');
+  const verify = readText(path.join(skill, 'references/verify.md')).replaceAll(/\s+/g, ' ');
+
+  // The review changes no files: its output for an accepted deviation is the
+  // proposed entry, and the builder's hand puts it in the file.
+  it('review.md says in both places that the review returns the entry and the builder writes it', () => {
+    const report = review.indexOf('## Report');
+    expect(review.indexOf('The review changes no files')).toBeGreaterThan(-1);
+    const head = review.slice(0, report);
+    expect(head).toContain('it returns the proposed entry for `design-waivers.json`');
+    expect(head).toContain('the one who builds the change writes it into the file');
+    expect(review.slice(report)).toContain(
+      'is returned as the proposed entry for `design-waivers.json` (gate, screen and reason), ' +
+        'and the one who builds the change writes it into the file',
+    );
+    expect(review).not.toContain('goes into that file');
+  });
+
+  it('verify.md says the same where it speaks of adding an entry', () => {
+    const waivers = verify.slice(verify.indexOf('## Waivers'));
+    expect(waivers).toContain('The review writes no file: a review that ends in an accepted deviation');
+    expect(waivers).toContain('returns the proposed entry in the form above');
+    expect(waivers).toContain('the one who builds the change writes it into the file');
+  });
+});
+
 describe('the SKILL.md map', () => {
   const named = new Set(skillMd.match(SKILL_PATH) ?? []);
 

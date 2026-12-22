@@ -343,7 +343,10 @@ names), and so does the review (`references/review.md`):
     finding matched. Remove it or correct its screen, since the deviation it
     names is gone or the screen is wrong.
 - Add an entry only when the person accepts the deviation and gives the
-  reason, never to make a check pass.
+  reason, never to make a check pass. The review writes no file: a review
+  that ends in an accepted deviation returns the proposed entry in the form
+  above, and the one who builds the change writes it into the file
+  (`references/review.md`).
 
 ## Gate a build
 
