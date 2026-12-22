@@ -1178,6 +1178,42 @@ describe('the console line of a stylesheet failure', () => {
     }
   });
 
+  it('reports and warns the sheet address without its query and hash', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reported: string[][] = [];
+    try {
+      const gate = document.createElement('div');
+      const slot = document.createElement('div');
+      gate.appendChild(slot);
+      document.body.appendChild(gate);
+      stopWatch = watchMfeStyles(gate, {
+        onState: (state, addresses) => {
+          if (state === 'failed') reported.push(addresses);
+        },
+      });
+      const { host, links } = fragmentHost(['/assets/missing.css?token=secret#frag']);
+      slot.appendChild(host);
+      await flushObservers();
+
+      links[0].dispatchEvent(new Event('error'));
+      await flushObservers();
+
+      // The address may hold a secret: the report and the console line name
+      // the sheet without its query and hash.
+      expect(reported).toHaveLength(1);
+      const reportedAddress = String(reported[0][0]);
+      expect(reportedAddress).toContain('/assets/missing.css');
+      expect(reportedAddress).not.toContain('token=secret');
+      expect(reportedAddress).not.toContain('#');
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain('/assets/missing.css');
+      expect(line).not.toContain('token=secret');
+      expect(line).not.toContain('#');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('warns once when the bound passes, naming the stylesheet still on its way', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

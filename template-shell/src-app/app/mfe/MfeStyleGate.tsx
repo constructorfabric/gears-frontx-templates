@@ -34,15 +34,6 @@ import styles from './MfeStyleGate.module.css';
 const LOADING_KEY = 'shell:fragment.loading';
 const LOADING_TEXT = 'Loading';
 
-/**
- * The address of a failed sheet for the console: without its query and hash,
- * which a sheet server may hold a token in.
- */
-function sheetAddress(address: string): string {
-  const cut = address.search(/[?#]/);
-  return cut === -1 ? address : address.slice(0, cut);
-}
-
 export interface MfeStyleGateProps {
   /** The slot: an `ExtensionDomainSlot`. */
   children: ReactNode;
@@ -60,18 +51,18 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
   // the gate into the document, before a fragment can be mounted into the
   // slot inside it, and its cleanup stops the watch with the gate closed.
   // The watch reports a state change once, so the console line below runs
-  // once per failure: the screen gate logs the cause, the sheet addresses
-  // when the watch holds them (each without its query and hash, which may
-  // carry a secret), nothing when it knows none. The modal gate logs none:
-  // a modal's styles are decoration, the shell's own screen failure is the
-  // cause to log.
+  // once per failure: the screen gate logs the cause and the sheet addresses
+  // the watch holds (already without their query and hash, which may carry a
+  // secret), nothing when it knows none. The modal gate logs none: a modal's
+  // styles are decoration, the shell's own screen failure is the cause to
+  // log.
   const gateRef = useCallback((gate: HTMLDivElement | null) => {
     if (gate === null) return undefined;
     return watchMfeStyles(gate, {
       onState: (next, failedSheetAddresses) => {
         setState(next);
         if (next === 'failed' && variant === 'screen') {
-          console.error('[MFE Bootstrap] Failed to load the styles of a screen', ...failedSheetAddresses.map(sheetAddress));
+          console.error('[MFE Bootstrap] Failed to load the styles of a screen', ...failedSheetAddresses);
         }
       },
     });

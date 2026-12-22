@@ -137,6 +137,32 @@ const CLOSED_GATE_SHEET_CSS = [
 export const MFE_STYLES_BOUND_MS = 10_000;
 
 /**
+ * The address of a sheet for the console: without its query and hash, which a
+ * sheet server may hold a token in.
+ */
+function sheetAddress(address: string): string {
+  const cut = address.search(/[?#]/);
+  return cut === -1 ? address : address.slice(0, cut);
+}
+
+/**
+ * One sheet that did not arrive, as a failed reading records it: a link's,
+ * with its address cut of the query and hash, or an import of a style element
+ * or of an adopted sheet, which has no address and is named by kind.
+ */
+type MissingSheet = { address: string } | { label: string };
+
+/** The line's name of one sheet that did not arrive, with its outcome. */
+function describeMissingSheet(sheet: MissingSheet, outcome: string): string {
+  return 'address' in sheet ? `${sheet.address} ${outcome}` : `${sheet.label} ${outcome}`;
+}
+
+/** The addresses of the sheets that did not arrive: an import has none. */
+function sheetAddresses(sheets: readonly MissingSheet[]): string[] {
+  return sheets.flatMap((sheet) => ('address' in sheet ? [sheet.address] : []));
+}
+
+/**
  * Whether `element` carries the pseudo-class state named: a pseudo-class the
  * environment does not know (`:modal`, `:popover-open`) can name nothing
  * there, so a `matches` that cannot answer it reads as absent instead of
@@ -193,7 +219,8 @@ export interface MfeStylesWatchOptions {
    * Told the state once at the start and each time it changes. In the
    * `failed` state the second argument holds the addresses of the sheets that
    * did not arrive - the ones that failed, and, once the bound has passed, the
-   * ones still on their way - as the watch read them from the links; a style
+   * ones still on their way - as the watch read them from the links, each
+   * already without the query and hash that may carry a secret; a style
    * element's failed `@import` has no address and names nothing here.
    */
   readonly onState?: (state: MfeStylesState, failedSheetAddresses: string[]) => void;
@@ -549,13 +576,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
 
     let pending = false;
     let failed = false;
-    // What did not arrive, for the console line a failure writes.
-    const failedSources: string[] = [];
-    const pendingSources: string[] = [];
-    // The addresses of the same sheets, for the failure report: links only, a
-    // style element's `@import` carries none.
-    const failedSheetAddresses: string[] = [];
-    const pendingSheetAddresses: string[] = [];
+    // What did not arrive, for the console line a failure writes and for the
+    // failure report: one list per reading, a link entered with its address,
+    // an import named for having none. The report takes the addresses only.
+    const failedSheets: MissingSheet[] = [];
+    const pendingSheets: MissingSheet[] = [];
     for (const host of hosts) {
       const root = host.shadowRoot;
       if (root === null) continue;
@@ -575,12 +600,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         const reading = readLink(link);
         if (reading === 'failed') {
           failed = true;
-          failedSources.push(link.href);
-          failedSheetAddresses.push(link.href);
+          failedSheets.push({ address: sheetAddress(link.href) });
         } else if (reading === 'pending') {
           pending = true;
-          pendingSources.push(link.href);
-          pendingSheetAddresses.push(link.href);
+          pendingSheets.push({ address: sheetAddress(link.href) });
         }
       }
       // Style elements: the ones the framework clones from the host
@@ -592,10 +615,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         const reading = readStyle(style);
         if (reading === 'failed') {
           failed = true;
-          failedSources.push('an @import of a style element');
+          failedSheets.push({ label: 'an @import of a style element' });
         } else if (reading === 'pending') {
           pending = true;
-          pendingSources.push('an @import of a style element');
+          pendingSheets.push({ label: 'an @import of a style element' });
         }
       }
       // Sheets adopted by the shadow root, where the browser has them.
@@ -603,7 +626,7 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         for (const sheet of root.adoptedStyleSheets) {
           if (!sheetComplete(sheet)) {
             pending = true;
-            pendingSources.push('an @import of an adopted sheet');
+            pendingSheets.push({ label: 'an @import of an adopted sheet' });
           }
         }
       }
@@ -670,17 +693,20 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       if (state === 'failed') {
         // One line per failure, naming what did not arrive: the card says
         // only that the styles could not be loaded. The cause (a network
-        // error, a 404, a blocking policy) is the browser's to report.
+        // error, a 404, a blocking policy) is the browser's to report, and a
+        // link address is named without its query and hash.
         const missing = [
-          ...failedSources.map((source) => `${source} (failed)`),
-          ...(boundPassed ? pendingSources.map((source) => `${source} (not loaded after ${boundMs} ms)`) : []),
+          ...failedSheets.map((sheet) => describeMissingSheet(sheet, '(failed)')),
+          ...(boundPassed
+            ? pendingSheets.map((sheet) => describeMissingSheet(sheet, `(not loaded after ${boundMs} ms)`))
+            : []),
         ];
         console.warn(`[mfeStyleWatch] a fragment stays hidden: its stylesheets did not load: ${missing.join(', ')}`);
       }
       options.onState?.(
         state,
         state === 'failed'
-          ? [...failedSheetAddresses, ...(boundPassed ? pendingSheetAddresses : [])]
+          ? sheetAddresses([...failedSheets, ...(boundPassed ? pendingSheets : [])])
           : [],
       );
     }
