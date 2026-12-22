@@ -1,4 +1,4 @@
-import { Component, isValidElement, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Component, isValidElement, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -504,8 +504,22 @@ function DescriptionLine({ text }: { text: string }) {
   const toggle = () => setExpanded((open) => !open);
   // The press on the line, with the selection that lay on it then. A click on the line always toggles it, except when
   // the press began on this line and, at the click, a non-collapsed selection on the line differs from the one noted at
-  // the press, so a click with no press on the line (a screen reader's) always toggles.
+  // the press, so a click with no press on the line (a screen reader's) always toggles. A press released outside the line
+  // brings it no click and is forgotten at the release; one whose release never reaches the document stays until the
+  // next press on the line replaces it.
   const pressed = useRef<{ span: SelectedSpan | null } | null>(null);
+  useEffect(() => {
+    const element = line.current;
+    if (!element) return undefined;
+    // The release comes before its click, so one on the line keeps the press. The document sees a target inside a shadow
+    // root as the shadow host, so the event's path tells whether the release was on the line.
+    const forget = (event: Event) => {
+      if (!event.composedPath().includes(element)) pressed.current = null;
+    };
+    const page = element.ownerDocument;
+    page.addEventListener('mouseup', forget, true);
+    return () => page.removeEventListener('mouseup', forget, true);
+  }, []);
   const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     pressed.current = { span: selectedSpan(event.currentTarget) };
   };

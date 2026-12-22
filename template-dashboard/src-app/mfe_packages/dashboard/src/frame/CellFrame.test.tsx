@@ -302,6 +302,119 @@ describe('CellFrame', () => {
     }
   });
 
+  it('toggles on a click with no press after a press that was released outside the line', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      // The release lands on the title, so no click reaches the line for that press.
+      fireEvent.mouseDown(toggle);
+      fireEvent.mouseUp(screen.getByText('Orders'));
+      document.getSelection()!.setBaseAndExtent(node, 2, node, 20);
+      // A screen reader activates the line with no mousedown.
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('keeps the press through a release on the line until its click, and forgets it on a release outside', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      const selection = document.getSelection()!;
+      // A drag in the browser's order: the press, the release on the line's own text, the click.
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 2, node, 20);
+      fireEvent.mouseUp(node);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // Another drag, released outside the line: the next click has no press and toggles.
+      fireEvent.mouseDown(toggle);
+      selection.setBaseAndExtent(node, 4, node, 12);
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('tells a release on the line from one beside it inside a shadow root', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const host = document.body.appendChild(document.createElement('div'));
+      onTestFinished(() => host.remove());
+      const shadow = host.attachShadow({ mode: 'open' });
+      const container = shadow.appendChild(document.createElement('div'));
+      render(<CellFrame title="Orders" description={long} state="shown" />, { container });
+      const toggle = within(container).getByRole('button', { name: long, expanded: false });
+      const node = toggle.firstChild!;
+      // jsdom has no ShadowRoot.getSelection: this one stands in for Chromium's, with the text up to `end` selected.
+      let end = 0;
+      Object.defineProperty(shadow, 'getSelection', {
+        configurable: true,
+        value: () => ({ isCollapsed: end === 0, anchorNode: node, anchorOffset: 0, focusNode: node, focusOffset: end }),
+      });
+      // The document sees both releases retargeted to the host.
+      fireEvent.mouseDown(toggle);
+      end = 20;
+      fireEvent.mouseUp(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.mouseDown(toggle);
+      end = 12;
+      fireEvent.mouseUp(within(container).getByText('Orders'));
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('listens for the release once however many presses are lost, and not after an unmount between press and release', () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    try {
+      const long = 'Merge commits are left out, and a repository counts from its first sync';
+      const added = vi.spyOn(document, 'addEventListener');
+      const removed = vi.spyOn(document, 'removeEventListener');
+      onTestFinished(() => {
+        added.mockRestore();
+        removed.mockRestore();
+      });
+      const releases = (spy: typeof added | typeof removed) => spy.mock.calls.filter(([type]) => type === 'mouseup');
+      const { unmount } = render(<CellFrame title="Orders" description={long} state="shown" />);
+      const toggle = screen.getByRole('button', { name: long, expanded: false });
+      fireEvent.mouseDown(toggle);
+      fireEvent.mouseDown(toggle);
+      fireEvent.mouseDown(toggle);
+      expect(releases(added)).toHaveLength(1);
+      unmount();
+      expect(releases(removed)).toEqual(releases(added));
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('reads the selection of a drag inside a shadow root from that root, not from the retargeted document', () => {
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
