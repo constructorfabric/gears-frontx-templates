@@ -990,7 +990,7 @@ describe('the publication of a record and a mark, and a record folder the check 
       ['Route', NONE, half('Route')],
       ['Blocks', NONE, half('Blocks')],
       ['Menu place', '', 'field "Menu place" is empty; write "none" when there is nothing'],
-      ['States to build', 'none', '"States to build" cannot be "none" once selected: the build of the chosen page needs it'],
+      ['States to build', 'none', '"States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)'],
     ]) {
       writeFileSync(choice(page, 'r1'), set(selected, label, value));
       expect(run(page).lines, `${label}: ${value}`).toEqual([`r1/CHOICE.md: [choice] ${finding}`, 'state: record-findings', '1 finding(s)']);
@@ -1970,5 +1970,68 @@ describe('the Kit version of the bundled example records', () => {
       expect(value, name).toBe(`@gears-frontx/ui-kit ${pin}`);
       expect(kitFindings(text), name).toEqual([]);
     }
+  });
+});
+
+describe('the States to build and Data fields of a selected record against the page', () => {
+  const copyOf = () => {
+    const page = path.join(fresh('handoff'), '.frontx/proposals/team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return page;
+  };
+  // The States or Data section of the r2 page goes, its entry in the position cue with it, so the page stays a page.
+  const withoutSection = (page, id) => {
+    const file = path.join(page, 'r2/proposal.html');
+    writeFileSync(file, readText(file)
+      .replace(new RegExp(`\\n<section class="sec" id="${id}">[\\s\\S]*?\\n</section>`), '')
+      .replace(`<li><a href="#${id}">`, '<li data-gone>'));
+  };
+  const select = (page) => writeFileSync(choice(page, 'r2'), donor);
+  const recordFindings = (page) => run(page).lines.filter((l) => l.startsWith('r2/CHOICE.md: [choice]'));
+  const NONE_REASON = 'none: the page has no loading, empty or error state';
+
+  it('holds a filled States to build against the page: with no States section on it the list comes from nowhere', () => {
+    const page = copyOf();
+    select(page);
+    expect(recordFindings(page)).toEqual([]);
+    withoutSection(page, 'states');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field']);
+  });
+
+  it('asks for the reason on a bare none, and takes "none: <reason>" when the page has no States section', () => {
+    const page = copyOf();
+    withoutSection(page, 'states');
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', 'none'));
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "States to build" is "none"; when the page has no States section write "none: <reason>", why it has none']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', NONE_REASON));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
+  it('holds "none", with or without a reason, against a page that has a States section', () => {
+    const page = copyOf();
+    select(page);
+    const finding = 'r2/CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)';
+    for (const value of ['none', NONE_REASON]) {
+      writeFileSync(choice(page, 'r2'), set(donor, 'States to build', value));
+      expect(recordFindings(page), value).toEqual([finding]);
+    }
+  });
+
+  it('holds Data fields against the page the same way: no Data section, no fields the list could come from', () => {
+    const page = copyOf();
+    select(page);
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', 'none'));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
+  it('keeps the rules of a record not selected yet: an awaiting record is clean without both sections', () => {
+    const page = copyOf();
+    withoutSection(page, 'states');
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual([]);
   });
 });

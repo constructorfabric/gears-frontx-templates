@@ -1642,7 +1642,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english, folder, add });
   checkViews({ how, screens, optionNodes, add });
   const { guarantees } = checkParts({ root, main, sectionById, drawings, screens, how, add });
-  const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0 };
+  const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0, states: sectionById.has('states'), data: sectionById.has('data') };
   // What CHOICE.md is compared against, read from the parts checked above: each option's name (its h3 "A. Table"
   // without the letter), the recommended letter (.opt-link.recommended), the open questions (li#q-N in #questions) and
   // the questions the answer block offers ready answers for (fieldset.ans-q data-q="N").
@@ -3041,11 +3041,32 @@ function checkChoice(text, { options = [], pageId, revision, parts = null, recor
   const state = recordState(fields);
   if (state === 'mixed') add(mixedFinding(fields));
   if (RECORD_STATES.includes(state)) {
+    // States to build says where the states come from: the page's States section when it has one, "none: <reason>"
+    // when it has none (references/record.md, "Record the answer"). The check reads the section's presence from the
+    // page (parts.states) and holds the field against it; it cannot prove the list complete, the person who reviews
+    // the page does. Without the page the field is only held to the filled-and-never-"none" form.
+    const statesFinding = (value, when) => {
+      const none = /^none\b/i.test(value);
+      if (parts?.states === true) {
+        if (none) add(`"States to build" is "none" ${when}, but the page has a States section; list every state it draws (a state the data cannot produce stays out)`, 'States to build');
+      } else if (parts?.states === false) {
+        if (!none) add('"States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field', 'States to build');
+        else if (!/^none\s*:\s*\S/i.test(value)) add('"States to build" is "none"; when the page has no States section write "none: <reason>", why it has none', 'States to build');
+      } else if (none) {
+        add(`"States to build" cannot be "none" ${when}: the build of the chosen page needs it`, 'States to build');
+      }
+    };
     for (const [labels, ...kinds] of FIELD_RULES) {
       const kind = kinds[RECORD_STATES.indexOf(state)];
       for (const label of labels) {
         const value = fields.get(label);
-        if (value === undefined || value === '' || REQUIREMENTS[kind].fits(value)) continue;
+        if (value === undefined || value === '') continue;
+        if (kind === 'built' && label === 'States to build') { statesFinding(value, STATE_WORDS[state]); continue; }
+        // Data fields names the page's data (references/record.md, "Record the answer"): a page whose Data section
+        // is gone has no fields the list could come from, as with the states above. "none" stays the answer of a
+        // page that shows no data.
+        if (kind === 'filled' && label === 'Data fields' && parts?.data === false && !/^none\b/i.test(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
+        if (REQUIREMENTS[kind].fits(value)) continue;
         add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]), label);
       }
     }
