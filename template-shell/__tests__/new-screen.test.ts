@@ -789,6 +789,32 @@ describe('precondition: existing packages', () => {
     });
   }
 
+  const takenFields: Array<[field: string, collections: Record<string, unknown>]> = [
+    ['extensions[1].id', { extensions: [{}, { id: FILES_SCREEN }] }],
+    [
+      'extensions[0].lifecycle[1].actions_chain.next.action.target',
+      {
+        extensions: [
+          { lifecycle: [{ stage: 'x' }, { stage: 'x', actions_chain: { ...elsewhere, next: toFiles } }] },
+        ],
+      },
+    ],
+    [
+      'schemas[0].properties.target.x-gts-instance-ref',
+      { schemas: [{ properties: { target: { 'x-gts-instance-ref': FILES_SCREEN } } }] },
+    ],
+  ];
+  for (const [field, collections] of takenFields) {
+    it(`names the field ${field} that takes the id`, async () => {
+      writeReferringPackage(collections);
+      const error = await runRefused('files', 'Files');
+      expect(error.message).toBe(
+        'The GTS id my_org.my_app.screens.files.v1 is already present in ' +
+          `src-app/mfe_packages/other/mfe.json, in the field ${field}. Choose another slug.`
+      );
+    });
+  }
+
   it('does not count a dot folder under a workspace glob as a package', async () => {
     writeSyntheticScaffold(workspace);
     writeFileSync(
@@ -1934,6 +1960,71 @@ describe('staging', () => {
       expect(snapshotTree(workspace)).toEqual(before);
     });
   }
+
+  const SECOND_SCREEN = {
+    id: 'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.fixed.screens.second.v1',
+    domain: FRONTX_SCREEN_DOMAIN,
+    route: '/second',
+  };
+  const OTHER_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.popup.v1';
+
+  /** Writes a scaffold whose screen extension takes `first`, with `rest` as its further extensions. */
+  function writeScaffoldWithExtensions(first: Record<string, unknown>, rest: Array<Record<string, unknown>>): void {
+    writeSyntheticScaffold(workspace);
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+    const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+    const mfeJson = JSON.parse(readFileSync(mfeJsonPath, 'utf8')) as { extensions: Array<Record<string, unknown>> };
+    mfeJson.extensions = [{ ...mfeJson.extensions[0], ...first }, ...rest];
+    writeFileSync(mfeJsonPath, JSON.stringify(mfeJson, null, 2), 'utf8');
+  }
+
+  const splitScreens: Array<
+    [what: string, first: Record<string, unknown>, rest: Array<Record<string, unknown>>, lacking: string]
+  > = [
+    [
+      'the new route is on another screen',
+      { route: '/first' },
+      [{ ...SECOND_SCREEN, route: '/blank-home' }],
+      'the screen route /files',
+    ],
+    ['the new id is in another domain', { domain: OTHER_DOMAIN }, [], `the domain ${FRONTX_SCREEN_DOMAIN}`],
+    [
+      'the new id is in another domain and the new route on another screen',
+      { domain: OTHER_DOMAIN, route: '/first' },
+      [{ ...SECOND_SCREEN, route: '/blank-home' }],
+      `the domain ${FRONTX_SCREEN_DOMAIN}, the screen route /files`,
+    ],
+  ];
+  for (const [what, first, rest, lacking] of splitScreens) {
+    it(`refuses a staged copy where ${what}, before the rename`, async () => {
+      writeScaffoldWithExtensions(first, rest);
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.kind).toBe('precondition');
+      expect(error.message).toContain(
+        `extensions[0] of the staged copy's mfe.json has the GTS id acme.app.screens.files.v1 but not ${lacking}:`
+      );
+      expect(error.message).toContain('Update the scaffold and its scaffold.json together.');
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
+
+  it('creates a package with two screens when one of them has both the new id and the new route', async () => {
+    writeScaffoldWithExtensions({}, [SECOND_SCREEN]);
+    // The new screen stands second, so the check cannot be about the first extension alone.
+    const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+    const mfeJson = JSON.parse(readFileSync(mfeJsonPath, 'utf8')) as { extensions: unknown[] };
+    mfeJson.extensions.reverse();
+    writeFileSync(mfeJsonPath, JSON.stringify(mfeJson, null, 2), 'utf8');
+
+    await run('files', 'Files');
+
+    const created = JSON.parse(
+      readFileSync(join(workspace, 'src-app/mfe_packages/files-mfe/mfe.json'), 'utf8')
+    ) as { extensions: Array<{ route: string }> };
+    expect(created.extensions.map(({ route }) => route)).toEqual(['/second', '/files']);
+  });
 
   it('refuses a substitution target under dist, which the copy never takes', async () => {
     writeSyntheticScaffold(workspace);

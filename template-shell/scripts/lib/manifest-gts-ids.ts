@@ -92,9 +92,9 @@ export function collectGtsIds(mfeJson: unknown): LocatedGtsId[] {
 }
 
 /**
- * The values of the manifest fields that refer to an instance and that
- * `collectGtsIds()` does not read: for every lifecycle hook of a domain or an
- * extension its `stage`, and the `target` and `payload.subject` of each action
+ * The string values, each with its field, of the manifest fields that refer to
+ * an instance and that `collectGtsIds()` does not read: for every lifecycle hook
+ * of a domain or an extension its `stage`, and the `target` and `payload.subject` of each action
  * in its chain, through every `next` and `fallback`; in `schemas`, every
  * `x-gts-instance-ref`, which can name one instance (an own action type that
  * fixes its target). Fields that refer to a type (`extensionsTypeId`, the
@@ -105,33 +105,42 @@ export function collectGtsIds(mfeJson: unknown): LocatedGtsId[] {
  * schemas are walked with a list of what is left, not by recursion: JSON sets no
  * limit to their depth, the call stack does.
  */
-export function collectInstanceReferences(mfeJson: unknown): string[] {
-  const references: unknown[] = [];
+export function collectInstanceReferences(mfeJson: unknown): LocatedGtsId[] {
+  const references: LocatedGtsId[] = [];
+  const add = (field: string, id: unknown): void => {
+    if (typeof id === 'string') references.push({ field, id });
+  };
 
-  const chains: unknown[] = [];
-  for (const owner of [...items(property(mfeJson, 'domains')), ...items(property(mfeJson, 'extensions'))]) {
-    for (const hook of items(property(owner, 'lifecycle'))) {
-      references.push(property(hook, 'stage'));
-      chains.push(property(hook, 'actions_chain'));
-    }
+  const chains: Array<[at: string, chain: unknown]> = [];
+  for (const collection of ['domains', 'extensions']) {
+    items(property(mfeJson, collection)).forEach((owner, ownerIndex) => {
+      items(property(owner, 'lifecycle')).forEach((hook, hookIndex) => {
+        const at = `${collection}[${ownerIndex}].lifecycle[${hookIndex}]`;
+        add(`${at}.stage`, property(hook, 'stage'));
+        chains.push([`${at}.actions_chain`, property(hook, 'actions_chain')]);
+      });
+    });
   }
-  while (chains.length > 0) {
-    const chain = chains.pop();
+  for (let left = chains.pop(); left !== undefined; left = chains.pop()) {
+    const [at, chain] = left;
     if (typeof chain !== 'object' || chain === null) continue;
     const action = property(chain, 'action');
-    references.push(property(action, 'target'), property(property(action, 'payload'), 'subject'));
-    chains.push(property(chain, 'next'), property(chain, 'fallback'));
+    add(`${at}.action.target`, property(action, 'target'));
+    add(`${at}.action.payload.subject`, property(property(action, 'payload'), 'subject'));
+    chains.push([`${at}.next`, property(chain, 'next')], [`${at}.fallback`, property(chain, 'fallback')]);
   }
 
-  const schemaNodes: unknown[] = [property(mfeJson, 'schemas')];
-  while (schemaNodes.length > 0) {
-    const node = schemaNodes.pop();
+  const schemaNodes: Array<[at: string, node: unknown]> = [['schemas', property(mfeJson, 'schemas')]];
+  for (let left = schemaNodes.pop(); left !== undefined; left = schemaNodes.pop()) {
+    const [at, node] = left;
     if (typeof node !== 'object' || node === null) continue;
-    references.push(property(node, 'x-gts-instance-ref'));
-    for (const child of Object.values(node)) schemaNodes.push(child);
+    add(`${at}.x-gts-instance-ref`, property(node, 'x-gts-instance-ref'));
+    for (const [key, child] of Object.entries(node)) {
+      schemaNodes.push([Array.isArray(node) ? `${at}[${key}]` : `${at}.${key}`, child]);
+    }
   }
 
-  return references.filter((reference) => typeof reference === 'string');
+  return references;
 }
 
 /** The items of a parsed JSON array, none for any other value. */

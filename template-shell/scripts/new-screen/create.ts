@@ -44,7 +44,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 import { FRONTX_SCREEN_DOMAIN } from '../../src/gts/constants.js';
-import { collectGtsIds, collectInstanceReferences } from '../lib/manifest-gts-ids.js';
+import { collectGtsIds, collectInstanceReferences, type LocatedGtsId } from '../lib/manifest-gts-ids.js';
 import { declaredPreviewPort, listPackageDirectories, NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
@@ -541,15 +541,13 @@ function assertNoConflicts(
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
       );
     }
-    const instances = instanceSegments([
-      ...collectGtsIds(mfeJson).map((located) => located.id),
-      ...collectInstanceReferences(mfeJson),
-    ]);
+    const instances = instanceFields([...collectGtsIds(mfeJson), ...collectInstanceReferences(mfeJson)]);
     for (const id of ids) {
-      if (instances.has(id)) {
+      const field = instances.get(id);
+      if (field !== undefined) {
         throw new ScreenError(
           'precondition',
-          `The GTS id ${id} is already present in src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
+          `The GTS id ${id} is already present in src-app/mfe_packages/${name}/mfe.json, in the field ${field}. Choose another slug.`
         );
       }
     }
@@ -818,7 +816,8 @@ function removeJsonKeys(stagingDir: string, scaffold: ScreenScaffold): void {
 /**
  * Checks the staged copy before it becomes a package: no `find` string is
  * left anywhere, the manifests parse, are consistent and hold the new
- * screen's values, and the three GTS instance ids are distinct. Any refusal
+ * screen's values, its id, domain and route on one extension, and the three
+ * GTS instance ids are distinct. Any refusal
  * here happens before the rename, so the project is unchanged.
  */
 function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: ScreenValues): void {
@@ -892,14 +891,25 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
   ];
   const located = collectGtsIds(mfeJson);
   const missing = definingFields
-    .filter(([id, field]) => !instanceSegments(located.filter((at) => field.test(at.field)).map((at) => at.id)).has(id))
+    .filter(([id, field]) => !instanceFields(located.filter((at) => field.test(at.field))).has(id))
     .map(([id]) => `the GTS id ${id}`);
-  // The two spellings the router reads as the slug (`deriveExtensionToken()` in
-  // @gears-frontx/routing): one leading slash or none. It takes no upper case, no
-  // trailing slash and no second slash, and the host disables a screen it cannot take.
-  if (!screenRoutes(mfeJson).some((route) => route === values.route || `/${route}` === values.route)) {
-    missing.push(`the screen route ${values.route}`);
-  }
+  const manifest = mfeJson as Record<string, unknown>;
+  const extensions: unknown[] = Array.isArray(manifest.extensions) ? manifest.extensions : [];
+  // What each extension has of the new screen: its id, the screen domain, its route.
+  const screens = extensions.map((raw, index) => {
+    const extension = raw as { id?: unknown; domain?: unknown; route?: unknown } | null;
+    const field = `extensions[${index}]`;
+    return {
+      field,
+      hasId: instanceFields([{ field, id: extension?.id }]).has(values.gtsExtensionInstance),
+      inScreenDomain: extension?.domain === FRONTX_SCREEN_DOMAIN,
+      // The two spellings the router reads as the slug (`deriveExtensionToken()` in
+      // @gears-frontx/routing): one leading slash or none. It takes no upper case, no
+      // trailing slash and no second slash, and the host disables a screen it cannot take.
+      hasRoute: extension?.route === values.route || extension?.route === values.route.slice(1),
+    };
+  });
+  if (!screens.some((screen) => screen.hasRoute)) missing.push(`the screen route ${values.route}`);
   if (missing.length > 0) {
     throw new ScreenError(
       'precondition',
@@ -908,7 +918,21 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
         `Update the scaffold and its scaffold.json together.`
     );
   }
-  const manifest = mfeJson as Record<string, unknown>;
+  // All three on one extension: apart, the new screen has no route of its own.
+  const own = screens.filter((screen) => screen.hasId);
+  if (!own.some((screen) => screen.inScreenDomain && screen.hasRoute)) {
+    const [{ field, inScreenDomain, hasRoute }] = own;
+    const lacking = [
+      ...(inScreenDomain ? [] : [`the domain ${FRONTX_SCREEN_DOMAIN}`]),
+      ...(hasRoute ? [] : [`the screen route ${values.route}`]),
+    ];
+    throw new ScreenError(
+      'precondition',
+      `${field} of the staged copy's mfe.json has the GTS id ${values.gtsExtensionInstance} ` +
+        `but not ${lacking.join(', ')}: the new screen needs the id, the domain and the route on one extension. ` +
+        `Update the scaffold and its scaffold.json together.`
+    );
+  }
   if ('templateExample' in manifest) {
     throw new ScreenError(
       'precondition',
@@ -926,7 +950,6 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
       );
     }
   }
-  const extensions = Array.isArray(manifest.extensions) ? manifest.extensions : [];
   for (const raw of extensions) {
     const entry = (raw as Record<string, unknown> | null)?.entry;
     if (typeof entry === 'string' && !entryIds.has(entry)) {
@@ -947,12 +970,18 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
 }
 
 /**
- * The instance segments of the GTS ids among these values, for exact
- * comparison: a substring test would take an existing `.v10` instance for the
- * new `.v1`, and any other string that merely contains the id as well.
+ * The instance segments of the GTS ids among these values, each with the first
+ * field that holds it. The segments are for exact comparison: a substring test
+ * would take an existing `.v10` instance for the new `.v1`, and any other
+ * string that merely contains the id as well.
  */
-function instanceSegments(ids: unknown[]): Set<string | undefined> {
-  return new Set(ids.map((id) => (typeof id === 'string' ? gtsInstanceSegment(id)?.segment : undefined)));
+function instanceFields(located: LocatedGtsId[]): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const { field, id } of located) {
+    const segment = typeof id === 'string' ? gtsInstanceSegment(id)?.segment : undefined;
+    if (segment !== undefined && !fields.has(segment)) fields.set(segment, field);
+  }
+  return fields;
 }
 
 /**

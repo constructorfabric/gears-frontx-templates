@@ -117,7 +117,7 @@ describe('collectGtsIds', () => {
 describe('collectInstanceReferences', () => {
   const chain = (target: unknown, rest: object = {}) => ({ action: { type: 'type', target }, ...rest });
 
-  it('lists the instances that hooks and schemas refer to, and no type', () => {
+  it('lists the instances that hooks and schemas refer to, each with its field, and no type', () => {
     const references = collectInstanceReferences({
       domains: [
         { extensionsTypeId: 'type', lifecycle: [{ stage: 'stage-0', actions_chain: chain('domain-target') }] },
@@ -140,9 +140,18 @@ describe('collectInstanceReferences', () => {
       ],
     });
 
-    expect(references.sort()).toEqual(
-      ['domain-target', 'fallback', 'fixed', 'next', 'next-fallback', 'stage-0', 'stage-1', 'subject', 'target'].sort()
-    );
+    expect(Object.fromEntries(references.map(({ field, id }) => [id, field]))).toEqual({
+      'stage-0': 'domains[0].lifecycle[0].stage',
+      'domain-target': 'domains[0].lifecycle[0].actions_chain.action.target',
+      'stage-1': 'extensions[0].lifecycle[0].stage',
+      target: 'extensions[0].lifecycle[0].actions_chain.action.target',
+      next: 'extensions[0].lifecycle[0].actions_chain.next.action.target',
+      'next-fallback': 'extensions[0].lifecycle[0].actions_chain.next.fallback.action.target',
+      fallback: 'extensions[0].lifecycle[0].actions_chain.fallback.action.target',
+      subject: 'extensions[0].lifecycle[0].actions_chain.fallback.action.payload.subject',
+      fixed: 'schemas[0].properties.target.x-gts-instance-ref',
+    });
+    expect(references).toHaveLength(9);
   });
 
   // Built as text: a depth JSON.parse reads and a recursive walk does not.
@@ -154,7 +163,13 @@ describe('collectInstanceReferences', () => {
         `"schemas":[${nested('not', '{"x-gts-instance-ref":"deep-schema"}')}]}`
     );
 
-    expect(collectInstanceReferences(manifest)).toEqual(['deep', 'deep-schema']);
+    const references = collectInstanceReferences(manifest);
+    expect(references.map(({ id }) => id)).toEqual(['deep', 'deep-schema']);
+    // Compared as a boolean: a failure would print a path of a megabyte.
+    expect(references[0]?.field === `extensions[0].lifecycle[0].actions_chain${'.next'.repeat(depth)}.action.target`).toBe(
+      true
+    );
+    expect(references[1]?.field === `schemas[0]${'.not'.repeat(depth)}.x-gts-instance-ref`).toBe(true);
   });
 
   const hooks = (lifecycle: unknown) => ({ domains: [{ lifecycle }], extensions: [{ lifecycle }, null, 5] });
