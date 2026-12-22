@@ -172,6 +172,13 @@ export function failureCause(mark, consoleLines) {
 }
 
 /**
+ * How long a page may sit without the screen container before the wait counts
+ * it as a project without this shell. The runner caps this at its own
+ * timeout, so a wait shorter than the grace still ends at its deadline.
+ */
+export const NO_SHELL_GRACE_MS = 5_000;
+
+/**
  * Why a screen is not shown, or whether it is. Decides on one read of the
  * page (`SCREEN_STATE_EXPRESSION`) plus the console lines of this page load,
  * and the request (`screenRequest` or `menuRequest`).
@@ -185,13 +192,28 @@ export function failureCause(mark, consoleLines) {
  * whose item is unknown, counts - the page's first screen may have failed on
  * its own, which is not the clicked screen's failure.
  *
+ * A page without the container is not yet a page without the shell: the shell
+ * may still be behind its start or sign-in state. An address that names a
+ * screen therefore waits for the container, and the wait's timeout is the
+ * failure. An address without a screen name waits too, until the page has
+ * gone without the container for the grace the caller passes; then the page
+ * belongs to a project without this shell and is measured as it is. A page
+ * accepted that way carries `noShell`, so the caller does not wait for it
+ * again at its other widths, while a container that appears later is judged
+ * by the normal rules.
+ *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean, consoleLines?: string[]}} read
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null}} request
- * @returns {{status: 'open' | 'waiting' | 'failed', message?: string}}
+ * @param {{withoutContainerMs?: number, acceptAfterMs?: number}} [wait]
+ *   `withoutContainerMs`: how long this wait has read the page without the
+ *   container (Infinity for a page already accepted); `acceptAfterMs`: how
+ *   long that makes it a project without this shell, at most the wait's
+ *   timeout. Defaults keep the page waiting for the full grace.
+ * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, message?: string}}
  */
-export function screenVerdict(read, request) {
+export function screenVerdict(read, request, wait = {}) {
   const mark = read.failed;
   if (mark) {
     const id = mark.extensionId ?? '';
@@ -207,10 +229,14 @@ export function screenVerdict(read, request) {
     }
   }
   if (!read.container) {
-    // A project without this shell has no container to read: routes mode
-    // measures the page as today, menu mode falls back to a mounted shadow
-    // root, which is what its old wait looked for.
-    if (request.mode === 'route') return { status: 'open' };
+    if (request.mode === 'route') {
+      if (request.screen !== null) return { status: 'waiting' };
+      const without = wait.withoutContainerMs ?? 0;
+      if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
+      return { status: 'open', noShell: true };
+    }
+    // Menu mode falls back to a mounted shadow root, which is what its old
+    // wait looked for.
     return read.anyShadowRoot ? { status: 'open' } : { status: 'waiting' };
   }
   if (request.mode === 'route') {

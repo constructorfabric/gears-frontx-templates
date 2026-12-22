@@ -50,7 +50,7 @@ import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
 import { contrastPairs, contrastState, contrastThemeTracker, ContrastInputError, probeExpression } from './contrast.mjs';
 import { coversRendered, loadWaivers, waiverReport, WaiverError } from './waivers.mjs';
-import { SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from './screen.mjs';
+import { NO_SHELL_GRACE_MS, SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from './screen.mjs';
 
 const SWEEP_LINE = /\[design-defects\]/;
 /** The pause before a second look at a started command that the URL answered for. */
@@ -123,15 +123,26 @@ async function activateMenu(session, label) {
  * open or failed verdict. A timeout is a failure like any other: the state
  * was never shown what was asked for, so it is never reported as a pass.
  *
+ * A page that lost the container race - the shell still behind its start or
+ * sign-in state - is waited for like any other: an address that names a
+ * screen never opens without the container, and an address without one is
+ * only measured as a project without this shell once the grace
+ * (runner/screen.mjs NO_SHELL_GRACE_MS, at most this wait's timeout) has
+ * passed without it. A page the load already accepted that way is not waited
+ * for again: `noShell` reads it as accepted at once, while a container that
+ * appears later is judged by the normal rules.
+ *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{fromIndex: number, timeoutMs: number, label?: string}} timing
+ * @param {{fromIndex: number, timeoutMs: number, label?: string, noShell?: boolean}} timing
  *   `fromIndex`: the first console line of this page load, where the failure
- *   cause is read from; `label`: the clicked menu item, for the menu timeout
+ *   cause is read from; `label`: the clicked menu item, for the menu timeout;
+ *   `noShell`: the loaded page was already accepted without the shell
  * @returns {Promise<ReturnType<typeof screenVerdict>>}
  */
-export async function waitForScreen(session, request, { fromIndex, timeoutMs, label }) {
-  const deadline = Date.now() + timeoutMs;
+export async function waitForScreen(session, request, { fromIndex, timeoutMs, label, noShell }) {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
   for (;;) {
     const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
     if (read.error !== undefined) {
@@ -140,6 +151,10 @@ export async function waitForScreen(session, request, { fromIndex, timeoutMs, la
     const verdict = screenVerdict(
       { ...read.value, consoleLines: session.consoleLines.slice(fromIndex) },
       request,
+      {
+        withoutContainerMs: noShell ? Number.POSITIVE_INFINITY : Date.now() - startedAt,
+        acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
+      },
     );
     if (verdict.status !== 'waiting') return verdict;
     if (Date.now() >= deadline) {
@@ -159,14 +174,16 @@ export async function waitForScreen(session, request, { fromIndex, timeoutMs, la
  * The screen check right before a sweep, at every width. The same wait the
  * page load used, not a single read: a screen that left the page or whose
  * styles gate closed again reads waiting, and a container that appeared only
- * after the load's first read still arrives while the wait polls. Only an
- * open verdict lets the sweep run; a waiting one that never opens, a failed
- * one or an unreadable page is an environment failure, so a page without the
- * screen is never swept and never reported clean.
+ * after the load's first read still arrives while the wait polls. A page the
+ * load accepted without the shell (`noShell`) is read as accepted here too,
+ * so a width that reuses it is not held back by the grace. Only an open
+ * verdict lets the sweep run; a waiting one that never opens, a failed one or
+ * an unreadable page is an environment failure, so a page without the screen
+ * is never swept and never reported clean.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{fromIndex: number, timeoutMs: number, label?: string}} timing
+ * @param {{fromIndex: number, timeoutMs: number, label?: string, noShell?: boolean}} timing
  *   as for waitForScreen
  * @returns {Promise<{ok: true} | {ok: false, message: string}>}
  */
@@ -387,6 +404,8 @@ export async function main(argv = process.argv.slice(2)) {
     let pageRequest = menuMode ? menuRequest(null) : screenRequest(config.routes[0] ?? '/');
     /** The first console line of the loaded page's evidence window. */
     let pageFromIndex = 0;
+    /** Whether the loaded page was accepted as one of a project without this shell. */
+    let pageNoShell = false;
 
     /**
      * Finishes one sweep state: stores the console window it covers, takes
@@ -549,6 +568,7 @@ export async function main(argv = process.argv.slice(2)) {
         currentKey = pageKey;
         pageRequest = request;
         pageFromIndex = fromIndex;
+        pageNoShell = verdict.noShell === true;
       }
 
       await session.setWidth(width);
@@ -556,11 +576,13 @@ export async function main(argv = process.argv.slice(2)) {
       // The screen is checked once more right before the sweep, at every
       // width, with the same wait the load used: a screen that failed after it
       // opened, left the page or whose styles gate closed again is a failure
-      // of this state too, not only of the one that loaded the page.
+      // of this state too, not only of the one that loaded the page. A page
+      // the load accepted without the shell is not waited for again.
       const screen = await screenForSweep(session, pageRequest, {
         fromIndex,
         timeoutMs: config.sweepTimeoutMs,
         label: route,
+        noShell: pageNoShell,
       });
       if (!screen.ok) {
         record.environmentError = screen.message;

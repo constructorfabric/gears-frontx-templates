@@ -1980,14 +1980,49 @@ describe('screen state', () => {
       expect(screenVerdict(read({}), screenRequest('/'))).toEqual({ status: 'waiting' });
     });
 
-    it('opens a page without the shell container: always in routes mode, with a shadow root in menu mode', () => {
+    it('keeps the container rules for a page that has one, and menu mode on a page without one', () => {
+      const boxed = read({ mounted: 'orders', search: '?screen=orders' });
+      expect(screenVerdict(boxed, screenRequest('/?screen=orders')).status).toBe('open');
+      expect(screenVerdict(read({}), screenRequest('/?screen=orders')).status).toBe('waiting');
       const bare = read({ container: false });
-      expect(screenVerdict(bare, screenRequest('/?screen=orders')).status).toBe('open');
       expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest('orders')).status).toBe('open');
       expect(screenVerdict(bare, menuRequest('orders')).status).toBe('waiting');
     });
 
-    it('opens menu mode when the clicked item is the mounted screen', () => {
+    // A shell that has not drawn its container yet - the page still behind its
+  // start or sign-in state - must not read as a project without the shell.
+  it('waits for the container when the address names a screen, whatever the wait has clocked', () => {
+    const bare = read({ container: false });
+    expect(screenVerdict(bare, screenRequest('/?screen=orders'))).toEqual({ status: 'waiting' });
+    expect(
+      screenVerdict(bare, screenRequest('/?screen=orders'), { withoutContainerMs: 10_000 }),
+    ).toEqual({ status: 'waiting' });
+  });
+
+  it('waits for the container on an address without a screen name, then measures the page as it is', () => {
+    const bare = read({ container: false });
+    expect(screenVerdict(bare, screenRequest('/'))).toEqual({ status: 'waiting' });
+    expect(screenVerdict(bare, screenRequest('/login'))).toEqual({ status: 'waiting' });
+    // Gone without a container for the grace: a project without this shell,
+    // measured as the page is, and marked so the other widths need no wait.
+    expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 })).toEqual({
+      status: 'open',
+      noShell: true,
+    });
+    // The runner caps the grace at its own timeout, and passes Infinity for a
+    // page it already accepted.
+    expect(
+      screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 1_000, acceptAfterMs: 1_000 }),
+    ).toEqual({ status: 'open', noShell: true });
+    expect(
+      screenVerdict(bare, screenRequest('/'), {
+        withoutContainerMs: Number.POSITIVE_INFINITY,
+        acceptAfterMs: 5_000,
+      }),
+    ).toEqual({ status: 'open', noShell: true });
+  });
+
+  it('opens menu mode when the clicked item is the mounted screen', () => {
       expect(screenVerdict(read({ mounted: 'orders' }), menuRequest('orders'))).toEqual({ status: 'open' });
       expect(screenVerdict(read({ mounted: 'other' }), menuRequest('orders')).status).toBe('waiting');
       expect(screenVerdict(read({ mounted: null }), menuRequest('orders')).status).toBe('waiting');
@@ -2065,6 +2100,64 @@ describe('the sweep checks a width runs on the loaded page', () => {
       ok: false,
       message: 'screen failed to load (mount, orders): TypeError: gone',
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // A shell still behind its start or sign-in state has no container yet; the
+  // old wait read that as a clean page without a shell.
+  it('fails an address that names a screen when the shell never draws its container', async () => {
+    vi.useFakeTimers();
+    const bare = { container: false, failed: null, mounted: null, search: '?screen=orders', anyShadowRoot: false };
+    const session = fakeSession([bare]) as never;
+    const waited = waitForScreen(session, request, { fromIndex: 0, timeoutMs: 1000 });
+    const settled = expect(waited).resolves.toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/?screen=orders" within 1000ms',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+  });
+
+  it('accepts a root page without the container as a project without this shell only after the grace', async () => {
+    const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    // Within the grace the page is still waited for: the shell may still be
+    // on its way.
+    vi.useFakeTimers();
+    let settled = false;
+    const waited = waitForScreen(fakeSession([bare]) as never, screenRequest('/'), {
+      fromIndex: 0,
+      timeoutMs: 60_000,
+    });
+    void waited.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(4_750);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(settled).toBe(true);
+    await expect(waited).resolves.toEqual({ status: 'open', noShell: true });
+
+    // The grace never outlives the wait: with a timeout below the constant
+    // the page is accepted at the deadline, not failed by it.
+    vi.useFakeTimers();
+    const capped = waitForScreen(fakeSession([bare]) as never, screenRequest('/'), {
+      fromIndex: 0,
+      timeoutMs: 1000,
+    });
+    const cappedSettled = expect(capped).resolves.toEqual({ status: 'open', noShell: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await cappedSettled;
+  });
+
+  it('sweeps a page the load already accepted without the shell, without waiting again', async () => {
+    const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    const session = fakeSession([bare]) as never;
+    await expect(
+      screenForSweep(session, screenRequest('/'), { fromIndex: 0, timeoutMs: 0, noShell: true }),
+    ).resolves.toEqual({ ok: true });
   });
 });
 
