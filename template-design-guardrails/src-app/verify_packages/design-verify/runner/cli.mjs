@@ -48,7 +48,7 @@ import {
 } from './report.mjs';
 import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
-import { CONTRAST_CHECK, contrastPairs, contrastState, ContrastInputError, probeExpression } from './contrast.mjs';
+import { contrastPairs, contrastState, contrastThemeTracker, ContrastInputError, probeExpression } from './contrast.mjs';
 import { coversRendered, loadWaivers, waiverReport, WaiverError } from './waivers.mjs';
 import { SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from './screen.mjs';
 
@@ -189,7 +189,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   const coversState = coversRendered(mode);
-  const probedThemes = new Set();
+  const themeTracker = contrastThemeTracker(pairs ? config.themes : []);
 
   // Read the baseline up front: a bad path should fail before minutes of
   // sweeping, not after.
@@ -429,8 +429,7 @@ export async function main(argv = process.argv.slice(2)) {
         }
         // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
         // the first page that theme loads.
-        if (pairs && !probedThemes.has(theme)) {
-          probedThemes.add(theme);
+        if (themeTracker.shouldProbe(theme)) {
           await session.setWidth(width);
           await new Promise((r) => setTimeout(r, config.settleMs));
           const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
@@ -538,15 +537,7 @@ export async function main(argv = process.argv.slice(2)) {
 
     // A theme whose every page failed to load was never probed: say so
     // rather than leave its pairs out of the report.
-    for (const theme of pairs ? config.themes : []) {
-      if (probedThemes.has(theme)) continue;
-      states.push({
-        check: CONTRAST_CHECK,
-        route: 'DESIGN.md',
-        theme,
-        environmentError: 'contrast not measured: no page of this theme loaded',
-      });
-    }
+    states.push(...themeTracker.unprobedStates());
 
     const report = buildReport(
       {

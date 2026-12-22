@@ -206,6 +206,51 @@ const fixed = (n) => Math.floor(n * 100) / 100;
 export const CONTRAST_CHECK = 'design-md-contrast';
 
 /**
+ * Which themes the DESIGN.md contrast probe measures, and which it never
+ * reached. Token contrast does not depend on the route or the width, so each
+ * theme is probed once, on the first page that loads in it; a theme whose
+ * every page failed keeps its pairs out of the report unless the report says
+ * so, which `unprobedStates` makes it do. The sweep asks `shouldProbe` only
+ * for a page that loaded, so a failed page costs its theme nothing. No
+ * browser here: the CLI owns every page interaction.
+ *
+ * @param {string[]} themes the run's themes, probed only when the run has
+ *   DESIGN.md pairs (the CLI passes an empty list without them)
+ * @returns {{shouldProbe(theme: string): boolean, unprobedStates(): Array<*>}}
+ */
+export function contrastThemeTracker(themes) {
+  const wanted = new Set(themes);
+  const probed = new Set();
+  return {
+    /**
+     * Whether this theme's probe belongs on the page just loaded: the first
+     * loaded page of a theme in the run's list. Asking consumes the theme.
+     *
+     * @param {string} theme
+     */
+    shouldProbe(theme) {
+      if (!wanted.has(theme) || probed.has(theme)) return false;
+      probed.add(theme);
+      return true;
+    },
+    /**
+     * One state per theme no page loaded, so the report says why its pairs
+     * are missing instead of passing silently.
+     */
+    unprobedStates() {
+      return [...wanted]
+        .filter((theme) => !probed.has(theme))
+        .map((theme) => ({
+          check: CONTRAST_CHECK,
+          route: 'DESIGN.md',
+          theme,
+          environmentError: 'contrast not measured: no page of this theme loaded',
+        }));
+    },
+  };
+}
+
+/**
  * Turns one theme's probe result into a runner state: every pair measured
  * under `contrast`, the pairs below their threshold as findings, and the
  * pairs the page could not paint as needs-review entries.

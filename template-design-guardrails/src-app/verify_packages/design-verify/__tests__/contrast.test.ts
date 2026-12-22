@@ -11,6 +11,7 @@ import {
   contrastPairs,
   contrastRatio,
   contrastState,
+  contrastThemeTracker,
   ContrastInputError,
   probeExpression,
   relativeLuminance,
@@ -210,6 +211,52 @@ describe('contrastState', () => {
     expect(unread.environmentError).toBe(
       'contrast not measured: could not read the applied theme (requested "dark"): SecurityError: localStorage',
     );
+  });
+});
+
+describe('contrastThemeTracker', () => {
+  // The sweep asks the tracker only for a page that loaded, so a page that
+  // fails costs its theme nothing: the next loaded page is the first ask.
+  it('probes each theme once, on the first page that loads in it, whatever the widths', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    const sweep = [
+      { theme: 'light', width: 1440, loaded: true },
+      { theme: 'light', width: 768, loaded: true },
+      { theme: 'dark', width: 1440, loaded: true },
+      { theme: 'light', width: 390, loaded: true },
+      { theme: 'dark', width: 390, loaded: true },
+    ];
+    expect(sweep.filter((page) => page.loaded).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
+  });
+
+  it('probes a theme whose first page failed on its next loaded page', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    const sweep = [
+      { theme: 'light', loaded: true },
+      { theme: 'dark', loaded: false },
+      { theme: 'dark', loaded: true },
+    ];
+    expect(sweep.filter((page) => page.loaded).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, true]);
+    expect(tracker.unprobedStates()).toEqual([]);
+  });
+
+  it('gives a theme no page loaded exactly one state with the present message, in theme order', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    expect(tracker.shouldProbe('dark')).toBe(true);
+    expect(tracker.unprobedStates()).toEqual([
+      {
+        check: 'design-md-contrast',
+        route: 'DESIGN.md',
+        theme: 'light',
+        environmentError: 'contrast not measured: no page of this theme loaded',
+      },
+    ]);
+  });
+
+  it('probes and reports nothing without pairs', () => {
+    const tracker = contrastThemeTracker([]);
+    expect(tracker.shouldProbe('light')).toBe(false);
+    expect(tracker.unprobedStates()).toEqual([]);
   });
 });
 
