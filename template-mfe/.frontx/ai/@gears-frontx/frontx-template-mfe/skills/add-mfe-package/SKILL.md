@@ -202,22 +202,24 @@ menu.
      screen slot", "scopes the screen to the kit dark tokens for every dark
      host theme and to light otherwise", "re-reads current properties when the
      host swaps the bridge instance", "reacts to bridge property updates and
-     unsubscribes on unmount", "sets the host direction from the primary
-     subtag of a region-tagged language", "keeps the fallback language when
-     the host sends a non-string one". The theme-scope case asserts that the
-     screen root's `data-theme` is `dark` for each dark host theme the host
-     registers (`dark`, `dracula`, `dracula-large`) and `light` for the light
-     themes and for an identifier the host never registers (the lifecycle
-     stamps the same kit scope on the shadow host); "re-reads current
-     properties when the host swaps the bridge instance" and "sets the host
-     direction from the primary subtag of a region-tagged language" read the
-     root's `data-theme` attribute and the host direction (`host.dir`), and
-     the language cases read `host.dir` too, so re-point those queries at the
-     new screen rather than deleting the cases. The theme-scope case waits on
-     the `screen-root` testid before asserting `data-theme`. The `it.each`
-     case asserts the loading root keeps a `min-height` of `100%` of the
-     screen slot; when the new screen keeps the hook's loading branch, add it
-     to that table.
+     unsubscribes on unmount", "takes the host direction language from the
+     translations hook". The theme-scope case asserts that the screen root's
+     `data-theme` is `dark` for each dark host theme the host registers
+     (`dark`, `dracula`, `dracula-large`) and `light` for the light themes and
+     for an identifier the host never registers (the lifecycle stamps the same
+     kit scope on the shadow host), and asserts the `screen-root` testid
+     before asserting `data-theme`. The three cases that read the host
+     direction (`host.dir`) are "re-reads current properties when the host
+     swaps the bridge instance" (for the current values of each bridge, with
+     the old bridge's subscription torn down and the new bridge's
+     registered), "reacts to bridge property updates and unsubscribes on
+     unmount" (on a theme property update and when the translations hook
+     reports another language, the unsubscription on unmount) and "takes the
+     host direction language from the translations hook" (for a region-tagged
+     language on either side), so re-point their queries at the new screen
+     rather than deleting the cases. The `it.each` case asserts the loading
+     root keeps a `min-height` of `100%` of the screen slot; when the new
+     screen keeps the hook's loading branch, add it to that table.
    - `lifecycle.test.tsx`: every other case - app binding, token re-anchoring,
      base mount, and the eight host-scope cases (light, dark, theme change after
      unmount, duplicate mount, second container, missing theme, non-string
