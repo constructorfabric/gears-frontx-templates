@@ -19,6 +19,8 @@
  * removed in every outcome, and the folder that holds it stays. An identity
  * file without the new package is a consistent state on its own: the next run
  * reads the pair from it and reuses it.
+ *
+ * What the command promises: "The contract of the command" in the `add-mfe-package` skill.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -42,7 +44,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 import { FRONTX_SCREEN_DOMAIN } from '../../src/gts/constants.js';
-import { collectGtsIds } from '../lib/manifest-gts-ids.js';
+import { collectGtsIds, collectInstanceReferences } from '../lib/manifest-gts-ids.js';
 import { declaredPreviewPort, listPackageDirectories, NODE_BIN_DIR } from '../lib/mfe-tools.js';
 
 import { invalidArgumentsReason, type NewScreenArguments } from './arguments.js';
@@ -486,7 +488,8 @@ function normalizedRoute(route: string): string {
 
 /**
  * Refuses a slug whose identifiers a package of the project already carries:
- * the package name, the route, or one of the three GTS instance ids. The
+ * the package name, the route, or one of the three GTS instance ids, as an id
+ * the package defines or one it refers to. A type id reserves nothing. The
  * shipped examples and the scaffold are scanned with everything else, so a
  * slug that would collide with template content is refused too.
  */
@@ -538,7 +541,10 @@ function assertNoConflicts(
         `The route ${route} is already taken by src-app/mfe_packages/${name}/mfe.json. Choose another slug.`
       );
     }
-    const instances = manifestInstances(mfeJson);
+    const instances = instanceSegments([
+      ...collectGtsIds(mfeJson).map((located) => located.id),
+      ...collectInstanceReferences(mfeJson),
+    ]);
     for (const id of ids) {
       if (instances.has(id)) {
         throw new ScreenError(
@@ -884,10 +890,14 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
     [values.gtsEntryInstance, /^entries\[\d+\]\.id$/],
     [values.gtsExtensionInstance, /^extensions\[\d+\]\.id$/],
   ];
+  const located = collectGtsIds(mfeJson);
   const missing = definingFields
-    .filter(([id, field]) => !manifestInstances(mfeJson, field).has(id))
+    .filter(([id, field]) => !instanceSegments(located.filter((at) => field.test(at.field)).map((at) => at.id)).has(id))
     .map(([id]) => `the GTS id ${id}`);
-  if (!screenRoutes(mfeJson).some((route) => normalizedRoute(route) === normalizedRoute(values.route))) {
+  // The two spellings the router reads as the slug (`deriveExtensionToken()` in
+  // @gears-frontx/routing): one leading slash or none. It takes no upper case, no
+  // trailing slash and no second slash, and the host disables a screen it cannot take.
+  if (!screenRoutes(mfeJson).some((route) => route === values.route || `/${route}` === values.route)) {
     missing.push(`the screen route ${values.route}`);
   }
   if (missing.length > 0) {
@@ -937,19 +947,12 @@ function verifyStagedCopy(stagingDir: string, scaffold: ScreenScaffold, values: 
 }
 
 /**
- * The instance segments of the GTS ids in a manifest's id fields, or only in
- * the fields `field` matches, for exact comparison: a substring test would take
- * an existing `.v10` instance for the new `.v1`, and any other string that
- * merely contains the id as well.
+ * The instance segments of the GTS ids among these values, for exact
+ * comparison: a substring test would take an existing `.v10` instance for the
+ * new `.v1`, and any other string that merely contains the id as well.
  */
-function manifestInstances(mfeJson: unknown, field = /^/): Set<string | undefined> {
-  return new Set(
-    collectGtsIds(mfeJson).map((located) =>
-      typeof located.id === 'string' && field.test(located.field)
-        ? gtsInstanceSegment(located.id)?.segment.replace(/~$/, '')
-        : undefined
-    )
-  );
+function instanceSegments(ids: unknown[]): Set<string | undefined> {
+  return new Set(ids.map((id) => (typeof id === 'string' ? gtsInstanceSegment(id)?.segment : undefined)));
 }
 
 /**

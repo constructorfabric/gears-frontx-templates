@@ -9,9 +9,10 @@
  * has own packages and no file yet derives the pair from those packages'
  * manifest ids; when they disagree, the command refuses rather than picking
  * a side, because either choice would silently rewrite nothing but leave two
- * screens under different vendors. When none of them gives a pair, a manifest
- * that cannot be read included, it refuses too: a generated pair would name
- * the new screen apart from packages the project already has.
+ * screens under different vendors. Only the id of an instance gives a pair.
+ * When none of them gives one, a manifest that cannot be read and a type id
+ * included, it refuses too: a generated pair would name the new screen apart
+ * from packages the project already has.
  *
  * Existing packages' ids are never touched by this module.
  */
@@ -102,7 +103,7 @@ export function resolveProjectIdentity(
   const pairs = new Map<string, string[]>();
   for (const own of ownPackages) {
     const instance = own.manifestId === undefined ? undefined : gtsInstanceSegment(own.manifestId);
-    // An instance named by a UUID carries no vendor and package either.
+    // A type id names no instance, and an instance named by a UUID carries no vendor and package.
     if (!instance?.vendor) continue;
     const key = `${instance.vendor}.${instance.package}`;
     pairs.set(key, [...(pairs.get(key) ?? []), own.name]);

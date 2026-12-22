@@ -253,7 +253,7 @@ describe('getMFEPackages - what dev:all builds and serves', () => {
     });
   });
 
-  it('serves a package that is a directory link, as the publish step publishes it', (ctx) => {
+  it('finds a package that is a directory link, as the publish step does', (ctx) => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
     replaceWithLink('tasks-mfe', ctx);
 
@@ -400,7 +400,7 @@ describe('discoverMfeProjects - what type-check:mfe spawns a child for', () => {
     expect(skippedExamples).toEqual([]);
   });
 
-  it('checks a package that is a directory link', async (ctx) => {
+  it('finds a package that is a directory link', async (ctx) => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
     replaceWithLink('tasks-mfe', ctx);
 

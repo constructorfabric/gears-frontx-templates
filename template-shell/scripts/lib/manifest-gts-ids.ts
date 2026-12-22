@@ -1,6 +1,8 @@
 /**
- * The one reading of which manifest fields hold GTS ids, shared by the publish
- * step's id gate and `npm run new:screen`.
+ * Which fields of a manifest hold GTS ids. `collectGtsIds()` is the reading the
+ * publish step's id gate and `npm run new:screen` share;
+ * `collectInstanceReferences()` adds, for the conflict scan of `new:screen`
+ * only, the fields outside it that refer to an instance.
  */
 
 /** One value of an id field, with the path of the field that holds it. */
@@ -28,11 +30,11 @@ export interface LocatedGtsId {
  * an enriched expose that is a string, a number or a boolean, or an object
  * without `entries`. Whether those are required is the caller's rule.
  *
- * The `schemas` documents are deliberately left out. Their `$id` and
- * `x-gts-type-ref` and `x-gts-instance-ref` values are URI-prefixed and nested at arbitrary depth, and the
- * schema loader in @gears-frontx/gts-plugin already parses them on its own
- * terms; a second traversal here would be a second opinion about a document
- * the publish step otherwise copies through untouched.
+ * The `schemas` documents are deliberately left out. Their `$id` is
+ * URI-prefixed, their references are nested at arbitrary depth, and the schema
+ * loader in @gears-frontx/gts-plugin already parses them on its own terms; a
+ * traversal here would be a second opinion about a document the publish step
+ * otherwise copies through untouched.
  */
 export function collectGtsIds(mfeJson: unknown): LocatedGtsId[] {
   const ids: LocatedGtsId[] = [];
@@ -87,6 +89,54 @@ export function collectGtsIds(mfeJson: unknown): LocatedGtsId[] {
   });
 
   return ids;
+}
+
+/**
+ * The values of the manifest fields that refer to an instance and that
+ * `collectGtsIds()` does not read: for every lifecycle hook of a domain or an
+ * extension its `stage`, and the `target` and `payload.subject` of each action
+ * in its chain, through every `next` and `fallback`; in `schemas`, every
+ * `x-gts-instance-ref`, which can name one instance (an own action type that
+ * fixes its target). Fields that refer to a type (`extensionsTypeId`, the
+ * `type` of an action) are left out. So are the other fields of a payload:
+ * only the schema of its action says what they hold.
+ *
+ * The input is parsed JSON of any shape and never makes this throw. Chains and
+ * schemas are walked with a list of what is left, not by recursion: JSON sets no
+ * limit to their depth, the call stack does.
+ */
+export function collectInstanceReferences(mfeJson: unknown): string[] {
+  const references: unknown[] = [];
+
+  const chains: unknown[] = [];
+  for (const owner of [...items(property(mfeJson, 'domains')), ...items(property(mfeJson, 'extensions'))]) {
+    for (const hook of items(property(owner, 'lifecycle'))) {
+      references.push(property(hook, 'stage'));
+      chains.push(property(hook, 'actions_chain'));
+    }
+  }
+  while (chains.length > 0) {
+    const chain = chains.pop();
+    if (typeof chain !== 'object' || chain === null) continue;
+    const action = property(chain, 'action');
+    references.push(property(action, 'target'), property(property(action, 'payload'), 'subject'));
+    chains.push(property(chain, 'next'), property(chain, 'fallback'));
+  }
+
+  const schemaNodes: unknown[] = [property(mfeJson, 'schemas')];
+  while (schemaNodes.length > 0) {
+    const node = schemaNodes.pop();
+    if (typeof node !== 'object' || node === null) continue;
+    references.push(property(node, 'x-gts-instance-ref'));
+    for (const child of Object.values(node)) schemaNodes.push(child);
+  }
+
+  return references.filter((reference) => typeof reference === 'string');
+}
+
+/** The items of a parsed JSON array, none for any other value. */
+function items(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 /** A property of a parsed JSON value, `undefined` where the value has none. */

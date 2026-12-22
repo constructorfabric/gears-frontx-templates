@@ -1,13 +1,14 @@
 /**
- * Tests for the one reading of a manifest's GTS ids (`scripts/lib/manifest-gts-ids.ts`),
- * which the publish step and `npm run new:screen` share: the source `mfe.json` and the
- * enriched build manifest give the same ids, each id keeps the field it stands in, and
- * JSON of any other shape is read without a throw.
+ * Tests for the readings of a manifest's GTS ids (`scripts/lib/manifest-gts-ids.ts`). In the
+ * one the publish step and `npm run new:screen` share, the source `mfe.json` and the
+ * enriched build manifest give the same ids and each id keeps the field it stands in. Both
+ * it and the instance references only `new:screen` reads take JSON of any other shape
+ * without a throw.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { collectGtsIds } from '../scripts/lib/manifest-gts-ids';
+import { collectGtsIds, collectInstanceReferences } from '../scripts/lib/manifest-gts-ids';
 
 const MANIFEST = 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.app.mfe.files_manifest.v1';
 const ENTRY = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~acme.app.mfe.files.v1';
@@ -109,6 +110,72 @@ describe('collectGtsIds', () => {
   for (const shape of shapes) {
     it(`reads no string id and does not throw on ${JSON.stringify(shape)}`, () => {
       expect(collectGtsIds(shape).filter(({ id }) => typeof id === 'string')).toEqual([]);
+    });
+  }
+});
+
+describe('collectInstanceReferences', () => {
+  const chain = (target: unknown, rest: object = {}) => ({ action: { type: 'type', target }, ...rest });
+
+  it('lists the instances that hooks and schemas refer to, and no type', () => {
+    const references = collectInstanceReferences({
+      domains: [
+        { extensionsTypeId: 'type', lifecycle: [{ stage: 'stage-0', actions_chain: chain('domain-target') }] },
+      ],
+      extensions: [
+        {
+          lifecycle: [
+            {
+              stage: 'stage-1',
+              actions_chain: chain('target', {
+                next: chain('next', { fallback: chain('next-fallback') }),
+                fallback: { action: { target: 'fallback', payload: { subject: 'subject', other: 'other' } } },
+              }),
+            },
+          ],
+        },
+      ],
+      schemas: [
+        { $id: 'type', properties: { target: { 'x-gts-instance-ref': 'fixed' }, type: { 'x-gts-type-ref': 'type' } } },
+      ],
+    });
+
+    expect(references.sort()).toEqual(
+      ['domain-target', 'fallback', 'fixed', 'next', 'next-fallback', 'stage-0', 'stage-1', 'subject', 'target'].sort()
+    );
+  });
+
+  // Built as text: a depth JSON.parse reads and a recursive walk does not.
+  it('reads the last action of a chain and the last reference of a schema at any depth', () => {
+    const depth = 200_000;
+    const nested = (key: string, last: string) => `{"${key}":`.repeat(depth) + last + '}'.repeat(depth);
+    const manifest: unknown = JSON.parse(
+      `{"extensions":[{"lifecycle":[{"actions_chain":${nested('next', '{"action":{"target":"deep"}}')}}]}],` +
+        `"schemas":[${nested('not', '{"x-gts-instance-ref":"deep-schema"}')}]}`
+    );
+
+    expect(collectInstanceReferences(manifest)).toEqual(['deep', 'deep-schema']);
+  });
+
+  const hooks = (lifecycle: unknown) => ({ domains: [{ lifecycle }], extensions: [{ lifecycle }, null, 5] });
+  const shapes: unknown[] = [
+    null,
+    5,
+    'text',
+    [],
+    {},
+    { domains: 'text', extensions: {}, schemas: 'text' },
+    hooks(null),
+    hooks({ stage: 'text' }),
+    hooks([null, 5, 'text', {}]),
+    hooks([{ stage: 5, actions_chain: 'text' }, { actions_chain: [null] }]),
+    hooks([{ actions_chain: { action: null, next: 'text', fallback: [5] } }]),
+    hooks([{ actions_chain: { action: { target: {}, payload: 'text' }, next: { action: { payload: { subject: 5 } } } } }]),
+    { schemas: { a: [null, { 'x-gts-instance-ref': { type: 'string' } }] } },
+  ];
+  for (const shape of shapes) {
+    it(`reads nothing and does not throw on ${JSON.stringify(shape)}`, () => {
+      expect(collectInstanceReferences(shape)).toEqual([]);
     });
   }
 });

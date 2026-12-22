@@ -126,15 +126,14 @@ export function gtsInstanceIds(values: ScreenValues): string[] {
 }
 
 /**
- * The segment that names the instance in a GTS id: the last one of a chain. An
- * open reference (closing `~`) has it too. A type id on its own names no
- * instance, and neither does a wildcard pattern or a string GTS cannot parse.
+ * The segment that names the instance in a GTS id: the last one of a chain. A
+ * type id (closing `~`), chained or not, names no instance, and neither does a
+ * wildcard pattern or a string GTS cannot parse.
  */
 export function gtsInstanceSegment(id: string): GtsIDSegment | undefined {
   if (!Gts.isValidGtsID(id)) return undefined;
-  const { segments } = Gts.parseGtsID(id);
-  const last = segments.at(-1);
-  return segments.length > 1 && !last?.isWildcard ? last : undefined;
+  const last = Gts.parseGtsID(id).segments.at(-1);
+  return last?.isType || last?.isWildcard ? undefined : last;
 }
 
 /** The vendor token of an identity derived for a project with no own package yet. */

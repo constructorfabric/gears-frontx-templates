@@ -719,20 +719,75 @@ describe('precondition: existing packages', () => {
     );
   });
 
-  it('refuses a slug whose instance an existing open reference (ending with ~) carries', async () => {
+  /** An own package whose manifest id gives the pair `my_org.my_app`, with these collections in its `mfe.json`. */
+  function writeReferringPackage(collections: Record<string, unknown>): void {
     writeSyntheticScaffold(workspace);
     writeExistingPackage('other', {
       mfeJson: {
         manifest: { id: 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.other_manifest.v1' },
-        entries: [{ actions: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1~'] }],
-        extensions: [],
+        ...collections,
       },
     });
+  }
+
+  const FILES_SCREEN =
+    'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~my_org.my_app.screens.files.v1';
+  const MOUNT = 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~';
+  const elsewhere = { action: { type: MOUNT, target: FRONTX_SCREEN_DOMAIN } };
+  const toFiles = { action: { type: MOUNT, target: FILES_SCREEN } };
+  const hook = (actionsChain: unknown) => ({ lifecycle: [{ stage: 'x', actions_chain: actionsChain }] });
+
+  // The same id is taken as an instance and free as a type, which its closing ~ makes it.
+  it('refuses a slug whose instance id an existing package lists', async () => {
+    writeReferringPackage({ entries: [{ actions: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1'] }] });
     const before = snapshotTree(workspace);
     const error = await runRefused('files', 'Files');
     expect(error.message).toContain('The GTS id my_org.my_app.mfe.files.v1 is already present');
     expect(snapshotTree(workspace)).toEqual(before);
   });
+
+  const typeIds: Array<[what: string, collections: Record<string, unknown>]> = [
+    ['an action type', { entries: [{ actions: ['gts.frontx.mfes.comm.action.v1~my_org.my_app.mfe.files.v1~'] }] }],
+    ['the extensionsTypeId of a domain', { domains: [{ extensionsTypeId: `${FILES_SCREEN}~` }] }],
+    ['the target of an action', { extensions: [hook({ action: { type: MOUNT, target: `${FILES_SCREEN}~` } })] }],
+  ];
+  for (const [what, collections] of typeIds) {
+    it(`creates a screen whose id an existing package carries only as a type id (closing ~), ${what}`, async () => {
+      writeReferringPackage(collections);
+
+      expect((await run('files', 'Files')).identity).toEqual({ vendor: 'my_org', package: 'my_app' });
+    });
+  }
+
+  const references: Array<[what: string, collections: Record<string, unknown>]> = [
+    ['the action target of an extension hook', { extensions: [hook(toFiles)] }],
+    ['the action target of a domain hook', { domains: [hook(toFiles)] }],
+    ['an action target in next', { extensions: [hook({ ...elsewhere, next: { ...elsewhere, next: toFiles } })] }],
+    ['an action target in fallback', { domains: [hook({ ...elsewhere, next: { ...elsewhere, fallback: toFiles } })] }],
+    [
+      'the subject of a mount_ext payload',
+      { extensions: [hook({ action: { ...elsewhere.action, payload: { subject: FILES_SCREEN } } })] },
+    ],
+    [
+      'the stage of a hook',
+      { extensions: [{ lifecycle: [{ stage: 'gts.frontx.mfes.lifecycle.stage.v1~my_org.my_app.screens.files.v1' }] }] },
+    ],
+    [
+      'the target an own action schema fixes',
+      { schemas: [{ properties: { target: { anyOf: [{ 'x-gts-instance-ref': FILES_SCREEN }] } } }] },
+    ],
+  ];
+  for (const [what, collections] of references) {
+    it(`refuses a slug whose instance id an existing package refers to as ${what}`, async () => {
+      writeReferringPackage(collections);
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', 'Files');
+      expect(error.message).toContain(
+        'The GTS id my_org.my_app.screens.files.v1 is already present in src-app/mfe_packages/other/mfe.json'
+      );
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
 
   it('does not count a dot folder under a workspace glob as a package', async () => {
     writeSyntheticScaffold(workspace);
@@ -1359,6 +1414,7 @@ describe('project identity', () => {
   const idsWithoutPair: Array<[string, string]> = [
     ['a type id', 'gts.frontx.mfes.mfe.mf_manifest.v1'],
     ['a type id with its closing ~', 'gts.frontx.mfes.mfe.mf_manifest.v1~'],
+    ['a chained type id', 'gts.frontx.mfes.mfe.mf_manifest.v1~my_org.my_app.mfe.billing_manifest.v1~'],
     ['an instance named by a UUID', 'gts.frontx.mfes.mfe.mf_manifest.v1~7a1d2f34-5678-49ab-9012-abcdef123456'],
     ['a wildcard pattern', 'gts.frontx.mfes.mfe.mf_manifest.v1~acme.billing.*'],
     ['a malformed id', 'gts.frontx.mfes.mfe.mf_manifest.v1~Acme.App.mfe.billing_manifest.v1'],
@@ -1374,6 +1430,7 @@ describe('project identity', () => {
       expect(error.message).toContain('none of their manifest ids names a vendor and package pair');
       expect(error.message).toContain(`billing: ${JSON.stringify(id)}`);
       expect(error.message).toContain('Create src-app/mfe_packages/project.json by hand');
+      expect(existsSync(join(workspace, PROJECT_IDENTITY_RELATIVE))).toBe(false);
       expect(snapshotTree(workspace)).toEqual(before);
     });
   }
@@ -1830,14 +1887,34 @@ describe('staging', () => {
     });
   }
 
-  it('accepts a staged screen route without its leading slash, as the router does', async () => {
+  it('refuses a staged copy whose manifest id is a type id (closing ~), before the rename', async () => {
     writeSyntheticScaffold(workspace);
-    // The label substitution writes the route here, so the title is the route's text.
+    writeFileSync(join(workspace, PROJECT_IDENTITY_RELATIVE), '{"vendor":"acme","package":"app"}\n', 'utf8');
+    const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
+    writeFileSync(
+      mfeJsonPath,
+      readFileSync(mfeJsonPath, 'utf8').replace('frontx.blank.mfe.manifest.v1"', 'frontx.blank.mfe.manifest.v1~"'),
+      'utf8'
+    );
+
+    const before = snapshotTree(workspace);
+    const error = await runRefused('files', 'Files');
+    expect(error.message).toContain('does not hold the GTS id acme.app.mfe.files_manifest.v1:');
+    expect(snapshotTree(workspace)).toEqual(before);
+  });
+
+  /** Makes the label substitution write the route, so the title of a run is the route's text. */
+  function routeFromTitle(): void {
+    writeSyntheticScaffold(workspace);
     const mfeJsonPath = join(workspace, 'src-app/mfe_packages/_blank-mfe/mfe.json');
     writeFileSync(mfeJsonPath, readFileSync(mfeJsonPath, 'utf8').replace('/blank-home', 'Blank Home'), 'utf8');
     editSyntheticScaffold((scaffold) => {
       scaffold.substitutions = scaffold.substitutions.filter((entry) => entry.kind !== 'route');
     });
+  }
+
+  it('accepts a staged screen route without its leading slash, as the router does', async () => {
+    routeFromTitle();
 
     await run('files', 'files');
 
@@ -1846,6 +1923,17 @@ describe('staging', () => {
     ) as { extensions: Array<{ route: string }> };
     expect(created.extensions[0]?.route).toBe('files');
   });
+
+  for (const route of ['/Files', 'Files', '/files/', '//files']) {
+    it(`refuses the staged screen route ${route}, which the router does not take for the slug files`, async () => {
+      routeFromTitle();
+
+      const before = snapshotTree(workspace);
+      const error = await runRefused('files', route);
+      expect(error.message).toContain('does not hold the screen route /files:');
+      expect(snapshotTree(workspace)).toEqual(before);
+    });
+  }
 
   it('refuses a substitution target under dist, which the copy never takes', async () => {
     writeSyntheticScaffold(workspace);
