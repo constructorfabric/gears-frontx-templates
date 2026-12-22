@@ -351,7 +351,10 @@ stylesheets are still travelling:
   in the fragment, the document body (a portal) and the host's own light DOM.
   A native modal dialog or a popover opened there, before or after the
   failure, stays open, and such a dialog keeps the error card inert. A
-  fragment should not open a native modal before its stylesheets are applied.
+  popover whose `toggle` event the fragment itself stops on its shadow root
+  before the shell hears it stays open too; it is not modal, so it does not
+  block the page. A fragment should not open a native modal before its
+  stylesheets are applied.
 
 A host that loads fragments from other origins must allow their stylesheet
 origins in its Content-Security-Policy `style-src` (or `style-src-elem`). A

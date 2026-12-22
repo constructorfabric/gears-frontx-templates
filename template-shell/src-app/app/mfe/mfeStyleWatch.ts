@@ -46,13 +46,15 @@
  *   attribute and a popover on its `toggle` event. One inside a shadow root
  *   nested in the fragment, in the document body (a portal) or in the host's
  *   own light DOM is out of reach in both cases, and such a dialog keeps the
- *   error card inert. This stays in the shell's gate layer: the watch already
- *   writes its own sheet into the shadow roots it guards. A later stylesheet
- *   load that opens the screen (the bound case above) then shows the screen
- *   without that dialog or popover. An `error` is never undone without a new
- *   request (an `href` or `rel` change): after such a change the watch cannot
- *   tell whose `error` it saw, so a later `load` replacing it could open the
- *   gate over a blocked one.
+ *   error card inert. A popover whose `toggle` event the fragment itself
+ *   stops on its shadow root before the watch hears it stays open too; it is
+ *   not modal, so it does not block the page. This stays in the shell's gate
+ *   layer: the watch already writes its own sheet into the shadow roots it
+ *   guards. A later stylesheet load that opens the screen (the bound case
+ *   above) then shows the screen without that dialog or popover. An `error`
+ *   is never undone without a new request (an `href` or `rel` change): after
+ *   such a change the watch cannot tell whose `error` it saw, so a later
+ *   `load` replacing it could open the gate over a blocked one.
  * - A fragment that changes `href` or `rel` of a stylesheet link it already
  *   inserted is outside this guarantee; it inserts a new link instead. No
  *   event names its request: a `load` of the earlier request that arrives
