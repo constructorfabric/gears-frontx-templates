@@ -54,8 +54,11 @@ each step names the concrete command or file template-mfe ships.
      generation: follow them. If none is
      installed, state in the plan that the screen is generated without a
      design contract.
-   - Update `src/screens/home/i18n/*.json` (or rename the directory) with real copy
-     for every locale the template ships.
+   - Update `src/screens/home/i18n/en.json` (or rename the directory) with real
+     copy. A new screen has `en.json` only: another language is added only when
+     the person asks for it, as `src/screens/<screen>/i18n/<code>.json` with the
+     same keys as `en.json`, and a language without a file shows English, left
+     to right.
    - Keep `src/lifecycle.tsx` extending `ThemeAwareReactLifecycle`; keep `init.ts`'s
      plugin chain (`effects()`, `queryCacheShared()`, `mock()`) unless the new MFE has
      a documented reason to diverge.

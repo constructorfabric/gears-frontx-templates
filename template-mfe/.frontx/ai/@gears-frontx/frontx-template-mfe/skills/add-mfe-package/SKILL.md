@@ -176,9 +176,11 @@ menu.
    Replace the scaffold's `HomeScreen` content: the scaffold's screen is a minimal
    working screen (one heading, one empty-state paragraph) and the replacement is
    the real screen. Keep the lifecycle wiring the scaffold
-   demonstrates; add the replacement keys to every locale file the scaffold ships
-   (`src/screens/home/i18n/*.json`) - the key sets must stay identical across
-   locales, or non-default locales render missing-translation placeholders.
+   demonstrates; add the replacement keys to `en.json`
+   (`src/screens/home/i18n/en.json`). A new screen has `en.json` only: another
+   language is added only when the person asks for it, as
+   `src/screens/<screen>/i18n/<code>.json` with the same keys as `en.json`, and
+   a language without a file shows English, left to right.
    One runtime fact to build against: under `dev:all` the MFEs are served
    from a production build (`vite build && vite preview`), so
    `import.meta.env.DEV` is `false` inside MFE code even in development —
