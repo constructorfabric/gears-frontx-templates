@@ -206,12 +206,17 @@ function stateLabel(state) {
  * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
  * CSS-escaped colon form wherever a selector carries them) change on every
  * run and name nothing a person can act on, so the diff replaces each with
- * one placeholder before comparing; the report keeps the target as seen.
- * src/designDefects.ts carries the same definition and leaves such an id out
- * of its targets altogether; the copies are held equal by a test, since the
- * page bundle the checker runs in cannot import this module.
+ * one placeholder before comparing; the report keeps the target as seen. A
+ * generated token never follows a letter or digit, so an id a person chose
+ * that only carries one in its middle (`user_r_12_row`) is no generated id.
+ * The colon form has no such anchor: `:root:` is `:r` + `oot` + `:` with
+ * `oot` a body React's base-32 counter can spell, so it reads as generated
+ * whatever rule still accepts `:r1:`. src/designDefects.ts carries the same
+ * definition and leaves such an id out of its targets altogether; the copies
+ * are held equal by a test, since the page bundle the checker runs in cannot
+ * import this module.
  */
-export const GENERATED_ID_PATTERN = /_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
+export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
 
 const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
 const GENERATED_ID_PLACEHOLDER = '<generated-id>';

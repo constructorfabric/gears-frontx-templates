@@ -780,6 +780,15 @@ describe('collectHeadingSkipFindings', () => {
       expect(findings[0].target).toBe('h3');
     }
   });
+
+  it('keeps an id that only carries a generated token in its middle', () => {
+    // `user_r_12_row` is a name a person chose: the generated token never
+    // follows a letter, so the id keeps its place in the target.
+    const h3 = document.createElement('h3');
+    h3.id = 'user_r_12_row';
+    const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+    expect(findings[0].target).toBe('h3#user_r_12_row');
+  });
 });
 
 // The checker leaves a generated id out of its targets; the report layer
@@ -795,6 +804,13 @@ describe('the generated-id pattern, one definition held in two files', () => {
       expect(GENERATED_ID_PATTERN_CHECKER.test(id)).toBe(true);
     }
     expect(GENERATED_ID_PATTERN_CHECKER.test('checkout')).toBe(false);
+    // A name a person chose that only carries a generated token in its
+    // middle keeps its name: the token never follows a letter or digit.
+    expect(GENERATED_ID_PATTERN_CHECKER.test('user_r_12_row')).toBe(false);
+    // `:root:` is the generated colon form itself - `:r` + `oot` + `:`, and
+    // `oot` is a body React's base-32 counter can spell - so no rule that
+    // still accepts `:r1:` can tell it apart. It stays a match, on purpose.
+    expect(GENERATED_ID_PATTERN_CHECKER.test(':root:')).toBe(true);
   });
 });
 
