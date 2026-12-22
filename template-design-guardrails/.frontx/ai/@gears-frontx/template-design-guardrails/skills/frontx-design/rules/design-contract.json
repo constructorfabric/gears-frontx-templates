@@ -5,7 +5,7 @@
   "normativeLanguage": {
     "MUST": "Required; violation is a blocker or major finding according to quality-gates.json.",
     "MUST_NOT": "Prohibited; violation is a blocker or major finding according to quality-gates.json.",
-    "SHOULD": "Expected; an exception needs a recorded reason: an entry in the project's design-waivers.json when a with-reason gate covers the deviation, otherwise a line in the closing handoff (templates/handoff.md).",
+    "SHOULD": "Expected; an exception needs a recorded reason: an entry in the project's design-waivers.json when a with-reason gate covers the deviation, otherwise a line in the closing handoff (templates/handoff.md), repeated in the message of the commit that makes the change. That line never waives a gate.",
     "MAY": "Optional and context-dependent."
   },
   "uiBase": {

@@ -195,11 +195,15 @@ describe('one place for a SHOULD deviation', () => {
 
   // foundations.md routes the meaning of the requirement words to this
   // definition, so the SHOULD entry cannot leave the place of the reason
-  // unstated.
-  it('the normative SHOULD definition names both records of a reason', () => {
+  // unstated: the waiver file a gate reads, the closing handoff otherwise,
+  // and the commit message that repeats the handoff line without waiving
+  // anything.
+  it('the normative SHOULD definition names all three records of a reason', () => {
     const should = readJson('rules/design-contract.json').normativeLanguage.SHOULD;
     expect(should).toContain('design-waivers.json');
     expect(should).toContain('handoff');
+    expect(should).toContain('repeated in the message of the commit that makes the change');
+    expect(should).toContain('That line never waives a gate');
   });
 });
 
