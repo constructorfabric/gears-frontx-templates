@@ -791,14 +791,14 @@ const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)
  * level with no rule open, and a file that ends inside the string or url()
  * of an at-statement.
  */
-function parseCssRules(css, file = '', full = null) {
+export function parseCssRules(css, file = '', full = null) {
   const rules = [];
   const text = withoutBlocks(css, '/*', '*/');
   // head says what a frame's pending text (from start to the character being read) opens with: 'empty' while it holds
   // no character but white space and stray semicolons, 'at' when it opens with @, 'other' after any other character.
   // quote and url hold the string and url(...) the frame is inside while its pending text is an at-statement: no
   // semicolon or brace inside them ends or opens anything.
-  const top = { media: null, depth: 0, start: 0, selector: '', kept: 0, head: 'empty', quote: '', url: 0 };
+  const top = { media: null, depth: 0, start: 0, selector: '', kept: 0, head: 'empty', quote: '', url: 0, own: [] };
   const frames = [top];
   // A frame's pending text starts over: what a fresh frame would open with.
   const reset = (f, at) => { f.start = at; f.head = 'empty'; f.quote = ''; f.url = 0; };
@@ -877,11 +877,22 @@ function parseCssRules(css, file = '', full = null) {
             : f.media === null ? ownMax
             : ownMax !== undefined && f.max !== undefined ? Math.min(f.max, ownMax) : undefined;
           f.depth = 1;
-          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0 });
+          frames.push({ media: f.media !== 'other' && atMedia ? (min && !/max-width/i.test(f.selector) ? Number(min[1]) : 'other') : 'other', max, depth: 0, start: i + 1, selector: '', kept: rules.length, head: 'empty', quote: '', url: 0, own: [] });
           continue;
         }
+        // A rule opens: its own declarations are gathered afresh, so nothing of a rule before it is kept.
+        f.own = [];
+      }
+      if (f.depth >= 1) {
+        // A block nested in the rule opens: the declarations read so far are the rule's own, the block and its
+        // prelude are not. A declaration before a nested block ends with ";", so the own text is cut after its
+        // last ";" or "}" and the prelude before the "{" is left out.
+        const seg = text.slice(f.start, i);
+        const cut = Math.max(seg.lastIndexOf(';'), seg.lastIndexOf('}'));
+        f.own.push(cut < 0 ? '' : seg.slice(0, cut + 1));
       }
       f.depth += 1;
+      f.start = i + 1;
     } else if (f === top && f.depth === 0) {
       // A "}" with no rule open: reading on would put every rule after it at the wrong depth, and so drop it.
       if (full) skip(full, `a closing brace with no rule open: the rest of the file is not read${linkNote(full)}`);
@@ -896,11 +907,19 @@ function parseCssRules(css, file = '', full = null) {
       f.depth -= 1;
       if (f.depth === 0) {
         if (!f.selector.startsWith('@')) {
+          // The declarations of the rule itself: the text read directly in the rule, on either side of every block
+          // nested in it, never the text of a nested block (@starting-style, &:hover, ...), which styles another
+          // state or another element.
+          f.own.push(text.slice(f.start, i));
           const decls = new Map();
-          for (const m of text.slice(f.start, i).matchAll(/(?<![\w-])(--[\w-]{1,100}|[a-z-]{1,100})\s*:\s*([^;{}]+)/g)) decls.set(m[1], m[2].trim());
+          for (const m of f.own.join('').matchAll(/(?<![\w-])(--[\w-]{1,100}|[a-z-]{1,100})\s*:\s*([^;{}]+)/g)) decls.set(m[1], m[2].trim());
           rules.push(f.max === undefined ? { selector: f.selector, media: f.media, decls, file } : { selector: f.selector, media: f.media, max: f.max, decls, file });
         }
         reset(f, i + 1);
+      } else {
+        // A block nested in the rule closed: the rule's own text reads on after it, and the text of the block
+        // itself is left out.
+        f.start = i + 1;
       }
     }
   }

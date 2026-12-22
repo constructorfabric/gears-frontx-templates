@@ -21,12 +21,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import './replace-or-fail.mjs';
+import { expectLinear } from './linear-time.mjs';
 import { writeProposalApp, writeTopApp } from './proposal-fixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.join(here, '../.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design-proposal');
 const example = path.join(skill, 'assets/proposals/team-tasks');
 const survey = await import(pathToFileURL(path.join(skill, 'scripts/survey-app.mjs')).href);
+const { parseCssRules } = survey;
 const check = await import(pathToFileURL(path.join(skill, 'scripts/check-proposal.mjs')).href);
 
 const temps = [];
@@ -233,6 +235,27 @@ describe('survey-app.mjs', () => {
     const app = writeProposalApp(tempDir());
     writeFileSync(path.join(app, 'src-app/app/layout/Layout.module.css'), '@media(max-width:800px){@starting-style{.menuSlot{width:56px}}}');
     expect(survey.survey(app).chrome.phone).toBe('menu-button');
+  });
+
+  // A block nested in a rule (@starting-style, &:hover, ...) styles another state or another element, so its
+  // declarations are not the rule's own: only the text directly in the rule, on either side of every nested
+  // block, says what the rule itself sets.
+  it.each([
+    ['a nested @starting-style before the own width', '@media(max-width:800px){.menuSlot{width:56px;@starting-style{width:240px}}}'],
+    ['the own width after a nested @starting-style', '@media(max-width:800px){.menuSlot{@starting-style{width:240px}width:56px}}'],
+    ['a nested &:hover after the own width', '@media(max-width:800px){.menuSlot{width:56px;&:hover{width:240px}}}'],
+    ['a nested &:hover before the own width', '@media(max-width:800px){.menuSlot{&:hover{width:240px}width:56px}}'],
+  ])('draws the icon rail when the narrow menu rule holds a wider width only in %s', (what, css) => {
+    const rail = writeProposalApp(tempDir());
+    writeFileSync(path.join(rail, 'src-app/app/layout/Layout.module.css'), css);
+    expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
+  });
+
+  // The scan of a file with a nested block in every rule stays linear in the file's length: the own text of a
+  // rule is gathered in one pass, each character read once.
+  it('reads a file of rules with nested blocks in linear time', () => {
+    const withBlocks = (n) => parseCssRules(`${Array.from({ length: n }, (_, i) => `.m${i}{width:56px;@starting-style{width:240px}&:hover{width:64px}}`).join('')}`).length;
+    expectLinear(withBlocks, 4000, 'a file of rules with a nested block in each');
   });
 
   // Another rule for the same menu selector that holds on the phone and sets a width no rail has may win the cascade,
