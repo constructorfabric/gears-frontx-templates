@@ -169,16 +169,22 @@ function requestDictionary(
     // No entry is stored under the unsupported language: each request for it
     // resolves to the en entry afresh, so an en failure is evicted under en
     // alone and no key keeps serving a dead entry.
-    let warned = warnedUnsupportedLanguages.get(languageModules);
-    if (!warned) {
-      warned = new Set();
-      warnedUnsupportedLanguages.set(languageModules, warned);
-    }
-    if (!warned.has(language)) {
-      warned.add(language);
-      console.warn(
-        `[useScreenTranslations] No translation module found for language: ${language}, falling back to en`
-      );
+    // A screen that ships only en has made no language choice: every request
+    // resolves to en by design, so the missing files are the normal state and
+    // warn nothing. A screen that carries more than one file has chosen its
+    // languages, and a request for one it does not carry is worth one warning.
+    if (Object.keys(languageModules).length > 1) {
+      let warned = warnedUnsupportedLanguages.get(languageModules);
+      if (!warned) {
+        warned = new Set();
+        warnedUnsupportedLanguages.set(languageModules, warned);
+      }
+      if (!warned.has(language)) {
+        warned.add(language);
+        console.warn(
+          `[useScreenTranslations] No translation module found for language: ${language}, falling back to en`
+        );
+      }
     }
     return requestDictionary(languageModules, FALLBACK_LANGUAGE);
   }

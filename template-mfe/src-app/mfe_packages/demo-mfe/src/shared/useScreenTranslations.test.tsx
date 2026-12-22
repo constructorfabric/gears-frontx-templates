@@ -50,7 +50,7 @@ function languageProperty(value: string | undefined): LanguageProperty {
 }
 
 describe('useScreenTranslations', () => {
-  it('falls back to English when the requested language file is missing', async () => {
+  it('serves English without a warning when an en-only screen is asked for another language', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const englishImporter = vi.fn(async () => ({
       default: {
@@ -71,11 +71,52 @@ describe('useScreenTranslations', () => {
       expect(result.current.loading).toBe(false);
     });
 
+    // Shipping only en is the normal state for a new screen: the fallback is
+    // the designed behaviour, so it warns nothing. A failed import still
+    // prints its error, which a different case covers.
+    expect(warnSpy).not.toHaveBeenCalled();
     expect(englishImporter).toHaveBeenCalledTimes(1);
     expect(result.current.t('title')).toBe('Home');
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('No translation module found');
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('fr');
+  });
+
+  it('warns once per missing language when a screen ships more than one', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const germanImporter = vi.fn(async () => ({ default: { title: 'Startseite' } }));
+    // Two files: the screen has made a language choice, so a request for a
+    // language it does not carry is worth reporting.
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/de.json': germanImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('fr')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('es'));
+    });
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    // One warning per missing language, however many requests repeat it.
+    const fallbackWarnings = warnSpy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((message) => message.includes('No translation module found'));
+    expect(fallbackWarnings).toHaveLength(2);
+    expect(fallbackWarnings[0]).toContain('fr');
+    expect(fallbackWarnings[1]).toContain('es');
+    // The German file is untouched by requests for languages the screen does
+    // not carry, and English is imported once for both fallbacks.
+    expect(germanImporter).not.toHaveBeenCalled();
+    expect(englishImporter).toHaveBeenCalledTimes(1);
   });
 
   it('returns the translation key when a key is missing', async () => {
@@ -498,41 +539,6 @@ describe('useScreenTranslations', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.t('title')).toBe('title');
-  });
-
-  it('shares one en import across unsupported languages', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
-    const languageModules = { './i18n/en.json': englishImporter };
-    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
-    const bridge = screenTranslationsTestBridge({
-      getProperty: vi.fn(() => languageProperty('fr')),
-      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
-        subscriptionCallback = callback;
-        return vi.fn();
-      }),
-    });
-
-    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
-    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
-
-    // A second language with no module of its own joins the same en entry:
-    // one import, one fresh warning for the new language, nothing more.
-    await act(async () => {
-      subscriptionCallback?.(languageProperty('es'));
-    });
-    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
-
-    expect(englishImporter).toHaveBeenCalledTimes(1);
-    // Only the fallback warnings matter here; the missing-key warnings the
-    // probe renders are dropped by the filter, and one warning per unsupported
-    // language is the whole budget.
-    const fallbackWarnings = warnSpy.mock.calls
-      .map((call) => String(call[0]))
-      .filter((message) => message.includes('No translation module found'));
-    expect(fallbackWarnings).toHaveLength(2);
-    expect(fallbackWarnings[0]).toContain('fr');
-    expect(fallbackWarnings[1]).toContain('es');
   });
 
   /*

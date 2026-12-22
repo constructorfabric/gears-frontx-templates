@@ -91,7 +91,7 @@ describe('useScreenTranslations', () => {
     expect(warnSpy.mock.calls[0]?.[0]).toContain('missing_key');
   });
 
-  it('warns and falls back to en when the requested language module is absent', async () => {
+  it('serves en without a warning when an en-only screen is asked for another language', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
     const languageModules = { './i18n/en.json': enImporter };
@@ -102,12 +102,61 @@ describe('useScreenTranslations', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    // The hook emits a warning and serves English content when falling back to en.
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('No translation module found');
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('fr');
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('falling back to en');
+    // Shipping only en is the normal state for a new screen: the fallback is
+    // the designed behaviour, so it warns nothing. A failed import still
+    // prints its error, which a different case covers.
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(enImporter).toHaveBeenCalledTimes(1);
     expect(result.current.t('greeting')).toBe('Hello');
+  });
+
+  it('warns once per missing language when a screen ships more than one', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const deImporter = vi.fn(async () => ({ default: { greeting: 'Hallo' } }));
+    // Two files: the screen has made a language choice, so a request for a
+    // language it does not carry is worth reporting.
+    const languageModules = {
+      './i18n/en.json': enImporter,
+      './i18n/de.json': deImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge: ChildMfeBridge = {
+      extDomainId: 'test-domain',
+      extensionId: 'test-instance',
+      getProperty: vi.fn(() => ({
+        id: FRONTX_SHARED_PROPERTY_LANGUAGE,
+        value: 'fr',
+      })),
+      subscribeToProperty: vi.fn(
+        (_propertyName: string, callback: (property: LanguageProperty) => void) => {
+          subscriptionCallback = callback;
+          return vi.fn();
+        },
+      ),
+      executeActionsChain: vi.fn().mockReturnValue(undefined),
+      registerActionHandler: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
+
+    await act(async () => {
+      subscriptionCallback?.({ id: FRONTX_SHARED_PROPERTY_LANGUAGE, value: 'es' });
+    });
+    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
+
+    // One warning per missing language, however many requests repeat it.
+    const fallbackWarnings = warnSpy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((message) => message.includes('No translation module found'));
+    expect(fallbackWarnings).toHaveLength(2);
+    expect(fallbackWarnings[0]).toContain('fr');
+    expect(fallbackWarnings[1]).toContain('es');
+    // The German file is untouched by requests for languages the screen does
+    // not carry, and English is imported once for both fallbacks.
+    expect(deImporter).not.toHaveBeenCalled();
+    expect(enImporter).toHaveBeenCalledTimes(1);
   });
 
   it('reports the language the request resolves to before a dictionary is on screen', async () => {
@@ -537,50 +586,6 @@ describe('useScreenTranslations', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.t('greeting')).toBe('greeting');
-  });
-
-  it('shares one en import across unsupported languages', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
-    const languageModules = { './i18n/en.json': enImporter };
-    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
-    const bridge: ChildMfeBridge = {
-      extDomainId: 'test-domain',
-      extensionId: 'test-instance',
-      getProperty: vi.fn(() => ({
-        id: FRONTX_SHARED_PROPERTY_LANGUAGE,
-        value: 'fr',
-      })),
-      subscribeToProperty: vi.fn(
-        (_propertyName: string, callback: (property: LanguageProperty) => void) => {
-          subscriptionCallback = callback;
-          return vi.fn();
-        },
-      ),
-      executeActionsChain: vi.fn().mockReturnValue(undefined),
-      registerActionHandler: vi.fn(),
-    };
-
-    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
-    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
-
-    // A second language with no module of its own joins the same en entry:
-    // one import, one fresh warning for the new language, nothing more.
-    await act(async () => {
-      subscriptionCallback?.({ id: FRONTX_SHARED_PROPERTY_LANGUAGE, value: 'es' });
-    });
-    await waitFor(() => expect(result.current.t('greeting')).toBe('Hello'));
-
-    expect(enImporter).toHaveBeenCalledTimes(1);
-    // Only the fallback warnings matter here; the missing-key warnings the
-    // probe renders are dropped by the filter, and one warning per unsupported
-    // language is the whole budget.
-    const fallbackWarnings = warnSpy.mock.calls
-      .map((call) => String(call[0]))
-      .filter((message) => message.includes('No translation module found'));
-    expect(fallbackWarnings).toHaveLength(2);
-    expect(fallbackWarnings[0]).toContain('fr');
-    expect(fallbackWarnings[1]).toContain('es');
   });
 
   /*
