@@ -113,8 +113,9 @@ export interface RenderWidgetPayload<TRender = Record<string, unknown>, TData = 
  * What `<Dashboard>` hands the host's `onMarkPick` when a widget sends the `pick_mark` action: one mark of one widget
  * whose render carries `drill_down: "host"`. `row` is the row of the widget's values table the mark stands for;
  * `series` is optional: the index of the data series the mark belongs to, when the widget sends one (its own comment
- * says when the widgets the template ships do); `values` is the picked row's delivered values. `dashboardId`,
- * `widgetId` and `role` name the cell, as the root read them out of the generated extension the action names.
+ * says when the widgets the template ships do); `values` is that row of the values table, calculated columns included
+ * (its own comment lists them). `dashboardId`, `widgetId` and `role` name the cell, as the root read them out of the
+ * generated extension the action names.
  */
 export interface MarkPick {
   dashboardId: string;
@@ -129,7 +130,16 @@ export interface MarkPick {
    * and a heatmap tile.
    */
   series?: number;
-  /** The picked row's delivered values, as the widget's data carried them. */
+  /**
+   * The picked row of the widget's values table, one entry per column in the table's order. A row can hold calculated
+   * columns beside the delivered ones, so not every entry is source data. In the widgets the template ships these are
+   * calculated or rewritten: the conversion of a `funnel_chart` (a fraction of the previous stage, unless
+   * `show_conversion` is `false`), the share of a `treemap_chart` (a fraction of the values above 0, with `show_share`
+   * `true`), the running total of a `waterfall_chart` and the change of its total steps (the running sum), and the x of
+   * a `cartesian_chart` with `x_axis.type` `time` (an ISO text becomes epoch milliseconds). A `cartesian_chart` and a
+   * `radar_chart` hold `null` for a series with no point in the row, a matrix `heatmap` for a y the row leaves out; a
+   * `pie_chart` sends its delivered values alone. A product's own widget sends a row of its own making.
+   */
   values: unknown;
 }
 
