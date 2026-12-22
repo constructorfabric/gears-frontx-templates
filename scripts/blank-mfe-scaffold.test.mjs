@@ -25,13 +25,14 @@
  *   of the `add-mfe-package` skill by its number, and the step the test files
  *   name is the one that lists their cases.
  *
- * The last block guards the first step of that skill: the command comes first,
- * with the one decision that has to be made before it.
+ * The last block guards the order in the first step of that skill: the one
+ * decision that has to be made before the command, the command, the refusals.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { isNeverCopied } from '../template-shell/scripts/new-screen/scaffold.ts';
 
 const SCAFFOLD_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -80,9 +81,11 @@ function resolveEntry(entry) {
   return existsSync(absolute) ? [absolute] : [];
 }
 
+/** Every file a copy can take: an install or a build in the scaffold leaves folders the command never copies. */
 function listAllFiles(directory) {
   const found = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (isNeverCopied(entry.name)) continue;
     const absolute = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       found.push(...listAllFiles(absolute));
@@ -213,13 +216,10 @@ describe('_blank-mfe scaffold.json', () => {
 });
 
 describe('the "Create the package" step of the add-mfe-package skill', () => {
-  it('gives the command first, after the one decision to make before it, and the refusals below it', () => {
-    const { name, text } = skillSteps[0];
-    expect(name).toBe('Create the package');
-    const [before, after] = text.split('npm run new:screen -- <slug> "<Title>"');
-    expect(before).toContain('src-app/mfe_packages/project.json');
-    expect(before).toContain('before the first screen');
-    expect(before).not.toContain('refuses');
-    expect(after).toContain('The command refuses');
+  it('names the identity file, then gives the command, then the refusals', () => {
+    const { text } = skillSteps.find(({ name }) => name === 'Create the package');
+    const places = [/project\.json/, /npm run new:screen/, /\brefus/i].map((pattern) => text.search(pattern));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
   });
 });

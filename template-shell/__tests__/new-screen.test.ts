@@ -2343,7 +2343,7 @@ describe('success output', () => {
       writeSyntheticScaffold(workspace);
       writeFileSync(join(workspace, 'vite.config.ts'), config, 'utf8');
       // Node reports an unreadable extra certificate file on stderr, which is not this command's output.
-      const env = { ...process.env, NODE_EXTRA_CA_CERTS: '' };
+      const env: NodeJS.ProcessEnv = { ...process.env, NODE_EXTRA_CA_CERTS: '' };
       delete env.FRONTX_VERIFY_HOST_PORT;
       const result = spawnSync(
         process.execPath,
@@ -2464,7 +2464,8 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
   it('leaves out of a copy exactly what the .gitignore of the scaffold ignores', () => {
     const ignored = readFileSync(join(scaffoldDir, '.gitignore'), 'utf8')
       .split('\n')
-      .filter((line) => line.trim() !== '' && !line.startsWith('#'));
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('#'));
     expect([...NEVER_COPIED].sort()).toEqual(ignored.sort());
   });
 
