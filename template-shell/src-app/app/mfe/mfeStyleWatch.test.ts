@@ -81,10 +81,22 @@ function fireLoad(link: HTMLLinkElement): void {
  * shared test setup installs the `PointerEvent` jsdom leaves missing:
  * opening tracks what it opened, ending tracks what it ended, and the two
  * pseudo-classes answer from that tracking, so a test sets up a native modal
- * or a shown popover and reads it back the way a browser would.
+ * or a shown popover and reads it back the way a browser would. The events
+ * are the browser's too: a closed dialog fires `close`, a popover shown or
+ * hidden fires `toggle`, each in a later task and neither bubbling.
  */
 const modalDialogs = new WeakSet<HTMLDialogElement>();
 const shownPopovers = new WeakSet<Element>();
+
+/** Fires `type` on `target` in a later task, not bubbling, as the browser does for `close` and `toggle`. */
+function queueElementEvent(target: Element, type: string): void {
+  setTimeout(() => target.dispatchEvent(new Event(type)), 0);
+}
+
+/** Lets the tasks queued so far run, and the events and observer callbacks that follow from them. */
+async function flushTasks(): Promise<void> {
+  for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal !== 'function') {
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
@@ -97,8 +109,10 @@ if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototy
   });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', {
     value(this: HTMLDialogElement): void {
+      if (!this.hasAttribute('open')) return;
       modalDialogs.delete(this);
       this.removeAttribute('open');
+      queueElementEvent(this, 'close');
     },
     configurable: true,
     writable: true,
@@ -121,6 +135,7 @@ if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopov
   Object.defineProperty(HTMLElement.prototype, 'showPopover', {
     value(this: HTMLElement): void {
       shownPopovers.add(this);
+      queueElementEvent(this, 'toggle');
     },
     configurable: true,
     writable: true,
@@ -128,6 +143,7 @@ if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopov
   Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
     value(this: HTMLElement): void {
       shownPopovers.delete(this);
+      queueElementEvent(this, 'toggle');
     },
     configurable: true,
     writable: true,
@@ -1641,5 +1657,198 @@ describe('what the watch ends in the failed state', () => {
     expect(dialog.open).toBe(true);
     expect(dialog.matches(':modal')).toBe(true);
     expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  /** A slot whose one fragment has a stylesheet that failed. */
+  async function failedSlot() {
+    const { gate, slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/missing.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    links[0].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+    return { gate, slot, stop, host };
+  }
+
+  it('closes a modal dialog the fragment opens after the failure', async () => {
+    const { host } = await failedSlot();
+
+    const dialog = modalDialogIn(host);
+    await flushObservers();
+
+    expect(dialog.open).toBe(false);
+    expect(dialog.matches(':modal')).toBe(false);
+  });
+
+  it('hides a popover the fragment opens after the failure', async () => {
+    const { host } = await failedSlot();
+
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(popover.matches(':popover-open')).toBe(false);
+  });
+
+  it('ends every dialog and popover opened in a row after the failure, the same one opened again included', async () => {
+    const { host } = await failedSlot();
+
+    const dialogs = [modalDialogIn(host), modalDialogIn(host)];
+    const popovers = [shownPopoverIn(host), shownPopoverIn(host)];
+    await flushTasks();
+    expect(dialogs.map((dialog) => dialog.matches(':modal'))).toEqual([false, false]);
+    expect(popovers.map((popover) => popover.matches(':popover-open'))).toEqual([false, false]);
+
+    dialogs[0].showModal();
+    popovers[0].showPopover();
+    await flushTasks();
+    expect(dialogs[0].matches(':modal')).toBe(false);
+    expect(popovers[0].matches(':popover-open')).toBe(false);
+  });
+
+  it('leaves a dialog and a popover opened while the stylesheets are pending alone', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(lastState()).toBe('pending');
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  it('leaves a dialog and a popover opened once the stylesheets are applied alone', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/screen.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    fireLoad(links[0]);
+    expect(lastState()).toBe('applied');
+
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  it('leaves a dialog and a popover opened after a late load has opened the screen alone', async () => {
+    const { slot, stop, lastState } = setup(1);
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/slow.css']);
+    slot.appendChild(host);
+    await vi.waitFor(() => expect(lastState()).toBe('failed'));
+    fireLoad(links[0]);
+    expect(lastState()).toBe('applied');
+
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  it('leaves the dialog and the popover of a host that has left the slot alone while another fragment keeps it failed', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host } = fragmentHost([]);
+    const { host: failing, links } = fragmentHost(['/assets/missing.css']);
+    slot.append(host, failing);
+    await flushObservers();
+    links[0].dispatchEvent(new Event('error'));
+    document.body.appendChild(host);
+    await flushObservers();
+    expect(lastState()).toBe('failed');
+
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+  });
+
+  it('closes nothing after the watch has stopped, and keeps no listener on the shadow root', async () => {
+    const { slot, stop, lastState } = setup();
+    stopWatch = stop;
+    const { host, links } = fragmentHost(['/assets/missing.css']);
+    const listen = vi.spyOn(host.shadowRoot as ShadowRoot, 'addEventListener');
+    slot.appendChild(host);
+    await flushObservers();
+    links[0].dispatchEvent(new Event('error'));
+    expect(lastState()).toBe('failed');
+    const signals = listen.mock.calls.map(([, , options]) => (options as AddEventListenerOptions).signal);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false]);
+
+    stop();
+    const dialog = modalDialogIn(host);
+    const popover = shownPopoverIn(host);
+    await flushTasks();
+
+    expect(dialog.matches(':modal')).toBe(true);
+    expect(popover.matches(':popover-open')).toBe(true);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
+  it('leaves a details element and a dialog without modality opened after the failure open', async () => {
+    const { host } = await failedSlot();
+    const root = host.shadowRoot as ShadowRoot;
+    const details = document.createElement('details');
+    const dialog = document.createElement('dialog');
+    root.append(details, dialog);
+
+    details.open = true;
+    queueElementEvent(details, 'toggle');
+    dialog.show();
+    await flushTasks();
+
+    expect(details.open).toBe(true);
+    expect(dialog.open).toBe(true);
+  });
+
+  it('ends what was opened after the failure once, and reads the slot no more for it', async () => {
+    const { gate, host } = await failedSlot();
+    const close = vi.spyOn(HTMLDialogElement.prototype, 'close');
+    const hide = vi.spyOn(HTMLElement.prototype, 'hidePopover');
+    const gateQueries = vi.spyOn(gate, 'querySelectorAll');
+    try {
+      modalDialogIn(host);
+      shownPopoverIn(host);
+      await flushTasks();
+      await flushTasks();
+
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(hide).toHaveBeenCalledTimes(1);
+      expect(gateQueries).not.toHaveBeenCalled();
+    } finally {
+      close.mockRestore();
+      hide.mockRestore();
+    }
+  });
+
+  it('lets other tasks run while a fragment reopens its dialog from its close handler, and keeps closing it', async () => {
+    const { host } = await failedSlot();
+    const dialog = modalDialogIn(host);
+    let reopened = 0;
+    dialog.addEventListener('close', () => {
+      // Bounded, so that a loop within one task fails the test instead of hanging it.
+      if (reopened >= 50) return;
+      reopened += 1;
+      dialog.showModal();
+    });
+
+    // Tasks of the page still get their turn in between, with the dialog closed.
+    await flushTasks();
+    expect(reopened).toBeGreaterThan(0);
+    expect(reopened).toBeLessThan(50);
+    expect(dialog.matches(':modal')).toBe(false);
   });
 });

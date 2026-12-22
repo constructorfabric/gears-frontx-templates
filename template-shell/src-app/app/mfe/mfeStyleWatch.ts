@@ -40,7 +40,11 @@
  *   every open popover in the shadow roots it guards: the closed-gate sheet
  *   hides a native modal and takes its pointer away, but opacity and
  *   pointer-events do not end a dialog's modality over the rest of the page,
- *   so an open one would leave the error card inert. This stays in the
+ *   so an open one would leave the error card inert. While the state stays
+ *   `failed`, a modal dialog or a popover the still mounted fragment opens
+ *   later is ended the same way, a dialog on the change of its `open`
+ *   attribute and a popover on its `toggle` event. One inside a shadow root
+ *   nested in the fragment is out of reach in both cases. This stays in the
  *   shell's gate layer: the watch already writes its own sheet into those
  *   shadow roots. A later stylesheet load that opens the screen (the bound
  *   case above) then shows the screen without that dialog or popover. An
@@ -64,12 +68,12 @@
  *
  * The watch writes to the gate element, marks the hosts it discovers with one
  * attribute and, while the gate is closed, appends its own sheet to each
- * shadow root it observes; in the failed state it also closes every open
- * modal dialog and hides every open popover in those shadow roots. It changes
- * nothing else inside a shadow root and intercepts nothing of the mount. A
- * framework that hides the fragment's
- * `:host` until the same condition holds leaves this watch nothing to add:
- * the gate opens in the same reading.
+ * shadow root it observes; in the failed state it also closes every modal
+ * dialog and hides every popover that is open in those shadow roots or opens
+ * there later. It changes nothing else inside a shadow root and intercepts
+ * nothing of the mount. A framework that hides the fragment's `:host` until
+ * the same condition holds leaves this watch nothing to add: the gate opens
+ * in the same reading.
  */
 
 /** What the slot holds, as far as its stylesheets go. */
@@ -286,9 +290,11 @@ function hostNonce(): string | null {
  * observed shadow root, alone or inside a wrapper, a child-list or
  * character-data change inside a style element, and any attribute change on
  * a link (the observer's `attributeFilter` already narrows these to `href`,
- * `rel` and `disabled`, and a `rel` change counts even when the link stops
- * being a stylesheet). Text updates, class changes and unrelated element
- * insertions inside a host cannot, so their batch skips the reading.
+ * `rel`, `disabled` and `open`, and a `rel` change counts even when the link
+ * stops being a stylesheet). Text updates, class changes, unrelated element
+ * insertions inside a host and the `open` change of a dialog cannot, so their
+ * batch skips the reading; in the failed state the observer callback ends an
+ * opened modal dialog without one.
  */
 function batchChangesReading(mutations: readonly MutationRecord[], gate: HTMLElement): boolean {
   for (const mutation of mutations) {
@@ -464,6 +470,27 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     return sheet !== null && !sheetComplete(sheet) ? 'pending' : 'applied';
   };
 
+  /** Ends the open modal dialogs and popovers in every guarded host's shadow root. */
+  const endTopLayerContent = (): void => {
+    for (const host of guardedHosts) {
+      if (host.shadowRoot !== null) closeTopLayerContent(host.shadowRoot);
+    }
+  };
+
+  /**
+   * A dialog's `open` attribute changed, or a popover (or a `details`, which
+   * is left alone) toggled. Only the failed state ends anything: what a
+   * pending or shown fragment opens stays open. The change the ending itself
+   * makes comes back here and finds nothing open, so it goes no further. A
+   * fragment that opens its dialog again from the dialog's `close` event does
+   * so in a later task, so the page keeps its turn in between; one
+   * that does it from a mutation observer of its own on `open` leaves no task
+   * in between and holds the page.
+   */
+  const onTopLayerChange = (): void => {
+    if (reported === 'failed') endTopLayerContent();
+  };
+
   /**
    * Uses what the mutation records carry before the slot is read. A changed
    * `href` or `rel` on a link the watch knows starts a new request, even
@@ -491,6 +518,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     }
     // adoptedStyleSheets and CSSOM edits emit no mutation records, so they are seen only at the next relevant check (as before the filter they were seen only incidentally).
     if (batchChangesReading(mutations, gate)) check();
+    // After the reading, so a batch that also changed the state or the hosts is judged by what they are now.
+    if (mutations.some(({ attributeName, target }) => attributeName === 'open' && target instanceof HTMLDialogElement)) {
+      onTopLayerChange();
+    }
   });
 
   /**
@@ -520,9 +551,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['href', 'rel', 'disabled'],
+          attributeFilter: ['href', 'rel', 'disabled', 'open'],
           characterData: true,
         });
+        // `toggle` does not bubble, so only a capture listener hears it here.
+        root.addEventListener('toggle', onTopLayerChange, { capture: true, signal: listeners.signal });
       }
       for (const link of Array.from(root.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet" i]'))) {
         const reading = readLink(link);
@@ -612,13 +645,9 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // discovered is guarded above, so the shadow roots here are the guarded
     // ones. A later stylesheet load that opens the screen (the bound case in
     // the header) then shows it without that dialog or popover. Closing and
-    // hiding change no attribute the reading filters on, so they wake no
-    // reading of their own.
-    if (state === 'failed') {
-      for (const host of hosts) {
-        if (host.shadowRoot !== null) closeTopLayerContent(host.shadowRoot);
-      }
-    }
+    // hiding wake no reading of their own. What the fragment opens after this
+    // reading, while the state stays failed, `onTopLayerChange` ends.
+    if (state === 'failed') endTopLayerContent();
 
     if (state !== reported) {
       reported = state;
