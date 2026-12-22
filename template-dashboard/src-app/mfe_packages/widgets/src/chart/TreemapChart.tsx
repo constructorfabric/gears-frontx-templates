@@ -238,9 +238,10 @@ export function TreemapChart({
   const [measureBox, box] = useElementSize<HTMLDivElement>();
   // The tile the roving tabindex holds: the treemap is one Tab stop, and the arrows move the hold from tile to
   // tile, so a treemap of up to 60 tiles does not lengthen the dashboard's tab order. The hold names the tile by its
-  // `index`, the key of its element, so new data that adds or removes tiles before it leaves the Tab stop on the
-  // element that has the focus. `at`, the position the tile last had in the set of tiles with room, stands in
-  // while no tile of the set has that index.
+  // `index`, its item's place in `items`, so the Tab stop follows that place through new data. The index is also the
+  // key of the tile's element within its group, so the element, and the focus on it, stays only while the item at that
+  // place is drawn in the same group, if any. `at`, the position the tile last had in the set of tiles with room,
+  // stands in while no tile of the set has that index.
   const [hold, setHold] = useState<{ index: number | null; at: number }>({ index: null, at: 0 });
   if (!data) return <WidgetCannotBeShown texts={texts} problem="treemap_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('treemap_chart', payload);
