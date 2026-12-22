@@ -2,7 +2,7 @@
   "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "pick_mark",
-  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the index of the data series the mark belongs to, when the widget sends one, and the row's delivered values. The series is optional; the description of the payload's series says when the widgets the template ships send it. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
+  "description": "Sent by a widget extension whose render carries drill_down \"host\", when one of its marks is activated with a pointer or from the keyboard: it names the mark's row of the widget's values table, the index of the data series the mark belongs to, when the widget sends one, and the row's values, calculated columns included. The series is optional; the description of the payload's series says when the widgets the template ships send it. It targets the widgets domain; the extension that sends it names itself in the payload's extension, claimed by the widget, the root checks it against its cells.",
   "allOf": [
     {
       "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
@@ -51,7 +51,7 @@
             },
             "values": {
               "type": "array",
-              "description": "The picked row's delivered values, as the widget's data carried them."
+              "description": "The picked row of the widget's values table, one entry per column, calculated columns included (a funnel_chart's conversion, for one), so not every entry is a value the widget's data delivered."
             }
           }
         }

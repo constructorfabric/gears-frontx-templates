@@ -87,8 +87,8 @@ export interface DashboardProps {
    * Called each time a widget sends the `pick_mark` action to the widgets domain: one mark of one widget whose render
    * carries `drill_down: "host"`, activated with a pointer or from the keyboard. The pick names the cell
    * (`dashboardId`, `widgetId`, `role`, the same identity a `CellActionTarget` carries) and the mark: the `row` of the
-   * widget's values table, the `series` index when the widget knows one for the mark, and the row's delivered
-   * `values`. The host opens its own view of the rows behind the mark; such a cell draws no "Show data" button and no
+   * widget's values table, the `series` index when the widget knows one for the mark, and the row's `values`,
+   * calculated columns included. The host opens its own view of the rows behind the mark; such a cell draws no "Show data" button and no
    * data view of its own. A pick reaches only the view showing the dashboard that mounted the claimed cell, so a root
    * that shows several dashboards at once hands each pick to that one view's `onMarkPick`; a pick whose claimed
    * extension id names no cell this root mounted is refused before it reaches here. A call that throws, or returns a
