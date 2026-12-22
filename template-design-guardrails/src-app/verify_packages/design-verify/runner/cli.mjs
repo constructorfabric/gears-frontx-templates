@@ -229,29 +229,6 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
 }
 
 /**
- * The screen check right before a sweep, at every width. The same wait the
- * page load used, not a single read: a screen that left the page or whose
- * styles gate closed again reads waiting, and a container that appeared only
- * after the load's first read still arrives while the wait polls. A page the
- * load accepted without the shell (`pageShell`) is read as accepted here too,
- * so a width that reuses it is not held back by the grace. Only an open
- * verdict lets the sweep run; a waiting one that never opens, a failed one or
- * an unreadable page is an environment failure, so a page without the screen
- * is never swept and never reported clean.
- *
- * @param {import('./cdp.mjs').CdpSession} session
- * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{timeoutMs: number, label?: string, pageShell?: {containerSeen: boolean, noShell: boolean},
- *   consoleLines?: () => string[]}} timing
- *   as for waitForScreen
- * @returns {Promise<{ok: true} | {ok: false, message: string}>}
- */
-export async function screenForSweep(session, request, timing) {
-  const verdict = await waitForScreen(session, request, timing);
-  return verdict.status === 'open' ? { ok: true } : { ok: false, message: verdict.message };
-}
-
-/**
  * The console lines one state's evidence window covers. A state that loads
  * its page owns everything from its own start on, the navigation included.
  * A width that reuses the loaded page owns the page load's lines - the load
@@ -688,14 +665,17 @@ export async function main(argv = process.argv.slice(2)) {
       // opened, left the page or whose styles gate closed again is a failure
       // of this state too, not only of the one that loaded the page. A page
       // the load accepted without the shell is not waited for again, until a
-      // read sees the container (pageShell carries both).
-      const screen = await screenForSweep(session, pageRequest, {
+      // read sees the container (pageShell carries both). Only an open
+      // verdict lets the sweep run: a waiting one that never opens, a failed
+      // one or an unreadable page is an environment failure, so a page
+      // without the screen is never swept and never reported clean.
+      const screen = await waitForScreen(session, pageRequest, {
         consoleLines: windowLines,
         timeoutMs: config.sweepTimeoutMs,
         label: route,
         pageShell,
       });
-      if (!screen.ok) {
+      if (screen.status !== 'open') {
         record.environmentError = screen.message;
         // This page failed, so the next width loads its own page again rather
         // than inherit the broken one and repeat its failure.

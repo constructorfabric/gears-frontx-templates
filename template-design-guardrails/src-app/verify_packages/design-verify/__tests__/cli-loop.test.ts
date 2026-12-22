@@ -1,0 +1,251 @@
+// @vitest-environment node
+// The runner's state loop over the real main(): a scripted CDP page answers
+// every read, and the cases say what the loop itself decides - which state is
+// swept, which request a page is judged against and what a width carries as
+// its evidence. No production seam: WebSocket and fetch are stubbed globals.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { main } from '../runner/cli.mjs';
+
+type Page = { mounted: string | null; failed?: object | null; container?: boolean };
+
+describe('cli main: the state loop over a scripted page', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const DESIGN_MD = [
+    '---',
+    'name: "Fixture"',
+    'version: "0.0.0"',
+    'description: "x"',
+    'colors:',
+    '  fg: "var(--fg)"',
+    '  bg: "var(--bg)"',
+    'components:',
+    '  card:',
+    '    textColor: "{colors.fg}"',
+    '    backgroundColor: "{colors.bg}"',
+    '---',
+    '',
+  ].join('\n');
+
+  /** The one pair result the probe of the DESIGN_MD above must give back: white on black passes. */
+  const PAIR_RESULT = {
+    component: 'card',
+    background: 'rgb(0, 0, 0)',
+    text: 'rgb(255, 255, 255)',
+    backgroundRgb: [0, 0, 0],
+    textRgb: [255, 255, 255],
+    fontSizePx: 16,
+    fontWeight: 400,
+    empty: [],
+  };
+
+  /**
+   * Runs main over a fake CDP target. `read(load, width)` is what the page
+   * shows at that page load and width, `load` counting every load of an
+   * address: the loop loads each page twice (before and after the theme
+   * seed), so one route+theme spans two loads. The theme takes on a page
+   * only when a load happened after the seed was written.
+   */
+  async function run(args: string[], read: (load: number, width: number) => Page, testId: string | null = 'menu-item-orders') {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-'));
+    dirs.push(out);
+    const calls = {
+      loads: 0,
+      navigations: [] as string[],
+      sweeps: [] as number[],
+      probes: [] as number[],
+      reads: 0,
+      firstReadAt: 0,
+      sweepAt: 0,
+    };
+    let width = 0;
+    let search = '';
+    let seeded: string | null = null;
+    let loadedAfterSeed = false;
+    class FakePage {
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: () => void;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      close() {}
+      say(type: string, value: string) {
+        this.onmessage?.({ data: JSON.stringify({ method: 'Runtime.consoleAPICalled', params: { type, args: [{ value }] } }) });
+      }
+      value(expression: string): unknown {
+        if (expression.includes('__frontxDesignDefects')) {
+          calls.sweeps.push(width);
+          calls.sweepAt = Date.now();
+          return [];
+        }
+        if (expression.includes('data-mfe-screen-container')) {
+          calls.reads += 1;
+          if (calls.firstReadAt === 0) calls.firstReadAt = Date.now();
+          return { container: true, failed: null, search, anyShadowRoot: true, ...read(calls.loads, width) };
+        }
+        if (expression.includes("'li,button,a'")) {
+          const item = { textContent: 'Orders', querySelector: () => null, click() {}, getAttribute: () => testId };
+          return vm.runInNewContext(expression, { document: { querySelectorAll: () => (testId === null ? [] : [item]) } });
+        }
+        if (expression.includes('data-design-md-probe')) {
+          calls.probes.push(width);
+          return { results: [PAIR_RESULT] };
+        }
+        if (expression.includes('localStorage.setItem')) {
+          const entries = JSON.parse(expression.slice(expression.indexOf('[['), expression.indexOf(') localStorage')));
+          seeded = entries[0][1];
+          return undefined;
+        }
+        if (expression.includes('data-theme-id')) {
+          return { id: loadedAfterSeed ? seeded : null, attribute: null, stored: null };
+        }
+        return undefined;
+      }
+      send(data: string) {
+        const { id, method, params } = JSON.parse(data);
+        if (method === 'Page.navigate') {
+          calls.navigations.push(params.url);
+          if (params.url !== 'about:blank') {
+            calls.loads += 1;
+            loadedAfterSeed = seeded !== null;
+            search = new URL(params.url).search;
+          }
+        }
+        if (method === 'Emulation.setDeviceMetricsOverride') width = params.width;
+        const result = method === 'Runtime.evaluate' ? { result: { value: this.value(params.expression) } } : {};
+        queueMicrotask(() => {
+          if (method === 'Page.navigate' && params.url !== 'about:blank') {
+            this.say('error', `load ${calls.loads} broke`);
+            this.say('log', '[design-defects] clean');
+          }
+          this.onmessage?.({ data: JSON.stringify({ id, result }) });
+        });
+      }
+    }
+    vi.stubGlobal('WebSocket', FakePage);
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://fake' }) }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const code = await main([
+      '--url', 'http://app/', '--cdp-url', 'http://chrome', '--out', out,
+      '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
+      ...args,
+    ]);
+    const report = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
+    return { code, calls, states: report.states, logged: log.mock.calls.flat().join('\n') };
+  }
+
+  it('reuses one load for every width, and each state carries that load\'s console lines', async () => {
+    const { code, calls, states } = await run(['--routes', '/?screen=orders', '--widths', '1440,768'], () => ({ mounted: 'orders' }));
+    expect(code).toBe(0);
+    expect(calls).toMatchObject({ loads: 2, sweeps: [1440, 768] });
+    for (const state of states) expect(state.consoleLines).toContain('error: load 2 broke');
+  });
+
+  it('does not sweep a screen that left the page at a width, and loads the page again for the next', async () => {
+    const { code, calls, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440,768,390'],
+      (load, width) => ({ mounted: load <= 2 && width === 768 ? null : 'orders' }),
+    );
+    expect(code).toBe(2);
+    expect(calls).toMatchObject({ loads: 4, sweeps: [1440, 390] });
+    expect(states.map((s: { environmentError?: string }) => s.environmentError)).toEqual([
+      undefined, 'no screen opened at "/?screen=orders" within 1ms', undefined,
+    ]);
+    expect(logged).toContain(
+      '768px - ENVIRONMENT: no screen opened at "/?screen=orders" within 1ms' +
+        ' - page errors: error: load 1 broke | error: load 2 broke',
+    );
+  });
+
+  it('judges a second page by its own request and gives its widths only its own console lines', async () => {
+    const { code, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440,768'],
+      (load) => ({ mounted: load <= 2 ? 'orders' : 'tasks' }),
+    );
+    expect(code).toBe(0);
+    const [, , , last] = states;
+    expect(last.consoleLines).toContain('error: load 4 broke');
+    expect(last.consoleLines).not.toContain('error: load 1 broke');
+  });
+
+  it('opens the requested address again for the second load, so the seeded theme takes', async () => {
+    // The shell may rewrite the page's address once a screen opens; the
+    // second load must be a load of the address the state asked for, or the
+    // theme seeded between the loads never takes and the page is not
+    // confirmed in it.
+    const { code, calls, states } = await run(['--routes', '/?screen=orders', '--widths', '1440'], () => ({ mounted: 'orders' }));
+    expect(code).toBe(0);
+    expect(states[0].appliedTheme).toBe('light');
+    expect(calls.loads).toBe(2);
+    expect(calls.navigations).toEqual([
+      'about:blank', 'http://app/?screen=orders', 'about:blank', 'http://app/?screen=orders',
+    ]);
+  });
+
+  it('never sweeps a screen that did not open, and records the state', async () => {
+    const { code, calls, states } = await run(['--routes', '/?screen=orders', '--widths', '1440'], () => ({ mounted: null }));
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states).toHaveLength(1);
+  });
+
+  it('a failed screen costs its theme no contrast probe', async () => {
+    // The probe is measured on the first page of a theme whose screen the
+    // wait saw open: the page that never opened its screen is swept nowhere
+    // and probed nowhere, and the page that opened carries the theme's one
+    // probe.
+    const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+    dirs.push(path.dirname(designMd));
+    fs.writeFileSync(designMd, DESIGN_MD);
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=broken,/?screen=orders', '--widths', '1440', '--design-md', designMd],
+      (load) => ({ mounted: load <= 2 ? null : 'orders' }),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(calls.probes).toEqual([1440]);
+    const probed = states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(probed).toHaveLength(1);
+    expect(probed[0]).toMatchObject({ theme: 'light', probedWidth: 1440, findings: [] });
+  });
+
+  it('sweeps an address without a screen name only once the wait is over', async () => {
+    // A page without the container is a project without this shell only
+    // after the wait has sat out its deadline; until then it is not swept.
+    const { code, calls, states } = await run(
+      ['--routes', '/', '--widths', '1440', '--sweep-timeout-ms', '1200'],
+      () => ({ container: false, mounted: null }),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(calls.firstReadAt > 0).toBe(true);
+    expect(calls.sweepAt - calls.firstReadAt).toBeGreaterThanOrEqual(1000);
+    expect(states[0].environmentError).toBeUndefined();
+  });
+
+  it('judges a menu click by the clicked item\'s own screen', async () => {
+    const { code, calls } = await run(['--menu', 'Orders', '--widths', '1440'], () => ({ mounted: 'home' }));
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    const opened = await run(['--menu', 'Orders', '--widths', '1440,768'], () => ({ mounted: 'orders' }));
+    expect(opened.code).toBe(0);
+  });
+
+  it('reports a menu item that is not on the page', async () => {
+    const { code, states } = await run(['--menu', 'Orders', '--widths', '1440'], () => ({ mounted: 'home' }), null);
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toContain('menu item "Orders" could not be clicked: not-found');
+  });
+});
