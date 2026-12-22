@@ -14,7 +14,7 @@
  *
  * Invocation (from the shell project root):
  *   npm run verify:ui --workspace=@gears-frontx/design-verify -- \
- *     --routes /login,/tasks [--design-md DESIGN.md]
+ *     --routes "/?screen=login,/?screen=tasks" [--design-md DESIGN.md]
  *
  * The default widths are 1440, 768, 390 and 320 CSS px and the default
  * themes light and dark.

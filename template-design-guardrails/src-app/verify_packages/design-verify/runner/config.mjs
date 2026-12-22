@@ -171,14 +171,16 @@ width x theme matrix in headless Chrome and emit findings.json.
 Usage: node runner/cli.mjs [flags]
 
   --url <base>              App base URL (default ${DEFAULTS.url})
-  --routes /a,/b            Routes to verify by URL navigation (default "/")
+  --routes "/?screen=login,/?screen=tasks"
+                            Screens to verify by URL navigation, as composed
+                            addresses: "/?screen=<name>" names a screen, with
+                            optional ";key=value" parameters after the name
+                            (default "/")
   --menu "A,B"              Verify screens by clicking these sidebar menu
-                            labels instead of navigating routes - REQUIRED for
-                            shells that mount screens on menu action, where a
-                            deep-linked URL renders only the empty shell and a
-                            route sweep would measure nothing. Replaces
-                            --routes when given; screenshots are named by the
-                            label
+                            labels instead: the person's path, walked one
+                            click at a time, each click judged by the screen
+                            it opened. Replaces --routes when given;
+                            screenshots are named by the label
   --widths 1440,390         Viewport widths in CSS px (default ${DEFAULTS.widths.join(',')})
   --themes light,dark       Theme ids to exercise (default ${DEFAULTS.themes.join(',')})
   --theme-key <key>         localStorage key the app restores its theme from,

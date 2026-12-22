@@ -20,6 +20,7 @@ import {
   resolveServerCwd,
   routeSlug,
   shotName,
+  USAGE,
 } from '../runner/config.mjs';
 import {
   buildReport,
@@ -756,6 +757,15 @@ describe('config', () => {
     expect(errors).toEqual([]);
     expect(config.menus).toEqual(['Overview', 'Audit Log']);
     expect(parseArgs([]).config.menus).toEqual([]);
+  });
+
+  // The usage names the two ways a run addresses a screen: --routes takes
+  // composed addresses, --menu walks the person's path; neither suggests that
+  // a screen's address can show an empty shell.
+  it('documents composed --routes addresses and --menu as the walk of the user path', () => {
+    expect(USAGE).toContain('--routes "/?screen=login,/?screen=tasks"');
+    expect(USAGE).toMatch(/--menu "A,B".*labels/s);
+    expect(USAGE).not.toMatch(/empty shell/);
   });
 
   it('runs --start-server from the flag, then npm invocation dir, then cwd', () => {
