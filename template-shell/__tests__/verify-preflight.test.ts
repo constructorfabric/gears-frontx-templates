@@ -23,12 +23,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import type { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import * as preflight from '../scripts/verify-preflight';
 import type {
@@ -38,6 +41,7 @@ import type {
   PortStatus,
   PreflightOptions,
 } from '../scripts/verify-preflight';
+import { COLD_START_TIMEOUT_MS } from '../vitest.shared';
 
 /** What parseArgs falls back to with no arguments and an empty environment. */
 const defaultOptions: PreflightOptions = {
@@ -433,7 +437,9 @@ describe('viteConfigPort', () => {
       ["import 'missing-fixture-package';\nexport default {};\n", "Cannot find package 'missing-fixture-package'"],
       ["Promise.reject(new Error('late fixture failure'));\nawait new Promise(() => {});\n", 'late fixture failure'],
       ["setTimeout(() => { throw new Error('late fixture throw'); });\nawait new Promise(() => {});\n", 'late fixture throw'],
-      // Nothing is left to wait for, and the channel to this process must not count as something.
+      // Longer than one write to the pipe, and still whole when a second error comes before it is through.
+      [`setTimeout(() => { throw new Error('second'); });\nthrow new Error('x'.repeat(1_000_000) + 'end of a long cause');\n`, 'xend of a long cause'],
+      // Nothing is left to wait for, and the pipe to this process must not count as something.
       ['await new Promise(() => {});\n', 'the process that loads it ended with code 13'],
     ];
     for (const [config, cause] of causes) {
@@ -451,6 +457,33 @@ describe('viteConfigPort', () => {
   it.each(["'ready'", 'null', '{ port: 4173 }'])('a config that calls process.send?.(%s) keeps its port', async (message) => {
     await withViteConfig(`process.send?.(${message});\nexport default { server: { port: 5630 } };\n`, async (dir) => {
       await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
+    });
+  });
+
+  it.each([
+    ['sends a message through a namespace import', "import * as process from 'node:process';\nprocess.send?.('ready');\n"],
+    ['disconnects when it is connected', 'if (process.connected) process.disconnect?.();\n'],
+  ])('a config that %s keeps its port', async (_what, lines) => {
+    await withViteConfig(`${lines}export default { server: { port: 5630 } };\n`, async (dir) => {
+      await expect(preflight.viteConfigPort(dir)).resolves.toBe(5630);
+    });
+  });
+
+  it('the config sees the same process members for messages as in a plain node start', async () => {
+    const lines = [
+      "import { writeFileSync } from 'node:fs';",
+      "import * as names from 'node:process';",
+      "const members = ['send', 'connected', 'channel', 'disconnect'];",
+      'const seen = members.map((name) => [name, name in process, typeof process[name], typeof names[name]]);',
+      "seen.push(Object.keys(process.env).filter((name) => name.startsWith('NODE_CHANNEL')));",
+      '',
+    ].join('\n');
+    await withViteConfig(`${lines}writeFileSync(\`\${process.argv[2]}/seen\`, JSON.stringify(seen));\nexport default {};\n`, async (dir) => {
+      const plain = join(dir, 'plain.mjs');
+      writeFileSync(plain, `${lines}console.log(JSON.stringify(seen));\n`);
+      const start = spawnSync(process.execPath, [plain], { encoding: 'utf8' });
+      await preflight.viteConfigPort(dir);
+      expect(JSON.parse(readFileSync(join(dir, 'seen'), 'utf8'))).toEqual(JSON.parse(start.stdout));
     });
   });
 
@@ -488,7 +521,7 @@ describe('viteConfigPort', () => {
       // A process that stays keeps the command that started it from ending.
       await expectToEnd(Number(readFileSync(join(dir, 'pid'), 'utf8')));
     });
-  }, 10_000);
+  });
 
   it('a port that is NaN stays NaN, so the refusal names what the config computed', async () => {
     await withViteConfig("export default { server: { port: Number('none') } };\n", async (dir) => {
@@ -509,34 +542,38 @@ describe('viteConfigPort', () => {
   });
 
   const READER = fileURLToPath(new URL('../scripts/lib/read-vite-config-port.mjs', import.meta.url));
+  const TSX_LOADER = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+  const PREFLIGHT = new URL('../scripts/verify-preflight.ts', import.meta.url).href;
 
   it('names Vite itself as the cause when it is not installed', async () => {
     await withViteConfig('export default {};\n', async (dir) => {
       // A copy outside the project, where no node_modules holds a Vite.
       const reader = join(dir, 'reader.mjs');
       copyFileSync(READER, reader);
-      const child = fork(reader, [dir], { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-      const outcome = await new Promise<unknown>((resolve) => {
-        child.once('message', resolve);
-        child.once('close', (code) => resolve(`ended with code ${code}`));
-      });
-      expect(outcome).toEqual({ cause: expect.stringMatching(/^Cannot find package 'vite'/) });
+      const child = spawn(process.execPath, [reader, dir], { stdio: ['ignore', 'ignore', 'ignore', 'overlapped'] });
+      const answer = await text(child.stdio[3] as Readable);
+      expect(JSON.parse(answer)).toEqual({ cause: expect.stringMatching(/^Cannot find package 'vite'/) });
     });
   });
 
   it('the process that loads the config ends when the one that asked is killed', async () => {
     const config = `${WRITE_PID}setInterval(() => {}, 1000);\nawait new Promise(() => {});\n`;
     await withViteConfig(config, async (dir) => {
-      const parentScript = "require('node:child_process').fork(process.argv[1], [process.argv[2]], { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });";
-      const parent = spawn(process.execPath, ['-e', parentScript, READER, dir], { stdio: 'ignore' });
+      // With a message channel of its own, as under a runner that forks: the reader must not take it over.
+      const parentScript = `import { viteConfigPort } from ${JSON.stringify(PREFLIGHT)}; await viteConfigPort(process.argv[1]);`;
+      const parent = spawn(
+        process.execPath,
+        ['--import', TSX_LOADER, '--input-type=module', '-e', parentScript, dir],
+        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+      );
       try {
-        await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), { timeout: 10_000 });
+        await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), { timeout: COLD_START_TIMEOUT_MS });
       } finally {
         parent.kill('SIGKILL');
       }
       await expectToEnd(Number(readFileSync(join(dir, 'pid'), 'utf8')));
     });
-  }, 20_000);
+  });
 });
 
 describe('resolveBrowserExecutable', () => {

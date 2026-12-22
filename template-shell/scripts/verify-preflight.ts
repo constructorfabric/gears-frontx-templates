@@ -25,10 +25,11 @@
  * Flags: see helpText(), also printed by `--help`.
  */
 
-import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { isProcessEntryPoint } from './lib/entry-point.js';
 import {
@@ -277,23 +278,28 @@ export type ViteConfigPortResolver = (root: string) => Promise<number | undefine
  * parsePort applies. This process loads no Vite at all.
  */
 export async function viteConfigPort(root: string): Promise<number | undefined> {
-  const child = fork(fileURLToPath(new URL('./lib/read-vite-config-port.mjs', import.meta.url)), [root], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./lib/read-vite-config-port.mjs', import.meta.url)), root], {
     env: { ...process.env, NODE_ENV: process.env.NODE_ENV || 'development' },
-    // The options this process runs with (the loader of tsx among them) are not a dev start's.
-    execArgv: [],
-    // JSON turns a port that is NaN into null, and the line that refuses it would name null.
-    serialization: 'advanced',
-    stdio: ['ignore', 'inherit', 'ignore', 'ipc'],
+    // The answer comes over a pipe at descriptor 3, not over Node's message channel, which the config would
+    // see on its `process`. The child reads and writes that pipe at once, which on Windows takes an
+    // overlapped one; elsewhere 'overlapped' is the same as 'pipe'.
+    stdio: ['ignore', 'inherit', 'ignore', 'overlapped'],
   });
   return new Promise((resolve, reject) => {
-    child.once('message', (result: { port?: number; cause?: string }) => {
-      if (result.cause !== undefined) reject(new Error(result.cause));
-      else resolve(result.port);
-    });
     child.once('error', reject);
-    // A message sent before the end has settled the promise by then.
+    let answer = '';
+    (child.stdio[3] as Readable).setEncoding('utf8').on('data', (chunk: string) => {
+      answer += chunk;
+    });
     child.once('close', (code, signal) => {
-      reject(new Error(`the process that loads it ended with ${signal ?? `code ${code}`}`));
+      // One line of JSON; without its end the process was stopped before it had answered.
+      if (!answer.endsWith('\n')) {
+        reject(new Error(`the process that loads it ended with ${signal ?? `code ${code}`}`));
+        return;
+      }
+      const { port, cause } = JSON.parse(answer) as { port?: string; cause?: string };
+      if (cause !== undefined) reject(new Error(cause));
+      else resolve(port === undefined ? undefined : Number(port));
     });
   });
 }
