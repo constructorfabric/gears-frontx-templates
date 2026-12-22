@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { consoleWindowStart, main, screenForSweep, waitForScreen } from '../runner/cli.mjs';
+import { consoleWindowStart, loadAddress, main, screenForSweep, waitForScreen } from '../runner/cli.mjs';
 import {
   DEFAULTS,
   expandMatrix,
@@ -2069,11 +2069,59 @@ describe('the sweep checks a width runs on the loaded page', () => {
 });
 
 describe('the console window of a state', () => {
-  it('starts a width that reuses the page at the page load, so its record holds the reload lines', () => {
+  it('starts a width that reuses the page at the page load, so its record holds the page load\'s lines', () => {
     // 7 is the window start the page load recorded (before the navigation and
-    // the reload), 40 the end of the console now: a state that loads the page
-    // starts there, one that reuses it keeps the load's index.
+    // the second load), 40 the end of the console now: a state that loads the
+    // page starts there, one that reuses it keeps the load's index.
     expect(consoleWindowStart(true, 7, 40)).toBe(7);
     expect(consoleWindowStart(false, 7, 40)).toBe(40);
+  });
+});
+
+// The load a state's page gets, once before the runner seeds the theme and
+// once after, since the app reads the theme from localStorage at boot. The
+// session is fake, so the tests read the order of the calls and which address
+// each one loads.
+describe('the load after the theme is set', () => {
+  const APP = 'http://127.0.0.1:5173';
+
+  // A session that loads the way Chrome does: a navigation to the address the
+  // page already stands at, or one that differs from it only by a fragment,
+  // is a same-document navigation and loads nothing, while Page.reload loads
+  // whatever address the page has now - the router may have rewritten it.
+  function fakeSession(pageUrl: string) {
+    const calls: string[] = [];
+    const loaded: string[] = [];
+    let url = pageUrl;
+    return {
+      calls,
+      loaded,
+      async navigate(target: string) {
+        calls.push(`navigate ${target}`);
+        if (target !== 'about:blank' && target.split('#')[0] === url.split('#')[0]) return;
+        url = target;
+        loaded.push(target);
+      },
+      async send(method: string) {
+        calls.push(method);
+        if (method === 'Page.reload') loaded.push(url);
+      },
+    };
+  }
+
+  it('opens the requested address again after the shell rewrote the page to another one', async () => {
+    // A screen package that failed to load leaves the page at "/" once the
+    // shell has dropped the screen name; whatever load comes after it must
+    // open the screen the state asked for again, or the failure mark is gone.
+    const session = fakeSession(`${APP}/`);
+    await loadAddress(session as never, `${APP}/?screen=audit`);
+    expect(session.loaded).toEqual(['about:blank', `${APP}/?screen=audit`]);
+  });
+
+  it('leaves the page through about:blank first, so a load of the address the page already has still opens it', async () => {
+    const session = fakeSession(`${APP}/?screen=audit`);
+    await loadAddress(session as never, `${APP}/?screen=audit`);
+    expect(session.calls).toEqual(['navigate about:blank', `navigate ${APP}/?screen=audit`]);
+    expect(session.loaded).toEqual(['about:blank', `${APP}/?screen=audit`]);
   });
 });

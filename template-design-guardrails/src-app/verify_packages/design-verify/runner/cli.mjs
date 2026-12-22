@@ -67,6 +67,26 @@ function joinUrl(base, route) {
 }
 
 /**
+ * Loads an address in the session's page: leaves for about:blank first, then
+ * navigates. The leave makes the navigation a real load even when the page
+ * already stands at that address, or at one that differs from it only by a
+ * fragment - such a navigation is a same-document one in Chrome and loads
+ * nothing, so the app would keep the page it booted without the theme the
+ * runner seeded. A page is loaded this way twice per state, before and after
+ * the theme seed, and to the same address both times: the router rewrites the
+ * page's address once a screen opens or fails, so a reload would open
+ * whatever screen the rewritten address names, not the one asked for.
+ *
+ * @param {import('./cdp.mjs').CdpSession} session
+ * @param {string} url the address as the person asked for it
+ * @returns {Promise<void>}
+ */
+export async function loadAddress(session, url) {
+  await session.navigate('about:blank');
+  await session.navigate(url);
+}
+
+/**
  * Menu-mode activation: click the sidebar item with this label and report
  * which screen it stands for. Menu mode walks the person's path one item at a
  * time - the click is what opens the screen, so the item's extension id, read
@@ -157,11 +177,11 @@ export async function screenForSweep(session, request, timing) {
 
 /**
  * The first console line of a state's console window. A state that loads its
- * page starts before the navigation, so the lines printed while navigating
- * and reloading are its own. A width that reuses the loaded page starts at
- * that load's index too: the page it is about to sweep is the one that load
- * produced, so the load's console lines, the reload's included, are this
- * state's evidence as well, not only the loading state's.
+ * page starts before the navigation, so the lines printed while the page
+ * loads are its own. A width that reuses the loaded page starts at that
+ * load's index too: the page it is about to sweep is the one that load
+ * produced, so the load's console lines are this state's evidence as well,
+ * not only the loading state's.
  *
  * @param {boolean} reusesPage whether the state keeps the page already loaded
  * @param {number} loadFromIndex the window start the page load recorded
@@ -421,7 +441,7 @@ export async function main(argv = process.argv.slice(2)) {
       /** @type {StateRecord} */
       const record = { route, theme, width };
       // The state's console window starts before its own page load, so lines
-      // printed while navigating and reloading are in it; a width that reuses
+      // printed while the page loads are in it; a width that reuses
       // the loaded page starts at that load's index (consoleWindowStart).
       const reusesPage = pageKey === currentKey;
       const fromIndex = consoleWindowStart(reusesPage, pageFromIndex, session.consoleLines.length);
@@ -430,11 +450,14 @@ export async function main(argv = process.argv.slice(2)) {
         // The address as the person gave it, read before any navigation: the
         // router rewrites the page's address once a screen opens.
         let request = menuMode ? menuRequest(null) : screenRequest(route);
-        await session.navigate(menuMode ? config.url : joinUrl(config.url, route));
+        const address = menuMode ? config.url : joinUrl(config.url, route);
+        await loadAddress(session, address);
         // The app restores its theme from localStorage at boot, so store it on
-        // the app's origin and reload for it to take effect (the checker
-        // re-sweeps). runner/theme.mjs says which keys and how each state
-        // checks that the theme took.
+        // the app's origin and load the requested address again for it to take
+        // effect (the checker re-sweeps). The requested address again, not a
+        // reload: the router may have rewritten the page's address once a
+        // screen opened or failed. runner/theme.mjs says which keys and how
+        // each state checks that the theme took.
         await session.waitForConsoleLine(SWEEP_LINE, fromIndex, config.sweepTimeoutMs);
         const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
         if (set.error) {
@@ -442,15 +465,15 @@ export async function main(argv = process.argv.slice(2)) {
           await finishState(record, fromIndex);
           continue;
         }
-        const beforeReload = session.consoleLines.length;
-        await session.send('Page.reload', { ignoreCache: false });
+        const beforeSecondLoad = session.consoleLines.length;
+        await loadAddress(session, address);
         const sweepLine = await session.waitForConsoleLine(
           SWEEP_LINE,
-          beforeReload,
+          beforeSecondLoad,
           config.sweepTimeoutMs,
         );
         const failure = session.consoleLines
-          .slice(beforeReload)
+          .slice(beforeSecondLoad)
           .find((line) => VERIFY_PKG_FAILURE.test(line));
         if (failure) {
           record.environmentError = failure;

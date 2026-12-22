@@ -287,7 +287,7 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
 
 /**
  * Expand the verification matrix in sweep order: per route, per theme
- * (each theme change reloads the page), per width (cheap resize innermost).
+ * (each theme change loads the page again), per width (cheap resize innermost).
  *
  * @param {{routes: string[], themes: string[], widths: number[]}} config
  */
