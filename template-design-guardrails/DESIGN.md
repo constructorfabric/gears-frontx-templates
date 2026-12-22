@@ -294,7 +294,7 @@ A new page a person has not seen yet can first be shown as a drawn proposal with
 
 Before building a screen, inspect the installed FrontX templates and the existing application, and read the UI kit's installed `llms.txt` and component docs; where they and this file differ, `sourcePrecedence` in `rules/design-contract.json` is the order. The screen request selects content and behavior; it does not authorize a new visual system.
 
-Rules marked **MUST** are required. **SHOULD** rules may be changed only when the reason is recorded as an entry in the project's `design-waivers.json`, the file the checks and the review read. **MAY** rules are optional. Each gate in `rules/quality-gates.json` also states whether it can be waived: `never`, `with-reason`, or `finish`.
+Rules marked **MUST** are required. **SHOULD** deviations need a recorded reason: an entry in the project's `design-waivers.json` when a `with-reason` gate covers the deviation; otherwise a line in the closing handoff (`templates/handoff.md`), repeated in the message of the commit that makes the change. That line never waives a gate. **MAY** rules are optional. Each gate in `rules/quality-gates.json` also states whether it can be waived: `never`, `with-reason`, or `finish`.
 
 ## Required qualities
 

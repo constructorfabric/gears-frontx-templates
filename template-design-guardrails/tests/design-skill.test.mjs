@@ -193,16 +193,32 @@ describe('who writes a waiver accepted in a review', () => {
 
 describe('one place for a SHOULD deviation', () => {
   const design = readText(path.join(template, 'DESIGN.md')).replaceAll(/\s+/g, ' ');
+  const handoff = readText(path.join(skill, 'templates/handoff.md'));
 
-  // design-waivers.json is the one record a check or a review reads, so a
-  // reason recorded anywhere else is a reason nothing reads back.
-  it('DESIGN.md sends the recorded reason to design-waivers.json, not to a comment or a PR description', () => {
-    expect(design).toContain(
-      '**SHOULD** rules may be changed only when the reason is recorded as an entry ' +
-        "in the project's `design-waivers.json`, the file the checks and the review read",
-    );
-    expect(design).not.toContain('source comment');
-    expect(design).not.toContain('PR description');
+  // A reason nothing reads back is no record: the SHOULD paragraph names the
+  // two places a deviation reaches (the waiver file a gate reads, the closing
+  // handoff otherwise, repeated in the commit message) and says the handoff
+  // line waives nothing.
+  it('the SHOULD paragraph names design-waivers.json, the handoff and the commit message, and the handoff line waives no gate', () => {
+    expect(design).toContain('**SHOULD** deviations need a recorded reason');
+    expect(design).toContain('`design-waivers.json`');
+    expect(design).toContain('`templates/handoff.md`');
+    expect(design).toContain('message of the commit');
+    expect(design).toContain('That line never waives a gate');
+  });
+
+  it('the handoff template holds the SHOULD deviation line', () => {
+    expect(handoff).toContain('- SHOULD deviation:');
+    expect(handoff).toContain('only if no `with-reason` gate covers the deviation');
+  });
+
+  // foundations.md routes the meaning of the requirement words to this
+  // definition, so the SHOULD entry cannot leave the place of the reason
+  // unstated.
+  it('the normative SHOULD definition names both records of a reason', () => {
+    const should = readJson('rules/design-contract.json').normativeLanguage.SHOULD;
+    expect(should).toContain('design-waivers.json');
+    expect(should).toContain('handoff');
   });
 });
 
