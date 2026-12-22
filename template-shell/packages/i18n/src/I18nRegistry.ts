@@ -149,11 +149,20 @@ export class I18nRegistryImpl implements II18nRegistry {
 
   /**
    * Notify all subscribers of a change.
+   *
+   * Each callback runs in its own try/catch: one subscriber that throws must
+   * not take the notification, or the language change that follows it, down
+   * with it. The error is logged and the rest are called, so `setLanguage`
+   * goes on to load the dictionaries for the new language.
    */
   private notifySubscribers(): void {
     this.version++;
     this.subscribers.forEach((callback) => {
-      callback();
+      try {
+        callback();
+      } catch (error) {
+        console.error('I18nRegistry subscriber failed:', error);
+      }
     });
   }
 

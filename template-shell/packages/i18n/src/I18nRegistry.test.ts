@@ -222,6 +222,28 @@ describe(I18nRegistryImpl, () => {
     expect(seenAtNotification).toEqual([{ language: Language.French, lang: Language.French }]);
   });
 
+  it('calls the remaining subscribers when one throws, and still loads the dictionaries', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const registry = createI18nRegistry({
+      defaultLanguage: Language.English,
+      fallbackLanguage: Language.English,
+    });
+    registry.subscribe(() => {
+      throw new Error('subscriber is down');
+    });
+    const after = vi.fn();
+    registry.subscribe(after);
+    registry.registerLoader('common', vi.fn(async () => ({ title: 'Bonjour' })));
+
+    await expect(registry.setLanguage(Language.French)).resolves.toBeUndefined();
+
+    // The subscriber after the throwing one still heard the change, and the
+    // load went on: the dictionary for the new language is served.
+    expect(after).toHaveBeenCalledTimes(2);
+    expect(registry.t('common:title')).toBe('Bonjour');
+    expect(errorSpy).toHaveBeenCalledWith('I18nRegistry subscriber failed:', expect.any(Error));
+  });
+
   it('notifies nothing when the language is set to the one already current', async () => {
     const registry = createI18nRegistry({
       defaultLanguage: Language.English,
