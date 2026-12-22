@@ -2773,6 +2773,11 @@ const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested chan
 const NONE_YET = 'none yet';
 /** The Request line of templates/CHOICE.md as the template writes it, the one quoted value that is a placeholder. */
 const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
+/** The kit the record names in Kit version, and the version a release of it carries (0.7.1, 1.0.0-alpha.2). */
+const KIT_PACKAGE = '@gears-frontx/ui-kit';
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+/** A value the placeholder rule already reports (the template's "<...>" left in the field), so one finding is named, never two. */
+const isPlaceholderValue = (v) => /^<[a-z@][^<>\n]*>$/i.test(v);
 const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
 // The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
 const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
@@ -2963,6 +2968,14 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`, 'Revision');
   // In a revision folder the record names the page beside it, which is always proposal.html.
   if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`, 'Proposal');
+  // The kit the page was drawn with (references/record.md, "Fill CHOICE.md before showing"): the package and its
+  // version, or the version alone. A value the placeholder rule reports and an empty or missing field are findings
+  // of their own, so neither is named here twice.
+  const kit = fields.get('Kit version');
+  if (kit && !isPlaceholderValue(kit)) {
+    const version = new RegExp(`^${KIT_PACKAGE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\s+(.*)$`).exec(kit)?.[1] ?? kit;
+    if (!SEMVER.test(version)) add(`"Kit version" is not "${KIT_PACKAGE} <version>" or a bare "<version>", a full semantic version (0.7.1, 1.0.0-alpha.2): ${snippet(kit)}`, 'Kit version');
+  }
   // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read
   // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
   const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];

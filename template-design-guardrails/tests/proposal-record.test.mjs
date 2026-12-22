@@ -1909,3 +1909,34 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
     expect(marks.match(/closed list the check holds/g)).toHaveLength(1);
   });
 });
+
+describe('the Kit version of the record', () => {
+  // The record of the worked example's r2, selected: the state a build hand-off is read in.
+  const selected = recordIn(2, 'selected');
+  const found = (text) => check.checkChoice(text, { options: null }).filter((f) => f.includes('Kit version'));
+
+  it.each([
+    ['banana', 'no version at all'],
+    ['@gears-frontx/ui-kit', 'the kit named, no version'],
+    ['@gears-frontx/ui-kit latest', 'a word where the version stands'],
+    ['0.7', 'two numbers, no patch'],
+  ])('names a Kit version of %s (%s) as one finding with the expected form', (value, what) => {
+    const list = found(set(selected, 'Kit version', value));
+    expect(list, what).toHaveLength(1);
+    expect(list[0], what).toContain('"Kit version" is not "@gears-frontx/ui-kit <version>" or a bare "<version>"');
+  });
+
+  it('takes the kit named and a bare version clean, a prerelease included', () => {
+    for (const value of ['@gears-frontx/ui-kit 0.7.1', '0.7.1', '@gears-frontx/ui-kit 1.0.0-alpha.2', '1.0.0-alpha.2']) {
+      expect(found(set(selected, 'Kit version', value)), value).toEqual([]);
+    }
+  });
+
+  it('reports a placeholder value once, by the placeholder rule alone', () => {
+    for (const value of ['<@gears-frontx/ui-kit version from node_modules/@gears-frontx/ui-kit/package.json>', '<@gears-frontx/ui-kit version from its package.json>']) {
+      const list = check.checkChoice(set(selected, 'Kit version', value), { options: null });
+      expect(list.filter((f) => f.includes('placeholder')), value).toHaveLength(1);
+      expect(found(set(selected, 'Kit version', value)), value).toEqual([]);
+    }
+  });
+});
