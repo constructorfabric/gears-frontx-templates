@@ -16,7 +16,8 @@
  * the rename leaves the project as it was, except that on a project without
  * an identity file `src-app/mfe_packages/project.json` may already be
  * written, and the next run reuses it; the run's own staging folder is
- * removed in every outcome, and the folder that holds it stays. An identity
+ * removed in every outcome, and the folder that holds it stays, as does the
+ * `node_modules/.vite-temp` that Vite creates when the port is read. An identity
  * file without the new package is a consistent state on its own: the next run
  * reads the pair from it and reuses it.
  *

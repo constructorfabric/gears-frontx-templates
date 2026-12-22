@@ -29,7 +29,7 @@ each step names the concrete command or file template-mfe ships.
    - derived the manifest, entry and screen-extension GTS instance ids from the project's vendor and package pair (`src-app/mfe_packages/project.json`, written by the first screen);
    - run `npm install` at the project root, which links the package as a workspace and records it in `package-lock.json`.
 
-   **For several screens in one task:** run the command once per screen with `--no-install`, one after another, never in parallel (they share `package-lock.json` and the port sequence), then one `npm install` at the project root after the last run. The command stages each copy and renames it into place only after verifying it, so a refusal changes nothing, except that on a project without `src-app/mfe_packages/project.json` that file may already be written, and the next run reuses it; a refusal names its reason (a taken slug, route, id or port) and the next slug choice works around it.
+   **For several screens in one task:** run the command once per screen with `--no-install`, one after another, never in parallel (they share `package-lock.json` and the port sequence), then one `npm install` at the project root after the last run. The command stages each copy and renames it into place only after verifying it, so a refusal changes nothing, except that on a project without `src-app/mfe_packages/project.json` that file may already be written, and the next run reuses it, and that empty tool folders may stay under `node_modules` (`.cache/frontx-new-screen` and `.vite-temp`); a refusal names its reason, and one over a taken slug, route, id or package name asks for another slug.
 
 2. **Implement the screen**
    - Replace `src/screens/home/HomeScreen.tsx` with the real screen.
