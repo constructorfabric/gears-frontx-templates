@@ -228,6 +228,8 @@ describe('_blank-mfe scaffold.json', () => {
   // a person following the list must find exactly the cases the file has.
   it('lists exactly the cases HomeScreen.test.tsx has, as replaced or kept', () => {
     const step = skillSteps.find(({ text }) => text.includes('- `HomeScreen.test.tsx`: '));
+    // Say which link broke instead of letting `step.text` throw a TypeError.
+    expect(step, 'no skill step lists the HomeScreen.test.tsx cases').toBeDefined();
     // A name is wrapped over several lines like the rest of the skill text,
     // so each bullet is unwrapped to one line before its quoted names are read.
     const unwrap = (text) => text.replace(/\n\s+/g, ' ');

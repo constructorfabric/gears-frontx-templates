@@ -32,6 +32,16 @@ const filesIn = (dir) =>
 const skillFiles = SKILL_DIRS.flatMap(filesIn);
 const skillMd = readText(path.join(skill, 'SKILL.md'));
 
+// The index of an anchor a slice starts or ends at, asserted to exist first: a
+// missing anchor gives an indexOf of -1 (or 0 after the +1 some slices add),
+// and a slice over that covers almost the whole file, so the assertions would
+// pass whatever happened to the heading.
+const anchored = (text, anchor) => {
+  const at = text.indexOf(anchor);
+  expect(at, `missing anchor: ${anchor}`).toBeGreaterThan(-1);
+  return at;
+};
+
 // Gate ids look like SYS-001 or A11Y-003.
 const GATE_ID = /\b[A-Z][A-Z0-9]{1,4}-\d{3}\b/g;
 // A path into the skill, as the markdown writes it; a path into the sibling proposal skill keeps its
@@ -161,7 +171,7 @@ describe('who writes a waiver accepted in a review', () => {
   // The review changes no files: its output for an accepted deviation is the
   // proposed entry, and the builder's hand puts it in the file.
   it('review.md says in both places that the review returns the entry and the builder writes it', () => {
-    const report = review.indexOf('## Report');
+    const report = anchored(review, '## Report');
     expect(review.indexOf('The review changes no files')).toBeGreaterThan(-1);
     const head = review.slice(0, report);
     expect(head).toContain('it returns the proposed entry for `design-waivers.json`');
@@ -174,7 +184,7 @@ describe('who writes a waiver accepted in a review', () => {
   });
 
   it('verify.md says the same where it speaks of adding an entry', () => {
-    const waivers = verify.slice(verify.indexOf('## Waivers'));
+    const waivers = verify.slice(anchored(verify, '## Waivers'));
     expect(waivers).toContain('The review writes no file: a review that ends in an accepted deviation');
     expect(waivers).toContain('returns the proposed entry in the form above');
     expect(waivers).toContain('the one who builds the change writes it into the file');
@@ -209,7 +219,7 @@ describe('DESIGN.md names its release', () => {
 
 describe('DESIGN.md is written by hand and checked', () => {
   const designRaw = readText(path.join(template, 'DESIGN.md'));
-  const design = designRaw.slice(designRaw.indexOf('---\n\n#') + 1).replaceAll(/\s+/g, ' ');
+  const design = designRaw.slice(anchored(designRaw, '---\n\n#') + 1).replaceAll(/\s+/g, ' ');
   const designMdRaw = readText(path.join(skill, 'references/design-md.md'));
   const designMd = designMdRaw.replaceAll(/\s+/g, ' ');
 
@@ -217,9 +227,7 @@ describe('DESIGN.md is written by hand and checked', () => {
   // and that a machine check keeps its names against the installed kit, run
   // by the template's own repository in CI and by a project itself.
   it('DESIGN.md says near its head that it is hand-written, checked, and not generated', () => {
-    const end = design.indexOf('## The design skill');
-    expect(end).toBeGreaterThan(-1);
-    const head = design.slice(0, end);
+    const head = design.slice(0, anchored(design, '## The design skill'));
     expect(head).toContain(
       'The file is written by hand: `scripts/check-design-md.mjs` compares its token names and kit version ' +
         'with the installed kit',
@@ -232,9 +240,7 @@ describe('DESIGN.md is written by hand and checked', () => {
   });
 
   it('design-md.md says the same where it introduces the file', () => {
-    const end = designMd.indexOf('## Format');
-    expect(end).toBeGreaterThan(-1);
-    const head = designMd.slice(0, end);
+    const head = designMd.slice(0, anchored(designMd, '## Format'));
     expect(head).toContain('`DESIGN.md` is written by hand');
     expect(head).toContain('compares its token names and kit version with the installed kit');
     expect(head).toContain("The template's own repository runs the check in CI");
