@@ -106,6 +106,12 @@ describe('useScreenTranslations', () => {
     });
     await waitFor(() => expect(result.current.t('title')).toBe('Home'));
 
+    // A repeat request for a language already reported must not warn again.
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('fr'));
+    });
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
     // One warning per missing language, however many requests repeat it.
     const fallbackWarnings = warnSpy.mock.calls
       .map((call) => String(call[0]))
@@ -210,6 +216,7 @@ describe('useScreenTranslations', () => {
     expect(result.current.language).toBe('en');
     expect(arabicImporter).toHaveBeenCalledTimes(1);
     expect(englishImporter).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalled();
     expect(result.current.t('title')).toBe('title');
   });
 
@@ -259,6 +266,7 @@ describe('useScreenTranslations', () => {
   });
 
   it('keeps the language still shown when a switch fails to load', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     let rejectArabic: (error: Error) => void = () => {};
     const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
     const arabicImporter = vi.fn(
@@ -289,6 +297,14 @@ describe('useScreenTranslations', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
+    // The failure path ran: the Arabic import was made and its rejection was
+    // reported, so the still-shown English words come from the failure branch
+    // and not from a load that never ended.
+    expect(arabicImporter).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load translations for ar'),
+      expect.any(Error),
+    );
     expect(result.current.t('title')).toBe('Home');
     expect(result.current.loading).toBe(false);
     expect(result.current.language).toBe('en');
@@ -699,6 +715,7 @@ function shadowMountNode() {
 }
 
 afterEach(() => {
+  commitLog.length = 0;
   for (const host of shadowHosts.splice(0)) {
     host.remove();
   }

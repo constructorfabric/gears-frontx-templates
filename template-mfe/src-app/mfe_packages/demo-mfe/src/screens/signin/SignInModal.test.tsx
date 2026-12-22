@@ -61,13 +61,13 @@ async function setupSignInModal({ runtime = 'login', loginResult }: SetupOptions
   // its direction on. Attached afterwards, that first pass reaches no host at
   // all and the initial LTR direction would be asserted by nothing.
   const { host } = mockShadowHost(HTMLDivElement);
-  const { rerender, unmount } = render(
+  const { rerender } = render(
     <SignInModal bridge={bridgeFixture.bridge} auth={joinedRuntime(runtime)} />
   );
 
   await screen.findByRole('heading', { level: 1 });
 
-  return { SignInModal, executeActionsChain, bridgeFixture, host, rerender, unmount };
+  return { SignInModal, executeActionsChain, bridgeFixture, host, rerender };
 }
 
 describe('SignInModal', () => {

@@ -380,8 +380,20 @@ describe('MfeScreenContainer', () => {
         expect(wrapper.getAttribute('data-frontx-screen-load-message')).toBe(
           "the screen's stylesheets did not load",
         );
-        // The sheet's address may hold a secret: it stays out of the page.
-        expect(document.documentElement.outerHTML).not.toContain('token=secret');
+        // The sheet's address may hold a secret: the mark and the card, the
+        // two things the shell writes on the page, name the failure without
+        // the address it came from. `outerHTML` is no check here: it holds no
+        // shadow tree, where the address lives.
+        for (const name of wrapper
+          .getAttributeNames()
+          .filter((attributeName) => attributeName.startsWith('data-frontx-screen-load-'))) {
+          expect(wrapper.getAttribute(name)).not.toContain('token=secret');
+        }
+        const card = screen.getByRole('alert');
+        expect(card.textContent).not.toContain('token=secret');
+        for (const name of card.getAttributeNames()) {
+          expect(card.getAttribute(name)).not.toContain('token=secret');
+        }
 
         // A stylesheet that still loads later opens the screen: the card and
         // its mark go with the failure.
