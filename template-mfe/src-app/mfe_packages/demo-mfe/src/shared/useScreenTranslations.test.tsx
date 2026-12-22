@@ -186,6 +186,33 @@ describe('useScreenTranslations', () => {
     expect(result.current.language).toBe('ar');
   });
 
+  it('reports English when the cold load of the requested language fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const arabicImporter = vi.fn(async () => {
+      throw new Error('chunk load failed');
+    });
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/ar.json': arabicImporter,
+    };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    // Nothing was ever shown: the language on screen is the fallback, so the
+    // direction does not turn for words that never came.
+    expect(result.current.language).toBe('en');
+    expect(arabicImporter).toHaveBeenCalledTimes(1);
+    expect(englishImporter).not.toHaveBeenCalled();
+    expect(result.current.t('title')).toBe('title');
+  });
+
   it('keeps the language still shown while a switch loads and lands it with the dictionary', async () => {
     let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
     const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));

@@ -30,9 +30,10 @@
  *
  * The returned `language` is the language of the dictionary on screen: before
  * a dictionary is shown it is the language the request resolves to (the
- * requested one when the screen ships a file for it, else en), and a switch
- * or a failed import keeps the language still shown until a dictionary for
- * another language actually lands, in the same state update as the words.
+ * requested one when the screen ships a file for it, else en), a switch or a
+ * failed import keeps the language still shown until a dictionary for another
+ * language actually lands, and a cold load that fails reports en, for nothing
+ * was ever shown.
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -266,10 +267,17 @@ export function useScreenTranslations(
         // The import failed and nothing better exists to show: a switch
         // keeps the dictionary already on screen, a cold mount ends with
         // the empty one it started with. Either way the load ends instead
-        // of hanging on `loading`.
+        // of hanging on `loading`. A cold failure never showed a dictionary,
+        // so it reports the fallback: the language whose import failed is
+        // not on screen, and the direction must not turn for words that
+        // never came.
         setState((prev) =>
           prev.loading
-            ? { dictionary: prev.dictionary, loading: false, language: prev.language }
+            ? {
+                dictionary: prev.dictionary,
+                loading: false,
+                language: prev.dictionary === EMPTY_DICTIONARY ? FALLBACK_LANGUAGE : prev.language,
+              }
             : prev
         );
         return;
