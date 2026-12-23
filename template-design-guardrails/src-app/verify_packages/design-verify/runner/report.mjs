@@ -220,16 +220,33 @@ export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+
 
 const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
 const GENERATED_ID_PLACEHOLDER = '<generated-id>';
-// A `#id` part that holds a generated token anywhere in it goes with its
-// `#`: describeElement (src/designDefects.ts) leaves such an id out of its
-// target whole, so a library id with a prefix or a suffix around the token
-// is a bare element today and an older report's longer form must drop the
-// same part to compare equal; an id anywhere else keeps the placeholder
-// below.
-const GENERATED_HASH_ID = new RegExp(
-  `#[A-Za-z0-9_:-]*(?:${GENERATED_ID_PATTERN.source})[A-Za-z0-9_:-]*(?=[.\\s>+~\\[:]|$)`,
-  'g',
-);
+// The whole `#id` part goes only in the form describeElement
+// (src/designDefects.ts) writes: a tag name directly before the `#`. A
+// selector whose `#id` has no tag name before it is a target of the page's
+// own checker (an axe selector); it keeps its prefix and suffix around the
+// placeholder, so two ids that differ outside the generated token stay two
+// different targets and a violation moved from one element to the other is
+// not read as carried over. The part is matched first and tested after, so
+// the scan stays linear in the length of the target.
+const HASH_ID_PART = /#(?:[\w:-]|\\:)+(?=[.\s>+~[:]|$)/g;
+const ID_NAME_CHARACTER = /[A-Za-z0-9_-]/;
+/** A tag name starts at the target's start or after one of these. */
+const TAG_BOUNDARY = /[\s>+~,]/;
+
+/**
+ * Whether a tag name stands directly before the `#` at `index`: a name of id
+ * characters runs back from it and ends at the target's start or at a
+ * selector boundary. A name that ends at `.`, `#` or `:` is a class, another
+ * id or a pseudo, not a tag.
+ *
+ * @param {string} target
+ * @param {number} index position of the `#`
+ */
+function hasTagNameBefore(target, index) {
+  let start = index;
+  while (start > 0 && ID_NAME_CHARACTER.test(target[start - 1])) start -= 1;
+  return start < index && (start === 0 || TAG_BOUNDARY.test(target[start - 1]));
+}
 
 /**
  * The target with every generated id replaced by one placeholder, so two
@@ -238,7 +255,15 @@ const GENERATED_HASH_ID = new RegExp(
  * @param {string} target
  */
 export function normalizeGeneratedIds(target) {
-  return target.replace(GENERATED_HASH_ID, '').replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
+  return target
+    .replace(HASH_ID_PART, (part, index, whole) => {
+      if (!GENERATED_ID_PATTERN.test(part)) return part;
+      if (!hasTagNameBefore(whole, index)) {
+        return `#${part.slice(1).replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER)}`;
+      }
+      return '';
+    })
+    .replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
 }
 
 /**

@@ -1278,10 +1278,9 @@ describe('report', () => {
     expect(changed.resolved).toHaveLength(1);
   });
 
-  // The checker leaves a generated id out of its target whole, whatever
-  // carries the token (a prefix, a suffix, or nothing around it), so the
-  // diff drops the whole `#id` part that holds one; an id anywhere else
-  // keeps the placeholder.
+  // The whole `#id` part goes only when a tag name stands directly before
+  // the `#`, the form describeElement writes its targets in; an id anywhere
+  // else keeps the placeholder.
   it('drops a generated id that is the whole #id part, keeps the placeholder elsewhere', () => {
     expect(normalizeGeneratedIds('h3#_r_1i_')).toBe('h3');
     expect(normalizeGeneratedIds('h3#\\:r3\\:')).toBe('h3');
@@ -1289,6 +1288,7 @@ describe('report', () => {
     // A library id with the token inside it: the current run reports the
     // bare element, so an older report's longer form must read as one.
     expect(normalizeGeneratedIds('button#radix-:r1:')).toBe('button');
+    expect(normalizeGeneratedIds('button#radix-:r1:-trigger')).toBe('button');
     expect(normalizeGeneratedIds('a#_r_1i_b')).toBe('a');
     // Not an id part, or not at its end: the placeholder stays.
     expect(normalizeGeneratedIds('[aria-labelledby=_r_1i_]')).toBe('[aria-labelledby=<generated-id>]');
@@ -1299,6 +1299,24 @@ describe('report', () => {
     const diff = diffReports(run('h3#_r_1i_'), run('h3'));
     expect(diff.new).toEqual([]);
     expect(diff.carriedOver).toBe(1);
+  });
+
+  // An axe target keeps its id: axe writes its own selector, whose `#id`
+  // carries no tag name before it, so the placeholder takes the token's
+  // place and the prefix and suffix around it stay. Two ids that differ
+  // outside the generated token stay two different targets - a violation
+  // moved from one element to the other is a new finding, not one carried
+  // over.
+  it('keeps the prefix and suffix of an axe id around the placeholder', () => {
+    expect(normalizeGeneratedIds('#radix-\\:r1\\:-trigger')).toBe('#radix-<generated-id>-trigger');
+    expect(normalizeGeneratedIds('#radix-\\:r1\\:-content')).toBe('#radix-<generated-id>-content');
+    expect(normalizeGeneratedIds('#radix-:r1:-trigger')).toBe('#radix-<generated-id>-trigger');
+    const meta = { baseUrl: 'u', themeKey: 'k' };
+    const run = (target: string) =>
+      buildReport(meta, [{ route: '/a', theme: 'light', width: 320, findings: [{ id: 'tiny-text', target, detail: 'd' }] }]);
+    const diff = diffReports(run('#radix-\\:r1\\:-trigger'), run('#radix-\\:r1\\:-content'));
+    expect(diff.new).toHaveLength(1);
+    expect(diff.carriedOver).toBe(0);
   });
 
   it('exit codes: environment failure always wins; findings gate only when asked', () => {
