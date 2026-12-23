@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createI18nRegistry, I18nRegistryImpl } from './I18nRegistry';
 import { Language, TextDirection } from './types';
 
@@ -224,6 +224,9 @@ describe(I18nRegistryImpl, () => {
 
   it('calls the remaining subscribers when one throws, and still loads the dictionaries', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The spy leaves with this case, passed or failed: a later case whose
+    // subscriber throws would otherwise lose its only diagnostic to the mock.
+    onTestFinished(() => errorSpy.mockRestore());
     const registry = createI18nRegistry({
       defaultLanguage: Language.English,
       fallbackLanguage: Language.English,

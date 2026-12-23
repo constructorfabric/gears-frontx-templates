@@ -158,17 +158,31 @@ describe('who writes a waiver accepted in a review', () => {
   const review = readText(path.join(skill, 'references/review.md')).replaceAll(/\s+/g, ' ');
   const verify = readText(path.join(skill, 'references/verify.md')).replaceAll(/\s+/g, ' ');
 
+  // Sentences end at a dot or a semicolon followed by space; a dot inside a
+  // name (`review.md`, `design-waivers.json`) never stands before a space.
+  const sentences = (text) => text.split(/(?<=[.;])\s/);
+  const inOneSentence = (text, ...parts) => sentences(text).some((s) => parts.every((p) => s.includes(p)));
+
   // The review writes no file: an accepted deviation comes back as a proposed
-  // entry, and the builder's hand puts it in. Each file must name the file
-  // the entry lands in next to the one who writes it there.
-  it('review.md names design-waivers.json next to the one who builds the change', () => {
-    expect(review).toContain('`design-waivers.json`');
-    expect(review).toContain('the one who builds the change');
+  // entry, and the builder's hand puts it in. Each file must say so in one
+  // sentence, beside the file the entry or the rule lives in, so dropping the
+  // writing or turning it around leaves no sentence that holds all of it.
+  it('review.md hands the proposed entry for design-waivers.json to the one who builds the change, in one sentence', () => {
+    expect(inOneSentence(
+      review,
+      'proposed entry',
+      '`design-waivers.json`',
+      'the one who builds the change writes it into the file',
+    )).toBe(true);
   });
 
-  it('verify.md names design-waivers.json next to the one who builds the change', () => {
-    expect(verify).toContain('`design-waivers.json`');
-    expect(verify).toContain('the one who builds the change');
+  it('verify.md sends the writer of the entry to the one who builds the change, in one sentence', () => {
+    expect(inOneSentence(
+      verify,
+      'proposed entry',
+      'references/review.md',
+      'the one who builds the change writes it into the file',
+    )).toBe(true);
   });
 });
 

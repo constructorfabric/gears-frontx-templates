@@ -2652,7 +2652,6 @@ describe('the checks of the target, the record against its page, and the transfo
 
     it('holds "none", with or without a reason, against a page that has a States section', () => {
       const dir = copyOf('team-tasks/r2');
-      writeFileSync(path.join(dir, 'CHOICE.md'), selected);
       const finding = 'CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)';
       for (const value of ['none', NONE_REASON]) {
         writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', value));
