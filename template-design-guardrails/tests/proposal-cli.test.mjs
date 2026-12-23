@@ -312,6 +312,36 @@ describe.skipIf(process.platform === 'win32')('the documented command lines, run
     expect([r.status, r.first, r.stderr]).toEqual([0, 'clean: 0 findings', '']);
   });
 
+  it('references/record.md: "Data fields" is "none" once selected, but the page has a Data section', () => {
+    const root = project();
+    const doc = 'references/record.md';
+    // The selected record as the choice published it: Data fields names every field the page's Data section lists.
+    const selected = readFileSync(path.join(skill, 'assets/proposals/team-tasks/CHOICE.selected.md'), 'utf8');
+    const page = copyExample(root, 'team-tasks');
+    writeFileSync(path.join(page, 'r2/CHOICE.md'), selected);
+    const check = () => sh(root, doc, fill(documented(doc, 'node "$S/scripts/check-proposal.mjs" ".frontx/proposals/<page-id>"'), { page: 'team-tasks' }));
+    // The shipped sample, its selected record published, stays clean.
+    let r = check();
+    expect([r.status, r.first, r.last, r.stderr]).toEqual([0, 'state: selected', 'clean: 0 findings', '']);
+    // The page has the Data section (r2/proposal.html, section id="data"), so "none" says there is nothing to name
+    // where the page names data, with or without a reason.
+    const record = path.join(page, 'r2/CHOICE.md');
+    const withDataFields = (value) => selected.replace(/^- Data fields: .*$/m, `- Data fields: ${value}`);
+    writeFileSync(record, withDataFields('none'));
+    r = check();
+    expect([r.status, r.first, r.stderr]).toEqual([1, 'r2/CHOICE.md: [choice] "Data fields" is "none" once selected, but the page has a Data section; name every field it lists', '']);
+    expect(r.last).toBe('1 finding(s)');
+    writeFileSync(record, withDataFields('none: the screen reads data the app has today'));
+    r = check();
+    expect([r.status, r.first, r.stderr]).toEqual([1, 'r2/CHOICE.md: [choice] "Data fields" is "none" once selected, but the page has a Data section; name every field it lists', '']);
+    // Without the page the record is checked alone, with no comparison to it: the field is not held against a
+    // section the check cannot see.
+    rmSync(path.join(page, 'r2/proposal.html'));
+    r = check();
+    expect([r.status, r.first, r.stderr]).toEqual([1, 'r2/proposal.html: [record] missing from a written revision; it is never drawn again', '']);
+    expect(r.stdout).not.toContain('"Data fields" is "none"');
+  });
+
   it('references/revise.md: the check of the next revision folder', () => {
     const root = project();
     const doc = 'references/revise.md';

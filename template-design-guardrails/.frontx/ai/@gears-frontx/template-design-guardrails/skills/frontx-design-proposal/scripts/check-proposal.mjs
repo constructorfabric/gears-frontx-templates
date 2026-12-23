@@ -3108,9 +3108,12 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
         if (value === undefined || value === '') continue;
         if (kind === 'built' && label === 'States to build') { statesFinding(value, STATE_WORDS[state]); continue; }
         // Data fields names the page's data (references/record.md, "Record the answer"): a page whose Data section
-        // is gone has no fields the list could come from, as with the states above. "none" stays the answer of a
-        // page that shows no data.
-        if (kind === 'filled' && label === 'Data fields' && parts?.data === false && !/^none\b/i.test(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
+        // is gone has no fields the list could come from, and a page whose Data section is there names data the
+        // record must name; "none" stays the answer of a page that shows no data.
+        if (kind === 'filled' && label === 'Data fields') {
+          if (parts?.data === false && !/^none\b/i.test(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
+          else if (parts?.data === true && /^none\b/i.test(value)) add(`"Data fields" is "none" ${STATE_WORDS[state]}, but the page has a Data section; name every field it lists`, 'Data fields');
+        }
         if (REQUIREMENTS[kind].fits(value)) continue;
         add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]), label);
       }
