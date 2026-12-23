@@ -250,19 +250,17 @@ function hasTagNameBefore(target, index) {
 
 /**
  * The target with every generated id replaced by one placeholder, so two
- * runs that differ only in what React named an element compare equal.
+ * runs that differ only in what React named an element compare equal. The
+ * first replace only decides whether a whole `#id` part is dropped; the
+ * second one sets the placeholder in every part that stays.
  *
  * @param {string} target
  */
 export function normalizeGeneratedIds(target) {
   return target
-    .replace(HASH_ID_PART, (part, index, whole) => {
-      if (!GENERATED_ID_PATTERN.test(part)) return part;
-      if (!hasTagNameBefore(whole, index)) {
-        return `#${part.slice(1).replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER)}`;
-      }
-      return '';
-    })
+    .replace(HASH_ID_PART, (part, index, whole) =>
+      GENERATED_ID_PATTERN.test(part) && hasTagNameBefore(whole, index) ? '' : part,
+    )
     .replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
 }
 
