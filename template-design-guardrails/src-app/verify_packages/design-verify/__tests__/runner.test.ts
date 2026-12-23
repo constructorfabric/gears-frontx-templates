@@ -775,6 +775,17 @@ describe('config', () => {
     expect(parseArgs([]).config.menus).toEqual([]);
   });
 
+  // A run that cannot name a screen measures `/` and ends clean: the same
+  // refusal an empty --routes gets, and only when the flag was given.
+  it('refuses a --menu that resolves to an empty list, and only then', () => {
+    for (const value of ['', ',', ' , ']) {
+      const { config, errors } = parseArgs(['--menu', value]);
+      expect(errors, value).toEqual(['--menu resolved to an empty list']);
+      expect(config.menus, value).toEqual([]);
+    }
+    expect(parseArgs([]).errors).toEqual([]);
+  });
+
   // A run addresses a screen either by a composed --routes address or by
   // walking --menu; the address list is what the loop loads, so a comma list
   // must come out as one request per screen.

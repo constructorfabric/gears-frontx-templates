@@ -69,6 +69,7 @@ export function parseWholeInteger(raw) {
 export function parseArgs(argv) {
   const config = { ...DEFAULTS, help: false };
   const errors = [];
+  let menuGiven = false;
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (BOOL_FLAGS.has(flag)) {
@@ -94,6 +95,7 @@ export function parseArgs(argv) {
         break;
       case '--menu':
         config.menus = value.split(',').map((m) => m.trim()).filter(Boolean);
+        menuGiven = true;
         break;
       case '--widths': {
         const widths = value.split(',').map((w) => parseWholeInteger(w));
@@ -162,6 +164,10 @@ export function parseArgs(argv) {
   }
   if (config.routes.length === 0) errors.push('--routes resolved to an empty list');
   if (config.themes.length === 0) errors.push('--themes resolved to an empty list');
+  // An empty --menu would fall back to the routes and measure a screen the
+  // person never asked for, clean: refused like an empty --routes. A run
+  // without the flag still walks --routes.
+  if (menuGiven && config.menus.length === 0) errors.push('--menu resolved to an empty list');
   return { config, errors };
 }
 
