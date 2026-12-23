@@ -46,7 +46,7 @@ import {
   findChrome,
   parseDevtoolsEndpoint,
 } from '../runner/chrome.mjs';
-import { CdpSession, withoutAddressSecrets } from '../runner/cdp.mjs';
+import { CdpSession, newTarget, withoutAddressSecrets } from '../runner/cdp.mjs';
 import { isUrlReachable, startServer } from '../runner/server.mjs';
 import { SCREEN_STATE_EXPRESSION, failureCause, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
 
@@ -1752,6 +1752,30 @@ describe('CdpSession protocol handling', () => {
       'connection to the browser was lost (CDP WebSocket closed: ws://h.test/devtools/agent)',
     );
     await expect(live.session.evaluate('1')).rejects.toThrow(/connection to the browser was lost/);
+  });
+
+  // The DevTools endpoint address and the target info can carry a token of
+  // their own, and the new target errors name both: they are cut by the same
+  // rule as the page's lines, or the token reaches findings.json with the
+  // reason.
+  it('cuts the endpoint address and the target info in the new target errors', async () => {
+    const refusing = (async () => ({ ok: false, status: 403, json: async () => ({}) })) as never;
+    const refusal = await newTarget('http://127.0.0.1:9222/?token=SECRET', refusing).catch(
+      (error: Error) => error,
+    );
+    expect(refusal.message).toBe('CDP endpoint refused new target: HTTP 403 from http://127.0.0.1:9222/');
+    expect(refusal.message).not.toContain('SECRET');
+
+    const empty = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ error: 'disallowed for ws://u:p@h.test/devtools/agent?token=SECRET' }),
+    })) as never;
+    const withoutUrl = await newTarget('http://127.0.0.1:9222', empty).catch((error: Error) => error);
+    expect(withoutUrl.message).toBe(
+      'CDP endpoint returned no webSocketDebuggerUrl: {"error":"disallowed for ws://h.test/devtools/agent"}',
+    );
+    expect(withoutUrl.message).not.toContain('SECRET');
   });
 
   it('rejects in-flight commands when the socket closes or the session is closed', async () => {

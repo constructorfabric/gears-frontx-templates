@@ -313,11 +313,15 @@ export async function newTarget(cdpHttpUrl, fetchImpl = fetch) {
   const base = cdpHttpUrl.replace(/\/$/, '');
   const response = await fetchImpl(`${base}/json/new?about:blank`, { method: 'PUT' });
   if (!response.ok) {
-    throw new Error(`CDP endpoint refused new target: HTTP ${response.status} from ${base}`);
+    throw new Error(
+      withoutAddressSecrets(`CDP endpoint refused new target: HTTP ${response.status} from ${base}`),
+    );
   }
   const info = await response.json();
   if (!info.webSocketDebuggerUrl) {
-    throw new Error(`CDP endpoint returned no webSocketDebuggerUrl: ${JSON.stringify(info)}`);
+    throw new Error(
+      withoutAddressSecrets(`CDP endpoint returned no webSocketDebuggerUrl: ${JSON.stringify(info)}`),
+    );
   }
   return info.webSocketDebuggerUrl;
 }
