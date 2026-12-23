@@ -6,14 +6,19 @@
  * The shell (template-shell src-app/app/mfe/MfeScreenContainer.tsx) holds the
  * screen in a `[data-mfe-screen-container]` element. The mounted screen's host
  * inside it carries `data-extension-id="<extension id>"`, and the screen is
- * shown when the host's shadow root (or the host itself without one) holds a
- * child that is neither a style nor a link element - the React lifecycle puts
- * its cloned styles and stylesheet links into the shadow root before it
- * renders, so a screen that throws on its first render leaves only them, and
- * the style gate's parked sheet (`style[data-mfe-style-gate-sheet]`) is one of
- * those styles - and the host's nearest
- * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`; without such a
- * gate the content is enough.
+ * shown when the host's shadow root (or the host itself without one) holds at
+ * least one visible item that stands outside every `aria-busy="true"` element
+ * of the screen. A visible item is a rendered text node, or a leaf element
+ * with a box of its own, or an element that draws by itself whatever it holds
+ * (svg, canvas, img and the rest); nothing inside style, link, script,
+ * template or meta is ever an item, and an item that reads
+ * `visibility: hidden` is not visible. Opacity is not read: a screen that
+ * fades in is there. An element with children never counts by its own box,
+ * only what is inside it counts. The screen is loading while it holds visible
+ * items and every one of them sits inside busy elements (a placeholder,
+ * however wrapped), and empty when it holds none; the host's nearest
+ * `[data-mfe-style-gate]` must report `data-mfe-styles="applied"`; without
+ * such a gate the content alone decides.
  *
  * A screen the shell could not load leaves a failure mark - on the container
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
@@ -36,12 +41,18 @@ export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
 export const EXTENSION_ID_ATTRIBUTE = 'data-extension-id';
 
 /**
- * The children of a shadow root (or of a host without one) that are never the
- * screen's content: the lifecycle's cloned styles and stylesheet links are in
- * the root before the first render, so a screen that throws on that render
- * leaves only them, and the style gate's parked sheet is one of those styles.
+ * The elements that are never the screen's content, wherever they sit: the
+ * lifecycle's cloned styles and stylesheet links are in the root before the
+ * first render, so a screen that throws on that render leaves only them, the
+ * style gate's parked sheet is one of those styles, and a template's or a
+ * script's or a meta's contents are never shown. Nothing inside them counts,
+ * so the walk never descends into one.
  */
-const NO_CONTENT_SELECTOR = 'style, link';
+const NO_CONTENT_SELECTOR = 'style, link, script, template, meta';
+
+/** The elements that draw by themselves whatever they hold, so their own box decides. */
+const SELF_DRAWING_SELECTOR =
+  'svg, canvas, img, picture, video, audio, iframe, object, embed, input, textarea, select, progress, meter';
 
 /** The element whose `data-mfe-styles` says whether the fragment's stylesheets are in. */
 const GATE_ATTRIBUTE = 'data-mfe-style-gate';
@@ -52,7 +63,7 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
 
 /**
  * The page expression that reads the screen state. Returns
- * `{container, failed, mounted, search, anyShadowRoot, shell, bootFallback, busy}`:
+ * `{container, failed, mounted, search, anyShadowRoot, shell, bootFallback, busy, empty}`:
  *
  *   container     whether the page has the shell's screen container
  *   failed        the failure mark as `{extensionId, stage, message}`, or
@@ -65,8 +76,10 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
  *   shell         whether the page holds the shell's boot fallback element
  *   bootFallback  the trimmed text of the fallback when its overlay is
  *                 visible (an empty text counts), else null
- *   busy          the mounted screen's id while its whole content is still
- *                 loading, else null
+ *   busy          the mounted screen's id while it holds visible items and
+ *                 every one of them sits inside busy elements, else null
+ *   empty         the id of a mounted screen whose root holds no visible
+ *                 item at all, else null
  *
  * Deliberately free of `instanceof` and helpers: the runner evaluates it in
  * the page, and the tests run it in a `vm` context over another realm's DOM.
@@ -113,33 +126,80 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       }
     }
   }
-  // An element is busy when it says aria-busy="true", or when it carries no
-  // text of its own (its direct text nodes, trimmed) and every element child
-  // that is not a style or link is busy in turn: a wrapper around a loading
-  // placeholder counts, a busy card beside a title does not.
-  const busyElement = (el) => {
-    if (el.getAttribute('aria-busy') === 'true') return true;
-    const ownText = Array.from(el.childNodes).some(
-      (node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '',
-    );
-    if (ownText) return false;
-    const elementChildren = Array.from(el.children).filter((child) => !child.matches('${NO_CONTENT_SELECTOR}'));
-    return elementChildren.length > 0 && elementChildren.every(busyElement);
+  // One rule decides whether the screen is shown: its root holds a visible
+  // item that stands outside every aria-busy="true" element of the screen
+  // (looked up to the screen's root, never beyond it). A visible item is a
+  // text node whose trimmed text is not empty and that is rendered (a Range
+  // around it has a client rectangle with width and height), or a leaf
+  // element whose box has width and height above zero, or an element that
+  // draws by itself whatever it holds. A leaf is an element with no element
+  // children and no text of its own. An element with children never counts
+  // by its own box, only what is inside it counts, so a padded wrapper
+  // around nothing visible is not a shown screen. Nothing inside
+  // ${NO_CONTENT_SELECTOR} is an item, and an item whose computed
+  // visibility reads hidden is not visible; opacity is not read, so a screen
+  // that fades in is there. One walk per read, stopping at the first visible
+  // item outside a busy element.
+  const isSelfDrawing = (el) => el.matches('${SELF_DRAWING_SELECTOR}') || (el.shadowRoot !== undefined && el.shadowRoot !== null);
+  const hasBox = (el) => {
+    const box = el.getBoundingClientRect();
+    return box != null && Number(box.width) > 0 && Number(box.height) > 0;
+  };
+  const ownText = (el) =>
+    Array.from(el.childNodes).some((node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '');
+  const isLeaf = (el) => el.children.length === 0 && !ownText(el);
+  const isHidden = (el) => getComputedStyle(el).visibility === 'hidden';
+  const visibleItems = (root) => {
+    const found = { any: false, free: false };
+    const visit = (parent, busy) => {
+      for (const node of Array.from(parent.childNodes)) {
+        if (found.free) return;
+        if (node.nodeType === 3) {
+          if (String(node.textContent ?? '').trim() === '') continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          if (rect != null && Number(rect.width) > 0 && Number(rect.height) > 0) {
+            found.any = true;
+            if (!busy) found.free = true;
+          }
+          continue;
+        }
+        if (node.nodeType !== 1 || node.matches('${NO_CONTENT_SELECTOR}')) continue;
+        const insideBusy = busy || node.getAttribute('aria-busy') === 'true';
+        if (isHidden(node)) continue;
+        if ((isSelfDrawing(node) || isLeaf(node)) && hasBox(node)) {
+          found.any = true;
+          if (!insideBusy) found.free = true;
+          continue;
+        }
+        visit(node, insideBusy);
+      }
+    };
+    visit(root, false);
+    return found;
   };
   let mounted = null;
   let busy = null;
+  let empty = null;
   if (container) {
     for (const host of container.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')) {
-      const root = host.shadowRoot ?? host;
-      const content = Array.from(root.children).filter((child) => !child.matches('${NO_CONTENT_SELECTOR}'));
-      if (content.length === 0) continue;
       const gate = host.closest('[${GATE_ATTRIBUTE}]');
       if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
+      const items = visibleItems(host.shadowRoot ?? host);
+      if (!items.any) {
+        // The screen is mounted and shows nothing: the wait names it at its
+        // deadline instead of a bare timeout. Another host may still show.
+        if (empty === null) empty = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
+        continue;
+      }
       mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
-      // The screen is still loading when its whole content is busy: a
-      // placeholder alone, however it is wrapped. A part that is busy inside
-      // a screen with anything else in it does not stop the check.
-      if (content.every(busyElement)) busy = mounted;
+      // The screen is still loading when every visible item it holds sits
+      // inside busy elements: a placeholder alone, however it is wrapped. A
+      // part that is busy inside a screen with anything else in it does not
+      // stop the check.
+      if (!items.free) busy = mounted;
+      empty = null;
       break;
     }
   }
@@ -169,6 +229,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     shell: bootFallbackElement !== null,
     bootFallback,
     busy,
+    empty,
   };
 })()`;
 
@@ -328,11 +389,13 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean,
- *   shell?: boolean, bootFallback?: string | null, busy?: string | null, consoleLines?: string[]}} read
+ *   shell?: boolean, bootFallback?: string | null, busy?: string | null, empty?: string | null, consoleLines?: string[]}} read
  *   `shell`: whether the page holds the shell's boot fallback element;
  *   `bootFallback`: the trimmed text of that fallback when its overlay is
  *   visible (an empty text counts), else null; `busy`: the mounted screen's
- *   id while its whole content is still loading, else null
+ *   id while every visible item it holds sits inside busy elements, else
+ *   null; `empty`: the id of a mounted screen whose root holds no visible
+ *   item at all, else null
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null, label?: string}} request
  * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
@@ -347,7 +410,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   project's pages have no screen container on purpose. Defaults keep the
  *   page waiting for the full grace.
  * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, busy?: string,
- *   shellNoContainer?: true, message?: string}}
+ *   empty?: string, shellNoContainer?: true, message?: string}}
  */
 export function screenVerdict(read, request, wait = {}) {
   const mark = read.failed;
@@ -370,12 +433,17 @@ export function screenVerdict(read, request, wait = {}) {
   if (read.bootFallback != null) {
     return { status: 'failed', message: `the app did not start: "${read.bootFallback}"` };
   }
-  // The mounted screen still shows only its loading placeholder: nothing on
-  // it can be measured yet, so what would open holds instead, and the wait's
-  // deadline names that screen.
+  // The mounted screen still shows only its loading placeholder, or is
+  // mounted and shows nothing: nothing on it can be measured yet, so what
+  // would open holds instead, and the wait's deadline names that screen.
   const busy = typeof read.busy === 'string' && read.busy !== '' ? read.busy : null;
+  const empty = typeof read.empty === 'string' && read.empty !== '' ? read.empty : null;
   const shown = (isShown) =>
-    isShown ? (busy !== null ? { status: 'waiting', busy } : { status: 'open' }) : { status: 'waiting' };
+    isShown
+      ? (busy !== null ? { status: 'waiting', busy } : { status: 'open' })
+      : empty !== null
+        ? { status: 'waiting', empty }
+        : { status: 'waiting' };
   // Whether the page belongs to this shell: a read of this page load saw the
   // shell's boot fallback element, or this read does.
   const shell = wait.shell ?? read.shell === true;

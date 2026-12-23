@@ -218,13 +218,18 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   not depend on the width, so that state is keyed by theme alone (the width
   it was probed at is `probedWidth`), and a baseline from a run with other
   `--widths` still matches it.
-- A screen counts as shown when the shell mounts it with anything in it that
-  is not a style or stylesheet link. A loading placeholder without
-  `aria-busy="true"` counts as shown; a part that reports busy inside a
-  screen that shows anything else does not stop the check; a screen whose
-  only content is one element (however wrapped) that stays busy for good
-  fails as an environment failure naming that screen, never clean. The
-  screen must also hold while it is measured: after the sweep, and after the
+- A screen counts as shown when it holds at least one visible item that
+  stands outside every `aria-busy="true"` element of the screen: a rendered
+  text node, or a leaf element with a box of its own, or an element that
+  draws by itself whatever it holds (svg, canvas, img and the like). Nothing
+  inside style, link, script, template or meta is an item, and an item that
+  reads `visibility: hidden` is not visible; opacity is not read, so a
+  screen that fades in is there. An element with children never counts by
+  its own box, only what is inside it counts. The screen is loading while it
+  holds visible items and every one of them sits inside busy elements, and
+  empty when it holds none; both wait, and at the deadline they fail with
+  different words that name the screen. The screen must also hold while it
+  is measured: after the sweep, and after the
   `DESIGN.md` contrast probe, the runner reads the page once more, and a
   screen that no longer shows makes the measurement an environment failure
   of that width with the page's cause - the sweep's findings are not stored
@@ -233,7 +238,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   screen a second time is a failure that says the screen did not stay open
   while it was measured. A theme whose probe page broke is probed by its
   next page, and a theme with no page left to probe it is named in the
-  report as one whose probe did not hold - never a silent pass.
+  report as one whose probe did not hold - never a silent pass. The rule has
+  limits a person should know: a placeholder without `aria-busy="true"`
+  counts as shown; an empty element that has a box of its own counts as
+  shown; a busy part inside a screen that shows anything else does not stop
+  the check; a screen that stays wholly busy for good fails as an
+  environment failure naming that screen, never clean.
 - One refused browser command (the browser answers a command with
   "Inspected target navigated or closed" because the page navigated or
   closed while it was addressed) costs the one state it hit, not the run:

@@ -2227,8 +2227,10 @@ describe('screen state', () => {
     shadow?: boolean;
     gate?: 'applied' | 'pending' | 'none';
     /** The children the shadow root holds; the default is the gate sheet or one element. */
-    content?: Array<'style' | 'link' | 'element' | 'gate-sheet' | FakeElement>;
+    content?: Array<'style' | 'link' | 'element' | 'gate-sheet' | FakeElement | FakeTextNode>;
   };
+  /** A text node of the screen's content, with the box its range reads. */
+  type FakeTextNode = { nodeType: 3; textContent: string; rect: { width: number; height: number } };
   type Mark = {
     on: 'container' | 'inside' | 'gate';
     extensionId?: string;
@@ -2257,12 +2259,18 @@ describe('screen state', () => {
     /** The element's text, of which only the boot fallback's text carries any. */
     textContent?: string;
     /** The child nodes, of which the expression reads the direct text: the element children by default. */
-    childNodes: Array<FakeElement | { nodeType: number; textContent: string }>;
+    childNodes: Array<FakeElement | { nodeType: number; textContent: string; rect?: { width: number; height: number } }>;
+    /** The box the expression reads off the element; a boxless element carries a zero one. */
+    rect: { width: number; height: number };
+    nodeType: 1;
+    /** The computed visibility, `visible` unless the test hides the element. */
+    visibility?: string;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
     closest(selector: string): FakeElement | null;
     querySelectorAll(selector: string): FakeElement[];
+    getBoundingClientRect(): { width: number; height: number };
   };
 
   const matchesSelector = (node: FakeElement, selector: string): boolean => {
@@ -2283,15 +2291,18 @@ describe('screen state', () => {
     attributes: Record<string, string> = {},
     children: FakeElement[] = [],
     childNodes: FakeElement['childNodes'] = children,
+    rect: { width: number; height: number } = { width: 100, height: 24 },
   ): FakeElement {
     const node: FakeElement = {
       tag,
       attributes,
       children,
       childNodes,
+      rect,
       parent: null,
       shadowRoot: null,
       style: {},
+      nodeType: 1,
       get parentElement() {
         return node.parent;
       },
@@ -2315,6 +2326,7 @@ describe('screen state', () => {
         walk(node);
         return selector === '*' ? descendants : descendants.filter((at) => matchesSelector(at, selector));
       },
+      getBoundingClientRect: () => node.rect,
     };
     for (const child of children) child.parent = node;
     return node;
@@ -2383,7 +2395,7 @@ describe('screen state', () => {
                     : el('div')
               : kind,
           );
-          element.shadowRoot = el('#shadow-root', {}, children);
+          element.shadowRoot = el('#shadow-root', {}, children as FakeElement[]);
         } else if (host.reveal) {
           append(element, el('div'));
         }
@@ -2445,8 +2457,23 @@ describe('screen state', () => {
     JSON.parse(
       JSON.stringify(
         vm.runInNewContext(SCREEN_STATE_EXPRESSION, {
-          document: page.document,
+          document: {
+            ...page.document,
+            // jsdom has no layout: the Range around a text node reads the box
+            // the test gave it, and a text node with none reads as not
+            // rendered.
+            createRange: () => {
+              let node: { rect?: { width: number; height: number } } | null = null;
+              return {
+                selectNodeContents: (target: { rect?: { width: number; height: number } } | null) => {
+                  node = target;
+                },
+                getBoundingClientRect: () => node?.rect ?? { width: 0, height: 0 },
+              };
+            },
+          },
           location: page.location,
+          getComputedStyle: (el: { visibility?: string }) => ({ visibility: el.visibility ?? 'visible' }),
         }),
       ),
     );
@@ -2466,6 +2493,7 @@ describe('screen state', () => {
       shell: false,
       bootFallback: null,
       busy: null,
+      empty: null,
     });
   });
 
@@ -2561,6 +2589,7 @@ describe('screen state', () => {
       shell: false,
       bootFallback: null,
       busy: null,
+      empty: null,
     });
   });
 
@@ -2595,10 +2624,16 @@ describe('screen state', () => {
   });
 
   // A screen that still shows only its loading placeholder is not shown yet:
-  // its whole content reporting busy is loading, however the placeholder is
-  // wrapped; anything beside it - a title, a second card - means the screen
-  // is shown and is measured. `mounted` keeps its meaning either way.
-  const textNode = (value: string) => ({ nodeType: 3, textContent: value });
+  // every visible item it holds sitting inside busy elements is loading,
+  // however the placeholder is wrapped; anything beside it - a title, a
+  // second card - means the screen is shown and is measured. `mounted` keeps
+  // its meaning either way. A text node renders by default; the tests give
+  // the boxes and the rendered ranges explicitly.
+  const textNode = (value: string, rect: { width: number; height: number } = { width: 40, height: 16 }): FakeTextNode => ({
+    nodeType: 3,
+    textContent: value,
+    rect,
+  });
   const placeholder = () => el('div', { role: 'status', 'aria-busy': 'true' });
 
   it('reads a screen whose whole content is busy as still loading', () => {
@@ -2644,6 +2679,125 @@ describe('screen state', () => {
       hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('div', { 'aria-busy': 'false' })] }],
     });
     expect(evaluate(off)).toMatchObject({ mounted: 'orders', busy: null });
+  });
+
+  // The one rule for a shown screen: a visible item outside every busy
+  // element. A visible item is a rendered text node, or a leaf element with
+  // a box, or an element that draws by itself whatever it holds; nothing
+  // inside style, link, script, template or meta is one, and an item that
+  // reads visibility: hidden is not. The healthy cases here each open; the
+  // ones that follow must not.
+  it('opens a screen that holds only an element that draws by itself', () => {
+    for (const tag of ['canvas', 'svg', 'img']) {
+      const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el(tag)] }] });
+      expect(evaluate(doc), tag).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    }
+  });
+
+  it('opens a screen of plain text', () => {
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [textNode('Orders')] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('opens a screen whose root element carries display: contents', () => {
+    // The root element has no box of its own; what it holds is laid out as
+    // the screen's, and that is what the rule reads.
+    const section = el('section', {}, [], [textNode('Orders')]);
+    const doc = screenDom({
+      hosts: [
+        {
+          id: 'orders',
+          shadow: true,
+          gate: 'applied',
+          content: [el('div', {}, [section], [section], { width: 0, height: 0 })],
+        },
+      ],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('opens a screen that renders only after its first empty reads', () => {
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: null, empty: 'orders' });
+    // The same page later: the screen renders a card with text of its own.
+    const host = (doc.document as { querySelector: (selector: string) => unknown }).querySelector(
+      '[data-extension-id]',
+    ) as FakeElement;
+    const root = host.shadowRoot as FakeElement;
+    root.children.push(el('div'));
+    root.childNodes = root.children;
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('opens a host without a shadow root that holds a boxed child', () => {
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: false, reveal: true, gate: 'applied' }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('does not open a screen whose only elements show nothing', () => {
+    // A leaf without a box: an empty div that takes no space.
+    const bare = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('div', {}, [], [], { width: 0, height: 0 })] }],
+    });
+    expect(evaluate(bare)).toMatchObject({ mounted: null, empty: 'orders' });
+    // A display: none child has no box, so a wrapper around it shows nothing.
+    const hidden = screenDom({
+      hosts: [
+        {
+          id: 'orders',
+          shadow: true,
+          gate: 'applied',
+          content: [el('div', {}, [el('p', {}, [], [], { width: 0, height: 0 })])],
+        },
+      ],
+    });
+    expect(evaluate(hidden)).toMatchObject({ mounted: null, empty: 'orders' });
+    // A wrapper with a box around nothing visible: the box of an element
+    // with children never counts, only what is inside it.
+    const wrapped = screenDom({
+      hosts: [
+        {
+          id: 'orders',
+          shadow: true,
+          gate: 'applied',
+          content: [el('div', {}, [el('span', {}, [], [], { width: 0, height: 0 })])],
+        },
+      ],
+    });
+    expect(evaluate(wrapped)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  it('does not open a screen whose content sits in a template', () => {
+    // A template's contents are inert: the walk never descends into one,
+    // whatever the template holds.
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('template', {}, [el('div')])] }],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  it('does not open a screen whose placeholder hides inside a wrapper', () => {
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('div', {}, [placeholder()])] }],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+  });
+
+  it('does not open a screen whose only text is not rendered or hidden', () => {
+    // A text node the page does not render (display: none up the tree) has
+    // no client rectangle.
+    const unrendered = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [textNode('Orders', { width: 0, height: 0 })] }],
+    });
+    expect(evaluate(unrendered)).toMatchObject({ mounted: null, empty: 'orders' });
+    // A text under visibility: hidden keeps its rectangle, so the computed
+    // visibility decides.
+    const parent = el('div');
+    parent.visibility = 'hidden';
+    const hiddenText = textNode('Orders');
+    parent.childNodes = [hiddenText];
+    const hidden = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [parent] }] });
+    expect(evaluate(hidden)).toMatchObject({ mounted: null, empty: 'orders' });
   });
 
   describe('failureCause', () => {
@@ -2815,6 +2969,21 @@ describe('screen state', () => {
       expect(screenVerdict(read({ mounted: null, search: '?screen=orders' }), request)).toEqual({ status: 'waiting' });
       expect(screenVerdict(read({ mounted: 'orders' }), screenRequest('/'))).toEqual({ status: 'open' });
       expect(screenVerdict(read({}), screenRequest('/'))).toEqual({ status: 'waiting' });
+    });
+
+    it('holds a screen that is mounted and shows nothing, naming it for the deadline', () => {
+      const request = screenRequest('/?screen=orders');
+      expect(screenVerdict(read({ empty: 'orders', search: '?screen=orders' }), request)).toEqual({
+        status: 'waiting',
+        empty: 'orders',
+      });
+      // A page that shows a screen is open, whatever a blank host holds.
+      expect(screenVerdict(read({ mounted: 'tasks', search: '?screen=orders' }), request)).toEqual({
+        status: 'open',
+      });
+      expect(
+        screenVerdict(read({ empty: 'orders', search: '?screen=orders' }), menuRequest('orders')),
+      ).toEqual({ status: 'waiting', empty: 'orders' });
     });
 
     it('keeps the container rules for a page that has one, and menu mode on a page without one', () => {
@@ -3326,6 +3495,30 @@ describe('the sweep checks a width runs on the loaded page', () => {
     const freeSession = { consoleLines: [], evaluate: async () => ({ value: shown }) };
     await expect(waitForScreen(freeSession as never, request, { timeoutMs: 1_000 })).resolves.toEqual({
       status: 'open',
+    });
+  });
+
+  // A screen that is mounted and shows nothing is a different failure from
+  // one still loading and from one that never opened: the deadline names the
+  // screen it holds.
+  it('fails at the deadline naming a screen that is mounted and shows nothing', async () => {
+    vi.useFakeTimers();
+    const blank = {
+      container: true, failed: null, mounted: null, empty: 'orders', search: '?screen=orders', anyShadowRoot: true,
+    };
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: blank }),
+    };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'screen "orders" is mounted and shows nothing after 1000ms',
     });
   });
 

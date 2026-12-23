@@ -41,8 +41,10 @@ function crashedScreenRead(): Record<string, unknown> {
     tag: string;
     attributes: Record<string, string>;
     children: Node[];
+    childNodes: Node[];
     parent: Node | null;
     shadowRoot: Node | null;
+    nodeType: number;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
@@ -64,8 +66,10 @@ function crashedScreenRead(): Record<string, unknown> {
       tag,
       attributes,
       children,
+      childNodes: children,
       parent: null,
       shadowRoot: null,
+      nodeType: 1,
       hasAttribute: (name) => name in node.attributes,
       getAttribute: (name) => (name in node.attributes ? node.attributes[name] : null),
       matches: (selector) => matches(node, selector),
@@ -416,8 +420,10 @@ describe('cli main: the state loop over a scripted page', () => {
     );
     expect(code).toBe(2);
     expect(calls.sweeps).toEqual([]);
-    expect(states[0].environmentError).toBe('no screen opened at "/?screen=orders" within 1ms');
-    expect(logged).toContain('1440px - ENVIRONMENT: no screen opened at "/?screen=orders" within 1ms - page errors:');
+    // The host is there, so the deadline names the screen that shows
+    // nothing, not a page that never opened one.
+    expect(states[0].environmentError).toBe('screen "orders" is mounted and shows nothing after 1ms');
+    expect(logged).toContain('1440px - ENVIRONMENT: screen "orders" is mounted and shows nothing after 1ms - page errors:');
     // The printed line names the page's own exception, not only the wait's
     // timeout: the cause sits in the console, the mark carries nothing.
     expect(logged).toContain('error: TypeError: screen crashed on render');

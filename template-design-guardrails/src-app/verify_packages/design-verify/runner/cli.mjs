@@ -201,9 +201,10 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
   // verdict, and after the deadline it is the only evidence the wait holds.
   // A screen the last read showed as still loading is what the deadline
   // names instead: all of its content reporting busy says more than a bare
-  // timeout does.
+  // timeout does. So does one that is mounted and shows nothing.
   let lastReadError;
   let lastBusy;
+  let lastEmpty;
   // The page belongs to this shell and has drawn no container: the deadline
   // names the shell, not a bare timeout.
   let lastShellNoContainer = false;
@@ -278,10 +279,10 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         return verdict;
       }
       // A wait the verdict explains: the screen it names is still loading,
-      // or the page is this shell's and has drawn no container yet. It is
-      // what the deadline reports; a verdict that waits for another reason
-      // clears both.
+      // or is mounted and shows nothing. It is what the deadline reports; a
+      // verdict that waits for another reason clears both.
       lastBusy = verdict.busy;
+      lastEmpty = verdict.empty;
       lastShellNoContainer = verdict.shellNoContainer === true;
     }
     if (now >= deadline) {
@@ -291,6 +292,12 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
           message:
             `screen "${lastBusy}" is still loading: all of its content still reports aria-busy="true" ` +
             `after ${timeoutMs}ms`,
+        };
+      }
+      if (lastEmpty !== undefined) {
+        return {
+          status: 'failed',
+          message: `screen "${lastEmpty}" is mounted and shows nothing after ${timeoutMs}ms`,
         };
       }
       if (lastShellNoContainer) {
