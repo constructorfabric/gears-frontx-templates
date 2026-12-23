@@ -183,22 +183,17 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   (exit 2) with the message that `--no-shell` does not apply to that page
   and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
-  inputs: the label of a route is the address without its login, its query
-  and its fragment, cut by the structure of the address - its first `?`,
-  then its first `#` - so a quote or a space in a query value ends nothing.
-  A `screen` entry whose value is a screen name of the router's grammar
-  stays as `?screen=<name>`, so the state still says which screen it
-  measured (`/?screen=orders&token=x` is stored as `/?screen=orders`).
-  When the cut removed something, the label ends with ` [xxxxxxxx]`: the
-  first 8 hex digits of the sha-256 digest of the part the cut took away,
-  exactly as the route gave it. The mark is a digest and holds no value; a
-  short guessable value could still be confirmed by someone who tries values
-  against it. A route with nothing cut keeps the label it always had, with
-  no mark (`/?screen=orders` stays `/?screen=orders`). One route has one
-  label, whatever the order of `--routes`, and two identical routes are the
-  same state twice. A baseline's stored routes go through the same cut, so
-  an old report with full routes still compares equal. The navigation
-  itself uses the addresses as given.
+  inputs. A route is known by its label: the path without a login,
+  `?screen=<name>` when the query names a screen, and ` [xxxxxxxx]` when
+  anything was cut (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`).
+  The mark is the first 8 hex digits of the SHA256 hash of the exact text that
+  was cut, so two routes that differ only there keep two labels, whatever the
+  order of `--routes`. It holds no value, but a short guessable value can be
+  confirmed against it. A `--menu` name is no route and stays as it is.
+  `findings.json` says `"routeForm": "label"`. A `--baseline` without that
+  field holds its routes as they were given and they are labelled once, when
+  it is read; a menu run keeps the names of an old report that shares one with
+  its `--menu`. Any other `routeForm` stops the run with exit 2.
 - Text from outside (console lines, page and browser errors, server output,
   the start command) loses, in each line, the logins of its addresses and
   everything from its first query or fragment to the end of the line, and
@@ -440,11 +435,9 @@ names), and so does the review (`references/review.md`):
   root). The static check matches `source`. The render runner matches
   `route` in a `--routes` run and `menu` in a `--menu` run, so an entry with
   both matches in either; give `source` too to waive one screen in both
-  checks. The runner matches `route` when the label of the value (see the
-  navigation flag above) is the state's label, so an entry may name the
-  route as it was given or the printed label, with or without the digest
-  mark; a bare address that no route of the run carries (`/both` where the
-  run asked for `/both?view=a` and `/both?view=b`) names no state.
+  checks. `route` may hold the route as it was given or the printed label
+  (see the navigation flag above); a bare address that no route of the run
+  carries (`/both` where the run asked for `/both?view=a`) names no state.
 - `until` (optional): the last day the entry holds. After it the entry waives
   nothing and the report lists it as expired.
 - A covered finding moves to `waived` with the entry's index and reason; it

@@ -1,0 +1,51 @@
+{
+  "route": {
+    "tool": "design-verify runner",
+    "generatedAt": "2026-01-01T00:00:00.000Z",
+    "baseUrl": "http://app/",
+    "themeKey": "frontx:theme",
+    "summary": {"statesRun":27,"statesClean":1,"environmentFailures":0,"screenshotFailures":0,"totalFindings":26,"needsReview":0,"waived":0,"byRule":{"control-height-mismatch":26},"byGate":{"LAY-005":26}},
+    "states": [
+      {"check":"design-md-contrast","route":"DESIGN.md","theme":"light","probedWidth":1440,"appliedTheme":"light","findings":[],"needsReview":[]},
+      {"route":"/?q=10:30:00","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=10:30:00","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=2026-01-01T10:30:00","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=2026-01-01T10:30:00","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=MADEUP:1234:5678","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=MADEUP:1234:5678","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=ab'MADEUP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=ab'MADEUP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=\"MADEUP x\"","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=\"MADEUP x\"","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=\\\"MADEUP\\\"","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=\\\"MADEUP\\\"","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=MADE UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=MADE UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=MADE#UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=MADE#UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=MADE?UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=MADE?UP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=MADE%3DUP%26x","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=MADE%3DUP%26x","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?q=","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&q=","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders&screen=MADEUP","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=MADEUP&screen=orders","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"//u:MADEUP@h/x","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"/?screen=orders","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]}
+    ]
+  },
+  "menu": {
+    "tool": "design-verify runner",
+    "generatedAt": "2026-01-01T00:00:00.000Z",
+    "baseUrl": "http://app/",
+    "themeKey": "frontx:theme",
+    "summary": {"statesRun":4,"statesClean":1,"environmentFailures":0,"screenshotFailures":0,"totalFindings":3,"needsReview":0,"waived":0,"byRule":{"control-height-mismatch":3},"byGate":{"LAY-005":3}},
+    "states": [
+      {"check":"design-md-contrast","route":"DESIGN.md","theme":"light","probedWidth":1440,"appliedTheme":"light","findings":[],"needsReview":[]},
+      {"route":"What's new?","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"Orders #1","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]},
+      {"route":"a//b","theme":"light","width":1440,"appliedTheme":"light","findings":[{"id":"control-height-mismatch","target":"div.row","detail":"40 / 36","gate":"LAY-005"}],"needsReview":[]}
+    ]
+  }
+}

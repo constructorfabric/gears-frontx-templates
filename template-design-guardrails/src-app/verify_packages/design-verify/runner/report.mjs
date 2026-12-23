@@ -26,19 +26,39 @@ import { themeMismatch } from './theme.mjs';
 import { applyWaivers, waiverLines } from './waivers.mjs';
 
 /**
- * The label a state's route is read and printed under. A state of this run
- * carries the label already (runner/config.mjs decided it once, and
- * `routeLabel` gives a label back unchanged); a state of a baseline written
- * before the labels carries the route as it was given, and `routeLabel`
- * brings it to the same label when the text holds a `/`, a `?` or a `#`, so
- * an old findings.json with a full query still compares equal. A menu label
- * carries none of the three and is read as it stands.
- *
- * @param {string} route
- * @returns {string}
+ * What findings.json says in its `routeForm` field: every route in it, in the
+ * states, the waivers and the comparison, is the label runner/config.mjs
+ * routeLabel built, or the name of a `--menu` item.
  */
-const ROUTE_TEXT = /[/?#]/;
-const labelOf = (route) => (ROUTE_TEXT.test(route) ? routeLabel(route) : route);
+const ROUTE_FORM = 'label';
+
+/**
+ * A baseline whose routes are labels. A report that says so is compared as
+ * it stands. A report without the field was written before it: each of its
+ * routes stands as `--routes` gave it and is labelled here, once. Such a
+ * report does not say whether it is a menu run's, whose names are no routes:
+ * it is when it shares a name with the menu of this run. A state with a
+ * `check` (the DESIGN.md contrast) has no route either.
+ *
+ * @param {any} baseline the parsed findings.json
+ * @param {string[]} menus the `--menu` names of this run
+ * @returns {any}
+ * @throws {Error} on a form this runner does not know
+ */
+export function labelledBaseline(baseline, menus) {
+  const form = baseline?.routeForm;
+  if (form === ROUTE_FORM) return baseline;
+  if (form !== undefined) {
+    throw new Error(`"routeForm" is ${JSON.stringify(form)}, and this runner reads only "${ROUTE_FORM}"`);
+  }
+  if (!Array.isArray(baseline?.states)) return baseline;
+  const isRoute = (state) => !state.check && typeof state.route === 'string';
+  if (baseline.states.some((state) => isRoute(state) && menus.includes(state.route))) return baseline;
+  return {
+    ...baseline,
+    states: baseline.states.map((state) => (isRoute(state) ? { ...state, route: routeLabel(state.route) } : state)),
+  };
+}
 
 /**
  * @typedef {{route: string, theme: string, width?: number, probedWidth?: number, check?: string,
@@ -185,6 +205,7 @@ export function buildReport(meta, states) {
     generatedAt: new Date().toISOString(),
     baseUrl: meta.baseUrl,
     themeKey: meta.themeKey,
+    routeForm: ROUTE_FORM,
     summary: {
       statesRun: states.length,
       statesClean,
@@ -216,7 +237,7 @@ function keyWidth(state) {
 /** `route theme widthpx`, or `route theme` for a state with no key width. @param {StateResult} state */
 function stateLabel(state) {
   const width = keyWidth(state);
-  return `${labelOf(state.route)} ${state.theme}` + (width === null ? '' : ` ${width}px`);
+  return `${state.route} ${state.theme}` + (width === null ? '' : ` ${width}px`);
 }
 
 /**
@@ -287,7 +308,7 @@ export function normalizeGeneratedIds(target) {
  * Identity of a finding across runs: the render state plus rule id plus
  * target locator. The detail string is deliberately excluded - it carries
  * measured pixels that jitter between runs and would make every finding
- * look new.
+ * look new - and so is the console text, which any run prints its own way.
  *
  * @param {StateResult} state
  * @param {{id?: string, target?: string}} finding
@@ -295,10 +316,7 @@ export function normalizeGeneratedIds(target) {
 function findingKey(state, finding) {
   return JSON.stringify([
     state.check ?? 'sweep',
-    // The key always goes through routeLabel: a baseline route without a
-    // path (`?v=a`) holds no `/`, and only the label of it can match the
-    // state it was swept under.
-    routeLabel(state.route),
+    state.route,
     state.theme,
     keyWidth(state),
     finding.id ?? 'unknown-rule',
@@ -313,10 +331,7 @@ function findingKey(state, finding) {
  * @param {{check?: string, route: string, theme: string, width?: number}} state
  */
 function stateKey(state) {
-  // The key always goes through routeLabel, the way the label was decided
-  // once for the state (runner/config.mjs): a menu label is compared equal
-  // to itself, and a baseline route without a path still reaches its label.
-  return JSON.stringify([state.check ?? 'sweep', routeLabel(state.route), state.theme, keyWidth(state)]);
+  return JSON.stringify([state.check ?? 'sweep', state.route, state.theme, keyWidth(state)]);
 }
 
 /**
@@ -339,7 +354,7 @@ function diffEntry({ state, finding }) {
   const width = keyWidth(state);
   return {
     ...(state.check ? { check: state.check } : {}),
-    route: labelOf(state.route),
+    route: state.route,
     theme: state.theme,
     ...(width === null ? {} : { width }),
     id: finding.id ?? 'unknown-rule',
@@ -381,6 +396,7 @@ function completedStates(report) {
  * lived in was re-observed without it.
  *
  * @param {{states?: StateResult[]}} baseline a prior buildReport() result
+ *   (labelledBaseline)
  * @param {{states?: StateResult[]}} current
  */
 export function diffReports(baseline, current) {
@@ -517,11 +533,7 @@ export function summaryLines(report, diff) {
   for (const [gate, count] of Object.entries(s.byGate ?? {})) {
     lines.push(`  gate ${gate}: ${count}`);
   }
-  // The waiver lines quote the person's own waiver file, whose `screen`
-  // values can carry a login or a query: the printed line is cleaned by the
-  // one cutter. The report keeps the section as the file gives it, since the
-  // file itself is the record of the waivers.
-  lines.push(...waiverLines(report.waivers).map((line) => withoutAddressSecrets(line)));
+  lines.push(...waiverLines(report.waivers));
   for (const state of report.states) {
     if (state.environmentError) {
       lines.push(`  ENVIRONMENT ${stateLabel(state)}: ${state.environmentError}`);

@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { keptQuery, withoutAddressSecrets, withoutLogins } from './cdp.mjs';
+import { withoutAddressSecrets, withoutLogins } from './cdp.mjs';
 import { SHELL_THEME_KEY, STUDIO_THEME_KEY } from './theme.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -306,74 +306,58 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
   return config.serverCwd || env.INIT_CWD || cwd;
 }
 
-/** The first `?` or `#` of an address: where its query or fragment begins. */
-const QUERY_OR_FRAGMENT = /[?#]/;
-/** The digest mark a label carries when the cut removed something. */
-const LABEL_MARK = / \[[0-9a-f]{8}\]$/;
+/** A screen name of the router's grammar. */
+const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
+/** The end of a route that reads like the mark a cut label carries. */
+const ENDS_LIKE_A_MARK = / \[[0-9a-f]{8}\]$/;
 
 /**
- * The label a route is printed and stored under: one identity per route. The
- * label is the address without its login, its query and its fragment, cut by
- * the structure of the route alone - its first `?`, then its first `#` - and
- * never by a scan for addresses in a text, so a quote or a space in a query
- * value ends nothing. A screen's own name stays in the label, as before
- * (runner/cdp.mjs keptQuery), so `/?screen=orders` keeps its label whole.
+ * The label a route is printed, stored and compared under. It is built once,
+ * from the route's own structure: the path without a login, then
+ * `?screen=<name>` when the query's `screen` entry (the first one, up to its
+ * `;`, as the router reads it) is a screen name, then ` [xxxxxxxx]` when
+ * anything was cut.
  *
- * When the cut removed something (a token, a fragment, a login beside a
- * query), the label ends with ` [xxxxxxxx]`: the first 8 hex digits of the
- * SHA-256 of the part the cut took away, exactly as the route gave it. Two
- * routes that differ only behind their first `?` or `#` keep two labels this
- * way, and the same route keeps one label whatever the order of `--routes`.
- * The mark is a digest: it holds no value, and a short guessable value could
- * still be confirmed by someone who tries values against it. A route with
- * nothing cut keeps the label it always had, with no mark.
+ * The mark is the first 8 hex digits of the SHA-256 of the exact text the
+ * cut took away, login included, so two routes that differ only in what a
+ * label may not show keep two labels. It holds no value, but a short
+ * guessable value can be confirmed against it. A route that itself ends in
+ * the shape of a mark carries one too, so it never equals another route's
+ * label. A label is no route: it is not given to this function again.
  *
- * A label given back to this function comes out unchanged: its digest mark
- * is recognised, so a waiver may name the printed label and a baseline's
- * stored label reads back as itself. A text is a label only when what stands
- * before the mark is itself unchanged by this function; anything else is a
- * route and is cut like any route, so a route that merely ends in the mark
- * shape keeps no text a cut should have taken.
- *
- * @param {string} route the route or label as it was given or printed
+ * @param {string} route the route as it was given
+ * @returns {string}
  */
 export function routeLabel(route) {
-  const mark = LABEL_MARK.exec(route);
-  if (mark !== null) {
-    const before = route.slice(0, mark.index);
-    if (routeLabel(before) === before) return route;
-  }
-  const at = route.search(QUERY_OR_FRAGMENT);
-  if (at === -1) return withoutLogins(route);
-  const head = route.slice(0, at);
-  const cut = route.slice(at);
-  const label = `${withoutLogins(head)}${keptQuery(cut)}`;
-  if (label === route) return route;
-  const digest = createHash('sha256').update(cut).digest('hex').slice(0, 8);
-  return `${label} [${digest}]`;
+  const [head] = route.split(/[?#]/, 1);
+  const rest = route.slice(head.length);
+  const [query] = rest.split('#', 1);
+  const screen = query.slice(1).split('&').find((entry) => entry.startsWith('screen='));
+  const name = screen?.slice('screen='.length).split(';')[0] ?? '';
+  const logins = [];
+  const label = withoutLogins(head, logins) + (SCREEN_NAME.test(name) ? `?screen=${name}` : '');
+  if (label === route && !ENDS_LIKE_A_MARK.test(route)) return label;
+  const cut = logins.join('') + rest;
+  return `${label} [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
 }
 
 /**
  * Expand the verification matrix in sweep order: per route, per theme
  * (each theme change loads the page again), per width (cheap resize innermost).
- * Each state carries the label its route is printed and stored under, decided
- * once by `routeLabel`: one identity per route, so two routes that differ
- * only behind their first `?` or `#` keep two labels, and two identical
- * routes are the same state twice.
+ * Every `--routes` entry gets its label here, once; a `--menu` name is no
+ * route and is its own label, whatever it holds.
  *
- * @param {{routes: string[], themes: string[], widths: number[]}} config
+ * @param {{routes: string[], menus?: string[], themes: string[], widths: number[]}} config
+ * @returns {Array<{route: string, label: string, theme: string, width: number}>}
  */
-export function expandMatrix(config) {
-  const states = [];
-  config.routes.forEach((route) => {
-    const label = routeLabel(route);
-    for (const theme of config.themes) {
-      for (const width of config.widths) {
-        states.push({ route, label, theme, width });
-      }
-    }
-  });
-  return states;
+export function expandMatrix({ routes, menus = [], themes, widths }) {
+  const screens =
+    menus.length > 0
+      ? menus.map((name) => ({ route: name, label: name }))
+      : routes.map((route) => ({ route, label: routeLabel(route) }));
+  return screens.flatMap((screen) =>
+    themes.flatMap((theme) => widths.map((width) => ({ ...screen, theme, width }))),
+  );
 }
 
 /** @param {string} route */

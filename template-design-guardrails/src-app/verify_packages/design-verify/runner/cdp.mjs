@@ -60,27 +60,6 @@ export function withoutLogins(address, removed) {
   }
 }
 
-const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
-const SCREEN_ENTRY = /(?:^|[?&])screen=([^&#\s"'<>]*)/;
-const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
-
-/**
- * What the cut leaves where the query of one run stood: `?screen=<name>`
- * when the removed part holds a screen entry whose value is a name of the
- * router's grammar (up to the entry's first `;`), the run's trailing stack
- * position with line and column and its closing `)` in every case, else
- * nothing.
- *
- * @param {string} removed the part of the run the cut takes away
- * @returns {string}
- */
-export function keptQuery(removed) {
-  const screen = SCREEN_ENTRY.exec(removed);
-  const name = screen === null ? '' : screen[1].split(';')[0];
-  const tail = FRAME_TAIL.exec(removed)?.[0] ?? '';
-  return (SCREEN_NAME.test(name) ? `?screen=${name}` : '') + tail;
-}
-
 /**
  * Where the first query or fragment of a line starts: a `?` or `#` before a
  * character other than white space, in a run that already holds a `/`; or, in

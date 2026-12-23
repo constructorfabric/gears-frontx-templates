@@ -62,6 +62,15 @@ describe('parseWaivers', () => {
     expect(() => parse([entry({ until: 'next week' })])).toThrow(/YYYY-MM-DD/);
   });
 
+  // The error names the entry and the label of its route, never the value.
+  it('prints no query of a padded route', () => {
+    for (const route of ['/x?token=MADEUP ', ' /x?token=MADEUP', '//u:MADEUP@h/x ']) {
+      const run = () => parse([entry(), entry({ screen: { route } })]);
+      expect(run).toThrow(/^design-waivers\.json: waivers\[1\]: screen\.route " ?\/(\/h\/)?x ? \[[0-9a-f]{8}\]" has leading or trailing whitespace$/);
+      expect(run).not.toThrow(/MADEUP/);
+    }
+  });
+
   it.each(['2026-13-01', '2026-02-30', '2026-00-10', '2026-04-31'])(
     'rejects the out-of-range until %s as a waiver error naming the entry',
     (until) => {
@@ -180,6 +189,14 @@ describe('applyWaivers and the report section', () => {
     expect(coversRendered('route')(marked, state)).toBe(true);
     expect(coversRendered('route')(clean, state)).toBe(false);
     expect(coversRendered('route')(full, { route: '/?screen=orders' })).toBe(false);
+    // The report prints the label of either entry: a value that is a label of
+    // the run stands as it is, and is not labelled a second time.
+    const section = waiverReport(
+      { file: 'design-waivers.json', waivers: [full, clean, marked] },
+      { mode: 'route', gates: ['SYS-001'], exercised: [state.route] },
+    );
+    expect(section?.unused.map((w) => w.screen.route)).toEqual([state.route, state.route]);
+    expect(section?.notApplicable.map((w) => w.needs)).toEqual(['needs --routes /?screen=orders']);
   });
 
   // One identity per route: two routes that differ only behind their first

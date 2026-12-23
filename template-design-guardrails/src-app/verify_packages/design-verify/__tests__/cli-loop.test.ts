@@ -32,7 +32,8 @@ type Page = {
   refuseThemeReadAt?: number;
   /** The 0-based count of the setWidth command the browser refuses. */
   failWidthAt?: number;
-  prints?: string;
+  /** The console errors the page prints at its load. */
+  prints?: string | string[];
 };
 
 // A DOM good enough for SCREEN_STATE_EXPRESSION on the page of a screen that
@@ -306,11 +307,11 @@ describe('cli main: the state loop over a scripted page', () => {
    */
   async function run(
     args: string[],
-    read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number; widths: number; themeReads: number }) => Page,
+    read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number; widths: number; themeReads: number; url: string }) => Page,
     testId: string | null = 'menu-item-orders',
     clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
     baseUrl = 'http://app/',
-    sweep: Array<{ id: string }> = [],
+    sweep: Array<{ id: string; target?: string }> = [],
   ) {
     const SWEEP = sweep;
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-'));
@@ -332,6 +333,7 @@ describe('cli main: the state loop over a scripted page', () => {
     let width = 0;
     let widthAt = 0;
     let search = '';
+    let url = '';
     let seeded: string | null = null;
     let loadedAfterSeed = false;
     // What the page has been through when the page is asked what it shows.
@@ -342,6 +344,7 @@ describe('cli main: the state loop over a scripted page', () => {
       reads: calls.reads,
       widths: calls.widths.length,
       themeReads: calls.themeReads,
+      url,
     });
     class FakePage {
       onopen?: () => void;
@@ -408,6 +411,7 @@ describe('cli main: the state loop over a scripted page', () => {
             calls.loads += 1;
             loadedAfterSeed = seeded !== null;
             search = new URL(params.url).search;
+            url = params.url;
           }
         }
         if (method === 'Emulation.setDeviceMetricsOverride') {
@@ -476,7 +480,7 @@ describe('cli main: the state loop over a scripted page', () => {
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
             const page = read(calls.loads, 0, at());
-            if (page.prints) this.say('error', page.prints);
+            for (const line of [page.prints ?? []].flat()) this.say('error', line);
             this.say('log', '[design-defects] clean');
           }
           const reply =
@@ -490,19 +494,23 @@ describe('cli main: the state loop over a scripted page', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A spy set twice in one test is the same spy: each run reads its own lines.
+    for (const spy of [log, warn, error]) spy.mockClear();
     const code = await main([
       '--url', baseUrl, '--cdp-url', 'http://chrome', '--out', out,
       '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
       ...args,
     ]);
-    const raw = fs.readFileSync(path.join(out, 'findings.json'), 'utf8');
-    const report = JSON.parse(raw);
+    // A run refused before its first page writes no report.
+    const file = path.join(out, 'findings.json');
+    const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const report = raw === '' ? { states: [] } : JSON.parse(raw);
     // Everything the runner printed: log, warn and error, in call order.
     const printed = [log, warn, error]
       .flatMap((spy) => spy.mock.calls.flat())
       .map(String)
       .join('\n');
-    return { code, calls, states: report.states, logged: printed, raw };
+    return { code, calls, states: report.states, logged: printed, raw, report, file };
   }
 
   it('reuses one load for every width, and each state carries that load\'s console lines', async () => {
@@ -1618,47 +1626,226 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(only.findings?.map((f) => f.id)).toEqual(['control-height-mismatch']);
   });
 
-  // A findings.json written before the labels, with the route's full query,
-  // still compares equal: the diff labels the route on both sides, so the
-  // finding the baseline held is resolved where the state ran again, never
-  // unverified or new. The baseline of one route never hides the finding of
-  // another: it comes back as new and gates.
-  it('compares an old baseline that holds the route with its full query, and keeps other routes new', async () => {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-old-baseline-'));
-    dirs.push(out);
-    const baselinePath = path.join(out, 'old.json');
-    fs.writeFileSync(
-      baselinePath,
-      JSON.stringify({
-        states: [
-          {
-            route: '/?screen=orders&tab=a',
-            theme: 'light',
-            width: 1440,
-            findings: [{ id: 'control-height-mismatch' }],
-          },
-        ],
-      }),
-    );
-    const { code, raw } = await run(
-      [
-        '--routes', '/?screen=orders&tab=a,/?screen=orders&tab=b', '--widths', '1440',
-        '--baseline', baselinePath, '--fail-on-findings',
-      ],
-      () => ({ mounted: 'orders' }),
+  // One table drives every check of a route's label: a value that stands in a
+  // query, alone and behind a kept screen name, and the pieces of it that may
+  // appear nowhere. `--routes` splits at commas, so no value holds one.
+  const VALUES: Array<[value: string, pieces: string[]]> = [
+    ['10:30:00', ['10:30', '30:00']],
+    ['2026-01-01T10:30:00', ['2026-01', 'T10', '30:00']],
+    ['MADEUP:1234:5678', ['MADEUP', '1234', '5678']],
+    ["ab'MADEUP", ["ab'", 'MADEUP']],
+    ['"MADEUP x"', ['MADEUP', ' x"']],
+    ['\\"MADEUP\\"', ['MADEUP']],
+    ['MADE UP', ['MADE', ' UP']],
+    ['MADE#UP', ['MADE', '#UP']],
+    ['MADE?UP', ['MADE', '?UP']],
+    ['MADE%3DUP%26x', ['MADE', '%3D', 'UP%26']],
+    ['', []],
+  ];
+  const ROUTES: Array<[route: string, pieces: string[]]> = [
+    ...VALUES.flatMap(([value, pieces]): Array<[string, string[]]> => [
+      [`/?q=${value}`, [...pieces, 'q=']],
+      [`/?screen=orders&q=${value}`, [...pieces, 'q=']],
+    ]),
+    ['/?screen=orders&screen=MADEUP', ['MADEUP']],
+    ['/?screen=MADEUP&screen=orders', ['MADEUP']],
+    ['//u:MADEUP@h/x', ['MADEUP', 'u:']],
+  ];
+  /** Another route whose value alone differs. */
+  const otherValue = (route: string) => (route.includes('@') ? route.replace('@', 'z@') : `${route}z`);
+
+  /** The findings.json the runner wrote for ROUTES and for a menu run before its routes were labels. */
+  const published = () =>
+    JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'published-findings.json'), 'utf8')) as Record<
+      'route' | 'menu',
+      { routeForm?: string; states: Array<{ route: string }> }
+    >;
+  const FINDING = [{ id: 'control-height-mismatch', target: 'div.row' }];
+  const jsonFile = (value: unknown) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-input-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'input.json');
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return file;
+  };
+  const waiverFile = (route: string) =>
+    jsonFile({ waivers: [{ gate: 'LAY-005', screen: { route }, reason: 'On purpose.' }] });
+  /** One width of each route, with one finding each; a route with a path of its own is a page without the shell. */
+  const sweepRoutes = (routes: string[], args: string[] = [], findings = FINDING) =>
+    run(
+      ['--routes', routes.join(','), '--widths', '1440', ...args],
+      (_load, _width, { url }) => (url.includes('@h/x') ? { mounted: null, container: false } : { mounted: 'orders' }),
       'menu-item-orders',
       undefined,
       'http://app/',
-      [{ id: 'control-height-mismatch' }],
+      findings,
     );
-    const comparison = JSON.parse(raw).baselineComparison;
-    // The finding of the first tab is known; the finding of the second tab is
-    // new - the baseline of one route hides nothing of the other.
-    expect(comparison.new).toHaveLength(1);
-    expect(comparison.new[0].route).toBe('/?screen=orders [68592377]');
-    expect(comparison.resolved).toEqual([]);
-    expect(comparison.unverified).toEqual([]);
-    expect(comparison.carriedOver).toBe(1);
-    expect(code).toBe(1);
+  /** Everything a run gave out, without the clock's own digits. */
+  const given = ({ logged, raw }: { logged: string; raw: string }) => `${logged}\n${raw.replace(/"generatedAt": .*/, '')}`;
+
+  it.each(ROUTES)('knows the route %s by its label alone, in every file and line', async (route, pieces) => {
+    const other = otherValue(route);
+    const outputs: string[] = [];
+    const sweep = async (routes: string[], args: string[] = []) => {
+      const result = await sweepRoutes(routes, args);
+      outputs.push(given(result));
+      return result;
+    };
+    const first = await sweep([route, other]);
+    expect(first.code).toBe(0);
+    const [label, otherLabel] = first.states.map((s: { route: string }) => s.route);
+    expect(label).not.toBe(otherLabel);
+
+    // The report reads back as a baseline, whatever the order of --routes.
+    const again = await sweep([other, route], ['--baseline', first.file, '--fail-on-findings']);
+    expect(again.states.map((s: { route: string }) => s.route)).toEqual([otherLabel, label]);
+    expect(again.report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: 2 });
+    expect(again.code).toBe(0);
+
+    // A report from before the labels holds the route as it was given: it
+    // matches this route and hides nothing of the other.
+    const old = published().route;
+    const baseline = jsonFile({ ...old, states: old.states.filter((s) => s.route === route) });
+    const later = await sweep([route, other], ['--baseline', baseline, '--fail-on-findings']);
+    expect(later.report.baselineComparison).toMatchObject({ resolved: [], unverified: [], carriedOver: 1 });
+    expect(later.report.baselineComparison.new.map((f: { route: string }) => f.route)).toEqual([otherLabel]);
+    expect(later.code).toBe(1);
+
+    // A waiver names the route as it was given, or the printed label.
+    for (const value of [route, label]) {
+      const waived = await sweep([route, other], ['--waivers', waiverFile(value)]);
+      expect(waived.states.map((s: { waived?: unknown[] }) => s.waived?.length ?? 0)).toEqual([1, 0]);
+      expect(waived.report.waivers).toMatchObject({ applied: 1, unused: [], notApplicable: [] });
+    }
+    // A waiver whose route is not in the run is named by its label.
+    const absent = await sweep([other], ['--waivers', waiverFile(route)]);
+    expect(absent.logged).toContain(`(route ${label}): not applicable to this run (needs --routes ${label})`);
+
+    const padded = await sweep([route], ['--waivers', waiverFile(`${route} `)]);
+    expect(padded.code).toBe(2);
+    expect(padded.logged).toMatch(/waivers\[0\]: screen\.route .* has leading or trailing whitespace/);
+
+    for (const output of outputs) for (const piece of pieces) expect(output).not.toContain(piece);
+  });
+
+  it('carries over the whole report the runner wrote before its routes were labels', async () => {
+    const routes = published().route.states.filter((s) => s.route !== 'DESIGN.md').map((s) => s.route);
+    expect(routes).toEqual([...ROUTES.map(([route]) => route), '/?screen=orders']);
+    const { code, states, report, logged, raw } = await sweepRoutes(routes, [
+      '--baseline', jsonFile(published().route), '--fail-on-findings',
+    ]);
+    expect(new Set(states.map((s: { route: string }) => s.route)).size).toBe(routes.length);
+    expect(report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: routes.length });
+    expect(code).toBe(0);
+    expect(given({ logged, raw })).not.toMatch(/MADE|q=/);
+  });
+
+  // findings.json says that its routes are labels, and a form this runner
+  // does not know is refused before any page is loaded.
+  it('names the form of its routes in findings.json and refuses a baseline of another form', async () => {
+    const { report } = await sweepRoutes(['/?screen=orders&q=1']);
+    expect(report.routeForm).toBe('label');
+    for (const routeForm of ['address', null, 1]) {
+      const { code, logged, calls } = await sweepRoutes(['/'], ['--baseline', jsonFile({ ...report, routeForm })]);
+      expect(code).toBe(2);
+      expect(logged).toContain(`"routeForm" is ${JSON.stringify(routeForm)}, and this runner reads only "label"`);
+      expect(calls.loads).toBe(0);
+    }
+  });
+
+  // A menu name is no route: whatever it holds, it stays as it is in the
+  // page's line, the report and the comparison, also from a report written
+  // before the field that names the form of the routes.
+  it('keeps the names of a menu run as they are, from an old baseline too', async () => {
+    const names = ["What's new?", 'Orders #1', 'a//b'];
+    const items = names.map((textContent) => ({
+      textContent, querySelector: () => null, click() {}, getAttribute: () => 'menu-item-orders',
+    }));
+    const sweepMenu = (menus: string[], args: string[] = []) =>
+      run(
+        ['--menu', menus.join(','), '--widths', '1440', ...args],
+        () => ({ mounted: 'orders' }), 'menu-item-orders', { document: { querySelectorAll: () => items } }, 'http://app/', FINDING,
+      );
+    const first = await sweepMenu(names);
+    expect(first.states.map((s: { route: string }) => s.route)).toEqual(names);
+    for (const name of names) expect(first.logged).toContain(`design-verify: ${name} light 1440px - 1 finding(s)`);
+    for (const baseline of [first.file, jsonFile(published().menu)]) {
+      const again = await sweepMenu(names, ['--baseline', baseline]);
+      expect(again.report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: 3 });
+      const fewer = await sweepMenu(['a//b'], ['--baseline', baseline]);
+      expect(fewer.logged).toContain("UNVERIFIED What's new? light 1440px");
+      expect(fewer.logged).toContain('UNVERIFIED Orders #1 light 1440px');
+      expect(fewer.report.baselineComparison.unverified.map((f: { route: string }) => f.route)).toEqual(names.slice(0, 2));
+    }
+    // An old report that shares no name with the menu holds routes, and a
+    // waiver for a route is named by its label in a menu run as well.
+    const crossed = await sweepMenu(['a//b'], [
+      '--baseline', jsonFile(published().route), '--waivers', waiverFile('/x?token=MADEUP'),
+    ]);
+    expect(crossed.logged).toContain('UNVERIFIED /?screen=orders light 1440px');
+    expect(crossed.logged).toMatch(/\(route \/x \[[0-9a-f]{8}\]\): not applicable to this run \(needs route mode/);
+    expect(given(crossed)).not.toMatch(/MADE|q=/);
+  });
+
+  // A finished line of the runner is printed as it is: the waiver's label and
+  // the words behind it stay.
+  it('prints the waiver lines whole', async () => {
+    const { logged } = await sweepRoutes(['/?screen=healthy'], ['--waivers', waiverFile('/?screen=healthy')], []);
+    expect(logged).toContain('  UNUSED WAIVER #0 LAY-005 (route /?screen=healthy): matched no finding in this run');
+  });
+
+  // An input file the parser refuses is named with the place of the error:
+  // the parser's own words quote the text around it, which can hold a route.
+  it.each(['--waivers', '--baseline'])('prints nothing of a %s file that is not JSON', async (flag) => {
+    for (const text of ['{"route":/x?token=MADEUP}', '{"route":"/x?token=MADEUP" "a"}', 'MADEUP', '{"route":"MADEUP']) {
+      const { code, logged } = await sweepRoutes(['/'], [flag, jsonFile(text)]);
+      expect(code).toBe(2);
+      expect(logged).toContain('input.json could not be read: it is not valid JSON');
+      expect(logged).not.toContain('MADEUP');
+    }
+  });
+
+  // The console text a page prints is no part of a finding's identity.
+  it('carries a finding over between two runs whose console text differs', async () => {
+    const sweep = (prints: string, args: string[] = []) =>
+      run(['--routes', '/?screen=orders', '--widths', '1440', ...args], () => ({ mounted: 'orders', prints }), undefined, undefined, undefined, FINDING);
+    const first = await sweep('GET /a?t=1 failed');
+    const { code, report } = await sweep('something else', ['--baseline', first.file, '--fail-on-findings']);
+    expect(report.states[0].consoleLines).not.toEqual(first.states[0].consoleLines);
+    expect(report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: 1 });
+    expect(code).toBe(0);
+  });
+
+  // Every value of the table in a line the page prints, in quotes of each
+  // kind and bare: the line loses everything from the query on.
+  it.each([...VALUES, ['MADEUP&screen=MADEUP', ['MADEUP']] as [string, string[]]])(
+    'prints and stores nothing of the value %s a console line carries',
+    async (value, pieces) => {
+      const quoted = ["'", '"', '`'].map((quote) => `GET ${quote}/api?q=${value}${quote} failed`);
+      const bare = [`GET /api?q=${value} failed`, `at ?q=${value}`, `{"url":"/api?q=${value}"}`];
+      const login = 'to //u:MADEUP@h/x now';
+      // The first width fails behind the first two loads, the second behind its own two.
+      const { logged, raw } = await run(['--routes', '/?screen=orders', '--widths', '1440,768'], (load) => ({
+        mounted: null, prints: load <= 2 ? quoted : [login, ...bare],
+      }));
+      expect(logged).toContain("page errors: error: GET '/api[cut] | error: GET \"/api[cut] | error: GET `/api[cut]");
+      expect(logged).toContain('page errors: error: GET /api[cut] | error: at [cut] | error: {"url":"/api[cut]');
+      expect(raw).toContain('to //h/x now');
+      for (const piece of [...pieces, 'q=', 'u:MADEUP']) expect(given({ logged, raw })).not.toContain(piece);
+    },
+  );
+
+  // The cause of a failed screen is found in the line as the page printed it,
+  // also when an address stands in the words before it, and is cut only in
+  // the message.
+  it('finds the cause of a failed screen in the raw line and cuts it in the message', async () => {
+    const { states, logged, raw } = await run(['--routes', '/?screen=orders', '--widths', '1440'], () => ({
+      mounted: null,
+      failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' },
+      prints: 'on /a?t=MADEUP [MFE Bootstrap] Failed to load screen orders: no module http://h/o.js?sig=MADEUP here',
+    }));
+    expect(states[0].environmentError).toBe('screen failed to load (mount, orders): no module http://h/o.js[cut]');
+    expect(states[0].consoleLines).toContain('error: on /a[cut]');
+    expect(logged + raw).not.toContain('MADEUP');
   });
 });

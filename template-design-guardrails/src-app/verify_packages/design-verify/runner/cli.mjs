@@ -41,6 +41,7 @@ import {
   diffReports,
   exitCode,
   gateLookup,
+  labelledBaseline,
   measuredScreens,
   pageErrorsSuffix,
   printable,
@@ -50,7 +51,7 @@ import {
 import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
 import { contrastPairs, contrastState, contrastThemeTracker, ContrastInputError, probeExpression } from './contrast.mjs';
-import { coversRendered, loadWaivers, waiverReport, WaiverError } from './waivers.mjs';
+import { coversRendered, loadWaivers, readFailure, waiverReport, WaiverError } from './waivers.mjs';
 import { NO_SHELL_GRACE_MS, SCREEN_STATE_EXPRESSION, menuRequest, screenRequest, screenVerdict } from './screen.mjs';
 
 const SWEEP_LINE = /\[design-defects\]/;
@@ -412,6 +413,11 @@ export async function main(argv = process.argv.slice(2)) {
   const config = resolvePaths(parsed.config, root);
   const mode = config.menus.length > 0 ? 'menu' : 'route';
   const menuMode = mode === 'menu';
+  // The matrix decides the labels (runner/config.mjs) and holds the route
+  // as given: the navigation and the screen request read the screen name
+  // from it, and the report, the findings.json and the screenshots carry the
+  // label alone.
+  const matrix = expandMatrix(config);
   // The base address as it is printed and stored; the navigation itself keeps
   // the address as given.
   const shownUrl = shownAddress(config.url);
@@ -447,11 +453,6 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`design-verify: ${error.message}`);
     return 2;
   }
-  // The matrix decides the labels (runner/config.mjs) and holds the route
-  // as given: the navigation and the screen request read the screen name
-  // from it, and the report, the findings.json and the screenshots carry the
-  // label alone.
-  const matrix = expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes });
   const coversState = coversRendered(mode);
   const themeTracker = contrastThemeTracker(pairs ? config.themes : []);
 
@@ -460,11 +461,10 @@ export async function main(argv = process.argv.slice(2)) {
   let baselineReport;
   if (config.baseline) {
     try {
-      baselineReport = JSON.parse(fs.readFileSync(config.baseline, 'utf8'));
+      baselineReport = labelledBaseline(JSON.parse(fs.readFileSync(config.baseline, 'utf8')), config.menus);
     } catch (error) {
       console.error(
-        `design-verify: --baseline ${config.baseline} could not be read: ` +
-          `${error instanceof Error ? error.message : String(error)}`,
+        `design-verify: --baseline ${config.baseline} could not be read: ${readFailure(error)}`,
       );
       return 2;
     }
@@ -752,10 +752,8 @@ export async function main(argv = process.argv.slice(2)) {
     for (const state of matrix) {
       // `route` stays the address as the person gave it: the navigation and
       // the screen request read the screen name from it. `label` is what the
-      // state prints and stores (runner/config.mjs decided it once); a menu
-      // label is no address and is shown as given.
-      const { route, theme, width } = state;
-      const label = menuMode ? route : state.label;
+      // state prints and stores (runner/config.mjs decided it once).
+      const { route, label, theme, width } = state;
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route: label, theme, width };
@@ -1070,7 +1068,7 @@ export async function main(argv = process.argv.slice(2)) {
           // The routes the run was asked to sweep, as the labels the matrix
           // gave them: every state the run was asked for is named the way the
           // report names it, a state the run never reached included.
-          requested: menuMode ? config.menus : [...new Set(matrix.map((s) => s.label))],
+          requested: matrix.map((s) => s.label),
         }),
       },
       states,
