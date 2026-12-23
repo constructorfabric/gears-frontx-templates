@@ -127,7 +127,8 @@ each step names the concrete command or file template-mfe ships.
      (`--routes "/?screen=<slug>"`, the route without its leading slash: for
      the slug `files` with the route `/files` the address is `/?screen=files`,
      never `/?screen=/files`), never by the bare route value, which
-     leaves the content area empty and reads as clean, and review the screenshots it
+     leaves the content area empty and is reported as an environment failure
+     (exit 2), and review the screenshots it
      produces: the same closing pass `add-mfe-packages-parallel.md` requires. When no such bundle is installed, complete a manual visual
      review instead — look at the rendered screen at its target widths and
      themes and check layout alignment, overflow, and each visual state —

@@ -145,8 +145,8 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 - Navigation flag: reach each screen by its menu label (`--menu "A,B"`, the
   user's path) or by its composed address (`--routes "/?screen=orders"`).
   Never pass the bare route value (`/orders`) or an address that names no
-  registered screen: the shell leaves the content area empty and the sweep
-  reads as clean.
+  registered screen: the shell leaves the content area empty and the runner
+  reports an environment failure (exit 2).
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
