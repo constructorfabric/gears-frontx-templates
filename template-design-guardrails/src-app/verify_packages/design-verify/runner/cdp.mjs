@@ -23,11 +23,14 @@
 // follows, goes too, with or without a scheme.
 //
 // A run with no `/` at all is a query, not ordinary text, when it opens a
-// query entry from its first `?` or `#` (`?name=`), or when it holds a
-// joined one (`&name=`); the query goes the way an address's goes. A page
-// that logs `location.search` prints its query without a slash, so without
-// this the token stayed in the line. Text that holds no query entry stays:
-// `why?`, `#fff`, `a=b`, `x&y`, `Error #12`.
+// query entry from its first `?` or `#`, or when it holds a joined one
+// (`&name=`); the query goes the way an address's goes. A page that logs
+// `location.search` prints its query without a slash, and a page that logs
+// `location.hash` prints its fragment alone, so without this the token stayed
+// in the line. A name the `#` opens is a fragment entry (`HASH_ENTRY`), not a
+// query entry: `QUERY_ENTRY` stays the query's own rule. Text that holds no
+// entry behind its first `?` or `#` and no joined one stays: `why?`, `#fff`,
+// `a=b`, `x&y`, `Error #12`.
 //
 // The space takes a query value apart into runs, so after a run whose query
 // was cut, everything on the same line up to and including the last run that
@@ -48,6 +51,8 @@ const FIRST_QUERY_OR_HASH = /[?#]/;
 const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
 /** A query entry: a name, its `=`, opened by the query's own `?` or by `&`. */
 const QUERY_ENTRY = /(?:^|[?&])[^\s"'<>&=#]+=/;
+/** A fragment entry: a name, its `=`, opened by the `#` of a fragment. */
+const HASH_ENTRY = /#[^\s"'<>&=#]+=/;
 /** A query entry that joins a previous one: `&name=`. */
 const NEXT_QUERY_ENTRY = /&[^\s"'<>&=#]+=/;
 /** The screen entry of a query: its value runs to the next `&`, the `#` or the run's end. */
@@ -103,9 +108,10 @@ function keptQuery(removed) {
 /**
  * One run of a line, cleaned. A run that holds a `/` is an address: its
  * query, hash and login go, its path stays. A run without a `/` loses its
- * query only when it reads as one: a query entry from its first `?` or `#`,
- * or a joined `&name=` entry anywhere, with the whole run as the query when
- * no `?` or `#` stands before it. Text without a query entry stays.
+ * query only when it reads as one: a query entry from its first `?`, a
+ * fragment entry from its first `#`, or a joined `&name=` entry anywhere,
+ * with the whole run as the query when no `?` or `#` stands before it. Text
+ * without an entry stays.
  *
  * @param {string} run
  * @returns {{text: string, queryCut: boolean}} what stays of the run, and
@@ -122,7 +128,11 @@ function cleanRun(run) {
       return { text: keptQuery(run), queryCut: true };
     }
     const removed = run.slice(mark);
-    if (!QUERY_ENTRY.test(removed) && !NEXT_QUERY_ENTRY.test(run)) return { text: run, queryCut: false };
+    // A name a `#` opens is a fragment entry (`HASH_ENTRY`), not a query
+    // entry: `QUERY_ENTRY` stays the query's own rule.
+    if (!QUERY_ENTRY.test(removed) && !HASH_ENTRY.test(removed) && !NEXT_QUERY_ENTRY.test(run)) {
+      return { text: run, queryCut: false };
+    }
     return { text: run.slice(0, mark) + keptQuery(removed), queryCut: true };
   }
   if (mark === -1) return { text: withoutLogins(run), queryCut: false };

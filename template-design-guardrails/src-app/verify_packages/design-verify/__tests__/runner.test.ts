@@ -1819,13 +1819,30 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('token=made-up-1&x=1')).toBe('');
     expect(withoutAddressSecrets('screen=orders&token=made-up-1')).toBe('?screen=orders');
     // Ordinary text holds no query entry: `name=` needs a `?` or `&` before
-    // the name, or an `&` before it.
+    // the name, or an `&` before it. A name a `#` opens counts too (the hash
+    // case above), so `#a=b` is cut like any fragment entry.
     expect(withoutAddressSecrets('why?')).toBe('why?');
     expect(withoutAddressSecrets('#fff')).toBe('#fff');
     expect(withoutAddressSecrets('a=b')).toBe('a=b');
     expect(withoutAddressSecrets('x&y')).toBe('x&y');
     expect(withoutAddressSecrets('Error #12')).toBe('Error #12');
-    expect(withoutAddressSecrets('#a=b')).toBe('#a=b');
+    expect(withoutAddressSecrets('#a=b')).toBe('');
+  });
+
+  // A page that logs `location.hash` prints its fragment alone, and a
+  // fragment can hold a token. A run without a `/` whose first `?` or `#`
+  // opens a `name=` entry is a query and goes whole; a name a `#` opens
+  // counts the way a name a `?` opens counts. Text with no entry behind the
+  // mark stays.
+  it('reads a run without a slash as a query when its first hash or question mark opens a query entry', () => {
+    expect(withoutAddressSecrets('#access_token=made-up-1&state=x')).toBe('');
+    expect(withoutAddressSecrets('#token=made-up-1')).toBe('');
+    expect(withoutAddressSecrets('page#token=made-up-1')).toBe('page');
+    expect(withoutAddressSecrets('#token=made-up-1&x=1')).toBe('');
+    // No entry behind the `#`: ordinary text.
+    expect(withoutAddressSecrets('#fff')).toBe('#fff');
+    expect(withoutAddressSecrets('#main')).toBe('#main');
+    expect(withoutAddressSecrets('Error #12')).toBe('Error #12');
   });
 
   // The space splits a query value into runs the address rule reads one by
