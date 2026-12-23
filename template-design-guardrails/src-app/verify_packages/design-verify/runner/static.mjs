@@ -838,7 +838,10 @@ export function checkScript(ctx, ts, text, file) {
       if (text === undefined) continue;
       let value;
       try {
-        value = csstree.parse(text, { context: 'value' });
+        // Custom properties on, like the CSS path: without it css-tree keeps
+        // a var() fallback as one Raw node, and the fallback's own literals
+        // and var() reads hide inside it.
+        value = csstree.parse(text, { context: 'value', parseCustomProperty: true });
       } catch {
         continue;
       }
@@ -879,7 +882,10 @@ export function checkScript(ctx, ts, text, file) {
       if (text !== undefined) {
         let value;
         try {
-          value = csstree.parse(text, { context: 'value' });
+          // The same parse the CSS path runs (line 715): a var() fallback
+          // comes back as a Value node the walks can read, not one Raw node
+          // that hides its literals and its var() reads.
+          value = csstree.parse(text, { context: 'value', parseCustomProperty: true });
         } catch {
           continue;
         }

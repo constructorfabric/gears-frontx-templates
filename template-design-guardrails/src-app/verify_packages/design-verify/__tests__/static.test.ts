@@ -782,6 +782,61 @@ describe('the shell transition tokens', () => {
 
 });
 
+// A var() fallback in a style object is read like one in a CSS file: the
+// fallback is a literal the source declares and the browser paints when the
+// variable is invalid at computed-value time, so the same values report in
+// both places, and a kit token as fallback names no literal anywhere.
+describe('a var() fallback in a style object', () => {
+  it('reports the same findings the same values give in a module stylesheet', async () => {
+    const { findings } = await check(
+      project({
+        'src/Fallback.tsx': [
+          'export const F = () => (',
+          "  <div style={{ transitionDelay: 'var(--x, var(--transition-slow))', color: 'var(--accent, #ff0000)' }} />",
+          ');',
+        ].join('\n'),
+        'src/Fallback.module.css':
+          '.a { transition-delay: var(--x, var(--transition-slow)); color: var(--accent, #ff0000); }',
+      }),
+    );
+    expect(found(findings)).toEqual([
+      'shell-token var(--transition-slow) in transition-delay',
+      'color #ff0000 in color',
+      // The stylesheet copy of the same two values.
+      'shell-token var(--transition-slow) in transition-delay',
+      'color #ff0000 in color',
+    ]);
+  });
+
+  it('reads a fallback behind a fallback', async () => {
+    const { findings } = await check(
+      project({
+        'src/Nested.tsx': [
+          'export const N = () => (',
+          '  <div',
+          "    style={{ padding: 'var(--a, var(--b, 64px))', transitionDelay: 'var(--a, var(--b, var(--transition-slow)))' }}",
+          '  />',
+          ');',
+        ].join('\n'),
+      }),
+    );
+    expect(found(findings)).toEqual([
+      'spacing 64px in padding',
+      'shell-token var(--transition-slow) in transition-delay',
+    ]);
+  });
+
+  it('leaves a kit token given as the fallback unreported', async () => {
+    const { findings } = await check(
+      project({
+        'src/Kit.tsx':
+          "export const K = () => <div style={{ color: 'var(--x, var(--foreground))', padding: 'var(--x, var(--space-2))' }} />;",
+      }),
+    );
+    expect(findings).toEqual([]);
+  });
+});
+
 describe('TSX and TS', () => {
   it('reports native elements, roles and anchors the kit covers, and inline style literals', async () => {
     const root = project({
