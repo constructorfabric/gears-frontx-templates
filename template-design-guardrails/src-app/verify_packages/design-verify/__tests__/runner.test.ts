@@ -2449,12 +2449,19 @@ describe('screen state', () => {
     nodeType: 1;
     /** The computed visibility, `visible` unless the test hides the element. */
     visibility?: string;
+    /** The computed background image, `none` unless the test paints one. */
+    backgroundImage?: string;
+    /** The computed content of the element's pseudo elements, by edge. */
+    pseudo?: Record<string, string>;
+    /** Whether the element is laid out at all; false is a display: none one. */
+    rendered?: boolean;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
     closest(selector: string): FakeElement | null;
     querySelectorAll(selector: string): FakeElement[];
     getBoundingClientRect(): { width: number; height: number };
+    getClientRects(): Array<{ width: number; height: number }>;
   };
 
   const matchesSelector = (node: FakeElement, selector: string): boolean => {
@@ -2511,6 +2518,10 @@ describe('screen state', () => {
         return selector === '*' ? descendants : descendants.filter((at) => matchesSelector(at, selector));
       },
       getBoundingClientRect: () => node.rect,
+      // jsdom has no layout: an element is rendered unless the test marks it
+      // display: none (rendered: false), the way getClientRects reads in a
+      // real page.
+      getClientRects: () => (node.rendered === false ? [] : [node.rect]),
     };
     for (const child of children) child.parent = node;
     return node;
@@ -2657,7 +2668,14 @@ describe('screen state', () => {
             },
           },
           location: page.location,
-          getComputedStyle: (el: { visibility?: string }) => ({ visibility: el.visibility ?? 'visible' }),
+          // jsdom has no computed styles: the tests give the visibility, the
+          // background image and the pseudo content on the element itself,
+          // and a pseudo edge reads the edge's own value.
+          getComputedStyle: (el: { visibility?: string; backgroundImage?: string; pseudo?: Record<string, string> }, edge?: string) => ({
+            visibility: el.visibility ?? 'visible',
+            backgroundImage: edge === undefined ? (el.backgroundImage ?? 'none') : undefined,
+            content: edge === undefined ? undefined : el.pseudo?.[edge],
+          }),
         }),
       ),
     );
@@ -2949,6 +2967,88 @@ describe('screen state', () => {
       ],
     });
     expect(evaluate(wrapped)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  // A box that paints a background image draws itself, so a hero picture
+  // with an empty child is a shown screen; a background colour paints
+  // nothing the walk can read and counts for nothing.
+  it('opens a screen whose element paints a background image', () => {
+    const hero = el('div', {}, [el('span', {}, [], [], { width: 0, height: 0 })]);
+    hero.backgroundImage = 'url("hero.png")';
+    const painted = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [hero] }],
+    });
+    expect(evaluate(painted)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    // The image paints through a busy part around it too: the picture is the
+    // content, and the screen is loading while every item sits inside a busy
+    // element.
+    const busy = el('div', { 'aria-busy': 'true' }, [hero]);
+    const held = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [busy] }],
+    });
+    expect(evaluate(held)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+    // A background colour alone paints no image: the hero's own box counts
+    // only when an image paints it, so the same shape without one shows
+    // nothing.
+    const plain = el('div', {}, [el('span', {}, [], [], { width: 0, height: 0 })]);
+    plain.backgroundImage = 'none';
+    const tinted = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [plain] }],
+    });
+    expect(evaluate(tinted)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  // Text a pseudo element draws is content: an element whose ::before or
+  // ::after computes to text is a visible item when it is not hidden and is
+  // rendered, whatever box it has. A counter or an attr() computes to its
+  // text; none, normal and the empty strings hold no text.
+  it('opens a screen whose pseudo element draws text', () => {
+    const drawn = el('span', {}, [], [], { width: 0, height: 0 });
+    drawn.pseudo = { '::before': '"Orders"' };
+    const before = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [drawn] }],
+    });
+    expect(evaluate(before)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    const counter = el('span', {}, [], [], { width: 0, height: 0 });
+    counter.pseudo = { '::after': '"3"' };
+    const counted = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [counter] }],
+    });
+    expect(evaluate(counted)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    const named = el('span', {}, [], [], { width: 0, height: 0 });
+    named.pseudo = { '::before': '"admin"' };
+    const attribute = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [named] }],
+    });
+    expect(evaluate(attribute)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    // The text a pseudo element draws inside a busy element is loading, the
+    // same as any other item.
+    const held = el('div', { 'aria-busy': 'true' }, [drawn]);
+    const busy = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [held] }],
+    });
+    expect(evaluate(busy)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+  });
+
+  it('does not open a screen whose pseudo element holds no text or is not rendered', () => {
+    // none, normal and the empty strings hold no text.
+    for (const content of ['none', 'normal', '""', "''"]) {
+      const empty = el('span', {}, [], [], { width: 0, height: 0 });
+      empty.pseudo = { '::before': content };
+      const doc = screenDom({
+        hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [empty] }],
+      });
+      expect(evaluate(doc), content).toMatchObject({ mounted: null, empty: 'orders' });
+    }
+    // A drawn pseudo element on an element the page does not lay out is not
+    // rendered: no client rectangles, no item.
+    const unrendered = el('span', {}, [], [], { width: 0, height: 0 });
+    unrendered.pseudo = { '::before': '"Orders"' };
+    unrendered.rendered = false;
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [unrendered] }],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: null, empty: 'orders' });
   });
 
   it('does not open a screen whose content sits in a template', () => {

@@ -10,17 +10,22 @@
  * least one visible item that stands outside every `aria-busy="true"` element
  * of the screen. A visible item is a rendered text node, or a leaf element
  * with a box of its own, or an element that draws by itself whatever it holds
- * (svg, canvas, img and the rest), or what the open shadow root of a boxless
- * element holds; nothing inside style, link, script, template or meta is ever
- * an item, and an item that reads `visibility: hidden` is not visible, while
- * the element children and the shadow root of a hidden element are walked,
- * since visibility can be set back inside them. Opacity is not read: a screen
- * that fades in is there. An element with children never counts by its own box,
- * only what is inside it counts. The screen is loading while it holds visible
- * items and every one of them sits inside busy elements (a placeholder,
- * however wrapped), and empty when it holds none; the host's nearest
- * `[data-mfe-style-gate]` must report `data-mfe-styles="applied"`; without
- * such a gate the content alone decides.
+ * (svg, canvas, img and the rest), or an element with a box that paints a
+ * computed `background-image` other than none (a background colour alone
+ * paints nothing the walk can read), or an element whose `::before` or
+ * `::after` computes to text and that is rendered, or what the open shadow
+ * root of a boxless element holds; nothing inside style, link, script,
+ * template or meta is ever an item, and an item that reads `visibility:
+ * hidden` is not visible, while the element children and the shadow root of a
+ * hidden element are walked, since visibility can be set back inside them.
+ * Opacity is not read: a screen that fades in is there. An element with
+ * children never counts by its own box, only what is inside it counts - an
+ * element that paints a background image or draws pseudo text is the
+ * exception, since the painting is its own content. The screen is loading
+ * while it holds visible items and every one of them sits inside busy
+ * elements (a placeholder, however wrapped), and empty when it holds none;
+ * the host's nearest `[data-mfe-style-gate]` must report
+ * `data-mfe-styles="applied"`; without such a gate the content alone decides.
  *
  * A screen the shell could not load leaves a failure mark - on the container
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
@@ -134,9 +139,15 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   // text node whose trimmed text is not empty and that is rendered (a Range
   // around it has a client rectangle with width and height), or a leaf
   // element whose box has width and height above zero, or an element that
-  // draws by itself whatever it holds. A leaf is an element with no element
-  // children and no text of its own. An element with children never counts
-  // by its own box, only what is inside it counts, so a padded wrapper
+  // draws by itself whatever it holds, or an element with a box that paints
+  // a computed background image other than none - the painting is its own
+  // content, so a hero picture with an empty child is there, while a
+  // background colour alone paints nothing the walk can read - or an element
+  // whose ::before or ::after computes to text (a counter or an attr()
+  // computes to its text; none, normal and the empty strings hold none) and
+  // that is rendered, whatever box it has. A leaf is an element with no
+  // element children and no text of its own. An element with children never
+  // counts by its own box, only what is inside it counts, so a padded wrapper
   // around nothing visible is not a shown screen, and an element that holds
   // an open shadow root but has no box of its own (display: contents, or a
   // host whose shadow content is out of flow) is read through that shadow
@@ -152,6 +163,33 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   const hasBox = (el) => {
     const box = el.getBoundingClientRect();
     return box != null && Number(box.width) > 0 && Number(box.height) > 0;
+  };
+  // A background image paints the element whatever it holds, so an element
+  // with one and a box of its own draws itself: a hero picture with an empty
+  // child is a shown screen. A background colour paints nothing the walk can
+  // read and counts for nothing here.
+  const hasBackgroundImage = (el) => {
+    const image = getComputedStyle(el).backgroundImage;
+    return typeof image === 'string' && image !== '' && image !== 'none';
+  };
+  // Text a pseudo element draws ('::before', '::after'): its computed
+  // content, when it holds text. The none, normal and empty computed values
+  // hold no text; a counter or an attr() computes to its text, so it counts.
+  // The element must be rendered: a box the browser gives an element it does
+  // not lay out is no drawing.
+  const drawsPseudoText = (el) => {
+    for (const edge of ['::before', '::after']) {
+      let content;
+      try {
+        content = getComputedStyle(el, edge).content;
+      } catch {
+        content = undefined;
+      }
+      if (typeof content !== 'string') continue;
+      if (content === '' || content === 'none' || content === 'normal') continue;
+      if (content.replace(/^["']|["']$/g, '') !== '') return true;
+    }
+    return false;
   };
   const ownText = (el) =>
     Array.from(el.childNodes).some((node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '');
@@ -186,7 +224,19 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
           visit(node, insideBusy, true);
           continue;
         }
-        if ((isSelfDrawing(node) || isLeaf(node)) && hasBox(node)) {
+        // A leaf with a box, or an element that draws by itself, is an item
+        // by its box; text a pseudo element draws is an item of its own,
+        // with no box needed - the element must only be rendered.
+        const draws =
+          ((isSelfDrawing(node) || isLeaf(node)) && hasBox(node)) || drawsPseudoText(node);
+        if (draws && node.getClientRects().length > 0) {
+          found.any = true;
+          if (!insideBusy) found.free = true;
+          continue;
+        }
+        // A box that paints a background image is an item by its box, also
+        // when it has children: the picture is the content.
+        if (hasBackgroundImage(node) && hasBox(node)) {
           found.any = true;
           if (!insideBusy) found.free = true;
           continue;

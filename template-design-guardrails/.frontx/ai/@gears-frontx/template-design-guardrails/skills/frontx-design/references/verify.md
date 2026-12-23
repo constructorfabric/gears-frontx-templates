@@ -236,11 +236,19 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 - A screen counts as shown when it holds at least one visible item that
   stands outside every `aria-busy="true"` element of the screen: a rendered
   text node, or a leaf element with a box of its own, or an element that
-  draws by itself whatever it holds (svg, canvas, img and the like). Nothing
-  inside style, link, script, template or meta is an item, and an item that
-  reads `visibility: hidden` is not visible; opacity is not read, so a
-  screen that fades in is there. An element with children never counts by
-  its own box, only what is inside it counts. The screen is loading while it
+  draws by itself whatever it holds (svg, canvas, img and the like), or an
+  element with a box that paints a computed `background-image` other than
+  `none` - a hero picture with an empty child is there, and a background
+  colour alone paints nothing the walk can read - or an element whose
+  `::before` or `::after` computes to text (a counter or an `attr()`
+  computes to its text; `none`, `normal` and the empty strings hold none)
+  and that is not hidden and is rendered (`getClientRects().length > 0`).
+  Nothing inside style, link, script, template or meta is an item, and an
+  item that reads `visibility: hidden` is not visible; opacity is not read,
+  so a screen that fades in is there. An element with children never counts
+  by its own box, only what is inside it counts; an element that paints a
+  background image or draws pseudo text is the exception, since the painting
+  is its own content. The screen is loading while it
   holds visible items and every one of them sits inside busy elements, and
   empty when it holds none; both wait, and at the deadline they fail with
   different words that name the screen. The screen must also hold while it
@@ -256,7 +264,10 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   report as one whose probe did not hold - never a silent pass. The rule has
   limits a person should know: a placeholder without `aria-busy="true"`
   counts as shown; an empty element that has a box of its own counts as
-  shown; a busy part inside a screen that shows anything else does not stop
+  shown; a screen whose only content is attached outside the screen's own
+  root (a dialog mounted on `document.body`) is read as showing nothing; a
+  placeholder that comes and goes entirely while the sweep runs is not seen;
+  a busy part inside a screen that shows anything else does not stop
   the check; a screen that stays wholly busy for good fails as an
   environment failure naming that screen, never clean.
 - One refused browser command (the browser answers a command with
