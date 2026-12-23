@@ -882,7 +882,7 @@ export function checkScript(ctx, ts, text, file) {
       if (text !== undefined) {
         let value;
         try {
-          // The same parse the CSS path runs (line 715): a var() fallback
+          // The same parse checkCss runs on a CSS file: a var() fallback
           // comes back as a Value node the walks can read, not one Raw node
           // that hides its literals and its var() reads.
           value = csstree.parse(text, { context: 'value', parseCustomProperty: true });
