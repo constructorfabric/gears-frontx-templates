@@ -1872,6 +1872,21 @@ describe('CdpSession protocol handling', () => {
     ['?a.b-c%5B%5D=MADEUP', '[cut]'],
     ['?a?b=MADEUP', '[cut]'],
     ['see (?token=MADEUP)', 'see ([cut]'],
+    // A list printed without its `?` goes from its first entry.
+    ['token=MADEUP&x=1', '[cut]'],
+    ['see token=MADEUP&x=1 now', 'see [cut]'],
+    ['body: "a=MADEUP&b=2" sent', 'body: "[cut]'],
+    ['f(a=MADEUP&b=2)', 'f([cut]'],
+    ['[a=MADEUP&b=2]', '[[cut]'],
+    ['a[]=MADEUP&b=2', '[cut]'],
+    ['token=MADE/UP&x=1', '[cut]'],
+    ['token="MADE UP"&x=1', '[cut]'],
+    ["see token='MADE UP'&x=1", 'see [cut]'],
+    // An entry of another run and the path of an address are no part of it.
+    ['a=1 screen&token=MADEUP', 'a=1 screen[cut]'],
+    ['a="x y" screen&token=MADEUP', 'a="x y" screen[cut]'],
+    ['https://h/a=1&token=MADEUP', 'https://h/a=1[cut]'],
+    ['Expected &nbsp;=1', 'Expected [cut]'],
     // The login of an address goes, up to the last `@` before its path.
     ['https://user@mail.test:MADEUP@host/a.js', 'https://host/a.js'],
     ['https://u:p@a/x,https://u:p@b/y', 'https://a/x,https://b/y'],
@@ -1885,7 +1900,7 @@ describe('CdpSession protocol handling', () => {
   });
 
   it.each([
-    'Is it ready? yes', 'item #12', 'a & b', 'name=value', 'and/or? next', 'why?', '#fff', '#main', 'x&y', 'what?no/yes', '?=x', '/x? y', '/x#',
+    'Is it ready? yes', 'item #12', 'a & b', 'name=value', 'name="a value" b=2', 'and/or? next', 'why?', '#fff', '#main', 'x&y', 'what?no/yes', '?=x', '/x? y', '/x#',
     'at f (https://h/a.js:3:4)', 'https://h.test/@scope/a.js', "Cannot find module './orders/OrdersScreen'",
     'log: [design-defects] clean: no objective design defects detected',
     '[MFE Bootstrap] Failed to load screen orders: TypeError: gone',
@@ -1895,7 +1910,7 @@ describe('CdpSession protocol handling', () => {
 
   // One pass: a line twice as long takes about twice the time, whatever it
   // repeats. The bound leaves room for a slow machine.
-  it.each(["f('a',b);", "?a='", '?a="', '&a=', '#', '//u:p@', '/', '?', '&', ' ', '"'])(
+  it.each(["f('a',b);", "?a='", '?a="', '&a=', 'a=1&', 'a="', '#', '//u:p@', '/', '?', '&', ' ', '"'])(
     'reads a line of 540 kB of %s in under a second',
     (part) => {
       const started = performance.now();

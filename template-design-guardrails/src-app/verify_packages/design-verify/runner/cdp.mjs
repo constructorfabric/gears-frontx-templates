@@ -17,7 +17,8 @@
 // page and browser errors, server output, the start command) therefore loses,
 // in each line, the logins of its addresses and everything from the start of
 // its first query or fragment to the end of the line, `[cut]` standing in its
-// place. Nothing tells where a value ends - it can hold quotes, spaces,
+// place. A list of entries printed without its `?` goes from its first entry.
+// Nothing tells where a value ends - it can hold quotes, spaces,
 // colons - so the words behind the address and a stack position go with it;
 // a value with a raw line break ends at the break. The cut is made on the
 // outside text alone, before it goes into a sentence of the runner: a
@@ -64,7 +65,11 @@ export function withoutLogins(address, removed) {
  * Where the first query or fragment of a line starts: a `?` or `#` before a
  * character other than white space, in a run that already holds a `/`; or, in
  * any run, a `?`, `#` or `&` that opens an entry `name=`. Ordinary words
- * (`why? yes`, `item #12`, `a & b`, `name=value`) open none. One pass.
+ * (`why? yes`, `item #12`, `a & b`, `name=value`) open none. An `&` that opens
+ * an entry shows that the entries before it in its run are a list printed
+ * without its `?`, so the start is the first of them: a `name=` at the start of
+ * the run or behind a quote or an opening bracket. A space inside a quoted
+ * value does not end the run. One pass.
  *
  * @param {string} line
  * @returns {number} the index of its mark, or -1
@@ -73,10 +78,16 @@ function queryStart(line) {
   let inAddress = false;
   // The mark that opened the name being read, or -1.
   let opened = -1;
+  // Where a name of an entry without a mark would start, or -1 in a path.
+  let name = 0;
+  // The first such entry of the run, or -1, and the quote its value is in.
+  let first = -1;
+  let quote = '';
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
     if (c === '/') {
       inAddress = true;
+      name = -1;
     } else if (c === '?' || c === '#') {
       if (inAddress && i + 1 < line.length && !SPACE.test(line[i + 1])) return i;
       // A `?` may stand inside a name, a `#` always ends one.
@@ -84,13 +95,22 @@ function queryStart(line) {
     } else if (c === '&') {
       opened = i;
     } else if (c === '=') {
-      if (opened !== -1 && i > opened + 1) return opened;
+      if (opened !== -1 && i > opened + 1) return line[opened] === '&' && first !== -1 ? first : opened;
       opened = -1;
+      if (first === -1 && name !== -1 && i > name) first = name;
     } else if (SPACE.test(c)) {
       inAddress = false;
       opened = -1;
+      name = i + 1;
+      if (quote === '') first = -1;
     } else if (c === '"' || c === "'" || c === '<' || c === '>') {
       opened = -1;
+      name = i + 1;
+      if (c === quote) quote = '';
+      else if (quote === '' && first !== -1 && line[i - 1] === '=' && (c === '"' || c === "'")) quote = c;
+    } else if (c === '(' || c === '{' || (c === '[' && (name === -1 || name === i))) {
+      // A `[` inside a name belongs to it (`a[]=`).
+      name = i + 1;
     }
   }
   return -1;

@@ -200,8 +200,9 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   shows `[cut]` there: `GET /api/find?name="x y" failed` is
   `GET /api/find[cut]`. The price: the words behind the address and the stack
   position on that line are lost, and a value with a raw line break is cut
-  only up to the break. A `name=value` with no `?`, `#` or `&` before it is an
-  ordinary word and stays. The navigation uses every address as given, and the
+  only up to the break. A list of entries without its `?` goes from its first
+  entry (`see a=1&b=2` is `see [cut]`); a lone `name=value` is an ordinary word
+  and stays. The navigation uses every address as given, and the
   cause of a failed screen is found in the lines as the page printed them.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
