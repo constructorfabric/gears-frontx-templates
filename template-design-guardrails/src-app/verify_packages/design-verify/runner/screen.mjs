@@ -7,8 +7,11 @@
  * screen in a `[data-mfe-screen-container]` element. The mounted screen's host
  * inside it carries `data-extension-id="<extension id>"`, and the screen is
  * shown when the host's shadow root (or the host itself without one) holds a
- * child that is not the style gate's parked sheet
- * (`style[data-mfe-style-gate-sheet]`) and the host's nearest
+ * child that is neither a style nor a link element - the React lifecycle puts
+ * its cloned styles and stylesheet links into the shadow root before it
+ * renders, so a screen that throws on its first render leaves only them, and
+ * the style gate's parked sheet (`style[data-mfe-style-gate-sheet]`) is one of
+ * those styles - and the host's nearest
  * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`; without such a
  * gate the content is enough. e2e/mountedScreen.ts (waitForRevealedScreen)
  * decides the same way for the sample specs.
@@ -28,8 +31,13 @@ export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
 /** The attribute naming a mounted screen's host element. */
 export const EXTENSION_ID_ATTRIBUTE = 'data-extension-id';
 
-/** The sheet the shell's style watch parks in a shadow root while the gate is closed. */
-const GATE_SHEET_SELECTOR = 'style[data-mfe-style-gate-sheet]';
+/**
+ * The children of a shadow root (or of a host without one) that are never the
+ * screen's content: the lifecycle's cloned styles and stylesheet links are in
+ * the root before the first render, so a screen that throws on that render
+ * leaves only them, and the style gate's parked sheet is one of those styles.
+ */
+const NO_CONTENT_SELECTOR = 'style, link';
 
 /** The element whose `data-mfe-styles` says whether the fragment's stylesheets are in. */
 const GATE_ATTRIBUTE = 'data-mfe-style-gate';
@@ -70,7 +78,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   if (container) {
     for (const host of container.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')) {
       const root = host.shadowRoot ?? host;
-      if (!Array.from(root.children).some((child) => !child.matches('${GATE_SHEET_SELECTOR}'))) continue;
+      if (!Array.from(root.children).some((child) => !child.matches('${NO_CONTENT_SELECTOR}'))) continue;
       const gate = host.closest('[${GATE_ATTRIBUTE}]');
       if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
       mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');

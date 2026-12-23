@@ -9,6 +9,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../runner/cli.mjs';
+import { SCREEN_STATE_EXPRESSION } from '../runner/screen.mjs';
 
 type Page = {
   mounted: string | null;
@@ -17,6 +18,91 @@ type Page = {
   sweepError?: string;
   prints?: string;
 };
+
+// A DOM good enough for SCREEN_STATE_EXPRESSION on the page of a screen that
+// threw on its first render: the lifecycle's style element is in the shadow
+// root and nothing else is. Elements carry attributes, children and parents,
+// and match the selector forms the expression uses; a querySelectorAll never
+// descends into a shadow root, as in a real page.
+function crashedScreenRead(): Record<string, unknown> {
+  type Node = {
+    tag: string;
+    attributes: Record<string, string>;
+    children: Node[];
+    parent: Node | null;
+    shadowRoot: Node | null;
+    hasAttribute(name: string): boolean;
+    getAttribute(name: string): string | null;
+    matches(selector: string): boolean;
+    closest(selector: string): Node | null;
+    querySelectorAll(selector: string): Node[];
+  };
+  const matchesSelector = (node: Node, selector: string): boolean => {
+    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)\])?$/.exec(selector);
+    if (!parts) throw new Error(`the test DOM cannot match the selector ${selector}`);
+    const [, tag, attribute] = parts;
+    if (tag !== undefined && node.tag !== tag) return false;
+    if (attribute !== undefined && !(attribute in node.attributes)) return false;
+    return true;
+  };
+  const matches = (node: Node, selector: string): boolean =>
+    selector.split(',').some((part) => matchesSelector(node, part.trim()));
+  const make = (tag: string, attributes: Record<string, string> = {}, children: Node[] = []): Node => {
+    const node: Node = {
+      tag,
+      attributes,
+      children,
+      parent: null,
+      shadowRoot: null,
+      hasAttribute: (name) => name in node.attributes,
+      getAttribute: (name) => (name in node.attributes ? node.attributes[name] : null),
+      matches: (selector) => matches(node, selector),
+      closest(selector) {
+        for (let at: Node | null = node; at !== null; at = at.parent) {
+          if (matches(at, selector)) return at;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const descendants: Node[] = [];
+        const walk = (at: Node) => {
+          for (const child of at.children) {
+            descendants.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return selector === '*' ? descendants : descendants.filter((at) => matches(at, selector));
+      },
+    };
+    for (const child of children) child.parent = node;
+    return node;
+  };
+  const host = make('div', { 'data-extension-id': 'orders' });
+  host.shadowRoot = make('#shadow-root', {}, [make('style')]);
+  const gate = make('div', { 'data-mfe-style-gate': '', 'data-mfe-styles': 'applied' }, [host]);
+  const container = make('div', { 'data-mfe-screen-container': '' }, [gate]);
+  const body = make('body', {}, [container]);
+  const all: Node[] = [];
+  const walk = (node: Node) => {
+    all.push(node);
+    for (const child of node.children) walk(child);
+  };
+  walk(body);
+  const found = (selector: string) =>
+    selector === '*' ? all : all.filter((node) => matches(node, selector));
+  return JSON.parse(
+    JSON.stringify(
+      vm.runInNewContext(SCREEN_STATE_EXPRESSION, {
+        document: {
+          querySelector: (selector: string) => found(selector)[0] ?? null,
+          querySelectorAll: (selector: string) => found(selector),
+        },
+        location: { search: '?screen=orders' },
+      }),
+    ),
+  ) as Record<string, unknown>;
+}
 
 describe('cli main: the state loop over a scripted page', () => {
   const dirs: string[] = [];
@@ -232,6 +318,25 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(calls.sweeps).toEqual([]);
     expect(states).toHaveLength(1);
+  });
+
+  // A screen that throws on its first render leaves only the lifecycle's
+  // styles in its shadow root. That page is read through the real screen
+  // state expression (crashedScreenRead): with styles read as content the
+  // wait sees the screen open and sweeps a blank page clean.
+  it('ends a page whose screen holds only styles as an environment failure naming the page exception', async () => {
+    const read = crashedScreenRead();
+    const { code, calls, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => ({ ...read, prints: 'TypeError: screen crashed on render' }) as Page,
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toBe('no screen opened at "/?screen=orders" within 1ms');
+    expect(logged).toContain('1440px - ENVIRONMENT: no screen opened at "/?screen=orders" within 1ms - page errors:');
+    // The printed line names the page's own exception, not only the wait's
+    // timeout: the cause sits in the console, the mark carries nothing.
+    expect(logged).toContain('error: TypeError: screen crashed on render');
   });
 
   it('a failed screen costs its theme no contrast probe', async () => {

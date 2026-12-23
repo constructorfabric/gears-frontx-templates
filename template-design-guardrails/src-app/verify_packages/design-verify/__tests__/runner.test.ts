@@ -1978,6 +1978,8 @@ describe('screen state', () => {
     reveal?: boolean;
     shadow?: boolean;
     gate?: 'applied' | 'pending' | 'none';
+    /** The children the shadow root holds; the default is the gate sheet or one element. */
+    content?: Array<'style' | 'link' | 'element' | 'gate-sheet'>;
   };
   type Mark = { on: 'container' | 'inside'; extensionId?: string; stage?: string; message?: string };
 
@@ -1992,6 +1994,7 @@ describe('screen state', () => {
     children: FakeElement[];
     parent: FakeElement | null;
     shadowRoot: FakeElement | null;
+    parentElement: FakeElement | null;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
@@ -2008,6 +2011,10 @@ describe('screen state', () => {
     return true;
   };
 
+  /** A selector list holds when one of its comma parts matches, as in a real page. */
+  const matchesSelectorList = (node: FakeElement, selector: string): boolean =>
+    selector.split(',').some((part) => matchesSelector(node, part.trim()));
+
   function el(tag: string, attributes: Record<string, string> = {}, children: FakeElement[] = []): FakeElement {
     const node: FakeElement = {
       tag,
@@ -2015,9 +2022,12 @@ describe('screen state', () => {
       children,
       parent: null,
       shadowRoot: null,
+      get parentElement() {
+        return node.parent;
+      },
       hasAttribute: (name) => name in node.attributes,
       getAttribute: (name) => (name in node.attributes ? node.attributes[name] : null),
-      matches: (selector) => matchesSelector(node, selector),
+      matches: (selector) => matchesSelectorList(node, selector),
       closest(selector) {
         for (let at: FakeElement | null = node; at !== null; at = at.parent) {
           if (matchesSelector(at, selector)) return at;
@@ -2077,8 +2087,17 @@ describe('screen state', () => {
         const element = el('div', { 'data-extension-id': host.id });
         append(parent, element);
         if (host.shadow) {
-          const child = host.reveal ? el('div') : el('style', { 'data-mfe-style-gate-sheet': '' });
-          element.shadowRoot = el('#shadow-root', {}, [child]);
+          const kinds = host.content ?? (host.reveal ? ['element'] : ['gate-sheet']);
+          const children = kinds.map((kind) =>
+            kind === 'style'
+              ? el('style')
+              : kind === 'link'
+                ? el('link')
+                : kind === 'gate-sheet'
+                  ? el('style', { 'data-mfe-style-gate-sheet': '' })
+                  : el('div'),
+          );
+          element.shadowRoot = el('#shadow-root', {}, children);
         } else if (host.reveal) {
           append(element, el('div'));
         }
@@ -2157,6 +2176,21 @@ describe('screen state', () => {
     // A host without a shadow root shows its own children.
     const bare = screenDom({ hosts: [{ id: 'orders', shadow: false, reveal: true, gate: 'applied' }] });
     expect(evaluate(bare).mounted).toBe('orders');
+  });
+
+  it('takes a shadow root that holds only style and link elements as no content', () => {
+    // The React lifecycle puts its cloned styles and stylesheet links into
+    // the shadow root before it renders, and a screen that throws on its
+    // first render leaves only them: the page shows no screen.
+    const styleOnly = screenDom({ hosts: [{ id: 'orders', shadow: true, content: ['style'], gate: 'applied' }] });
+    expect(evaluate(styleOnly).mounted).toBeNull();
+    const linkOnly = screenDom({ hosts: [{ id: 'orders', shadow: true, content: ['link'], gate: 'applied' }] });
+    expect(evaluate(linkOnly).mounted).toBeNull();
+    // A style next to a real element does not hide the element.
+    const styleAndElement = screenDom({
+      hosts: [{ id: 'orders', shadow: true, content: ['style', 'element'], gate: 'applied' }],
+    });
+    expect(evaluate(styleAndElement).mounted).toBe('orders');
   });
 
   it('takes content as the shown screen when no style gate is around the host', () => {
