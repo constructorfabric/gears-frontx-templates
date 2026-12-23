@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { keptQuery, withoutLogins } from './cdp.mjs';
+import { keptQuery, withoutAddressSecrets, withoutLogins } from './cdp.mjs';
 import { SHELL_THEME_KEY, STUDIO_THEME_KEY } from './theme.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -84,7 +84,7 @@ export function parseArgs(argv) {
       continue;
     }
     if (!VALUE_FLAGS.has(flag)) {
-      errors.push(`unknown flag: ${flag}`);
+      errors.push(`unknown flag: ${withoutAddressSecrets(flag)}`);
       continue;
     }
     const value = argv[i + 1];
@@ -104,7 +104,7 @@ export function parseArgs(argv) {
       case '--widths': {
         const widths = value.split(',').map((w) => parseWholeInteger(w));
         if (widths.some((w) => w === null || w <= 0)) {
-          errors.push(`--widths must be positive integers, got: ${value}`);
+          errors.push(`--widths must be positive integers, got: ${withoutAddressSecrets(value)}`);
         } else {
           config.widths = widths;
         }
@@ -157,7 +157,7 @@ export function parseArgs(argv) {
       case '--settle-ms': {
         const ms = parseWholeInteger(value);
         if (ms === null || ms < 0) {
-          errors.push(`${flag} must be a non-negative integer, got: ${value}`);
+          errors.push(`${flag} must be a non-negative integer, got: ${withoutAddressSecrets(value)}`);
         } else if (flag === '--server-timeout-ms') config.serverTimeoutMs = ms;
         else if (flag === '--sweep-timeout-ms') config.sweepTimeoutMs = ms;
         else config.settleMs = ms;

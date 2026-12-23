@@ -198,13 +198,16 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   label, whatever the order of `--routes`, and two identical routes are the
   same state twice. A baseline's stored routes go through the same cut, so
   an old report with full routes still compares equal. The navigation
-  itself uses the addresses as given. The cut has limits a page line can
-  fall into: a bare `#word` and a `name=value` with no `?`, `#` or `&`
-  before it stay, and a quoted value right behind an entry's `=`
-  (`name="MADEUP x"`, `name='MADEUP x'`) is the secret itself and goes with
-  the query it belongs to, quotes included; a quote with no closing one on
-  the line takes the rest of the line with it, and a quote that closes the
-  quotes the address stands in ends the address and opens nothing.
+  itself uses the addresses as given.
+- Text from outside (console lines, page and browser errors, server output,
+  the start command) loses, in each line, the logins of its addresses and
+  everything from its first query or fragment to the end of the line, and
+  shows `[cut]` there: `GET /api/find?name="x y" failed` is
+  `GET /api/find[cut]`. The price: the words behind the address and the stack
+  position on that line are lost, and a value with a raw line break is cut
+  only up to the break. A `name=value` with no `?`, `#` or `&` before it is an
+  ordinary word and stays. The navigation uses every address as given, and the
+  cause of a failed screen is found in the lines as the page printed them.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX

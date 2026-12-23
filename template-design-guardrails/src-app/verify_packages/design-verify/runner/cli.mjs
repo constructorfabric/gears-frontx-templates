@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { parseArgs, expandMatrix, resolvePaths, resolveServerCwd, shotName, USAGE } from './config.mjs';
-import { CdpSession, newTarget, withoutAddressSecrets } from './cdp.mjs';
+import { CdpSession, newTarget, shownAddress, withoutAddressSecrets } from './cdp.mjs';
 import { findChrome, launchChrome } from './chrome.mjs';
 import { isUrlReachable, waitForUrl, startServer } from './server.mjs';
 import {
@@ -404,10 +404,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (parsed.errors.length > 0) {
-    // An error can quote the flag's own value (`unknown flag: --url=...`),
-    // and the value can carry a login or a query: the printed line is
-    // cleaned by the one cutter.
-    for (const error of parsed.errors) console.error(`design-verify: ${withoutAddressSecrets(error)}`);
+    for (const error of parsed.errors) console.error(`design-verify: ${error}`);
     console.error('run with --help for usage');
     return 2;
   }
@@ -415,10 +412,9 @@ export async function main(argv = process.argv.slice(2)) {
   const config = resolvePaths(parsed.config, root);
   const mode = config.menus.length > 0 ? 'menu' : 'route';
   const menuMode = mode === 'menu';
-  // The base address as it is printed and stored: a login or a query the
-  // person passed in `--url` is cut by the one cutter (runner/cdp.mjs). The
-  // navigation itself keeps the address as given.
-  const shownUrl = withoutAddressSecrets(config.url);
+  // The base address as it is printed and stored; the navigation itself keeps
+  // the address as given.
+  const shownUrl = shownAddress(config.url);
 
   // The gate of every rule id and the waiver file, before any sweeping: a
   // waiver the run cannot honour fails now, not after minutes of work.
@@ -489,21 +485,18 @@ export async function main(argv = process.argv.slice(2)) {
         // app. A second server would die on the occupied port (or bind
         // elsewhere), so the run starts nothing and refuses.
         console.error(
-          withoutAddressSecrets(
-            `design-verify: ${config.url} already answers, but this run did not start that server, ` +
-              `so it cannot tell whether it is this project's app. Either stop the server holding it ` +
-              `and run again; or pass --url with a free port and start the server there (the template ` +
-              `shell's dev:all takes the host port from FRONTX_VERIFY_HOST_PORT); or run without ` +
-              `--start-server to measure the running server on purpose`,
-          ),
+          `design-verify: ${shownUrl} already answers, but this run did not start that server, ` +
+            `so it cannot tell whether it is this project's app. Either stop the server holding it ` +
+            `and run again; or pass --url with a free port and start the server there (the template ` +
+            `shell's dev:all takes the host port from FRONTX_VERIFY_HOST_PORT); or run without ` +
+            `--start-server to measure the running server on purpose`,
         );
         return 2;
       }
       const serverCwd = resolveServerCwd(config);
-      // The command's own text can carry a secret of the person's inputs: the
-      // addresses in it are cut by the one cutter (its query, hash and login
-      // go), its other arguments are printed as given (`--token=...` of the
-      // command stays). The command itself runs as given.
+      // The command is cut like any text from outside: what stands behind the
+      // first query of a line goes, an argument like `--token=...` before it
+      // stays. The command itself runs as given.
       console.log(`design-verify: starting dev server: ${withoutAddressSecrets(config.startServer)} (in ${serverCwd})`);
       server = startServer(config.startServer, { cwd: serverCwd });
       cleanups.push(server.stop);
@@ -538,9 +531,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     console.log(`design-verify: waiting for ${shownUrl} (max ${config.serverTimeoutMs}ms)`);
     // The server's own words say why it never answered (a port in use, a
-    // failed build); a healthy start never prints them. The lines can name
-    // an address of the app or of the runner's own inputs, so they are
-    // cleaned by the one cutter too.
+    // failed build); a healthy start never prints them.
     const printServerOutput = async () => {
       if (server.ended() === undefined) {
         console.error(
@@ -566,11 +557,9 @@ export async function main(argv = process.argv.slice(2)) {
       const ended = server && !interrupted ? server.ended() : undefined;
       if (ended === undefined) return false;
       console.error(
-        withoutAddressSecrets(
-          `design-verify: ${config.url} answered, but after the answer the server command this run started ` +
-            `was found ended (${ended}): nothing this run started serves ${config.url} now, so it is not measured. ` +
-            `Run again, or pass --url with a free port`,
-        ),
+        `design-verify: ${shownUrl} answered, but after the answer the server command this run started ` +
+          `was found ended (${ended}): nothing this run started serves ${shownUrl} now, so it is not measured. ` +
+          `Run again, or pass --url with a free port`,
       );
       await printServerOutput();
       return true;
@@ -633,7 +622,7 @@ export async function main(argv = process.argv.slice(2)) {
      * @returns {Promise<StateRecord>}
      */
     const finishState = async (record, windowLines, causeLines) => {
-      record.consoleLines = windowLines();
+      record.consoleLines = windowLines().map(withoutAddressSecrets);
       if (config.screenshots) {
         Object.assign(record, await screenshotState(session, record, config.outDir, config.settleMs));
       }
@@ -731,9 +720,8 @@ export async function main(argv = process.argv.slice(2)) {
       }
     };
 
-    /** The message of a rejected command, cleaned like every printed line. */
-    const commandMessage = (error) =>
-      printable(withoutAddressSecrets(error instanceof Error ? error.message : String(error)));
+    /** The message of a rejected command. */
+    const commandMessage = (error) => printable(error instanceof Error ? error.message : String(error));
 
     /**
      * What theme the page was in when a state failed, read the way the sweep
@@ -831,7 +819,7 @@ export async function main(argv = process.argv.slice(2)) {
             .slice(beforeSecondLoad)
             .find((line) => VERIFY_PKG_FAILURE.test(line));
           if (failure) {
-            record.environmentError = failure;
+            record.environmentError = withoutAddressSecrets(failure);
             currentKey = '';
             await noteAppliedTheme(record);
             await finishState(record, windowLines, causeLines);
@@ -933,7 +921,7 @@ export async function main(argv = process.argv.slice(2)) {
                   spec: contrastSpec,
                   gateFor,
                 });
-                contrast.consoleLines = windowLines();
+                contrast.consoleLines = windowLines().map(withoutAddressSecrets);
                 states.push(contrast);
                 console.log(
                   printable(
@@ -1113,22 +1101,18 @@ export async function main(argv = process.argv.slice(2)) {
  *   environmentError?: string, appliedTheme?: string | null, screenshot?: string, screenshotError?: string,
  *   consoleLines?: string[]}} StateRecord
  *
- * `route` is the state's label (runner/config.mjs routeLabel): the address
- * as the person gave it, cut to its path and its screen's own name, so a
- * login or a token in `--url` or `--routes` reaches no printed line, no
- * findings.json and no screenshot name.
+ * `route` is the state's label (runner/config.mjs routeLabel), so a login or
+ * a token in `--routes` reaches no printed line, no findings.json and no
+ * screenshot name; `consoleLines` are stored cut (runner/cdp.mjs
+ * withoutAddressSecrets).
  */
 
 if (isEntryPoint(import.meta.url)) {
   main().then(
     (code) => process.exit(code),
     (error) => {
-      // The last line anything prints: a failure of the CDP request, of a
-      // command or of the run itself can name an address the person passed
-      // in (`Request cannot be constructed from a URL that includes
-      // credentials: http://u:...@host/...`), so it is cleaned by the one
-      // cutter.
-      console.error(`design-verify: ${withoutAddressSecrets(error instanceof Error ? error.message : String(error))}`);
+      // Outside text in the message was cut where the error was made.
+      console.error(`design-verify: ${error instanceof Error ? error.message : String(error)}`);
       process.exit(2);
     },
   );

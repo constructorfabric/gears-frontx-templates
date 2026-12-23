@@ -47,10 +47,11 @@ import {
   CHROME_CANDIDATES,
   discoverCacheChromes,
   findChrome,
+  launchChrome,
   parseDevtoolsEndpoint,
 } from '../runner/chrome.mjs';
 import { CdpSession, newTarget, withoutAddressSecrets } from '../runner/cdp.mjs';
-import { isUrlReachable, startServer } from '../runner/server.mjs';
+import { isUrlReachable, startServer, waitForUrl } from '../runner/server.mjs';
 import {
   NO_SHELL_GRACE_MS,
   SCREEN_STATE_EXPRESSION,
@@ -275,7 +276,7 @@ describe('cli main: inputs checked before any browser work', () => {
   // for: beside another project on the same port the sweep would measure that
   // project. The run refuses before starting anything or launching a browser.
   // An input error can quote the flag's own value, and the value can carry a
-  // login or a token: the printed line is cut like every printed line.
+  // login or a token: the value is cut before it goes into the message.
   it('prints no login of an unknown flag value', async () => {
     const result = await runCli({}, ['--url=http://u:MADEUP@x']);
     expect(result.errors).toContain('design-verify: unknown flag: --url=http://x');
@@ -1675,6 +1676,21 @@ describe('environment failure evidence', () => {
 });
 
 describe('server', () => {
+  // The runner's own address is cut as one value, and the reason behind it
+  // stays; an address the reason itself names is cut on its own.
+  it('keeps the reason behind a cut address', async () => {
+    const fail = (message: string) => (async () => { throw new Error(message); }) as never;
+    const wait = (url: string, message: string, ended?: () => string) =>
+      waitForUrl(url, { timeoutMs: 0, fetchImpl: fail(message), ended });
+    await expect(wait('http://h/x', 'ECONNREFUSED')).rejects.toThrow('app URL never became reachable within 0ms: http://h/x (ECONNREFUSED)');
+    await expect(wait('http://u:MADE UP@h/x?t=MADE UP', 'bad URL http://u:MADEUP@h/x?t=MADEUP')).rejects.toThrow(
+      /^app URL never became reachable within 0ms: http:\/\/h\/x\[cut\] \(bad URL http:\/\/h\/x\[cut\]\)$/,
+    );
+    await expect(wait('http://h/x?t=MADEUP', 'ECONNREFUSED', () => 'exited with code 3')).rejects.toThrow(
+      'the server command exited with code 3 before http://h/x[cut] answered (ECONNREFUSED)',
+    );
+  });
+
   it('reports reachability as a boolean, any HTTP answer counting as up', async () => {
     await expect(isUrlReachable('http://x/', { fetchImpl: async () => ({}) as never })).resolves.toBe(true);
     await expect(
@@ -1752,6 +1768,20 @@ describe('chrome', () => {
     const cached = '/h/.cache/ms-playwright/chromium-1237/chrome-linux/chrome';
     expect(findChrome({ env: {}, exists: (p: string) => p === cached, home: '/h', listDir })).toBe(cached);
   });
+
+  // Chrome's own output can name an address of the page it was started for.
+  it('cuts the output of a Chrome that never announced its endpoint', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-chrome-test-'));
+    try {
+      const file = path.join(dir, 'chrome');
+      fs.writeFileSync(file, '#!/bin/sh\necho "cannot load http://u:MADEUP@h/x?t=MADEUP now" >&2\nexit 3\n', { mode: 0o755 });
+      await expect(launchChrome(file, { timeoutMs: 5_000 })).rejects.toThrow(
+        'Chrome exited before announcing DevTools (code 3):\ncannot load http://h/x[cut]',
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('CdpSession protocol handling', () => {
@@ -1818,306 +1848,83 @@ describe('CdpSession protocol handling', () => {
   });
 
   // A screen's module can sit behind a signed address, and the browser's own
-  // errors name it whole. The capture cleans the line once, so no query, hash
-  // or login of an address can reach the state line, the summary or the
-  // report JSON.
-  it('cuts the query, hash and login of an address in a captured line and in a returned error', async () => {
+  // errors name it whole. The session keeps every line as the page gave it, so
+  // the cause of a failure is found in it; what is printed or stored is cut
+  // there (runner/cli.mjs, runner/report.mjs). An error the page returns goes
+  // into messages alone, so it is cut at once.
+  it('keeps the captured lines raw and cuts a returned error', async () => {
     const { session, ws } = await connected();
-    ws.reply({
-      method: 'Runtime.consoleAPICalled',
-      params: {
-        type: 'error',
-        args: [
-          {
-            value:
-              '[MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js?sig=DUMMY',
-          },
-        ],
-      },
-    });
-    expect(session.consoleLines[0]).toBe(
-      'error: [MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js',
-    );
-    // An uncaught error and the browser's own log entry name addresses too.
-    ws.reply({
-      method: 'Runtime.exceptionThrown',
-      params: {
-        exceptionDetails: { text: 'Uncaught', exception: { description: 'TypeError: https://cdn.test/a.js?sig=DUMMY' } },
-      },
-    });
-    ws.reply({
-      method: 'Log.entryAdded',
-      params: {
-        entry: { level: 'error', text: "WebSocket connection to 'wss://u:DUMMY@cdn.test/live?sig=DUMMY' failed" },
-      },
-    });
-    expect(session.consoleLines.slice(1).join('\n')).not.toContain('DUMMY');
+    const module = 'https://u:DUMMY@cdn.test/a.js?sig=DUMMY';
+    ws.reply({ method: 'Runtime.consoleAPICalled', params: { type: 'error', args: [{ value: `no ${module}` }, { value: 'x' }] } });
+    ws.reply({ method: 'Runtime.exceptionThrown', params: { exceptionDetails: { exception: { description: `TypeError: ${module}` } } } });
+    ws.reply({ method: 'Log.entryAdded', params: { entry: { level: 'error', text: `load ${module}` } } });
+    expect(session.consoleLines).toEqual([`error: no ${module} x`, `exception: TypeError: ${module}`, `log.error: load ${module}`]);
+    expect(errorEvidence(session.consoleLines)).toEqual([
+      'error: no https://cdn.test/a.js[cut]', 'exception: TypeError: https://cdn.test/a.js[cut]', 'log.error: load https://cdn.test/a.js[cut]',
+    ]);
     const pending = session.evaluate('1');
     const id = JSON.parse(ws.sent.at(-1) as string).id;
-    ws.reply({
-      id,
-      result: {
-        result: { type: 'object' },
-        exceptionDetails: {
-          text: 'Uncaught',
-          exception: { description: 'TypeError: cannot import https://user:secret@cdn.test/a.js' },
-        },
-      },
-    });
-    await expect(pending).resolves.toEqual({
-      error: 'TypeError: cannot import https://cdn.test/a.js',
-    });
+    ws.reply({ id, result: { exceptionDetails: { text: 'Uncaught', exception: { description: `TypeError: cannot import ${module}` } } } });
+    await expect(pending).resolves.toEqual({ error: 'TypeError: cannot import https://cdn.test/a.js[cut]' });
+    const failing = session.send('Page.navigate');
+    ws.reply({ id: JSON.parse(ws.sent.at(-1) as string).id, error: { code: -32000, message: `cannot open ${module}` } });
+    await expect(failing).rejects.toThrow('CDP -32000: cannot open https://cdn.test/a.js[cut]');
   });
 
-  // A query may hold `)` and `'`: they end nothing, or the cut stops in the
-  // middle of the query and leaves the rest of it in the line. A stack frame
-  // keeps its trailing line and column, with its closing `)`, and text that
-  // names no address is not touched.
-  it('cuts a query past the characters a stack line needs, and keeps its line and column', () => {
-    expect(withoutAddressSecrets('error: module https://h/a.js?x=(1)&token=S did not load')).toBe(
-      'error: module https://h/a.js did not load',
-    );
-    expect(withoutAddressSecrets("https://h/a.js?x='v'&token=S")).toBe('https://h/a.js');
-    expect(withoutAddressSecrets('at f (https://h/a.js?t=S:3:4)')).toBe('at f (https://h/a.js:3:4)');
-    expect(withoutAddressSecrets('at f (https://h/a.js:3:4)')).toBe('at f (https://h/a.js:3:4)');
-    expect(withoutAddressSecrets('at mount (https://cdn.test/a.js?sig=DUMMY:12:34)')).toBe(
-      'at mount (https://cdn.test/a.js:12:34)',
-    );
-    expect(withoutAddressSecrets('https://cdn.test/a.js#top')).toBe('https://cdn.test/a.js');
-    expect(withoutAddressSecrets('https://user:secret@cdn.test/a.js')).toBe('https://cdn.test/a.js');
-    expect(withoutAddressSecrets('https://cdn.test/a.js')).toBe('https://cdn.test/a.js');
-    expect(withoutAddressSecrets('TypeError: no address in this text')).toBe(
-      'TypeError: no address in this text',
-    );
+  // From the first start of a query or a fragment to the end of the line
+  // everything goes: no quote, space or stack position ends a value.
+  it.each([
+    ['GET /api/find?name="MADEUP x" failed', 'GET /api/find[cut]'],
+    ["Failed to load '/api/users?token=ab'MADEUP' now", "Failed to load '/api/users[cut]"],
+    ['{"url":"/api/find?name=\\"MADEUP\\""}', '{"url":"/api/find[cut]'],
+    ['http://h/cb#MADEUP', 'http://h/cb[cut]'],
+    ['/x?MADEUP', '/x[cut]'],
+    ['at f (https://h/a.js?t=MADEUP:3:4)', 'at f (https://h/a.js[cut]'],
+    ['/a?x=1 then https://h/b', '/a[cut]'],
+    ['/?screen=orders&t=MADEUP', '/[cut]'],
+    // A `?` with no address before it opens nothing; the address behind it does.
+    ['failed?https://h/a?token=MADEUP', 'failed?https://h/a[cut]'],
+    ['#/login?token=MADEUP', '#/login[cut]'],
+    // An entry `name=` opens a query in any run.
+    ['?token=MADEUP', '[cut]'],
+    ['#access_token=MADEUP&state=x', '[cut]'],
+    ['page#token=MADEUP', 'page[cut]'],
+    ['screen&token=MADEUP', 'screen[cut]'],
+    ['?a[]=MADEUP', '[cut]'],
+    ['?a.b-c%5B%5D=MADEUP', '[cut]'],
+    ['?a?b=MADEUP', '[cut]'],
+    ['see (?token=MADEUP)', 'see ([cut]'],
+    // The login of an address goes, up to the last `@` before its path.
+    ['https://user@mail.test:MADEUP@host/a.js', 'https://host/a.js'],
+    ['https://u:p@a/x,https://u:p@b/y', 'https://a/x,https://b/y'],
+    ['//u:MADEUP@h.test/a?x=1 end', '//h.test/a[cut]'],
+    ['at f (https://u:MADEUP@cdn.test:3:4)', 'at f (https://cdn.test:3:4)'],
+    ['{"a":"//h","mail":"x@y"}', '{"a":"//h","mail":"x@y"}'],
+    // Each line by itself, a value with a raw line break included.
+    ['a /x?t=MADEUP\nb /y', 'a /x[cut]\nb /y'],
+  ])('cuts %j', (text, cut) => {
+    expect(withoutAddressSecrets(text)).toBe(cut);
   });
 
-  // The forms the address reports name: a login runs to the last @ before
-  // the path, an address a page built itself (page-relative, or without a
-  // scheme) carries a query or a hash as well, and two addresses joined
-  // without white space are matched as one. What stays is the address
-  // itself, so the cause still names the module.
-  it('cuts every address form that can carry a secret, and keeps the address itself', () => {
-    // A login ends at the last @ before the path, the way URL parsing reads it.
-    expect(withoutAddressSecrets('https://user@mail.test:secret@host/a.js')).toBe('https://host/a.js');
-    expect(withoutAddressSecrets('https://u:SEC@RET@h.test/a.js')).toBe('https://h.test/a.js');
-    // Two addresses joined without white space are one match to the cutter.
-    expect(withoutAddressSecrets('https://a/x,https://u:p@b/y')).toBe('https://a/x,https://b/y');
-    // An address the page's own code wrote: page-relative, and without a scheme.
-    expect(withoutAddressSecrets('GET /api/me?token=SECRET failed')).toBe('GET /api/me failed');
-    expect(withoutAddressSecrets('//h.test/a?token=SECRET')).toBe('//h.test/a');
-    // One rule, not a list of forms: a run that holds a `/` anywhere is an
-    // address, whatever wrote the run.
-    expect(withoutAddressSecrets("fetch('/api/me?token=SECRET')")).toBe("fetch('/api/me");
-    expect(withoutAddressSecrets('url=/api/me?token=SECRET')).toBe('url=/api/me');
-    expect(withoutAddressSecrets('`/api/me?token=SECRET`')).toBe('`/api/me');
-    expect(withoutAddressSecrets('./a.js?sig=SECRET')).toBe('./a.js');
-    expect(withoutAddressSecrets('h.test/a?token=SECRET')).toBe('h.test/a');
-    expect(withoutAddressSecrets('at (/api/me?token=SECRET)')).not.toContain('SECRET');
-    expect(withoutAddressSecrets("load '/api/me?token=SECRET'")).not.toContain('SECRET');
-    // The login goes with or without a scheme.
-    expect(withoutAddressSecrets('//user:pass@h.test/a?x=1')).toBe('//h.test/a');
-    expect(withoutAddressSecrets('//user:pass@h.test/a')).toBe('//h.test/a');
-    expect(withoutAddressSecrets('ftp://u:p@h.test/a?x=1')).toBe('ftp://h.test/a');
-    // A host with no path after it: the authority runs to the end of the
-    // text, so the login runs there too and goes the same way.
-    expect(withoutAddressSecrets('https://user:secret@cdn.test')).toBe('https://cdn.test');
-    expect(withoutAddressSecrets('https://user:secret@cdn.test?x=1')).toBe('https://cdn.test');
-    expect(withoutAddressSecrets('//user:pass@h.test#top')).toBe('//h.test');
-    expect(withoutAddressSecrets('at f (https://user:secret@cdn.test:3:4)')).toBe(
-      'at f (https://cdn.test:3:4)',
-    );
-    // Two addresses joined without white space both lose their login.
-    expect(withoutAddressSecrets('https://u:p@a/x,https://u:p@b/y')).toBe('https://a/x,https://b/y');
-    // The lines the runner matches on keep their prefixes after the cut, and
-    // text that names no address stays whole.
-    expect(withoutAddressSecrets('log: [design-defects] clean: no objective design defects detected')).toBe(
-      'log: [design-defects] clean: no objective design defects detected',
-    );
-    expect(withoutAddressSecrets('[verify-packages] 2 failed to load: ./a.js?sig=SECRET')).toBe(
-      '[verify-packages] 2 failed to load: ./a.js',
-    );
-    expect(withoutAddressSecrets("Cannot find module './orders/OrdersScreen'")).toBe(
-      "Cannot find module './orders/OrdersScreen'",
-    );
-    expect(withoutAddressSecrets('[MFE Bootstrap] Failed to load screen orders: TypeError: gone')).toBe(
-      '[MFE Bootstrap] Failed to load screen orders: TypeError: gone',
-    );
-    // Ordinary text of the address shape is cut too on purpose: losing words
-    // is better than keeping a secret. A run with no `/` at all is not an
-    // address and stays; an address may also stand after a `?` or a `#`
-    // inside the same run, so the cut starts at the first of them whatever
-    // came before.
-    expect(withoutAddressSecrets('what? no/yes')).toBe('what? no/yes');
-    expect(withoutAddressSecrets('what?no/yes')).toBe('what');
-    expect(withoutAddressSecrets('?next=https://u:p@h.test/cb?token=S')).toBe('');
-    expect(withoutAddressSecrets('failed?https://h.test/a?token=S')).toBe('failed');
-    expect(withoutAddressSecrets('#/login?token=S')).toBe('');
-    // Trailing digits after one colon are a query value, not a stack
-    // position: a stack frame carries a line and a column.
-    expect(withoutAddressSecrets('https://h.test/a?otp=:482913')).toBe('https://h.test/a');
-    // A path that starts with @ is a path, not a login.
-    expect(withoutAddressSecrets('https://h.test/@scope/a.js')).toBe('https://h.test/@scope/a.js');
+  it.each([
+    'Is it ready? yes', 'item #12', 'a & b', 'name=value', 'and/or? next', 'why?', '#fff', '#main', 'x&y', 'what?no/yes', '?=x', '/x? y', '/x#',
+    'at f (https://h/a.js:3:4)', 'https://h.test/@scope/a.js', "Cannot find module './orders/OrdersScreen'",
+    'log: [design-defects] clean: no objective design defects detected',
+    '[MFE Bootstrap] Failed to load screen orders: TypeError: gone',
+  ])('keeps %j', (text) => {
+    expect(withoutAddressSecrets(text)).toBe(text);
   });
 
-  // A run without a `/` is still a query when it opens or joins a `name=`
-  // entry: a page that logs `location.search` prints it without a slash, and
-  // the token must go the way a query in an address goes. Text that carries
-  // no query entry stays.
-  it('reads a run without a slash as a query when it holds a query entry', () => {
-    expect(withoutAddressSecrets('?screen=orders&token=made-up-1')).toBe('?screen=orders');
-    expect(withoutAddressSecrets('?token=made-up-1')).toBe('');
-    expect(withoutAddressSecrets('token=made-up-1&x=1')).toBe('');
-    expect(withoutAddressSecrets('screen=orders&token=made-up-1')).toBe('?screen=orders');
-    // Ordinary text holds no query entry: `name=` needs a `?` or `&` before
-    // the name, or an `&` before it. A name a `#` opens counts too (the hash
-    // case above), so `#a=b` is cut like any fragment entry.
-    expect(withoutAddressSecrets('why?')).toBe('why?');
-    expect(withoutAddressSecrets('#fff')).toBe('#fff');
-    expect(withoutAddressSecrets('a=b')).toBe('a=b');
-    expect(withoutAddressSecrets('x&y')).toBe('x&y');
-    expect(withoutAddressSecrets('Error #12')).toBe('Error #12');
-    expect(withoutAddressSecrets('#a=b')).toBe('');
-  });
-
-  // A page that logs `location.hash` prints its fragment alone, and a
-  // fragment can hold a token. A run without a `/` whose first `?` or `#`
-  // opens a `name=` entry is a query and goes whole; a name a `#` opens
-  // counts the way a name a `?` opens counts. Text with no entry behind the
-  // mark stays.
-  it('reads a run without a slash as a query when its first hash or question mark opens a query entry', () => {
-    expect(withoutAddressSecrets('#access_token=made-up-1&state=x')).toBe('');
-    expect(withoutAddressSecrets('#token=made-up-1')).toBe('');
-    expect(withoutAddressSecrets('page#token=made-up-1')).toBe('page');
-    expect(withoutAddressSecrets('#token=made-up-1&x=1')).toBe('');
-    // No entry behind the `#`: ordinary text.
-    expect(withoutAddressSecrets('#fff')).toBe('#fff');
-    expect(withoutAddressSecrets('#main')).toBe('#main');
-    expect(withoutAddressSecrets('Error #12')).toBe('Error #12');
-  });
-
-  // The space splits a query value into runs the address rule reads one by
-  // one: after a run whose query was cut, everything on the line up to and
-  // including the last run that holds `&name=` is the rest of that query and
-  // goes with it. The words after it stay. A single value with a space and
-  // no later `&name=` cannot be told from ordinary words and stays.
-  it('drops the rest of a query the space split, up to its last joined entry', () => {
-    expect(withoutAddressSecrets('https://host.example/orders?q=a b&token=made-up-1 failed')).toBe(
-      'https://host.example/orders failed',
-    );
-    expect(
-      withoutAddressSecrets('https://h.test/p?q=a b&token=made-up-1 mid c&token=made-up-1 done'),
-    ).toBe('https://h.test/p done');
-    // An address later on the line is no continuation: it keeps its path.
-    expect(withoutAddressSecrets('https://h.test/a?q=x y&z=1 https://h.test/b')).toBe(
-      'https://h.test/a https://h.test/b',
-    );
-    expect(withoutAddressSecrets('https://h.test/p?q=a b c')).toBe('https://h.test/p b c');
-  });
-
-  // A run that opens its own query is no continuation of the query before
-  // it, even when it holds `&name=` too: only a run that continues the query
-  // (an `&name=` with no `?` of its own before it) ends the rest of the
-  // query, and the search for continuations starts anew behind a run that
-  // opens its own query. The words between the two queries stay.
-  it('ends the rest of a query at a run that opens its own query, and starts anew behind it', () => {
-    expect(
-      withoutAddressSecrets('load of http://a.example/x?v=1 failed, caused by http://b.example/z?k=1&l=2'),
-    ).toBe('load of http://a.example/x failed, caused by http://b.example/z');
-    expect(
-      withoutAddressSecrets(
-        'https://h.test/p?q=a b&token=made-up-1 mid https://h.test/q?x=2 c&token=made-up-1 done',
-      ),
-    ).toBe('https://h.test/p mid https://h.test/q done');
-  });
-
-  // The screen's name must stay readable everywhere: a query that names a
-  // screen of the router's grammar keeps `?screen=<name>`, the rest of the
-  // query goes. A value outside the grammar is no clean name and the query
-  // goes whole. The hash goes as today.
-  it('keeps the screen name of a cut query, and cuts every other query whole', () => {
-    expect(withoutAddressSecrets('/?screen=orders&token=made-up-1')).toBe('/?screen=orders');
-    expect(withoutAddressSecrets('?screen=orders;id=5&token=made-up-1')).toBe('?screen=orders');
-    expect(withoutAddressSecrets('https://h.test/?screen=login&next=https://u:p@h.test/cb')).toBe(
-      'https://h.test/?screen=login',
-    );
-    expect(withoutAddressSecrets('/?screen=Orders&token=made-up-1')).toBe('/');
-    expect(withoutAddressSecrets('/?theme=dark&screen=orders&token=made-up-1')).toBe(
-      '/?screen=orders',
-    );
-    // The hash never stays, with or without a screen name before it.
-    expect(withoutAddressSecrets('/?screen=orders#top')).toBe('/?screen=orders');
-    expect(withoutAddressSecrets('#/login?token=made-up-1')).toBe('');
-  });
-
-  // A double quote right behind an entry's `=` opens a quoted value, and the
-  // value is the secret itself: it goes with the query the entry belongs to,
-  // quotes included. The entries behind the value belong to the query as
-  // before, also one with a quoted value of its own.
-  it('removes a quoted query value with the query it belongs to', () => {
-    expect(withoutAddressSecrets('GET /api/find?name="MADEUP" failed')).toBe('GET /api/find failed');
-    expect(withoutAddressSecrets("GET /api/find?name='MADEUP' failed")).toBe('GET /api/find failed');
-    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"&token=S2 failed')).toBe(
-      'GET /api/find failed',
-    );
-    // A fragment entry's quoted value goes the same way.
-    expect(withoutAddressSecrets('http://h/p#access_token="MADEUP y" z')).toBe('http://h/p z');
-    // A quote with no closing one on the line: the rest of the line goes.
-    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x failed')).toBe('GET /api/find');
-    expect(withoutAddressSecrets('?name="unclosed x')).toBe('');
-    // A quote that closes the quotes the address stands in ends the address
-    // and opens nothing: the quotes and the words behind it stay.
-    expect(withoutAddressSecrets('"http://a/x?k=" failed "keep"')).toBe('"http://a/x" failed "keep"');
-    expect(withoutAddressSecrets('{"url":"/x?k=","b":"keep"}')).toBe('{"url":"/x","b":"keep"}');
-    expect(withoutAddressSecrets('"http://a/x?k=1" failed "keep"')).toBe('"http://a/x" failed "keep"');
-    // An entry behind the quoted value belongs to the query as before, also
-    // one with a quoted value of its own; a joined entry inside the value is
-    // part of the value and goes with it.
-    expect(withoutAddressSecrets('GET /api/find?name="a x"&keep="b y"&token=S done')).toBe(
-      'GET /api/find done',
-    );
-    expect(withoutAddressSecrets('GET /api/find?name="a &b=1 c" done')).toBe('GET /api/find done');
-  });
-
-  // A single quote right behind an entry's `=` opens a quoted value exactly as
-  // a double quote does: the value, its quotes included, goes with the query
-  // the entry belongs to, up to the next single quote on the line, or to the
-  // end of the line when no closing one stands there. A single quote is
-  // otherwise an ordinary character of a run - an address a line stands in
-  // single quotes keeps its own closing quote, and the words of the line keep
-  // their apostrophes.
-  it('removes a single-quoted query value with the query it belongs to', () => {
-    expect(withoutAddressSecrets("GET /api/find?name='MADEUP' failed")).toBe('GET /api/find failed');
-    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x' failed")).toBe('GET /api/find failed');
-    // A joined entry with a quoted value of its own behind a single-quoted
-    // one belongs to the same query.
-    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x'&token=\"S2 y\" failed")).toBe(
-      'GET /api/find failed',
-    );
-    // A quote with no closing one on the line: the rest of the line goes.
-    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x failed")).toBe('GET /api/find');
-    // A single quote that closes the quotes the address stands in opens
-    // nothing and stays, with or without a value behind the entry's `=`.
-    expect(withoutAddressSecrets("'http://a/x?k=' failed 'keep'")).toBe("'http://a/x' failed 'keep'");
-    expect(withoutAddressSecrets("'http://a/x?k=1' failed 'keep'")).toBe("'http://a/x' failed 'keep'");
-    // A single quote that is no entry's value is an ordinary character: every
-    // word of the line stays and only the query goes.
-    expect(withoutAddressSecrets("it's at http://a/x?k=1 and isn't")).toBe("it's at http://a/x and isn't");
-  });
-
-  // The scan of a line stays linear in its length: one pass, every character
-  // consumed once, the search for a closing quote never going back.
-  it('cleans 200 kB lines under a second, quoted values and bare quotes included', () => {
-    const values = '?a="'.repeat(55_000);
-    const singleValues = "?a='".repeat(55_000);
-    const quotes = '"'.repeat(210_000);
-    const spaced = '?x=" ' + 'word '.repeat(40_000);
-    for (const line of [values, singleValues, quotes, spaced]) {
-      expect(line.length).toBeGreaterThan(200_000);
-      const started = Date.now();
-      withoutAddressSecrets(line);
-      expect(Date.now() - started).toBeLessThan(1_000);
-    }
-  });
+  // One pass: a line twice as long takes about twice the time, whatever it
+  // repeats. The bound leaves room for a slow machine.
+  it.each(["f('a',b);", "?a='", '?a="', '&a=', '#', '//u:p@', '/', '?', '&', ' ', '"'])(
+    'reads a line of 540 kB of %s in under a second',
+    (part) => {
+      const started = performance.now();
+      for (const size of [270_000, 540_000]) withoutAddressSecrets(`x=${part.repeat(Math.ceil(size / part.length))}`);
+      expect(performance.now() - started).toBeLessThan(1_000);
+    },
+  );
 
   // The DevTools address of a remote browser can carry a token of its own,
   // and the connection errors name it: they are cut by the same rule as the
@@ -2130,7 +1937,7 @@ describe('CdpSession protocol handling', () => {
     const ws = FakeWebSocket.instances.at(-1) as FakeWebSocket;
     ws.onopen = null;
     ws.onerror?.();
-    await expect(opening).rejects.toThrow('CDP WebSocket failed to open: ws://h.test/devtools/agent');
+    await expect(opening).rejects.toThrow('CDP WebSocket failed to open: ws://h.test/devtools/agent[cut]');
 
     const liveSession = new CdpSession('ws://u:p@h.test/devtools/agent?token=SECRET', {
       WebSocketImpl: FakeWebSocket as never,
@@ -2139,7 +1946,7 @@ describe('CdpSession protocol handling', () => {
     const live = { session: liveSession, ws: FakeWebSocket.instances.at(-1) as FakeWebSocket };
     live.ws.onclose?.();
     expect(live.session.closed?.message).toBe(
-      'connection to the browser was lost (CDP WebSocket closed: ws://h.test/devtools/agent)',
+      'connection to the browser was lost (CDP WebSocket closed: ws://h.test/devtools/agent[cut])',
     );
     await expect(live.session.evaluate('1')).rejects.toThrow(/connection to the browser was lost/);
   });
@@ -2153,7 +1960,7 @@ describe('CdpSession protocol handling', () => {
     const refusal = await newTarget('http://127.0.0.1:9222/?token=SECRET', refusing).catch(
       (error: Error) => error,
     );
-    expect(refusal.message).toBe('CDP endpoint refused new target: HTTP 403 from http://127.0.0.1:9222/');
+    expect(refusal.message).toBe('CDP endpoint refused new target: HTTP 403 from http://127.0.0.1:9222/[cut]');
     expect(refusal.message).not.toContain('SECRET');
 
     const empty = (async () => ({
@@ -2163,7 +1970,7 @@ describe('CdpSession protocol handling', () => {
     })) as never;
     const withoutUrl = await newTarget('http://127.0.0.1:9222', empty).catch((error: Error) => error);
     expect(withoutUrl.message).toBe(
-      'CDP endpoint returned no webSocketDebuggerUrl: {"error":"disallowed for ws://h.test/devtools/agent"}',
+      'CDP endpoint returned no webSocketDebuggerUrl: {"error":"disallowed for ws://h.test/devtools/agent[cut]',
     );
     expect(withoutUrl.message).not.toContain('SECRET');
   });

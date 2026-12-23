@@ -1465,7 +1465,7 @@ describe('cli main: the state loop over a scripted page', () => {
       ['--routes', '/?screen=orders', '--widths', '1440'],
       () => ({ mounted: null, prints: 'GET /api/find?name="MADEUP x" failed' }),
     );
-    expect(logged).toContain('page errors: error: GET /api/find failed');
+    expect(logged).toContain('page errors: error: GET /api/find[cut]');
     for (const place of [logged, raw]) {
       expect(place).not.toContain('MADEUP');
     }
@@ -1590,8 +1590,8 @@ describe('cli main: the state loop over a scripted page', () => {
   });
 
   // A waiver for one route never waives the finding of another route the run
-  // sweeps in its place, however alike the two addresses cut: the old
-  // cleaned-form match is gone, and the finding gates.
+  // sweeps in its place, however alike the two addresses cut: the finding
+  // gates.
   it('does not waive a finding of the route a waiver for another route names', async () => {
     const waiverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-waivers-'));
     dirs.push(waiverDir);

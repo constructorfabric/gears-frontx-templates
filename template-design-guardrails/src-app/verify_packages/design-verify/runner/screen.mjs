@@ -32,6 +32,7 @@
  * cause is read from there (see failureCause).
  */
 
+import { withoutAddressSecrets } from './cdp.mjs';
 
 /** The attribute naming the screen container the shell renders. */
 export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
@@ -408,7 +409,8 @@ const FAILURE_CONSOLE_PREFIX = {
  * place the cause lives.
  *
  * @param {{extensionId: string, stage: string, message: string}} mark
- * @param {string[]} consoleLines the console lines of this page load
+ * @param {string[]} consoleLines the console lines of this page load, raw: the
+ *   caller cuts the cause it prints (runner/cdp.mjs withoutAddressSecrets)
  * @returns {string}
  */
 export function failureCause(mark, consoleLines) {
@@ -534,7 +536,7 @@ export function screenVerdict(read, request, wait = {}) {
       const known = id ? `, ${id}` : '';
       return {
         status: 'failed',
-        message: `screen failed to load (${mark.stage}${known}): ${failureCause(mark, read.consoleLines ?? [])}`,
+        message: `screen failed to load (${mark.stage}${known}): ${withoutAddressSecrets(failureCause(mark, read.consoleLines ?? []))}`,
       };
     }
   }
