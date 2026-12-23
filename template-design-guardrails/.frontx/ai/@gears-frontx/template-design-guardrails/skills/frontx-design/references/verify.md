@@ -191,7 +191,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   for that state (the run exits 2), naming the requested theme, the
   `data-theme-id` and `data-theme` the page shows and the stored id, never a
   clean state. A page with no `data-theme-id` cannot confirm its theme and
-  fails the same way, with a message that the app must stamp it.
+  fails the same way, with a message that the app must stamp it. A state
+  that failed for any other reason still names the theme its page was in
+  (`appliedTheme`), read the way the sweep reads it, while the page can say
+  it; a page that cannot be read for it leaves the field out, and the
+  state's own error is all it says.
 - Checks the sweep could not decide sit in each state's `needsReview` list;
   a state with any is not clean.
 - `--design-md DESIGN.md` also measures the text contrast of the `DESIGN.md`

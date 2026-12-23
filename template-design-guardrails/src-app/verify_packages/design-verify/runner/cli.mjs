@@ -693,6 +693,27 @@ export async function main(argv = process.argv.slice(2)) {
     const commandMessage = (error) =>
       printable(withoutAddressSecrets(error instanceof Error ? error.message : String(error)));
 
+    /**
+     * What theme the page was in when a state failed, read the way the sweep
+     * reads it, so a failed state tells a page in another theme from one
+     * whose theme never took. The read can fail the way the state did - the
+     * page may be the very thing that broke - and then the field stays out
+     * and the state's own error is all it says. A theme already noted on the
+     * record is kept.
+     *
+     * @param {{appliedTheme?: string | null}} record
+     */
+    const noteAppliedTheme = async (record) => {
+      if (record.appliedTheme !== undefined) return;
+      try {
+        const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+        // A read with an error says nothing; the field stays out.
+        if (applied.value) record.appliedTheme = applied.value.id ?? null;
+      } catch {
+        // The page answered nothing; the field stays out.
+      }
+    };
+
     // A rejected command while the session is alive costs one state; a lost
     // connection (a command timeout included) stops the run after the state
     // it hit. One catch around the work of one state decides which.
@@ -743,6 +764,7 @@ export async function main(argv = process.argv.slice(2)) {
           if (set.error) {
             record.environmentError = `could not set theme: ${set.error}`;
             currentKey = '';
+            await noteAppliedTheme(record);
             await finishState(record, windowLines, causeLines);
             continue;
           }
@@ -759,6 +781,7 @@ export async function main(argv = process.argv.slice(2)) {
           if (failure) {
             record.environmentError = failure;
             currentKey = '';
+            await noteAppliedTheme(record);
             await finishState(record, windowLines, causeLines);
             continue;
           }
@@ -796,6 +819,7 @@ export async function main(argv = process.argv.slice(2)) {
               }
               record.environmentError = marked ?? activation.error;
               currentKey = '';
+              await noteAppliedTheme(record);
               await finishState(record, windowLines, causeLines);
               continue;
             }
@@ -811,6 +835,7 @@ export async function main(argv = process.argv.slice(2)) {
           if (verdict.status === 'failed') {
             record.environmentError = verdict.message;
             currentKey = '';
+            await noteAppliedTheme(record);
             await finishState(record, windowLines, causeLines);
             continue;
           }
@@ -907,6 +932,7 @@ export async function main(argv = process.argv.slice(2)) {
           // This page failed, so the next width loads its own page again rather
           // than inherit the broken one and repeat its failure.
           currentKey = '';
+          await noteAppliedTheme(record);
           await finishState(record, windowLines, causeLines);
           continue;
         }
@@ -934,6 +960,9 @@ export async function main(argv = process.argv.slice(2)) {
           });
           if (waited.status !== 'open') {
             record.environmentError = waited.message;
+            // The theme was read before the sweep, so the failed state keeps
+            // what the page said then instead of reading a broken page again.
+            if (applied.value) record.appliedTheme = applied.value.id ?? null;
             currentKey = '';
             await finishState(record, windowLines, causeLines);
             continue;
@@ -947,6 +976,9 @@ export async function main(argv = process.argv.slice(2)) {
           after = await screenNow(pageRequest, causeLines);
           if (after.status !== 'open') {
             record.environmentError = 'the screen did not stay open while it was measured';
+            // The theme was read again before this sweep; the failed state
+            // keeps what the page said then.
+            if (appliedAgain.value) record.appliedTheme = appliedAgain.value.id ?? null;
             currentKey = '';
             await finishState(record, windowLines, causeLines);
             continue;
@@ -980,6 +1012,7 @@ export async function main(argv = process.argv.slice(2)) {
         } else {
           record.environmentError = (await pageCause(request, causeLines)) ?? commandMessage(error);
           currentKey = '';
+          await noteAppliedTheme(record);
           await finishState(record, windowLines, causeLines);
         }
       }

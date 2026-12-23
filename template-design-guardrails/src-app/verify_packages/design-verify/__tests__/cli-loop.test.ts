@@ -246,7 +246,6 @@ describe('cli main: the state loop over a scripted page', () => {
           return undefined;
         }
         if (expression.includes('data-theme-id')) {
-          if (page.themeReadError !== undefined) return { error: page.themeReadError };
           return { id: loadedAfterSeed ? seeded : null, attribute: null, stored: null };
         }
         return undefined;
@@ -283,6 +282,11 @@ describe('cli main: the state loop over a scripted page', () => {
             // A browser that goes away mid-command drops it and closes the
             // socket; nothing is answered.
             died = true;
+          } else if (page.themeReadError !== undefined && String(params.expression).includes('data-theme-id')) {
+            // A theme read the page cannot answer (a SecurityError on
+            // localStorage, say) makes the whole expression throw, and a
+            // thrown expression comes back as an exception, not as a value.
+            result = { exceptionDetails: { exception: { description: page.themeReadError } } };
           } else {
             result = { result: { value: this.value(params.expression) } };
           }
@@ -1085,6 +1089,34 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[0].findings).toEqual([]);
     expect(states[1].environmentError).toContain('connection to the browser was lost');
     expect(calls.loads).toBe(4);
+  });
+
+  // A state that failed still says what theme the page was in, when the
+  // page can say it: the applied theme is read the way the sweep reads it,
+  // so a person can tell a page in another theme from one whose theme never
+  // took. A page that cannot be read for it leaves the field out and keeps
+  // its own error.
+  it('names the applied theme of a state that failed while its page can still say it', async () => {
+    const { code, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440'],
+      (_load, _width, at) => ({
+        mounted: _load <= 1 ? 'orders' : 'tasks',
+        failExpression: at.refused === 0 ? '__frontxDesignDefects' : undefined,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+    expect(states[0].appliedTheme).toBe('light');
+  });
+
+  it('leaves the applied theme out of a state that failed while its page cannot say it', async () => {
+    const { code, states } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => ({ mounted: null, themeReadError: 'the page is gone' }),
+    );
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toBe('no screen opened at "/?screen=orders" within 1ms');
+    expect(states[0].appliedTheme).toBeUndefined();
   });
 
   // The record is stored as the page gave it, and JSON.stringify escapes
