@@ -627,7 +627,8 @@ function withoutShellTokenFindings(file, findings, rules) {
 
 /**
  * The uses and declarations of the shell's own transition tokens in one
- * declaration value (names: rules/static-check.json, `shellTokens`). The
+ * declaration value, a CSS Modules `@value` definition's value included
+ * (names: rules/static-check.json, `shellTokens`). The
  * names are the shell themes' chrome: a screen reads the kit's motion
  * tokens, so every `var(--transition-*)` a value holds - behind another
  * `var()`'s fallback included - reports, and so does a declaration of one of
@@ -752,13 +753,29 @@ export function checkCss(ctx, text, file, useSites) {
       const def = valueDefinition(rule.prelude.value);
       if (!def) return;
       // Read as a local custom property definition: by name and shape, like
-      // `--name: value` in a declaration. Its references are bare
-      // identifiers, so the use sites are read under both spellings.
-      const value = csstree.parse(def.value, { context: 'value', positions: true });
+      // `--name: value` in a declaration, and through the same declaration
+      // loops (the literal kinds and the shell-token rule). Custom property
+      // parsing on, like every CSS parse here: without it css-tree keeps a
+      // var() fallback as one Raw node, and the fallback's own literals and
+      // var() reads hide inside it. Its references are bare identifiers, so
+      // the use sites are read under both spellings.
+      const value = csstree.parse(def.value, {
+        context: 'value',
+        positions: true,
+        parseCustomProperty: true,
+      });
       const useSites = new Set([...(sites.get(`--${def.name}`) ?? []), ...(sites.get(def.name) ?? [])]);
       for (const hit of literalsInValue(ctx, `--${def.name}`, value, useSites)) {
         findings.push({
           ...literalFinding(ctx, hit.kind, hit.found, `@value ${def.name}`),
+          file,
+          line: rule.loc.start.line,
+          column: rule.loc.start.column,
+        });
+      }
+      for (const hit of shellTokenUses(ctx, `@value ${def.name}`, value)) {
+        findings.push({
+          ...shellTokenFinding(ctx, hit.found),
           file,
           line: rule.loc.start.line,
           column: rule.loc.start.column,

@@ -837,6 +837,31 @@ describe('a var() fallback in a style object', () => {
   });
 });
 
+// A var() fallback in a @value definition is read like one in a declaration:
+// the definition is a declaration in its own right, so the fallback's colour
+// and shell-token reads report at the definition the same values give in a
+// declaration, and a kit token as fallback names no literal.
+describe('a var() fallback in a @value definition', () => {
+  it('reports the same findings the same values give in a declaration', async () => {
+    const { findings } = await check(
+      project({
+        'src/Values.module.css': [
+          '@value accent: var(--brand, #ff0000);',
+          '@value motion: var(--x, var(--transition-slow));',
+          '@value tone: var(--x, var(--primary));',
+          '.a { color: var(--brand, #ff0000); transition-delay: var(--x, var(--transition-slow)); }',
+        ].join('\n'),
+      }),
+    );
+    expect(found(findings)).toEqual([
+      'color #ff0000 in color',
+      'shell-token var(--transition-slow) in transition-delay',
+      'color #ff0000 in @value accent',
+      'shell-token var(--transition-slow) in @value motion',
+    ]);
+  });
+});
+
 describe('TSX and TS', () => {
   it('reports native elements, roles and anchors the kit covers, and inline style literals', async () => {
     const root = project({
