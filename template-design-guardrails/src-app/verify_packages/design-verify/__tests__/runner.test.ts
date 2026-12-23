@@ -274,6 +274,33 @@ describe('cli main: inputs checked before any browser work', () => {
   // Whatever already answers --url is not the server --start-server was asked
   // for: beside another project on the same port the sweep would measure that
   // project. The run refuses before starting anything or launching a browser.
+  // An input error can quote the flag's own value, and the value can carry a
+  // login or a token: the printed line is cut like every printed line.
+  it('prints no login of an unknown flag value', async () => {
+    const result = await runCli({}, ['--url=http://u:MADEUP@x']);
+    expect(result.errors).toContain('design-verify: unknown flag: --url=http://x');
+    expect(result.errors).not.toContain('MADEUP');
+  });
+
+  // The name of the command --start-server runs, and the server's own output
+  // lines the runner prints on a failed start, can carry a secret of the
+  // person's inputs or of the app's addresses: both are cut.
+  it('prints no token of the start command and none of the server output', async () => {
+    const url = `http://127.0.0.1:${await freePort()}/`;
+    const result = await runCli({}, [
+      '--url', url,
+      '--server-timeout-ms', '2000',
+      '--start-server', `node -e "console.log('listening on ${url}?token=MADEUP')"`,
+    ]);
+    expect(result.code).toBe(2);
+    expect(result.logged).toContain('starting dev server: node -e');
+    expect(result.errors).toMatch(/last output:\nlistening on/);
+    for (const place of [result.logged, result.errors]) expect(place).not.toContain('MADEUP');
+  });
+
+  // Whatever already answers --url is not the server --start-server was asked
+  // for: beside another project on the same port the sweep would measure that
+  // project. The run refuses before starting anything or launching a browser.
   it('refuses --start-server when --url already answers, and starts nothing', async () => {
     const other = http.createServer((_req, res) => res.end('another project'));
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
@@ -295,9 +322,36 @@ describe('cli main: inputs checked before any browser work', () => {
     }
   });
 
+  // A failed request to --cdp-url is the one error the run's last line
+  // prints: Node's fetch names the whole endpoint in the message, login and
+  // query included. The line goes through the one cutter, so the login and
+  // the query reach no terminal.
+  it('prints no login or token of a failed --cdp-url request', async () => {
+    const answering = http.createServer((_req, res) => res.end('the app'));
+    await new Promise<void>((resolve) => answering.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(answering.address() as AddressInfo).port}/`;
+      for (const cdpUrl of ['http://u:MADEUP@127.0.0.1:9', `127.0.0.1:9/?token=MADEUP`]) {
+        const cli = spawn(
+          process.execPath,
+          [path.join(__dirname, '..', 'runner', 'cli.mjs'), '--url', url, '--cdp-url', cdpUrl],
+          { stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        let printed = '';
+        cli.stdout.on('data', (chunk) => (printed += chunk));
+        cli.stderr.on('data', (chunk) => (printed += chunk));
+        const exited = new Promise<number | null>((resolve) => cli.on('exit', (code) => resolve(code)));
+        expect(await within(exited, 20_000)).toBe(2);
+        expect(printed).toMatch(/design-verify:/);
+        expect(printed).not.toContain('MADEUP');
+      }
+    } finally {
+      await new Promise((resolve) => answering.close(resolve));
+    }
+  });
+
   // Without --start-server, --url names the server to measure on purpose.
-  it('measures the server on --url when no --start-server is given', async () => {
-    // The same listener refuses the DevTools call, so the run stops right
+  it('measures the server on --url when no --start-server is given', async () => {    // The same listener refuses the DevTools call, so the run stops right
     // after the server step without any browser.
     const running = http.createServer((req, res) => {
       res.statusCode = req.url?.startsWith('/json/') ? 404 : 200;
@@ -1980,6 +2034,45 @@ describe('CdpSession protocol handling', () => {
     // The hash never stays, with or without a screen name before it.
     expect(withoutAddressSecrets('/?screen=orders#top')).toBe('/?screen=orders');
     expect(withoutAddressSecrets('#/login?token=made-up-1')).toBe('');
+  });
+
+  // A quote that opens right after the `=` of a query or fragment entry
+  // belongs to the value, and the value runs to its closing quote on that
+  // line: the cut keeps it, and only the entries behind the closing quote are
+  // still cut. The quote that closes an address is not a value's own: it ends
+  // the run as it always has, and the address inside the quotes is cut.
+  it('keeps a quoted query value, and cuts the entries behind its closing quote', () => {
+    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"')).toBe('GET /api/find"MADEUP x"');
+    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"&token=S')).toBe(
+      'GET /api/find"MADEUP x',
+    );
+    expect(withoutAddressSecrets('GET /api/find?name="MADE UP x" failed')).toBe(
+      'GET /api/find"MADE UP x" failed',
+    );
+    // A fragment entry's quoted value is kept the same way.
+    expect(withoutAddressSecrets('#name="MADEUP x"')).toBe('"MADEUP x"');
+    // A quote with no close on its line opens no value: the line is read as
+    // before.
+    expect(withoutAddressSecrets('?name="unclosed x')).toBe('"unclosed x');
+    // The quote that closes an address still ends it: the address inside the
+    // quotes loses its query, the quotes and the words after stay.
+    expect(withoutAddressSecrets('"http://a/x?k=1" failed')).toBe('"http://a/x" failed');
+    expect(withoutAddressSecrets('load "http://a/x?k=1" done')).toBe('load "http://a/x" done');
+    // The value of a quoted entry is no continuation ground: an `&name=`
+    // inside the quotes is part of the value and stays with it.
+    expect(withoutAddressSecrets('GET /api/find?name="a &b=1 c" done')).toBe(
+      'GET /api/find"a  c" done',
+    );
+  });
+
+  // The scan of the quoted values stays linear in the length of the line: one
+  // pass for the runs, and each quote is consumed once.
+  it('cleans a 200 kB line with quoted values in under a second', () => {
+    const line = '?x=" ' + 'word '.repeat(40_000);
+    expect(line.length).toBeGreaterThan(200_000);
+    const started = Date.now();
+    withoutAddressSecrets(line);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 
   // The DevTools address of a remote browser can carry a token of its own,

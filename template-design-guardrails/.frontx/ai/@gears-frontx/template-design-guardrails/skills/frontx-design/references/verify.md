@@ -198,7 +198,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   label, whatever the order of `--routes`, and two identical routes are the
   same state twice. A baseline's stored routes go through the same cut, so
   an old report with full routes still compares equal. The navigation
-  itself uses the addresses as given.
+  itself uses the addresses as given. The cut has limits a page line can
+  fall into: a bare `#word` and a `name=value` with no `?`, `#` or `&`
+  before it stay, and a quoted value right behind an entry's `=`
+  (`name="MADE UP x"`) is kept up to its closing quote on the line, while
+  the entries behind that quote are still cut.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX

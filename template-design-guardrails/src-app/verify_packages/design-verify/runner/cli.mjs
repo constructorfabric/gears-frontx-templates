@@ -391,7 +391,10 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (parsed.errors.length > 0) {
-    for (const error of parsed.errors) console.error(`design-verify: ${error}`);
+    // An error can quote the flag's own value (`unknown flag: --url=...`),
+    // and the value can carry a login or a query: the printed line is
+    // cleaned by the one cutter.
+    for (const error of parsed.errors) console.error(`design-verify: ${withoutAddressSecrets(error)}`);
     console.error('run with --help for usage');
     return 2;
   }
@@ -484,7 +487,10 @@ export async function main(argv = process.argv.slice(2)) {
         return 2;
       }
       const serverCwd = resolveServerCwd(config);
-      console.log(`design-verify: starting dev server: ${config.startServer} (in ${serverCwd})`);
+      // The command's own text can carry a secret of the person's inputs
+      // (`--start-server "npm run dev -- --token=..."`): the printed name is
+      // cleaned by the one cutter. The command itself runs as given.
+      console.log(`design-verify: starting dev server: ${withoutAddressSecrets(config.startServer)} (in ${serverCwd})`);
       server = startServer(config.startServer, { cwd: serverCwd });
       cleanups.push(server.stop);
       // The command runs in its own process group, which a Ctrl-C at the
@@ -518,16 +524,18 @@ export async function main(argv = process.argv.slice(2)) {
     }
     console.log(`design-verify: waiting for ${shownUrl} (max ${config.serverTimeoutMs}ms)`);
     // The server's own words say why it never answered (a port in use, a
-    // failed build); a healthy start never prints them.
+    // failed build); a healthy start never prints them. The lines can name
+    // an address of the app or of the runner's own inputs, so they are
+    // cleaned by the one cutter too.
     const printServerOutput = async () => {
       if (server.ended() === undefined) {
         console.error(
-          `design-verify: the server command is still running and is stopped now; its last output:\n${server.output() || '(no output)'}`,
+          `design-verify: the server command is still running and is stopped now; its last output:\n${withoutAddressSecrets(server.output() || '(no output)')}`,
         );
         return;
       }
       await server.settled();
-      console.error(`design-verify: the server command's last output:\n${server.output() || '(no output)'}`);
+      console.error(`design-verify: the server command's last output:\n${withoutAddressSecrets(server.output() || '(no output)')}`);
     };
     try {
       await waitForUrl(config.url, { timeoutMs: config.serverTimeoutMs, ended: server?.ended });
@@ -1101,7 +1109,12 @@ if (isEntryPoint(import.meta.url)) {
   main().then(
     (code) => process.exit(code),
     (error) => {
-      console.error(`design-verify: ${error instanceof Error ? error.message : String(error)}`);
+      // The last line anything prints: a failure of the CDP request, of a
+      // command or of the run itself can name an address the person passed
+      // in (`Request cannot be constructed from a URL that includes
+      // credentials: http://u:...@host/...`), so it is cleaned by the one
+      // cutter.
+      console.error(`design-verify: ${withoutAddressSecrets(error instanceof Error ? error.message : String(error))}`);
       process.exit(2);
     },
   );

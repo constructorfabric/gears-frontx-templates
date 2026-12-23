@@ -60,6 +60,8 @@ const HASH_ENTRY = /#[^\s"'<>&=#]+=/;
 const NEXT_QUERY_ENTRY = /&[^\s"'<>&=#]+=/;
 /** A run that opens its own query: a `?` of its own opens a query entry. */
 const OPENS_OWN_QUERY = /\?[^\s"'<>&=#]+=/;
+/** An entry whose `=` is the run's last character: a quoted value may follow it. */
+const ENTRY_AT_END = /(?:^|[?&#])[^\s"'<>&=#]+=$/;
 /** The screen entry of a query: its value runs to the next `&`, the `#` or the run's end. */
 const SCREEN_ENTRY = /(?:^|[?&])screen=([^&#\s"'<>]*)/;
 /** A screen name of the router's grammar. */
@@ -160,13 +162,51 @@ function continuesQuery(run) {
 }
 
 /**
+ * Which runs of a line stand inside a quoted query or fragment value: a quote
+ * that opens right after the `=` of an entry (`name="MADE UP x"`) belongs to
+ * the value, and the value runs to its closing quote on that line. The words
+ * between the two quotes are the value's own and stay whatever the
+ * rest-of-the-query rule would drop, while the entries behind the closing
+ * quote (`&token=S`) are still cut. A quote that does not open right after
+ * an `=` - the one that closes an address (`"http://a/x?k=1" failed`) - ends
+ * nothing new: it only ends the run, as it always has. A quote with no close
+ * on its line opens no value, so the line is read as before.
+ *
+ * The scan is linear: the runs come out of one pass, and each quote is
+ * consumed once, the search for a closing quote never going back behind the
+ * previous value's close.
+ *
+ * @param {string} line
+ * @param {RegExpExecArray[]} runs the runs of the line, in order
+ * @returns {boolean[]} per run, whether it stands inside a quoted value
+ */
+function quotedValueRuns(line, runs) {
+  const inside = runs.map(() => false);
+  let searchedTo = 0;
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i];
+    const atEnd = run.index + run[0].length;
+    // Inside a value already found, or with no `=` of an entry at the run's
+    // end, or with no quote right behind it: the run opens no value.
+    if (run.index < searchedTo || !ENTRY_AT_END.test(run[0]) || line.charCodeAt(atEnd) !== 0x22 /* " */) {
+      continue;
+    }
+    const close = line.indexOf('"', atEnd + 1);
+    if (close === -1) continue;
+    for (let j = i + 1; j < runs.length && runs[j].index < close; j += 1) inside[j] = true;
+    searchedTo = close + 1;
+  }
+  return inside;
+}
+
+/**
  * One line of the text, cleaned. After a run whose query was cut, everything
  * on the line up to and including the last run that continues the query is
  * the rest of the query the space took apart and goes with it; the words
- * after it stay. A single value with a space and no later continuation
- * cannot be told from ordinary words: it stays. A run that opens its own
- * query is cleaned as itself, and the search for continuations starts anew
- * behind it.
+ * after it stay, and the words inside a quoted query value stay too. A
+ * single value with a space and no later continuation cannot be told from
+ * ordinary words: it stays. A run that opens its own query is cleaned as
+ * itself, and the search for continuations starts anew behind it.
  *
  * @param {string} line
  * @returns {string}
@@ -175,24 +215,29 @@ function cleanLine(line) {
   const runs = [...line.matchAll(ADDRESS_RUN)];
   if (runs.length === 0) return line;
   const cleaned = runs.map((match) => cleanRun(match[0]));
+  const quoted = quotedValueRuns(line, runs);
   // Per cut run, the runs its rest of the query covers: the last later run
   // that continues it ends the span, and the words in between two
   // continuations cannot be told from the value they split, so they go with
   // it. A run that opens its own query ends the search instead, and its own
-  // continuations are searched behind it.
+  // continuations are searched behind it. The words of a quoted value are
+  // the value's own: never a continuation, never dropped.
   const dropped = runs.map(() => false);
   for (let from = 0; from < runs.length; from += 1) {
     if (!cleaned[from].queryCut) continue;
     let last = -1;
     for (let j = from + 1; j < runs.length; j += 1) {
+      if (quoted[j]) continue;
       if (continuesQuery(runs[j][0])) {
         last = j;
         continue;
       }
       if (OPENS_OWN_QUERY.test(runs[j][0])) break;
     }
-    for (let j = from + 1; j <= last; j += 1) dropped[j] = true;
-    from = last === -1 ? from : last;
+    if (last !== -1) {
+      for (let j = from + 1; j <= last; j += 1) if (!quoted[j]) dropped[j] = true;
+      from = last;
+    }
   }
   let out = '';
   let copiedTo = 0;
