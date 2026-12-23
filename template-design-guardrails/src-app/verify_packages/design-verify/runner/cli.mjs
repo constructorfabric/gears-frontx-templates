@@ -737,7 +737,14 @@ export async function main(argv = process.argv.slice(2)) {
     const diff = baselineReport ? diffReports(baselineReport, report) : undefined;
     if (diff) report.baselineComparison = { baseline: config.baseline, ...diff };
     const reportPath = path.join(config.outDir, 'findings.json');
-    fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+    // JSON.stringify escapes only U+0000 to U+001F, and a report can carry a
+    // C1 character (U+007F to U+009F) from a page error: escaped here, since
+    // such a character can only stand inside a string, the file stays valid
+    // JSON and a terminal that accepts 8-bit controls never reads one.
+    const json = JSON.stringify(report, null, 2).replace(/[\u007f-\u009f]/g, (character) =>
+      `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+    fs.writeFileSync(reportPath, `${json}\n`);
     for (const line of summaryLines(report, diff)) console.log(line);
     console.log(`design-verify: report written to ${reportPath}`);
     return exitCode(report, config, diff);

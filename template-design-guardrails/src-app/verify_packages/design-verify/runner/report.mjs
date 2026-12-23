@@ -361,8 +361,8 @@ export function exitCode(report, config, diff) {
  */
 const ERROR_LINE = /^(?:exception|error|log\.error): /;
 
-/** The control characters a printed line cannot carry raw. */
-const CONTROL_CHARACTER = /\p{Cc}/gu;
+/** The characters a printed line cannot carry raw: control characters, and the ones that turn a line around or split it. */
+const CONTROL_CHARACTER = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
 /** One printable form of a control character. @param {string} character */
 function escapeControl(character) {
@@ -376,8 +376,10 @@ function escapeControl(character) {
  * The one printable form of a line the runner prints about a state or in the
  * summary: a page can put escape sequences in an error it reports and the
  * terminal would obey them, so every printed line passes through here once,
- * at the print point. The stored record stays as the page gave it - the JSON
- * escapes control characters by itself.
+ * at the print point. The stored record stays as the page gave it - the
+ * runner escapes the characters JSON.stringify leaves raw (U+007F to U+009F)
+ * when it writes findings.json (runner/cli.mjs), and every character this
+ * function escapes is escaped only in the printed line.
  *
  * @param {string} text one printed line
  * @returns {string}

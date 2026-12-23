@@ -1373,6 +1373,20 @@ describe('environment failure evidence', () => {
     expect(printable('error: next\u0007line')).toBe('error: next\\u0007line');
   });
 
+  // The characters that turn a line around or split it are not control
+  // characters in the Cc class, but a terminal or a log viewer that applies
+  // direction obeys them all the same, and the words after the cause can be
+  // made to read as something else.
+  it('escapes the text direction and line separator characters too', () => {
+    expect(printable('error: \u202ereversed')).toBe('error: \\u202ereversed');
+    expect(printable('error: a\u061cb\u200ec\u200fd')).toBe('error: a\\u061cb\\u200ec\\u200fd');
+    expect(printable('error: x\u2028y\u2029z')).toBe('error: x\\u2028y\\u2029z');
+    expect(printable('error: \u2066left\u2067right\u2068first\u2069')).toBe(
+      'error: \\u2066left\\u2067right\\u2068first\\u2069',
+    );
+    expect(printable('error: \u202d\u202e')).toBe('error: \\u202d\\u202e');
+  });
+
   // A page can put escape sequences in an error it reports, and the terminal
   // obeys them: a printed line is made printable once, at the print point,
   // so no state line, summary line or page errors part can redraw the run.

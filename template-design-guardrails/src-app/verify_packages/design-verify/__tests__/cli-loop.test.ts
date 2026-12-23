@@ -10,7 +10,13 @@ import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../runner/cli.mjs';
 
-type Page = { mounted: string | null; failed?: object | null; container?: boolean; sweepError?: string };
+type Page = {
+  mounted: string | null;
+  failed?: object | null;
+  container?: boolean;
+  sweepError?: string;
+  prints?: string;
+};
 
 describe('cli main: the state loop over a scripted page', () => {
   const dirs: string[] = [];
@@ -130,6 +136,8 @@ describe('cli main: the state loop over a scripted page', () => {
         queueMicrotask(() => {
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
+            const page = read(calls.loads, 0);
+            if (page.prints) this.say('error', page.prints);
             this.say('log', '[design-defects] clean');
           }
           this.onmessage?.({ data: JSON.stringify({ id, result }) });
@@ -147,7 +155,8 @@ describe('cli main: the state loop over a scripted page', () => {
       ...args,
     ]);
     const report = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
-    return { code, calls, states: report.states, logged: log.mock.calls.flat().join('\n') };
+    const raw = fs.readFileSync(path.join(out, 'findings.json'), 'utf8');
+    return { code, calls, states: report.states, logged: log.mock.calls.flat().join('\n'), raw };
   }
 
   it('reuses one load for every width, and each state carries that load\'s console lines', async () => {
@@ -272,6 +281,20 @@ describe('cli main: the state loop over a scripted page', () => {
         ' - page errors: error: load 1 broke | error: load 2 broke' +
         ' | error: [MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it',
     );
+  });
+
+  // The record is stored as the page gave it, and JSON.stringify escapes
+  // only U+0000 to U+001F: a C1 character (U+007F to U+009F) in a page error
+  // would reach findings.json raw, and a terminal that accepts 8-bit
+  // controls obeys U+009B as an escape.
+  it('writes findings.json with no raw C1 control character in it', async () => {
+    const { code, raw } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => ({ mounted: 'orders', prints: 'boot \u009b[2J' }),
+    );
+    expect(code).toBe(0);
+    expect(raw).not.toContain('\u009b');
+    expect(raw).toContain('\\u009b');
   });
 
   // A socket that dies while the loop reads the page must not read as a page
