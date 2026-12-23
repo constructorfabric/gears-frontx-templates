@@ -1657,6 +1657,37 @@ describe('CdpSession protocol handling', () => {
     // An address the page's own code wrote: page-relative, and without a scheme.
     expect(withoutAddressSecrets('GET /api/me?token=SECRET failed')).toBe('GET /api/me failed');
     expect(withoutAddressSecrets('//h.test/a?token=SECRET')).toBe('//h.test/a');
+    // One rule, not a list of forms: a run that holds a path slash before
+    // its first `?` or `#` is an address, whatever wrote the run.
+    expect(withoutAddressSecrets("fetch('/api/me?token=SECRET')")).toBe("fetch('/api/me");
+    expect(withoutAddressSecrets('url=/api/me?token=SECRET')).toBe('url=/api/me');
+    expect(withoutAddressSecrets('`/api/me?token=SECRET`')).toBe('`/api/me');
+    expect(withoutAddressSecrets('./a.js?sig=SECRET')).toBe('./a.js');
+    expect(withoutAddressSecrets('h.test/a?token=SECRET')).toBe('h.test/a');
+    // The login goes with or without a scheme.
+    expect(withoutAddressSecrets('//user:pass@h.test/a?x=1')).toBe('//h.test/a');
+    expect(withoutAddressSecrets('//user:pass@h.test/a')).toBe('//h.test/a');
+    expect(withoutAddressSecrets('ftp://u:p@h.test/a?x=1')).toBe('ftp://h.test/a');
+    // Two addresses joined without white space both lose their login.
+    expect(withoutAddressSecrets('https://u:p@a/x,https://u:p@b/y')).toBe('https://a/x,https://b/y');
+    // The lines the runner matches on keep their prefixes after the cut, and
+    // text that names no address stays whole.
+    expect(withoutAddressSecrets('log: [design-defects] clean: no objective design defects detected')).toBe(
+      'log: [design-defects] clean: no objective design defects detected',
+    );
+    expect(withoutAddressSecrets('[verify-packages] 2 failed to load: ./a.js?sig=SECRET')).toBe(
+      '[verify-packages] 2 failed to load: ./a.js',
+    );
+    expect(withoutAddressSecrets("Cannot find module './orders/OrdersScreen'")).toBe(
+      "Cannot find module './orders/OrdersScreen'",
+    );
+    expect(withoutAddressSecrets('[MFE Bootstrap] Failed to load screen orders: TypeError: gone')).toBe(
+      '[MFE Bootstrap] Failed to load screen orders: TypeError: gone',
+    );
+    // Ordinary text of the address shape is cut too on purpose: losing words
+    // is better than keeping a secret. A run with no path slash before its
+    // first `?` or `#` is not an address and stays.
+    expect(withoutAddressSecrets('what? no/yes')).toBe('what? no/yes');
     // Trailing digits after one colon are a query value, not a stack
     // position: a stack frame carries a line and a column.
     expect(withoutAddressSecrets('https://h.test/a?otp=:482913')).toBe('https://h.test/a');

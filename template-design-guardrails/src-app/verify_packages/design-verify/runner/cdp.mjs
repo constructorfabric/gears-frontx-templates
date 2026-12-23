@@ -13,34 +13,61 @@
 // A screen's module can sit behind a signed or session-bound address, and
 // the browser's own errors name such an address whole. What a query, a hash
 // or a login carries is the page's business; what the runner prints and
-// stores is not. The address itself stays, so the cause still names the
-// module. An absolute address runs to the next white space, quote or angle
-// bracket, and a page's own code writes addresses without a scheme: those
-// are cut from the slash that opens their path. `)` and `'` are legal in a
-// query and end nothing, so the cut below puts back what a stack line needs.
-const ADDRESS = /(?:https?|wss?):\/\/[^\s"<>]+|(?<![^\s"<>])[('[]?\/[^\s"<>?#]*[?#][^\s"<>]*/gi;
+// stores is not. One rule decides, not a list of forms: every run of
+// characters without white space, quotes or angle brackets is read as a
+// whole, and a run that holds a `/` before its first `?` or `#` is an
+// address. Everything from that first `?` or `#` goes; only a trailing
+// stack position with line and column and its closing `)` is put back, so a
+// cause still names the frame that threw. The login after `//` up to the
+// last `@` before the next `/` goes too, with or without a scheme. A run
+// with no `/` before its first `?` or `#` is no address and stays. Ordinary
+// text of the address shape is cut on purpose: losing words is better than
+// keeping a secret.
+const ADDRESS_RUN = /[^\s"<>]+/g;
+const FIRST_QUERY_OR_HASH = /[?#]/;
 /** A trailing :line:column of a stack frame, with its closing `)`. A frame always carries both. */
 const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
-/** The login of an address, which URL parsing ends at the last `@` before the path. */
-const ADDRESS_LOGIN = /((?:https?|wss?):\/\/)[^/\s]*@/gi;
+
+/**
+ * The part of an address before its query with every login removed. A login
+ * sits after a `//` and runs to the last `@` before the next `/`, the way
+ * URL parsing reads it; the scan restarts at that `/`, so a second address
+ * joined to the first without white space is cleaned too.
+ *
+ * @param {string} address
+ * @returns {string}
+ */
+function withoutLogins(address) {
+  let kept = '';
+  let from = 0;
+  for (;;) {
+    const authority = address.indexOf('//', from);
+    if (authority === -1) return kept + address.slice(from);
+    const path = address.indexOf('/', authority + 2);
+    if (path === -1) return kept + address.slice(from);
+    const login = address.slice(authority + 2, path);
+    kept += address.slice(from, authority + 2) + login.slice(login.lastIndexOf('@') + 1);
+    from = path;
+  }
+}
 
 /**
  * The text with every address cut to its path: a query, a hash or a login may
- * hold a secret. The login cut is global and unanchored, so a second address
- * joined to the first without white space is cleaned too. A trailing
- * :line:column and the closing `)` of a stack line stay.
+ * hold a secret. A trailing :line:column and the closing `)` of a stack line
+ * stay.
  *
  * @param {string} text
  * @returns {string}
  */
 export function withoutAddressSecrets(text) {
-  return text.replace(ADDRESS, (address) => {
-    const cut = address.search(/[?#]/);
-    const kept =
-      cut === -1
-        ? address
-        : address.slice(0, cut) + (FRAME_TAIL.exec(address.slice(cut))?.[0] ?? '');
-    return kept.replace(ADDRESS_LOGIN, '$1');
+  return text.replace(ADDRESS_RUN, (run) => {
+    const mark = run.search(FIRST_QUERY_OR_HASH);
+    const slash = run.indexOf('/');
+    // No path slash before the first `?` or `#`: no address, nothing to cut.
+    if (slash === -1 || (mark !== -1 && mark < slash)) return run;
+    const head = mark === -1 ? run : run.slice(0, mark);
+    const tail = mark === -1 ? '' : (FRAME_TAIL.exec(run.slice(mark))?.[0] ?? '');
+    return withoutLogins(head) + tail;
   });
 }
 
