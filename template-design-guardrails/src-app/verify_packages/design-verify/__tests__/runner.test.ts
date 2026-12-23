@@ -2324,6 +2324,17 @@ describe('screen state', () => {
         ]),
       ).toBe('https://host/missing.css');
     });
+
+    it('stops at the latest styles line when it names no sheet, taking the mark message', () => {
+      // The styles line is not tied to an id, so the latest line of the stage
+      // is the mark's own: a failed @import prints no address after the
+      // prefix, and the older line of another screen's sheet below it in the
+      // log must not stand for this mark's cause.
+      expect(failureCause({ extensionId: 'orders', stage: 'styles', message: 'the mark text' }, [
+        `error: ${STYLES_PREFIX} https://host/other.css`,
+        `error: ${STYLES_PREFIX}`,
+      ])).toBe('the mark text');
+    });
   });
 
   describe('screenRequest', () => {

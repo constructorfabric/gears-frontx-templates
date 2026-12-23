@@ -13,8 +13,7 @@
  * the style gate's parked sheet (`style[data-mfe-style-gate-sheet]`) is one of
  * those styles - and the host's nearest
  * `[data-mfe-style-gate]` reports `data-mfe-styles="applied"`; without such a
- * gate the content is enough. e2e/mountedScreen.ts (waitForRevealedScreen)
- * decides the same way for the sample specs.
+ * gate the content is enough.
  *
  * A screen the shell could not load leaves a failure mark - on the container
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
@@ -186,9 +185,11 @@ const FAILURE_CONSOLE_PREFIX = {
  * (`Failed to load screen <id>:`), so with a known extension id only that
  * screen's line counts and another screen's failure in the same page is not
  * read as the cause. A prefixed line with no text after the prefix says
- * nothing (the styles line printed without the sheet addresses), so it is
- * skipped like a line of another stage. With no line left, the mark's own
- * message. The mark never carries the error, so the console is the only
+ * nothing (the styles line printed without the sheet addresses): the other
+ * stages skip such a line, while the styles stage stops there, since its
+ * lines carry no screen id and the latest one is this mark's own - an older
+ * screen's line is never read as the cause. With no line left, the mark's
+ * own message. The mark never carries the error, so the console is the only
  * place the cause lives.
  *
  * @param {{extensionId: string, stage: string, message: string}} mark
@@ -216,6 +217,10 @@ export function failureCause(mark, consoleLines) {
     }
     cause = cause.trim().split('\n')[0].trim();
     if (cause) return cause;
+    // A styles line names no screen, so the latest one is this mark's own:
+    // an older line of the stage is another screen's sheet and says nothing
+    // about this mark.
+    if (mark.stage === 'styles') break;
   }
   return mark.message ?? '';
 }

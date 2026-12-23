@@ -92,7 +92,11 @@ export type MfeStylesState =
   /** A stylesheet failed, or is still on its way after the bound. */
   | 'failed';
 
-/** The attribute the gate carries while it is open, and its one value. */
+/**
+ * The attribute the gate carries, with one of two values: `applied` while the
+ * slot is shown, `failed` while its stylesheets failed (MFE_STYLES_FAILED
+ * below).
+ */
 export const MFE_STYLES_ATTRIBUTE = 'data-mfe-styles';
 export const MFE_STYLES_APPLIED = 'applied';
 
