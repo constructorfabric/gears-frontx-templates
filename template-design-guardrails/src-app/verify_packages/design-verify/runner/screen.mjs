@@ -20,7 +20,12 @@
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
  * the extension id (empty when none is known), `data-frontx-screen-load-stage`
  * the stage (bootstrap, mount or styles) and `data-frontx-screen-load-message`
- * a fixed text of that stage. The mark never carries the error itself, which
+ * a fixed text of that stage. The styles mark of the shell
+ * (`MfeStyleGate.tsx`) always carries an empty id; this module reads the id
+ * from the mounted host of the mark's own gate frame, and counts the mark
+ * only while that gate reports `data-mfe-styles="failed"`, so a mark React
+ * has not taken out yet is not read as the next screen's failure. The mark
+ * never carries the error itself, which
  * may hold private data: the shell prints the error on the console, so the
  * cause is read from there (see failureCause).
  */
@@ -51,7 +56,10 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
  * `{container, failed, mounted, search, anyShadowRoot}`:
  *
  *   container     whether the page has the shell's screen container
- *   failed        the failure mark as `{extensionId, stage, message}`, or null
+ *   failed        the failure mark as `{extensionId, stage, message}`, or
+ *                 null; a styles mark whose gate does not read `failed` is
+ *                 stale and reads as null, and a styles mark without an id
+ *                 takes one from its gate frame's mounted host
  *   mounted       the extension id of the shown screen's host, or null
  *   search        the page's address query, which the router rewrites
  *   anyShadowRoot whether any element on the page has a shadow root
@@ -67,11 +75,38 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       el.hasAttribute('${FAILURE_ID_ATTRIBUTE}'),
     );
     if (marked) {
-      failed = {
-        extensionId: marked.getAttribute('${FAILURE_ID_ATTRIBUTE}') ?? '',
-        stage: marked.getAttribute('${FAILURE_STAGE_ATTRIBUTE}') ?? '',
-        message: marked.getAttribute('${FAILURE_MESSAGE_ATTRIBUTE}') ?? '',
-      };
+      const stage = marked.getAttribute('${FAILURE_STAGE_ATTRIBUTE}') ?? '';
+      let extensionId = marked.getAttribute('${FAILURE_ID_ATTRIBUTE}') ?? '';
+      // The shell's styles mark carries no id (MfeStyleGate.tsx knows none):
+      // its id comes from the mounted host of the gate frame whose child the
+      // mark's wrapper is. The mark counts only while that gate reads
+      // data-mfe-styles="failed": the watch writes the gate's attribute in
+      // the DOM at once and React takes the mark out a moment later, so
+      // between two screens an old mark can stand next to the new host. A
+      // mark whose gate reads anything else is such a leftover and is no
+      // failure; a mark with no gate frame of its own keeps the empty id and
+      // counts as any other mark.
+      let stale = false;
+      if (stage === 'styles' && extensionId === '') {
+        const gate = Array.from(container.querySelectorAll('[${GATE_ATTRIBUTE}]')).find(
+          (frame) => frame.parentElement !== null && frame.parentElement === marked.parentElement,
+        );
+        if (gate === undefined) {
+          stale = false;
+        } else if (gate.getAttribute('data-mfe-styles') === 'failed') {
+          const host = gate.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')[0];
+          if (host) extensionId = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}') ?? '';
+        } else {
+          stale = true;
+        }
+      }
+      if (!stale) {
+        failed = {
+          extensionId,
+          stage,
+          message: marked.getAttribute('${FAILURE_MESSAGE_ATTRIBUTE}') ?? '',
+        };
+      }
     }
   }
   let mounted = null;

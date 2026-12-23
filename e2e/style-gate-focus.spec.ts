@@ -281,7 +281,9 @@ async function waitGate(page: Page, scope: 'screen' | 'modal', open: boolean): P
       for (const host of document.querySelectorAll(`${selector} [data-extension-id]`)) {
         if (host.shadowRoot?.querySelector('[data-probe-root]') != null) mounted = true;
       }
-      return !gate.hasAttribute('data-mfe-styles') && mounted;
+      // The gate reads `failed` while its stylesheets have failed, so closed
+      // here means anything but `applied`.
+      return gate.getAttribute('data-mfe-styles') !== 'applied' && mounted;
     },
     { selector, open },
     { timeout: 30_000 },
@@ -541,7 +543,7 @@ test('(e) a dialog, a popover and the backdrop opened while the gate is closed p
       const popover = host?.shadowRoot?.querySelector('[data-probe-popover]');
       return (
         gate !== null &&
-        !gate.hasAttribute('data-mfe-styles') &&
+        gate.getAttribute('data-mfe-styles') !== 'applied' &&
         dialog instanceof HTMLDialogElement &&
         dialog.open &&
         popover != null &&
@@ -936,7 +938,8 @@ test('(i) error card: nothing of the fragment is reachable or laid out, and a la
   await expect(card).toBeVisible({ timeout: 30_000 });
   await twoFrames(page);
   const gate = container.locator('[data-mfe-style-gate]');
-  expect(await gate.getAttribute('data-mfe-styles')).toBeNull();
+  // The watch writes the failed state into the DOM at once; the card shows it.
+  expect(await gate.getAttribute('data-mfe-styles')).toBe('failed');
 
   // The gate under the card takes no room.
   const box = await gate.evaluate((element) => ({

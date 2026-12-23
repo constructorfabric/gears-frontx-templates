@@ -261,7 +261,7 @@ describe('the style watch of a shell slot', () => {
 
   it('gives failed and stays closed after the bound, and opens when the stylesheet arrives later', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { slot, stop, isOpen, lastState } = setup(1000);
+    const { gate, slot, stop, isOpen, lastState } = setup(1000);
     stopWatch = stop;
     const { host, links } = fragmentHost(['/assets/slow.css']);
     slot.appendChild(host);
@@ -273,10 +273,32 @@ describe('the style watch of a shell slot', () => {
     vi.advanceTimersByTime(1);
     expect(lastState()).toBe('failed');
     expect(isOpen()).toBe(false);
+    // The failure is in the DOM at once, not only in React's state: a check
+    // outside the page reads the gate as failed and can date a failure mark
+    // on the page (MfeStyleGate.tsx) to this gate's own failure.
+    expect(gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBe('failed');
 
     fireLoad(links[0]);
     expect(lastState()).toBe('applied');
     expect(isOpen()).toBe(true);
+  });
+
+  it('takes the failed mark off the gate when the state leaves failed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { gate, slot, stop, lastState } = setup(1000);
+    stopWatch = stop;
+    const { host } = fragmentHost(['/assets/slow.css']);
+    slot.appendChild(host);
+    await flushObservers();
+    vi.advanceTimersByTime(1000);
+    expect(lastState()).toBe('failed');
+    expect(gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBe('failed');
+
+    // The host leaves the slot: nothing is mounted, so nothing is failed.
+    host.remove();
+    await flushObservers();
+    expect(lastState()).toBe('empty');
+    expect(gate.hasAttribute(MFE_STYLES_ATTRIBUTE)).toBe(false);
   });
 
   it('starts a new bound for another fragment that enters the slot', async () => {
@@ -588,7 +610,7 @@ describe('the style watch of a shell slot', () => {
 
     vi.advanceTimersByTime(1000);
     expect(states[states.length - 1]).toBe('failed');
-    expect(first.gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBeNull();
+    expect(first.gate.getAttribute(MFE_STYLES_ATTRIBUTE)).toBe('failed');
   });
 
   it('does not let a later load override an observed error', async () => {

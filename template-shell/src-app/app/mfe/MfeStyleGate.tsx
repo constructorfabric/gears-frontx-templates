@@ -79,7 +79,8 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
   // The page mark of a failed screen, on the element that wraps the error
   // card, for the screen gate only (the modal gate writes none): a check run
   // outside the page reads it from the settled document. The stage is fixed,
-  // no extension id is known here, and the text carries no cause - an error
+  // no extension id is known here - the check reads it from the mounted host
+  // of this frame's gate - and the text carries no cause - an error
   // may hold an address with a secret or application data, so it never goes
   // into the page. The wrapper exists only while the state is failed, so the
   // mark goes when a late stylesheet opens the screen.

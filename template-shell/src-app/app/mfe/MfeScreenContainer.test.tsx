@@ -342,7 +342,9 @@ describe('MfeScreenContainer', () => {
         links[0].dispatchEvent(new Event('error'));
       });
 
-      expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The gate reads `failed`, not merely without `applied`: the failure is
+      // in the DOM at once, before React's state lands.
+      expect(gateOf(slot)?.getAttribute('data-mfe-styles')).toBe('failed');
       // The frame carries the failed class, the class whose rule takes the
       // gate out of layout; that layout is measured in the browser e2e case.
       expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);

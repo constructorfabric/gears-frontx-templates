@@ -1981,7 +1981,16 @@ describe('screen state', () => {
     /** The children the shadow root holds; the default is the gate sheet or one element. */
     content?: Array<'style' | 'link' | 'element' | 'gate-sheet'>;
   };
-  type Mark = { on: 'container' | 'inside'; extensionId?: string; stage?: string; message?: string };
+  type Mark = {
+    on: 'container' | 'inside' | 'gate';
+    extensionId?: string;
+    stage?: string;
+    message?: string;
+    /** The gate attribute of the mark's own gate frame; only `on: 'gate'` reads it. */
+    gate?: 'failed' | 'pending' | 'applied' | 'none';
+    /** The extension id of the host inside the mark's gate. */
+    hostInGate?: string;
+  };
 
   // A DOM good enough for SCREEN_STATE_EXPRESSION: elements with attributes,
   // children, a shadow root and parents, matching only the selector forms the
@@ -2112,6 +2121,21 @@ describe('screen state', () => {
           // The shell writes its bootstrap and mount marks on the container
           // element itself, so the box carries the attributes.
           Object.assign(box.attributes, attributes);
+        } else if (mark.on === 'gate') {
+          // The shell's styles mark: the wrapper that carries it and the gate
+          // are siblings in the gate frame (MfeStyleGate.tsx), and the
+          // mounted host sits inside the gate.
+          const frame = el('div');
+          append(box, frame);
+          append(frame, el('div', attributes));
+          const gate = el('div', {
+            'data-mfe-style-gate': '',
+            ...(mark.gate === 'none' ? {} : { 'data-mfe-styles': mark.gate ?? 'applied' }),
+          });
+          append(frame, gate);
+          if (mark.hostInGate !== undefined) {
+            append(gate, el('div', { 'data-extension-id': mark.hostInGate }));
+          }
         } else {
           const holder = el('div');
           append(holder, el('div', attributes));
@@ -2205,6 +2229,45 @@ describe('screen state', () => {
     const read = evaluate(doc);
     expect(read.failed).toEqual({ extensionId: '', stage: 'bootstrap', message: 'the mark' });
     expect(read.mounted).toBeNull();
+  });
+
+  it('reads the id of the shell styles mark from the host of its own gate frame', () => {
+    // The mark carries no id (MfeStyleGate.tsx knows none); the gate frame
+    // does, through the host mounted inside the gate.
+    const doc = screenDom({
+      mark: { on: 'gate', stage: 'styles', gate: 'failed', hostInGate: 'tasks', message: 'the mark' },
+    });
+    expect(evaluate(doc).failed).toEqual({ extensionId: 'tasks', stage: 'styles', message: 'the mark' });
+  });
+
+  it('leaves the id of a styles mark empty when its failed gate holds no host', () => {
+    const doc = screenDom({
+      mark: { on: 'gate', stage: 'styles', gate: 'failed', message: 'the mark' },
+    });
+    expect(evaluate(doc).failed).toEqual({ extensionId: '', stage: 'styles', message: 'the mark' });
+  });
+
+  it('takes a styles mark as stale when its gate is not failed', () => {
+    // The watch writes the gate's attribute in the DOM at once and React
+    // takes the mark out a moment later, so between two screens an old mark
+    // can stand next to the new host: only the failed gate's mark counts.
+    for (const gate of ['pending', 'applied', 'none'] as const) {
+      const doc = screenDom({
+        mark: { on: 'gate', stage: 'styles', gate, hostInGate: 'tasks', message: 'the mark' },
+      });
+      expect(evaluate(doc).failed).toBeNull();
+    }
+  });
+
+  it('leaves a styles mark with its own id, and a mark of another stage, as they are', () => {
+    const own = screenDom({
+      mark: { on: 'gate', stage: 'styles', extensionId: 'orders', gate: 'pending', hostInGate: 'tasks' },
+    });
+    expect(evaluate(own).failed).toEqual({ extensionId: 'orders', stage: 'styles', message: '' });
+    const boot = screenDom({
+      mark: { on: 'gate', stage: 'bootstrap', gate: 'pending', hostInGate: 'tasks' },
+    });
+    expect(evaluate(boot).failed).toEqual({ extensionId: '', stage: 'bootstrap', message: '' });
   });
 
   it('reads a page without the shell container as such, keeping other shadow roots visible', () => {
@@ -2465,6 +2528,41 @@ describe('screen state', () => {
       // With no clicked id at all, only an unknown-item mark counts.
       expect(screenVerdict(other, menuRequest(null)).status).toBe('waiting');
       expect(screenVerdict(unknown, menuRequest(null)).status).toBe('failed');
+    });
+
+    // The styles mark's id comes from the expression, which reads it from the
+    // mark's gate frame; here it is already resolved.
+    it('gives a menu mode styles failure to the screen whose gate failed, and not to the clicked one', () => {
+      const STYLES_LINE = 'error: [MFE Bootstrap] Failed to load the styles of a screen http://host/missing.css';
+      // home failed its styles and tasks was clicked: the mark names home, so
+      // the wait holds, and the state opens once tasks has mounted.
+      const home = read({
+        failed: { extensionId: 'home', stage: 'styles', message: 'the mark' },
+        consoleLines: [STYLES_LINE],
+        mounted: null,
+      });
+      expect(screenVerdict(home, menuRequest('tasks')).status).toBe('waiting');
+      expect(screenVerdict({ ...home, mounted: 'tasks' }, menuRequest('tasks'))).toEqual({ status: 'open' });
+      // tasks failed its own styles: the sheet address is the cause.
+      const clicked = read({
+        failed: { extensionId: 'tasks', stage: 'styles', message: 'the mark' },
+        consoleLines: [STYLES_LINE],
+      });
+      expect(screenVerdict(clicked, menuRequest('tasks'))).toEqual({
+        status: 'failed',
+        message: 'screen failed to load (styles, tasks): http://host/missing.css',
+      });
+    });
+
+    it('counts an empty-id styles mark in route mode as before', () => {
+      const failed = read({
+        failed: { extensionId: '', stage: 'styles', message: 'the mark' },
+        consoleLines: ['error: [MFE Bootstrap] Failed to load the styles of a screen http://host/missing.css'],
+      });
+      expect(screenVerdict(failed, screenRequest('/?screen=orders'))).toEqual({
+        status: 'failed',
+        message: 'screen failed to load (styles): http://host/missing.css',
+      });
     });
   });
 });

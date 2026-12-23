@@ -13,7 +13,9 @@
  *
  * - The gate is hidden by CSS unless it carries `data-mfe-styles="applied"`
  *   (`MfeStyleGate.module.css`). Only `check()` below writes that mark, so a
- *   path this module does not foresee leaves the slot hidden, never bare.
+ *   path this module does not foresee leaves the slot hidden, never bare; in
+ *   the failed state the mark reads `failed`, so a check outside the page can
+ *   date a failure mark on the page to this gate's own failure.
  * - The mark is written only after a positive reading of the slot as it is at
  *   that moment: at least one fragment host (an element inside the gate with
  *   an open shadow root) is there, and in every host's shadow root every
@@ -93,6 +95,16 @@ export type MfeStylesState =
 /** The attribute the gate carries while it is open, and its one value. */
 export const MFE_STYLES_ATTRIBUTE = 'data-mfe-styles';
 export const MFE_STYLES_APPLIED = 'applied';
+
+/**
+ * The value the gate carries while the slot's stylesheets have failed. The
+ * closed gate is hidden by the absence of `applied` either way, but the value
+ * dates a failure mark on the page (MfeStyleGate.tsx) to a gate whose
+ * stylesheets really failed: the watch writes this attribute in the DOM at
+ * once, and React takes the mark out a render later, so between two screens
+ * an old mark can stand next to the new host.
+ */
+export const MFE_STYLES_FAILED = 'failed';
 
 /**
  * The attribute the watch puts on every fragment host it discovers while the
@@ -655,11 +667,20 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     else state = 'applied';
 
     // The DOM first, in this same task: what React does with the state below
-    // may reach the screen a frame later.
-    const open = state === 'applied';
-    if (open !== (gate.getAttribute(MFE_STYLES_ATTRIBUTE) === MFE_STYLES_APPLIED)) {
-      if (open) gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_APPLIED);
-      else gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
+    // may reach the screen a frame later. The failed state is written as its
+    // own value for the same reason: a check outside the page must be able to
+    // date a failure mark on the page (MfeStyleGate.tsx) to a gate whose
+    // stylesheets really failed, not to a mark React has not taken out yet.
+    if (state === 'applied') {
+      if (gate.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_APPLIED) {
+        gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_APPLIED);
+      }
+    } else if (state === 'failed') {
+      if (gate.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_FAILED) {
+        gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_FAILED);
+      }
+    } else if (gate.hasAttribute(MFE_STYLES_ATTRIBUTE)) {
+      gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
     }
 
     // The pointer suppression and the protection sheet follow the mark in the
@@ -670,9 +691,9 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // both at this reading: it may live on elsewhere, and a sheet left in it
     // would keep it hidden there.
     for (const host of guardedHosts) {
-      if (open || !hosts.includes(host)) releaseHost(host);
+      if (state === 'applied' || !hosts.includes(host)) releaseHost(host);
     }
-    if (!open) {
+    if (state !== 'applied') {
       for (const host of hosts) {
         if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
         if (host.shadowRoot !== null) insertOwnedSheet(host.shadowRoot);
