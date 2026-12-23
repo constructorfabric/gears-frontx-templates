@@ -58,6 +58,15 @@ export class CdpSession {
     this.pending = new Map();
     /** @type {string[]} every console line seen on this session */
     this.consoleLines = [];
+    /**
+     * The width the emulation stands at, from the last setWidth this session
+     * answered: a caller that sets the width again can tell a real change
+     * from a width that already stands. The override survives a navigation,
+     * so it stays the page's width across loads. Null before the first
+     * setWidth.
+     * @type {number | null}
+     */
+    this.width = null;
     this.ws = null;
     /**
      * Why the session is over, set once the socket errors or closes or the
@@ -213,6 +222,8 @@ export class CdpSession {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    // Only a width the emulation took counts as the one it stands at.
+    this.width = width;
   }
 
   /** @returns {Promise<string>} base64 PNG data */

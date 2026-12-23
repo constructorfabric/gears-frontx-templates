@@ -2517,6 +2517,10 @@ describe('the sweep checks a width runs on the loaded page', () => {
 // loop's own shooting (which state, which width) is covered by the cli-loop
 // suite over the real main().
 describe('the failure screenshot', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('reports a width or a capture that failed instead of throwing', async () => {
     const session = {
       setWidth: async () => {
@@ -2526,5 +2530,51 @@ describe('the failure screenshot', () => {
     };
     const result = await screenshotState(session as never, { route: '/', theme: 'dark', width: 320 }, '/out');
     expect(result).toEqual({ screenshotError: 'no such target' });
+  });
+
+  // A state that failed during its page load never ran the loop's setWidth
+  // and settle, so the shot's own width call is the one that changes the
+  // width: it gives the layout the settle the loop gives at every other
+  // width change, and a width that already stands was settled when it was
+  // set and waits nothing.
+  it('gives a real width change the settle time before the picture, and a width that stands none', async () => {
+    vi.useFakeTimers();
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-shot-'));
+    const taken: Array<number | null> = [];
+    let at: number | null = null;
+    const session = {
+      get width() {
+        return at;
+      },
+      setWidth: async (width: number) => {
+        at = width;
+      },
+      screenshot: async () => {
+        taken.push(at);
+        return 'png';
+      },
+    };
+    const changed = screenshotState(
+      session as never,
+      { route: '/', theme: 'dark', width: 320 },
+      out,
+      40,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(taken).toEqual([]);
+    await vi.advanceTimersByTimeAsync(40);
+    await expect(changed).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
+    expect(taken).toEqual([320]);
+
+    const standing = screenshotState(
+      session as never,
+      { route: '/', theme: 'dark', width: 320 },
+      out,
+      40,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(standing).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
+    expect(taken).toEqual([320, 320]);
+    fs.rmSync(out, { recursive: true, force: true });
   });
 });

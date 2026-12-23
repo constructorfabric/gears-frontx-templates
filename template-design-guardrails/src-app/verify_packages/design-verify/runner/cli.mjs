@@ -273,18 +273,29 @@ function consoleWindow(lines, reusesPage, loadFromIndex, loadUntilIndex, ownFrom
  * the record's own first: a state that failed during its page load never ran
  * its setWidth, so without this the file named with its width could hold the
  * previous state's picture; for a state already at its width the call changes
- * nothing. A capture that failed is reported, not thrown - a missing picture
- * is evidence the report names, never a crashed run.
+ * nothing. A call that really changes the width gives the layout `settleMs` -
+ * the settle the loop gives at every other width change - before the picture;
+ * a width that already stands was settled when it was set. A capture that
+ * failed is reported, not thrown - a missing picture is evidence the report
+ * names, never a crashed run.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {{route: string, theme: string, width?: number}} record
  * @param {string} outDir
+ * @param {number} [settleMs] how long the layout is given after a width the
+ *   call really changes (the runner's settle time)
  * @returns {Promise<{screenshot: string} | {screenshotError: string}>}
  */
-export async function screenshotState(session, record, outDir) {
+export async function screenshotState(session, record, outDir, settleMs = 0) {
   const file = shotName(record.route, record.theme, record.width);
   try {
-    if (record.width !== undefined) await session.setWidth(record.width);
+    if (record.width !== undefined) {
+      // The session keeps the width its emulation stands at, so only a real
+      // change costs the settle; a width that stands was settled already.
+      const changed = session.width !== record.width;
+      await session.setWidth(record.width);
+      if (changed && settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+    }
     fs.writeFileSync(path.join(outDir, file), Buffer.from(await session.screenshot(), 'base64'));
     return { screenshot: file };
   } catch (error) {
@@ -514,7 +525,7 @@ export async function main(argv = process.argv.slice(2)) {
     const finishState = async (record, windowLines, causeLines) => {
       record.consoleLines = windowLines();
       if (config.screenshots) {
-        Object.assign(record, await screenshotState(session, record, config.outDir));
+        Object.assign(record, await screenshotState(session, record, config.outDir, config.settleMs));
       }
       states.push(record);
       const count = record.findings?.length;
