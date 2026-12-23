@@ -190,9 +190,9 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   stays as `?screen=<name>`, so the state still says which screen it
   measured (`/?screen=orders&token=x` is stored as `/?screen=orders`).
   When the cut removed something, the label ends with ` [xxxxxxxx]`: the
-  first 8 hex digits of the SHA-256 of the part the cut took away, exactly
-  as the route gave it. The mark is a digest and holds no value; a short
-  guessable value could still be confirmed by someone who tries values
+  first 8 hex digits of the sha-256 digest of the part the cut took away,
+  exactly as the route gave it. The mark is a digest and holds no value; a
+  short guessable value could still be confirmed by someone who tries values
   against it. A route with nothing cut keeps the label it always had, with
   no mark (`/?screen=orders` stays `/?screen=orders`). One route has one
   label, whatever the order of `--routes`, and two identical routes are the
