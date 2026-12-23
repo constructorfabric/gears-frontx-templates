@@ -2,6 +2,7 @@
 // The static check on fixture projects written to a temp dir. Fixtures are
 // strings, not files in this package, so the shell's lint and type-check
 // never read the raw elements and literals they hold on purpose.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -863,21 +864,26 @@ describe('a var() fallback in a @value definition', () => {
 });
 
 // A value css-tree refuses with custom property parsing on can still parse
-// without it, and a value both modes refuse is skipped: a broken value never
-// stops the run and never takes the findings around it with it.
+// without it, and a value both modes refuse is skipped in a style object: a
+// broken value there never stops the run and never takes the findings around
+// it with it (in a @value definition the same refusal is a parse error -
+// 'a @value definition whose value is no CSS value' below). A stylesheet whose at-rule
+// prelude never closes is different too: the raw prelude then holds the rest
+// of the file, so nothing after it is read - that is a parse error, not a
+// clean run ('an at-rule prelude that is never closed' below).
 describe('a value with an unclosed bracket or brace', () => {
-  it('keeps the run and the findings of the files around a broken @value fallback', async () => {
+  it('reports the file with the broken @value fallback as a parse error and keeps the findings of the files around it', async () => {
     const { code, findings, report } = await check(
       project({
         'src/Broken.module.css': '@value a: var(--x, [b);',
         'src/Good.module.css': '.good { color: #fff; }',
       }),
     );
-    expect(code).toBe(0);
-    expect(report.summary.parseErrors).toBe(0);
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:14: unclosed (']);
     expect(findings.map((f) => `${f.file}:${f.line} ${f.kind} ${f.found}`)).toEqual([
       'src/Good.module.css:1 color #fff in color',
     ]);
+    expect(code).toBe(2);
   });
 
   it('reports the literal before a broken fallback in a style object', async () => {
@@ -910,18 +916,520 @@ describe('a value with an unclosed bracket or brace', () => {
     expect(found(findings)).toEqual(['spacing 2px in margin']);
   });
 
-  it('skips a @value definition both modes refuse and runs on', async () => {
+  it('reports a @value definition whose brackets never close instead of passing it clean', async () => {
     const { code, findings, report } = await check(
       project({
         // The unclosed bracket of the definition value swallows the rest of
         // the file into the raw @value prelude, so the definition is the
-        // whole read and is skipped.
+        // whole read and is never clean.
         'src/Both.module.css': '@value bad: rgb(0, [0);',
       }),
     );
-    expect(code).toBe(0);
-    expect(report.summary.parseErrors).toBe(0);
+    expect(report.parseErrors).toEqual(['src/Both.module.css:1:16: unclosed (']);
     expect(findings).toEqual([]);
+    expect(code).toBe(2);
+  });
+});
+
+// An at-rule prelude the CSS tokenizer never closes - a bracket (a function
+// token opens one too), a bad url that swallowed something of the file, a
+// comment without its `*/` - takes the whole rest of the file into the raw
+// prelude, so nothing after it is read, and a stylesheet not read to its end
+// is never clean. Every prelude below is followed by a rule the check must
+// not lose to it: the entry names the place of the bracket itself, in the
+// format of the parse errors, and the run ends with the input-error exit
+// code. A bad url swallowed something when it never reaches its `)`
+// (`unclosed url`), or when it holds a `;`, a `{` or a `}` before the `)` it
+// ends in (`bad url, quote it or close it`: whether it swallowed anything is
+// not told by the shape, so both report).
+describe('an at-rule prelude that is never closed', () => {
+  const RULE = '.a { color: #fff; padding: 64px; }';
+
+  it.each([
+    ['@value overlay: rgb(0 0 0 / 50%;', 'src/Broken.module.css:1:20: unclosed ('],
+    ['@value bad: [8px;', 'src/Broken.module.css:1:13: unclosed ['],
+    ['@value bad: calc(1px + [2px);', 'src/Broken.module.css:1:17: unclosed ('],
+    ['@value bad: rgb(0, [0);', 'src/Broken.module.css:1:16: unclosed ('],
+    ['@value gap: 8px var(--x, [b);', 'src/Broken.module.css:1:20: unclosed ('],
+    ['@value (a, b from "./x.css";', 'src/Broken.module.css:1:8: unclosed ('],
+    ['@media (min-width: 600px { .b { color: #000; } }', 'src/Broken.module.css:1:8: unclosed ('],
+    ['@supports (display: grid;', 'src/Broken.module.css:1:11: unclosed ('],
+    ['@layer a(;', 'src/Broken.module.css:1:9: unclosed ('],
+    ['@value a: url(foo.png;', 'src/Broken.module.css:1:11: unclosed url'],
+    ['@import url(foo.css;', 'src/Broken.module.css:1:9: unclosed url'],
+    // The `]` closes nothing and the `(` stays open, so the rule after is
+    // inside the raw prelude too; the same for the `(` the `{` does not close.
+    ['@value a: rgb(0 0 0];', 'src/Broken.module.css:1:14: unclosed ('],
+    ['@value a: ({8px);', 'src/Broken.module.css:1:11: unclosed ('],
+    // A url token that never reaches a `)` anywhere in the file, with and
+    // without white space after `url(`.
+    ['@import url(foo.css;.a{color:#fff}.b{color:#000}', 'src/Broken.module.css:1:9: unclosed url'],
+    ['@import url(foo bar', 'src/Broken.module.css:1:9: unclosed url'],
+    // The bad url ends at the `)` of `:not(.d)`, holding the `;` and the `{`
+    // of the rule it crossed on the way.
+    ['@value a: url(foo; .c:not(.d) { color: rgb(0; }', 'src/Broken.module.css:1:11: bad url, quote it or close it'],
+    ['@value a: 8px /* x;', 'src/Broken.module.css:1:15: unclosed comment'],
+  ])('reports %s at the bracket itself', async (prelude, entry) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(2);
+  });
+
+  // The same bad url with the rule of two literals after it: the url ends at
+  // the `)` of `:not(.d)` having crossed the block of the rule it took, and
+  // the block after it - the rule the check must not lose - still reports.
+  it('reports the bad url and reads the block and the rule after it', async () => {
+    const { code, findings, report } = await check(
+      project({ 'src/Broken.module.css': `@import url(foo\n.b { color: #fff }\n.c:not(.d) { top: 0 }\n${RULE}` }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:9: bad url, quote it or close it']);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(2);
+  });
+
+  it('names the line and column of the bracket, not of the prelude', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': `@value overlay:\n  rgb(0 0 0 / 50%;\n${RULE}` }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:6: unclosed (']);
+    expect(code).toBe(2);
+  });
+
+  // One entry per file: the first construct the tokenizer never closes is
+  // the one reported ('reports @value a: 8px /* x;'), never a second one from
+  // a later prelude or from the whole file's own read; a comment no prelude
+  // holds is reported here.
+  it('reports an unclosed comment between rules once, outside a prelude', async () => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': `${RULE}\n/* x\n${RULE}` }));
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:1: unclosed comment']);
+    expect(code).toBe(2);
+  });
+
+  // A bad url that ends at the `)` of a later rule still swallowed the file
+  // up to that `)`: the `;` and the `{` before it say the token crossed a
+  // declaration end and a block, so the rule between them is lost. The entry
+  // is the url's own, and nothing else names the rule it took.
+  it('reports a bad url that ends at the close of a later rule', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': '@value a: url(foo;\n.b { color: #fff; }\n.c:not(.d) { color: #000; }',
+      }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:11: bad url, quote it or close it']);
+    expect(code).toBe(2);
+  });
+
+  it('reports one entry, the bad url, when it swallows a rule holding a url', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': '@value a: url(foo;\n.c { background: url(x); }' }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:11: bad url, quote it or close it']);
+    expect(code).toBe(2);
+  });
+
+  // The close cannot be the comment's own opening `*`: in `/*/` the only `*`
+  // opens the comment, so a three-character comment at the very end is
+  // unclosed, in a prelude and outside one.
+  it('reports a three-character comment at the end of a prelude', async () => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': '@value a: 8px /*/' }));
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:15: unclosed comment']);
+    expect(code).toBe(2);
+  });
+
+  it('reports a three-character comment at the end of the file', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': '.a { color: #fff; padding: 64px; }\n/*/' }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:1: unclosed comment']);
+    expect(code).toBe(2);
+  });
+
+  // One entry per file: a bad url that ends at the `)` of a later rule leaves
+  // the file after that `)` to the read, so a comment the file never closes
+  // can follow - the file then holds two constructs never closed, and the
+  // first in the file, the url, is the one reported.
+  it('reports the first of two constructs never closed, the url, not the later comment', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': [
+          '@value a: url(foo;',
+          '.b { color: #fff; }',
+          '.c:not(.d) { color: #000; }',
+          '@value z: [8px;',
+          '.e { color: #111; }',
+        ].join('\n'),
+      }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:11: bad url, quote it or close it']);
+    expect(code).toBe(2);
+  });
+
+  // The same one-entry rule when the later construct never closed is a
+  // comment outside every prelude: the bad url ends at the `)` of a later
+  // rule, so the read reaches the comment, and the url still stands first.
+  it('reports the url, not a comment outside the preludes that follows it', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': '@value a: url(foo;\n.b { color: #fff; }\n.c:not(.d) { color: #000; }\n.e { color: /* x',
+      }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:11: bad url, quote it or close it']);
+    expect(code).toBe(2);
+  });
+
+  // The first construct in the file is the one reported, by its place: the
+  // url on line 1 stands before the bracket on line 3, so the url is the
+  // entry even though the bracket is what the scan still holds open at the
+  // end. A url the `)` of `:not(.d)` closes has swallowed the two lines
+  // between, which is what the text says.
+  it('reports the construct with the smaller offset, the url, not the later bracket', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': '@value a: url(foo;\n.b { color: #fff; }\n.c:not(.d) [8px;',
+      }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:11: bad url, quote it or close it']);
+    expect(code).toBe(2);
+  });
+
+  // A bad url that ends in its own `)` and holds a `;` or a `{` may or may
+  // not have swallowed anything: here it swallowed nothing, so the rule after
+  // it is read whole and reports, while the error about the url itself stays.
+  it('reads the rule after a bad url that ends in its own close', async () => {
+    const { code, findings, report } = await check(
+      project({ 'src/Broken.module.css': `@import url(a b;c.css);\n${RULE}` }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:9: bad url, quote it or close it']);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(2);
+  });
+});
+
+// A definition whose value css-tree reads as a CSS value reports like a local
+// custom property, and everything that holds no value says nothing: an import
+// (with a comment after and before its path too), an empty definition, and a
+// comment before the name, which css-tree reads the raw prelude past. A
+// var() whose fallback holds balanced content the strict mode refuses is read
+// through the default mode. Every form leaves the rule after it whole.
+describe('a @value definition whose value reads', () => {
+  const RULE = '.a { color: #fff; padding: 64px; }';
+
+  it.each([
+    // An import: a comment after and before its path, and the spellings
+    // without a comment.
+    ['@value (a, b) from "./x.css" /* c */;'],
+    ['@value (a, b) from /* c */ "./x.css";'],
+    ['@value a, b from "./x.css";'],
+    ['@value a as b from "./x.css";'],
+    ['@value (a, b) from "./x.css";'],
+    ['@value p: "./x.css";\n@value a from p;'],
+    // An empty definition holds nothing.
+    ['@value a;'],
+    ['@value a:;'],
+    ['@value a: ;'],
+    ['@value a: /* c */;'],
+    // A value, with and without the colon.
+    ['@value a: #fff;', ['color #fff in @value a']],
+    ['@value a #fff;', ['color #fff in @value a']],
+    // A comma list: no use site names its kind, so no finding.
+    ['@value a: 1px, 2px;', []],
+    // A var() whose fallback holds balanced content the strict mode refuses:
+    // the default mode reads it, and the fallback hides whole.
+    ['@value a: var(--x, {a:b});', []],
+    ['@value a: var(--x, .b > c);', []],
+    // A comment before the name: the name stands first in the raw prelude.
+    ['@value /* c */ a: #fff;', ['color #fff in @value a']],
+  ])('reads %s and reports the rule after it', async (prelude, own: string[] = []) => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([]);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding', ...own]);
+    expect(code).toBe(0);
+  });
+});
+
+// A @value definition whose value css-tree does not read as a CSS value is a
+// parse error at the place of the at-rule, not a silent skip: the definition
+// is gone from the report either way, so the run says so and ends with the
+// input-error exit code. The message quotes the at-rule as written, white
+// space runs as one space, cut at 80 characters with `...`. The rest of the
+// file is still read - the rule after the definition reports.
+describe('a @value definition whose value is no CSS value', () => {
+  const RULE = '.a { color: #fff; padding: 64px; }';
+
+  it.each([
+    // The missing `;` of the first definition glues the second one to it, and
+    // the text of both is one value the parse refuses.
+    ['@value a: #fff\n@value b: #000;', '@value a: #fff @value b: #000'],
+    // The rule after is glued to the value the same way: the missing `;`
+    // leaves the rule's selector in the raw prelude, and the value as
+    // written is no CSS value. The quote is `@value` and the raw prelude,
+    // the definition as the read saw it.
+    ['@value a: #fff', '@value a: #fff .a'],
+    // A selector and a media condition are no CSS value.
+    ['@value sel: .foo > .bar;', '@value sel: .foo > .bar'],
+    ['@value mq: (min-width: 600px);', '@value mq: (min-width: 600px)'],
+    // A value with `!important` and a stray closing bracket are refused too.
+    ['@value a: #fff !important;', '@value a: #fff !important'],
+    ['@value a: 8px);', '@value a: 8px)'],
+  ])('reports %s at the at-rule and still reads what follows', async (prelude, written) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([`src/Broken.module.css:1:1: the value of "${written}" is not a CSS value`]);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(2);
+  });
+
+  // The at-rule as written runs past 80 characters: the quote is cut at 80
+  // characters with `...`, so the message stays readable.
+  it('cuts the quoted at-rule at 80 characters', async () => {
+    const prelude = '@value sel: .aaaaaaaaaaaaaaaaaaaa > .bbbbbbbbbbbbbbbbbbbb, .cccccccccccccccccccccccc;';
+    const { code, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:1:1: the value of ' +
+        '"@value sel: .aaaaaaaaaaaaaaaaaaaa > .bbbbbbbbbbbbbbbbbbbb, .ccccccccccccccccc..." is not a CSS value',
+    ]);
+    expect(code).toBe(2);
+  });
+
+  it('reports the definition and the rule of another file beside it', async () => {
+    const { code, findings, report } = await check(
+      project({
+        'src/Broken.module.css': '@value a: 8px);',
+        'src/Good.module.css': '.good { color: #fff; }',
+      }),
+    );
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:1:1: the value of "@value a: 8px)" is not a CSS value',
+    ]);
+    expect(findings.map((f) => `${f.file}:${f.line} ${f.kind} ${f.found}`)).toEqual([
+      'src/Good.module.css:1 color #fff in color',
+    ]);
+    expect(code).toBe(2);
+  });
+});
+
+// A prelude whose brackets close is no defect, whatever the value parses to
+// afterwards: the rules after it are read. A value both parse modes refuse is
+// a parse error ('a @value definition whose value is no CSS value' above). A
+// bad url that ends in its own `)` and holds no `;`, `{` or `}` before it
+// swallowed nothing of the file, so the file after it is read - a url the
+// prelude whole is another matter.
+describe('a prelude that closes is read on', () => {
+  const RULE = '.a { color: #fff; padding: 64px; }';
+
+  it.each([
+    ['@value a: "(";'],
+    ['@value a: 8px /* ( */;'],
+    ['@value a: url(a\\(b.png);'],
+    ['@value a: \\(;'],
+    ['@import url(foo bar.css);'],
+    ['@value a: 8px /*/ x */;'],
+  ])('reads the rule after %s without a parse error', async (prelude) => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([]);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(0);
+  });
+});
+
+// A string the CSS tokenizer never closes takes the whole rest of the file
+// into one token, the way an unclosed comment does: nothing after it is read,
+// so one entry reports at the place the string opens and the run ends with the
+// input-error exit code. A string the tokenizer closed at a newline is a
+// bad-string, not this defect: the file after it is read.
+describe('a string that is never closed', () => {
+  it.each([
+    ['@value a: "abc .b { color: #fff; } /* x', 'src/Broken.module.css:1:11: unclosed string'],
+    [".a { content: 'abc", 'src/Broken.module.css:1:15: unclosed string'],
+    // The quote of `'abc\'` is escaped, so the string runs to the end of the
+    // file and never closes, like a plain unclosed one.
+    [".a { content: 'abc\\'", 'src/Broken.module.css:1:15: unclosed string'],
+  ])('reports %s once, at the quote', async (css, entry) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(2);
+  });
+
+  // The entry names the first construct that opens: the `(` opened before the
+  // string, so the never-closed string inside the raw prelude is that
+  // prelude's entry only, and no second entry follows it.
+  it('names the first construct that opens, not a later one inside it', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': '@media (min-width: "600px .b { color: #fff; }' }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:1:8: unclosed (']);
+    expect(code).toBe(2);
+  });
+});
+
+// The unread part begins where the first construct that is never closed opens:
+// nothing after that place is read, so a css-tree error from inside the unread
+// part is read out of raw content and does not follow the entry, while an
+// error that stands before the place stays. The `@value` before the bad string
+// is one of those errors before the place: its value as written holds the bad
+// string and the rule's selector the missing `;` glued to it, at the at-rule
+// on line 1.
+describe('the parse errors of a file that is not read to its end', () => {
+  it('keeps a css-tree error before the construct never closed and drops one from inside the unread part', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': '@value b: "str\n.a { color: #fff; /* x\n.a { color: #fff; padding: 64px; }',
+      }),
+    );
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:1:1: ' +
+        'the value of "@value b: "str .a" is not a CSS value',
+      'src/Broken.module.css:2:12: Identifier is expected',
+      'src/Broken.module.css:2:19: unclosed comment',
+    ]);
+    expect(code).toBe(2);
+  });
+
+  it('keeps a css-tree error before an unclosed comment, in file order', async () => {
+    const { code, report } = await check(
+      project({
+        'src/Broken.module.css': '.c { color: rgb(0 0 0;\n/* top comment\n.a { color: #fff; padding: 64px; }',
+      }),
+    );
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:1:22: ")" is expected',
+      'src/Broken.module.css:2:1: unclosed comment',
+    ]);
+    expect(code).toBe(2);
+  });
+});
+
+// Valid at-rules, with a block or a semicolon as the grammar wants, give no
+// parse error, and the rule after them is read: brackets, quotes and comment
+// marks inside strings, comments and complete url() tokens, and escaped ones,
+// are that token's content, never a construct of the scan.
+describe('valid at-rules are read to their end', () => {
+  const RULE = '.a { color: #fff; padding: 64px; }';
+
+  it.each([
+    '@media (400px <= width <= 900px) {}',
+    '@media not (hover: hover) {}',
+    '@media (min-width: 1px) and (not (max-width: 9px)) {}',
+    '@media screen and (color), print {}',
+    '@supports selector(:has(> a)) {}',
+    '@supports not ((display: grid) and (color: rgb(0 0 0 / 50%))) {}',
+    '@import url(theme.css) layer(base) supports(display: grid) screen;',
+    '@import "a.css" layer;',
+    '@import url("a(b.css");',
+    '@import url(data:text/css;base64,LmF7fQ==);',
+    '@container card (width > 400px) {}',
+    '@container style(--x: 1) {}',
+    '@layer a, b;',
+    '@layer a.b {}',
+    '@scope (.a) to (.b) {}',
+    '@property --x { syntax: "<color>"; inherits: false; initial-value: red; }',
+    '@keyframes x { from { opacity: 0; } }',
+    '@font-face { src: url(data:font/woff2;base64,d09GMg==); }',
+    '@charset "utf-8";',
+    '@page :first { margin: 1cm; }',
+    '@media /* ( " */ screen {}',
+    '.b\\:hover\\(x\\) {}',
+    '.b::before { content: "( [ { /*"; }',
+    '.c { background: url(/*x*/a.png); content: "/*"; }',
+  ])('reads the rule after %s and reports it', async (css) => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': `${css}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([]);
+    // The at-rule's own literals may report with the rule's (@property's
+    // initial-value, @page's margin): the rule's two must be among them.
+    expect(found(findings)).toEqual(expect.arrayContaining(['color #fff in color', 'spacing 64px in padding']));
+    expect(code).toBe(0);
+  });
+
+  it('reads a comment that ends the file with its close and no newline', async () => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': '.a { color: #fff; }\n/* end */' }));
+    expect(report.parseErrors).toEqual([]);
+    expect(found(findings)).toEqual(['color #fff in color']);
+    expect(code).toBe(0);
+  });
+
+  it.each([
+    ['an empty file', ''],
+    ['a file with only a comment', '/* only a comment */'],
+  ])('reads %s clean', async (_what, css) => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': css }));
+    expect(report.parseErrors).toEqual([]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(0);
+  });
+});
+
+// The exit code is the command's own promise, read through the command line
+// as a child process runs it: a stylesheet not read to its end is an input
+// error (exit 2) with or without --fail-on-findings, and a valid file keeps
+// the findings contract (0 advisory, 1 with the flag, 0 clean with it).
+describe('the static check as a command', () => {
+  function runStatic(root: string, args: string[] = []): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          path.join(__dirname, '..', 'runner', 'static.mjs'),
+          '--src',
+          'src',
+          '--design',
+          DESIGN_MD,
+          ...args,
+        ],
+        { cwd: root, env: { ...process.env, INIT_CWD: root }, stdio: ['ignore', 'ignore', 'ignore'] },
+      );
+      child.on('error', reject);
+      child.on('exit', (code) => resolve(code ?? -1));
+    });
+  }
+
+  it('exits 2 on a stylesheet not read to its end, with and without --fail-on-findings', async () => {
+    const root = project({ 'src/Broken.module.css': '@value bad: [8px;\n.a { color: #fff; padding: 64px; }' });
+    expect(await runStatic(root)).toBe(2);
+    expect(await runStatic(root, ['--fail-on-findings'])).toBe(2);
+  });
+
+  it('exits 0 on a valid file and 1 with --fail-on-findings only on findings', async () => {
+    const findings = project({ 'src/A.module.css': '.a { color: #fff; }' });
+    expect(await runStatic(findings)).toBe(0);
+    expect(await runStatic(findings, ['--fail-on-findings'])).toBe(1);
+
+    const clean = project({ 'src/Clean.module.css': '.a { color: var(--foreground); }' });
+    expect(await runStatic(clean, ['--fail-on-findings'])).toBe(0);
+  });
+
+  // The same through the command line, without --fail-on-findings: a valid
+  // at-rule file is a run that found nothing to refuse, exit 0.
+  it('exits 0 without --fail-on-findings on valid at-rules', async () => {
+    const mediaQuery = project({
+      'src/Media.module.css': '@media (400px <= width <= 900px) {}\n.a { color: var(--foreground); }',
+    });
+    expect(await runStatic(mediaQuery)).toBe(0);
+
+    const dataImport = project({
+      'src/Import.module.css': '@import url(data:text/css;base64,LmF7fQ==);\n.a { color: var(--foreground); }',
+    });
+    expect(await runStatic(dataImport)).toBe(0);
+  });
+
+  // A @value whose value is no CSS value through the command line: the run
+  // ends 2, the parse error names the file that holds it, and the literal of
+  // the good file beside it still reports.
+  it('exits 2 on a @value whose value is no CSS value and still reports the file beside it', async () => {
+    const root = project({
+      'src/Broken.module.css': '@value a: .foo > .bar;',
+      'src/Good.module.css': '.good { color: #fff; }',
+    });
+    expect(await runStatic(root)).toBe(2);
+    const report = JSON.parse(
+      fs.readFileSync(path.join(root, 'design-verify-report', 'static-findings.json'), 'utf8'),
+    ) as { parseErrors: string[]; findings: Finding[] };
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:1:1: the value of "@value a: .foo > .bar" is not a CSS value',
+    ]);
+    expect(report.findings.map((f) => `${f.file}:${f.line} ${f.kind} ${f.found}`)).toEqual([
+      'src/Good.module.css:1 color #fff in color',
+    ]);
   });
 });
 
