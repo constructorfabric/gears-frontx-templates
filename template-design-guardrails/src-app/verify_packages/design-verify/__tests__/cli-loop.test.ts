@@ -1171,6 +1171,7 @@ describe('cli main: the state loop over a scripted page', () => {
       ['--routes', '/?screen=orders&token=made-up-1', '--widths', '1440', '--screenshots'],
       () => ({ mounted: 'orders' }),
       'menu-item-orders',
+      undefined,
       'http://user:made-up@app/',
     );
     expect(code).toBe(0);
@@ -1179,6 +1180,73 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[0].route).toBe('/?screen=orders');
     expect(logged).toContain('design-verify: /?screen=orders light 1440px');
     expect(logged).toContain('waiting for http://app/');
+    for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
+      expect(place).not.toContain('made-up');
+    }
+  });
+
+  // The same rule holds on a run where things go wrong: a sweep command the
+  // browser refused, a screen that breaks while it is measured, a lost
+  // connection and the applied-theme read all name the page by its label.
+  // Every route of the run carries a token and --url a login; nothing
+  // printed or stored may carry them, while the navigation still loads the
+  // addresses as they were given.
+  it('prints and stores no token on a run with a refused command, a screen broken in the sweep and a lost connection', async () => {
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states, logged, raw } = await run(
+      [
+        '--routes',
+        '/?screen=orders&token=made-up-1,/?screen=tasks&token=made-up-1,/?screen=audit&token=made-up-1,/?screen=payslips&token=made-up-1',
+        '--widths', '1440',
+      ],
+      (load, _width, at) => {
+        // The first state: the sweep command is refused, and the page's own
+        // failure is what the state names. The page prints its failure line
+        // at its load, so the cause is the page's word, not the CDP error.
+        if (load <= 2) {
+          return at.sweeps > 0 || at.refused > 0
+            ? { mounted: null, failed: mark }
+            : {
+                mounted: 'orders',
+                prints: '[MFE Bootstrap] Failed to bootstrap MFE: the page went away',
+                failExpression: '__frontxDesignDefects',
+              };
+        }
+        // The second state: no screen opens, so the wait's deadline names it.
+        if (load <= 4) return { mounted: null };
+        // The third state: the screen breaks while it is measured.
+        if (load <= 6) {
+          return at.sweeps > 0
+            ? { mounted: null, failed: mark, sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it' }
+            : { mounted: 'audit' };
+        }
+        // The fourth state: the browser goes away with the page.
+        return { mounted: 'payslips', dieExpression: 'data-mfe-screen-container' };
+      },
+      'menu-item-orders',
+      undefined,
+      'http://user:made-up@app/',
+    );
+    expect(code).toBe(2);
+    expect(states).toHaveLength(4);
+    expect(states.map((s: { route: string }) => s.route)).toEqual([
+      '/?screen=orders', '/?screen=tasks', '/?screen=audit', '/?screen=payslips',
+    ]);
+    expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the page went away');
+    expect(states[1].environmentError).toBe('no screen opened at "/?screen=tasks" within 1ms');
+    expect(states[2].environmentError).toBe('screen failed to load (bootstrap): the sweep broke it');
+    expect(states[3].environmentError).toContain('connection to the browser was lost');
+    // The navigation keeps the addresses as given, token included.
+    expect(calls.navigations.filter((url: string) => url !== 'about:blank')).toEqual([
+      'http://user:made-up@app/?screen=orders&token=made-up-1',
+      'http://user:made-up@app/?screen=orders&token=made-up-1',
+      'http://user:made-up@app/?screen=tasks&token=made-up-1',
+      'http://user:made-up@app/?screen=tasks&token=made-up-1',
+      'http://user:made-up@app/?screen=audit&token=made-up-1',
+      'http://user:made-up@app/?screen=audit&token=made-up-1',
+      'http://user:made-up@app/?screen=payslips&token=made-up-1',
+      'http://user:made-up@app/?screen=payslips&token=made-up-1',
+    ]);
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
     }
@@ -1209,6 +1277,7 @@ describe('cli main: the state loop over a scripted page', () => {
       ],
       () => ({ mounted: 'orders' }),
       'menu-item-orders',
+      undefined,
       'http://app/',
       [{ id: 'control-height-mismatch' }],
     );
