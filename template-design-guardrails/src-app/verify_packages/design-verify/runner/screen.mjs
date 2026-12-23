@@ -10,10 +10,12 @@
  * least one visible item that stands outside every `aria-busy="true"` element
  * of the screen. A visible item is a rendered text node, or a leaf element
  * with a box of its own, or an element that draws by itself whatever it holds
- * (svg, canvas, img and the rest); nothing inside style, link, script,
- * template or meta is ever an item, and an item that reads
- * `visibility: hidden` is not visible. Opacity is not read: a screen that
- * fades in is there. An element with children never counts by its own box,
+ * (svg, canvas, img and the rest), or what the open shadow root of a boxless
+ * element holds; nothing inside style, link, script, template or meta is ever
+ * an item, and an item that reads `visibility: hidden` is not visible, while
+ * the element children and the shadow root of a hidden element are walked,
+ * since visibility can be set back inside them. Opacity is not read: a screen
+ * that fades in is there. An element with children never counts by its own box,
  * only what is inside it counts. The screen is loading while it holds visible
  * items and every one of them sits inside busy elements (a placeholder,
  * however wrapped), and empty when it holds none; the host's nearest
@@ -135,11 +137,17 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   // draws by itself whatever it holds. A leaf is an element with no element
   // children and no text of its own. An element with children never counts
   // by its own box, only what is inside it counts, so a padded wrapper
-  // around nothing visible is not a shown screen. Nothing inside
+  // around nothing visible is not a shown screen, and an element that holds
+  // an open shadow root but has no box of its own (display: contents, or a
+  // host whose shadow content is out of flow) is read through that shadow
+  // root and then through its light children, while one with a box counts by
+  // the box. Nothing inside
   // ${NO_CONTENT_SELECTOR} is an item, and an item whose computed
   // visibility reads hidden is not visible; opacity is not read, so a screen
-  // that fades in is there. One walk per read, stopping at the first visible
-  // item outside a busy element.
+  // that fades in is there. A hidden element is no item and text directly
+  // inside it is not visible, but its element children and its shadow root
+  // are walked, since visibility can be set back inside them. One walk per
+  // read, stopping at the first visible item outside a busy element.
   const isSelfDrawing = (el) => el.matches('${SELF_DRAWING_SELECTOR}') || (el.shadowRoot !== undefined && el.shadowRoot !== null);
   const hasBox = (el) => {
     const box = el.getBoundingClientRect();
@@ -151,11 +159,14 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   const isHidden = (el) => getComputedStyle(el).visibility === 'hidden';
   const visibleItems = (root) => {
     const found = { any: false, free: false };
-    const visit = (parent, busy) => {
+    // hidden is whether the element the walk sits under reads
+    // visibility: hidden: its own text keeps its rectangle there, so it is
+    // not visible whatever the Range says.
+    const visit = (parent, busy, hidden) => {
       for (const node of Array.from(parent.childNodes)) {
         if (found.free) return;
         if (node.nodeType === 3) {
-          if (String(node.textContent ?? '').trim() === '') continue;
+          if (hidden || String(node.textContent ?? '').trim() === '') continue;
           const range = document.createRange();
           range.selectNodeContents(node);
           const rect = range.getBoundingClientRect();
@@ -167,16 +178,27 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
         }
         if (node.nodeType !== 1 || node.matches('${NO_CONTENT_SELECTOR}')) continue;
         const insideBusy = busy || node.getAttribute('aria-busy') === 'true';
-        if (isHidden(node)) continue;
+        // A hidden element is no item and its own text is not visible, but
+        // its element children and its shadow root are walked: visibility
+        // can be set back inside them.
+        if (isHidden(node)) {
+          if (node.shadowRoot) visit(node.shadowRoot, insideBusy, true);
+          visit(node, insideBusy, true);
+          continue;
+        }
         if ((isSelfDrawing(node) || isLeaf(node)) && hasBox(node)) {
           found.any = true;
           if (!insideBusy) found.free = true;
           continue;
         }
-        visit(node, insideBusy);
+        // No box of its own, so it is no item: what it holds decides, its
+        // shadow root first and then its light children. An element with a
+        // shadow root and a box is an item above and is never walked.
+        if (node.shadowRoot) visit(node.shadowRoot, insideBusy, false);
+        visit(node, insideBusy, false);
       }
     };
-    visit(root, false);
+    visit(root, false, false);
     return found;
   };
   let mounted = null;

@@ -2800,6 +2800,54 @@ describe('screen state', () => {
     expect(evaluate(hidden)).toMatchObject({ mounted: null, empty: 'orders' });
   });
 
+  // A hidden element ends no walk: it is no item itself and text directly
+  // inside it is not visible, but a child that sets visibility back to
+  // visible is rendered, so the element children of a hidden element are
+  // walked all the same.
+  it('opens a screen whose visible item stands inside a hidden wrapper', () => {
+    const inner = el('p', {}, [], [textNode('Hi')]);
+    inner.visibility = 'visible';
+    const wrapper = el('div', {}, [inner]);
+    wrapper.visibility = 'hidden';
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [wrapper] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  // An element of the screen that carries an open shadow root of its own is
+  // an item by its box when it has one. Without a box - display: contents,
+  // or a host whose shadow content is position: absolute and leaves it no
+  // height - it is no item, and what its shadow root holds decides, with the
+  // busy state carried in; its light children are read after the shadow root.
+  it('opens a screen whose item sits in the shadow root of a boxless element', () => {
+    const contents = el('x-card', {}, [], [], { width: 0, height: 0 });
+    contents.shadowRoot = el('#shadow-root', {}, [el('div')]);
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [contents] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('opens a screen whose boxless element holds its item out of flow', () => {
+    const host = el('x-card', {}, [], [], { width: 100, height: 0 });
+    host.shadowRoot = el('#shadow-root', {}, [el('div')]);
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [host] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  it('reads a placeholder in the shadow root of a boxless element as still loading', () => {
+    const host = el('x-card', {}, [], [], { width: 0, height: 0 });
+    host.shadowRoot = el('#shadow-root', {}, [placeholder()]);
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [host] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: 'orders', empty: null });
+  });
+
+  it('counts an element with a shadow root and a box as an item by its box', () => {
+    // A child without a box and a shadow root without content: only the
+    // element's own box makes it an item.
+    const boxed = el('x-card', {}, [el('span', {}, [], [], { width: 0, height: 0 })]);
+    boxed.shadowRoot = el('#shadow-root', {}, []);
+    const doc = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [boxed] }] });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
   describe('failureCause', () => {
     const STYLES_PREFIX = '[MFE Bootstrap] Failed to load the styles of a screen';
 
