@@ -2603,7 +2603,7 @@ describe('the checks of the target, the record against its page, and the transfo
       [selected, 'Regions', 'none', '"Regions" cannot be "none" once selected: the build of the chosen page needs it'],
       [selected, 'Blocks', 'none', '"Blocks" cannot be "none" once selected: the build of the chosen page needs it'],
       [selected, 'Navigation place', 'none', null],
-      [selected, 'Data fields', 'none', null],
+      [selected, 'Data fields', 'none', '"Data fields" is "none" once selected, but the page has a Data section; name every field it lists'],
       [feedback, "Person's words", 'none yet', `"Person's words" must be the person's reply quoted word for word, in double quotes, in a revision replaced after feedback`],
       [feedback, 'Chosen', 'design', null],
       [feedback, 'Answers', '1 answered', null],
