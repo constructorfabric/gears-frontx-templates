@@ -941,27 +941,24 @@ function valueAtRuleAsWritten(rule) {
   return written.length > 80 ? `${written.slice(0, 77)}...` : written;
 }
 
+/** The one hint a nested-rule place carries: no selector is built for it. */
+const NESTED_RULE_HINT = '; if this is a nested rule, start its selector with &, as in "& .b"';
+
 /**
- * The hint a css-tree parse error carries when the piece it stands at is a
- * nested rule: css-tree reads a nested rule only when its selector starts
- * with `&`, so a bare selector followed by `{` directly inside a rule's
- * block is left unread and the error stands at its first word. The selector
- * is the file text from the end of the previous construct (`;`, `{` or `}`)
- * up to the block's `{`, and the hint names the form that is read. The white
- * space and the comments in front of the selector belong to the block, and a
- * comment is no part of the named selector either, so the check reads the
- * selector alone after they are taken off.
+ * The hint a css-tree parse error carries when the piece it stands at reads
+ * as a nested rule: css-tree reads a nested rule only when its selector
+ * starts with `&`, so a bare selector followed by `{` directly inside a
+ * rule's block is left unread and the error stands at its first word. The
+ * hint is one constant sentence: it says where the error stands and names
+ * the form that is read, and builds no selector out of the file, since a
+ * piece taken apart around comments, white space or a declaration's own
+ * words is no selector at all.
  *
- * The hint stands only where the unread piece really is a nested rule: the
- * innermost block holding the error must be a rule's block. A piece inside
- * an at-rule's block, or one that reaches a `;` or a `}` before any `{` (a
- * missing colon), is no nested rule, and the message stays as css-tree gave
- * it. So is a piece that holds a line break standing after neither a comma
- * nor a combinator (`>`, `+`, `~`): that is a broken declaration with the
- * next rule glued to it, not a selector over lines. And a selector that
- * already holds a `&` gets no replacement named: `.d &` written as `& .d &`
- * is another selector, so the hint then says only that a nested rule is read
- * when its selector starts with `&`.
+ * The hint stands only where the unread piece really could be a nested rule:
+ * the error must stand directly inside a rule's block, and a `{` must come
+ * before the next `;` or `}` ends the piece. An error inside an at-rule's
+ * block, or one with no `{` before the next `;` or `}` (a missing colon), is
+ * no nested-rule place, and the message stays as css-tree gave it.
  *
  * @param {string} text the whole stylesheet
  * @param {Array<{from: number, to: number, rule: boolean}>} blocks the file
@@ -974,75 +971,12 @@ function nestedRuleHint(text, blocks, offset) {
     .filter((b) => b.rule && offset > b.from && offset < b.to)
     .reduce((inner, b) => (inner === null || b.to - b.from < inner.to - inner.from ? b : inner), null);
   if (!block) return '';
-  let pieceStart = block.from + 1;
-  for (let i = offset - 1; i > block.from; i -= 1) {
+  for (let i = offset; i < block.to; i += 1) {
     const c = text.charCodeAt(i);
-    if (c === 0x3b /* ; */ || c === 0x7b /* { */ || c === 0x7d /* } */) {
-      pieceStart = i + 1;
-      break;
-    }
+    if (c === 0x7b /* { */) return NESTED_RULE_HINT;
+    if (c === 0x3b /* ; */ || c === 0x7d /* } */) return '';
   }
-  let brace = -1;
-  scan: for (let i = pieceStart; i < block.to; i += 1) {
-    const c = text.charCodeAt(i);
-    if (c === 0x7b /* { */) {
-      brace = i;
-      break;
-    }
-    if (c === 0x3b /* ; */ || c === 0x7d /* } */) break scan;
-  }
-  if (brace === -1) return '';
-  const piece = text.slice(pieceStart, brace);
-  // The white space and the comments in front of the selector belong to the
-  // block, not to it: the check reads the selector alone, so a line break
-  // inside that front matter is the file's indentation and never a broken
-  // declaration.
-  const isSpace = (c) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c;
-  let start = 0;
-  for (;;) {
-    while (start < piece.length && isSpace(piece.charCodeAt(start))) start += 1;
-    if (piece.charCodeAt(start) === 0x2f /* / */ && piece.charCodeAt(start + 1) === 0x2a /* * */) {
-      const end = piece.indexOf('*/', start + 2);
-      start = end === -1 ? piece.length : end + 2;
-      continue;
-    }
-    break;
-  }
-  // A comment is no part of the selector either: taken out, the break check
-  // reads the breaks of the selector alone, and the hint names the selector
-  // without it. A comment never closed takes the rest of the piece with it.
-  const body = piece
-    .slice(start)
-    .replace(/\/\*[^]*?\*\//g, ' ')
-    .replace(/\/\*[^]*$/, ' ');
-  // A line break that stands after neither a comma nor a combinator is a
-  // broken declaration with the next rule glued to it, not a selector over
-  // lines: the piece is no nested rule, and the message stays as css-tree
-  // gave it. A break after `,`, `>`, `+` or `~` is how a selector list or a
-  // long compound selector is written over lines.
-  for (let i = 0; i < body.length; i += 1) {
-    const c = body.charCodeAt(i);
-    if (c !== 0x0a /* \n */ && c !== 0x0d /* \r */) continue;
-    let before = i - 1;
-    while (before >= 0 && (body.charCodeAt(before) === 0x20 || body.charCodeAt(before) === 0x09)) before -= 1;
-    if (before < 0) return '';
-    const prev = body.charCodeAt(before);
-    if (
-      prev !== 0x2c /* , */ &&
-      prev !== 0x3e /* > */ &&
-      prev !== 0x2b /* + */ &&
-      prev !== 0x7e /* ~ */
-    ) {
-      return '';
-    }
-  }
-  const selector = body.trim().replace(/\s+/g, ' ');
-  if (selector === '') return '';
-  // A selector that already holds a `&` is not a bare selector moved to the
-  // start: `.d &` written as `& .d &` is another selector. The hint then
-  // names only the rule, and no replacement.
-  if (selector.includes('&')) return '; nested rules are read only with &';
-  return `; nested rules are read only with &, write "& ${selector}"`;
+  return '';
 }
 
 /**

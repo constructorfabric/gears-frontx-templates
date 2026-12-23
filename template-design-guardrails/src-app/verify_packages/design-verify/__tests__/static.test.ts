@@ -1350,29 +1350,28 @@ describe('a url in a declaration that is never closed', () => {
 // Valid nested CSS is a parse error all the same: css-tree reads a nested
 // rule only when its selector starts with `&`, so it stops at the bare
 // selector and the block after it stays unread. The error and the exit code
-// stay; the message names the form that is read, built from the selector in
-// the file. A parse error of another kind keeps its message to the letter.
+// stay; the hint is one constant sentence about the place - no selector is
+// built out of the file, since a piece taken apart around comments, white
+// space or a declaration's own words is no selector at all. A parse error of
+// another kind keeps its message to the letter.
 describe('a nested rule without &', () => {
+  const HINT = '; if this is a nested rule, start its selector with &, as in "& .b"';
+
   it.each([
-    [
-      '.a { .b { color: var(--x); } }',
-      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& .b"',
-    ],
-    [
-      '.a { > .b {} }',
-      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& > .b"',
-    ],
-    [
-      '.a { span {} }',
-      'src/Broken.module.css:1:11: Colon is expected; nested rules are read only with &, write "& span"',
-    ],
-    [
-      '.a { a:hover {} }',
-      'src/Broken.module.css:1:14: Unexpected input; nested rules are read only with &, write "& a:hover"',
-    ],
-  ])('hints the & form for %s', async (css, entry) => {
+    ['.a { .b { color: var(--x); } }', 'src/Broken.module.css:1:6: Identifier is expected'],
+    ['.a { > .b {} }', 'src/Broken.module.css:1:6: Identifier is expected'],
+    ['.a { span {} }', 'src/Broken.module.css:1:11: Colon is expected'],
+    ['.a { a:hover {} }', 'src/Broken.module.css:1:14: Unexpected input'],
+    // A declaration the error stands in holds a selector-shaped piece with a
+    // `{` behind it; the hint names the place, never a selector built of it.
+    ['.a { color: red .b { color: red } }', 'src/Broken.module.css:1:17: Unexpected input'],
+    ['.a { color red .b { color: red } }', 'src/Broken.module.css:1:12: Colon is expected'],
+    // A comment in the piece changes nothing: the hint is the same sentence.
+    ['.a { /* keep { */ .b { color: red } }', 'src/Broken.module.css:1:19: Identifier is expected'],
+    ['.a { .b/**/.c { color: red } }', 'src/Broken.module.css:1:6: Identifier is expected'],
+  ])('hints the constant form for %s', async (css, entry) => {
     const { code, report } = await check(project({ 'src/Broken.module.css': css }));
-    expect(report.parseErrors).toEqual([entry]);
+    expect(report.parseErrors).toEqual([entry + HINT]);
     expect(code).toBe(2);
   });
 
@@ -1389,85 +1388,64 @@ describe('a nested rule without &', () => {
     expect(code).toBe(2);
   });
 
-  // A selector that already holds a `&` is another form than the one the
-  // hint names: `.d &` moved to the start is not `& .d &`. The hint then says
-  // only when a nested rule is read, and names no replacement.
-  it.each([
-    [
-      '.a { .d & { color: red } }',
-      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &',
-    ],
-  ])('hints no replacement when the selector already holds & (%s)', async (css, entry) => {
-    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
-    expect(report.parseErrors).toEqual([entry]);
-    expect(code).toBe(2);
-  });
-
-  // A piece whose line break stands after neither a comma nor a combinator
-  // is a broken declaration, not a selector over lines: no hint, the message
-  // stays as css-tree gives it. A selector list over two lines keeps its
-  // hint, its break stands after the comma.
-  it.each([
-    ['.a { color red\n.b { color: red } }', 'src/Broken.module.css:1:12: Colon is expected'],
-    [
-      '.a { .b,\n.c { color: red } }',
-      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& .b, .c"',
-    ],
-  ])('reads a line break in the piece (%s)', async (css, entry) => {
-    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
-    expect(report.parseErrors).toEqual([entry]);
-    expect(code).toBe(2);
-  });
-
   // A file is written over several lines, so the block's own white space and
-  // its comments stand in front of the selector, and they are no part of it:
-  // the hint reads the selector alone, and an ordinary indented file keeps
-  // its hint. A comment is taken out of the named selector too.
+  // its comments stand in front of the error: the hint is the same sentence
+  // whatever they hold, an ordinary indented file included.
   it.each([
     [
       'a nested rule first in its block',
       '.a {\n  .b { color: red }\n}\n',
-      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+      'src/Broken.module.css:2:3: Identifier is expected',
     ],
     [
       'a nested rule after a declaration',
       '.a {\n  color: red;\n  .b { color: red }\n}\n',
-      'src/Broken.module.css:3:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+      'src/Broken.module.css:3:3: Identifier is expected',
     ],
     [
       'a nested rule after a comment',
       '.a {\n  /* the head */\n  .b { color: red }\n}\n',
-      'src/Broken.module.css:3:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+      'src/Broken.module.css:3:3: Identifier is expected',
     ],
     [
       'a selector list over two lines',
       '.a {\n  .b,\n  .c { color: red }\n}\n',
-      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b, .c"',
+      'src/Broken.module.css:2:3: Identifier is expected',
     ],
     [
       'a comment inside the selector',
       '.a {\n  .b /* the card */ { color: red }\n}\n',
-      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+      'src/Broken.module.css:2:3: Identifier is expected',
     ],
     [
       'a nested rule whose selector already holds &',
       '.a {\n  .d & { color: red }\n}\n',
-      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &',
+      'src/Broken.module.css:2:3: Identifier is expected',
     ],
-  ])('hints the & form for %s written over several lines', async (_what, css, entry) => {
+  ])('hints the constant form for %s written over several lines', async (_what, css, entry) => {
     const { code, report } = await check(project({ 'src/Broken.module.css': css }));
-    expect(report.parseErrors).toEqual([entry]);
+    expect(report.parseErrors).toEqual([entry + HINT]);
     expect(code).toBe(2);
   });
 
-  // A missing colon followed by a rule on the next line is still a broken
-  // declaration: the piece holds the declaration and the next selector, and
-  // the break stands after neither a comma nor a combinator, so no hint.
-  it('keeps no hint for a missing colon followed by a rule on the next line', async () => {
+  // The error stands in an at-rule's block, not in a rule's block: no hint,
+  // the message stays as css-tree gives it.
+  it('keeps no hint for an error inside an at-rule block', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': '@media x {\n  .a { color red }\n}\n' }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:14: Colon is expected']);
+    expect(code).toBe(2);
+  });
+
+  // A missing colon followed by a rule on the next line: the piece behind the
+  // error holds a `{`, so the hint is the constant sentence - it says "if",
+  // and no selector is built of the piece.
+  it('hints the constant form behind a missing colon when a rule follows', async () => {
     const { code, report } = await check(
       project({ 'src/Broken.module.css': '.a {\n  color red\n  .b { color: red }\n}\n' }),
     );
-    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:9: Colon is expected']);
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:9: Colon is expected' + HINT]);
     expect(code).toBe(2);
   });
 });

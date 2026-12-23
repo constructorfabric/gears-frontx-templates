@@ -58,7 +58,8 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
   a `--src` that selects no file. One limit of the CSS read: css-tree reads
   a nested rule only when its selector starts with `&`, so valid nested CSS
   without `&` (`.a { .b { color: red } }`) is a parse error at the selector,
-  with a hint naming the form that is read (`& .b`); write the nested
+  with one hint that says the place and the form that is read (`; if this is
+  a nested rule, start its selector with &, as in "& .b"`); write the nested
   selector with `&`. It follows symbolic links. It lists as
   `SKIPPED`: an entry that cannot be read (a broken link, no access) unless
   an exclude glob covers it, since what it points to is unknown; a link
