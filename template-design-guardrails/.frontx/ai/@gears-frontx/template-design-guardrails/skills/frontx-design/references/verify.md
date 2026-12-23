@@ -151,21 +151,25 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   Never pass the bare route value (`/orders`) or an address that names no
   registered screen: the shell leaves the content area empty and the runner
   reports an environment failure (exit 2). A label is matched first against
-  the shell's own menu items (the `menu-item-` test ids), and only on a page
-  that carries no match there - a project without this shell - against the
-  first `li`, `button` or `a` with that text: on a page of the shell, a
-  label that names no menu item is an environment failure, never a
-  measurement of whatever screen is already open.
+  the shell's own menu items (the `menu-item-` test ids, on the element the
+  click target sits in), and only on a page that carries no match there - a
+  project without this shell - against the first `li`, `button` or `a` with
+  that text, whose `menu-item-` ancestor counts as the shell's item: on a
+  page of the shell, a label that names no menu item is an environment
+  failure, never a measurement of whatever screen is already open.
 - A page the app never started is never measured: when the shell's boot
   fallback overlay (the "This page could not be loaded." screen of
   `template-shell/index.html`) is on the page, the state is an environment
   failure that quotes its text, and the app's own console error is printed
-  next to it. The same holds for a page that carries the shell's markup but
-  drew no screen container within the wait: it belongs to this shell, and a
-  page of this shell is never read as a project without one. Only
-  `--no-shell` changes that: pass it when this project's pages have no
-  screen container on purpose, and an address without a screen name is
-  measured as it is once the wait has sat out the grace.
+  next to it. A page that carries the shell's markup but has drawn no screen
+  container yet is waited for like any other: a slow start or sign-in is
+  given the whole wait, and a container that arrives in time is judged by the
+  normal rules. One that never draws the container is a failure at the
+  deadline of the wait: it belongs to this shell, and a page of this shell is
+  never read as a project without one. Only `--no-shell` changes that: pass
+  it when this project's pages have no screen container on purpose, and an
+  address without a screen name is measured as it is once the wait has sat
+  out the grace (5 s, at most the wait's deadline).
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX

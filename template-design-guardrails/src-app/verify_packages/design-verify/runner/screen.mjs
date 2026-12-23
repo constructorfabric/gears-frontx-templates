@@ -302,9 +302,10 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * again at its other widths, while a container that appears later is judged
  * by the normal rules. A page that carries the shell's boot fallback element
  * (`shell`) belongs to this shell whatever it shows, so that acceptance never
- * happens for it: past the grace it is a shell that drew no container, which
- * is a failure unless the person said `noShell` - that this project's pages
- * have no screen container on purpose.
+ * happens for it: the wait holds it to its deadline, and the deadline is the
+ * failure (`shellNoContainer` marks the verdict so the caller's deadline
+ * names the shell), unless the person said `noShell` - that this project's
+ * pages have no screen container on purpose.
  *
  * Before all of that, a page whose boot fallback overlay is visible is a
  * failure at once, in every mode and for every request, container or not:
@@ -345,7 +346,8 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   to the read's own `shell`); `noShell`: the person's word that this
  *   project's pages have no screen container on purpose. Defaults keep the
  *   page waiting for the full grace.
- * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, busy?: string, message?: string}}
+ * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, busy?: string,
+ *   shellNoContainer?: true, message?: string}}
  */
 export function screenVerdict(read, request, wait = {}) {
   const mark = read.failed;
@@ -380,22 +382,14 @@ export function screenVerdict(read, request, wait = {}) {
   if (!read.container) {
     if (request.mode === 'route') {
       if (request.screen !== null) return { status: 'waiting' };
+      // The page carries the shell's own markup, so it is this shell's page
+      // and never a project without the shell, however long it stands without
+      // the container: the wait holds it to its deadline (shellNoContainer
+      // makes that deadline name the shell), and the shell's own --no-shell
+      // word measures a page that has no container on purpose as it is.
+      if (shell && !wait.noShell) return { status: 'waiting', shellNoContainer: true };
       const without = wait.withoutContainerMs ?? 0;
       if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
-      // The page carries the shell's own markup, so it is this shell's page:
-      // a shell that drew no container in the grace is a shell that did not
-      // come up, not a project without a shell. With --no-shell the person
-      // said this project's pages have no screen container on purpose, and
-      // the page is measured as it is.
-      if (shell && !wait.noShell) {
-        const grace = wait.acceptAfterMs ?? NO_SHELL_GRACE_MS;
-        return {
-          status: 'failed',
-          message:
-            `this page belongs to this shell, but the shell drew no screen container within ${grace}ms; ` +
-            '--no-shell measures a page that has no screen container on purpose',
-        };
-      }
       return { status: 'open', noShell: true };
     }
     // A menu request with an extension id is judged by the shell's container,

@@ -100,8 +100,8 @@ async function loadAddress(session, url) {
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {string} label
  * @returns {Promise<{extensionId?: string | null, error?: string}>}
- *   the clicked item's extension id (null when its test id carries none), or
- *   why the item could not be clicked
+ *   the clicked item's extension id (null when no `menu-item-` test id was
+ *   found for the label), or why the item could not be clicked
  */
 async function activateMenu(session, label) {
   const click = await session.evaluate(
@@ -110,11 +110,20 @@ async function activateMenu(session, label) {
       const withLabel = (selector) => Array.from(document.querySelectorAll(selector))
         .find((e) => e.textContent.trim().toLowerCase() === wanted);
       let el = withLabel('[data-testid^="menu-item-"]');
-      if (!el) el = withLabel('li,button,a');
-      if (!el) return 'not-found';
+      if (!el) {
+        el = withLabel('li,button,a');
+        if (!el) return 'not-found';
+        // The label matched no menu-item- element by itself: an element of
+        // the shell's menu still counts when an ancestor of the label
+        // carries its test id (the item holds more text than the label).
+        el = el.closest('[data-testid^="menu-item-"]') ?? el;
+      }
+      // The click goes to the clickable element the item holds; the id stays
+      // on the element the test id names, so it is read there and not from
+      // the click target.
       const target = el.querySelector('button,a') ?? el;
       target.click();
-      const testId = target.getAttribute('data-testid') ?? '';
+      const testId = el.getAttribute('data-testid') ?? '';
       return testId.startsWith('menu-item-') ? testId.slice('menu-item-'.length) : '';
     })()`,
   );
@@ -138,7 +147,10 @@ async function activateMenu(session, label) {
  * screen never opens without the container, and an address without one is
  * only measured as a project without this shell once the grace
  * (runner/screen.mjs NO_SHELL_GRACE_MS, at most this wait's timeout) has
- * passed without it. The grace is clocked from the start of this wait, and
+ * passed without it. A page that carries the shell's boot fallback element is
+ * never accepted that way: the wait holds it to the deadline, and the
+ * deadline is its failure, unless the person said --no-shell. The grace is
+ * clocked from the start of this wait, and
  * this wait begins after the page load and the wait for the checker's
  * console line, so a page is accepted without the shell no earlier than the
  * grace after its load agreed - a project without this shell only waits
@@ -188,6 +200,9 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
   // timeout does.
   let lastReadError;
   let lastBusy;
+  // The page belongs to this shell and has drawn no container: the deadline
+  // names the shell, not a bare timeout.
+  let lastShellNoContainer = false;
   for (;;) {
     let read;
     try {
@@ -259,9 +274,11 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         return verdict;
       }
       // A wait the verdict explains: the screen it names is still loading,
-      // and it is what the deadline reports; a verdict that waits for
-      // another reason clears the last one.
+      // or the page is this shell's and has drawn no container yet. It is
+      // what the deadline reports; a verdict that waits for another reason
+      // clears both.
       lastBusy = verdict.busy;
+      lastShellNoContainer = verdict.shellNoContainer === true;
     }
     if (now >= deadline) {
       if (lastBusy !== undefined) {
@@ -270,6 +287,14 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
           message:
             `screen "${lastBusy}" is still loading: all of its content still reports aria-busy="true" ` +
             `after ${timeoutMs}ms`,
+        };
+      }
+      if (lastShellNoContainer) {
+        return {
+          status: 'failed',
+          message:
+            'this page belongs to this shell, but the shell drew no screen container ' +
+            `within ${timeoutMs}ms; --no-shell measures a page that has no screen container on purpose`,
         };
       }
       const why = lastReadError === undefined ? '' : `: ${lastReadError}`;
@@ -665,20 +690,24 @@ export async function main(argv = process.argv.slice(2)) {
           const activation = await activateMenu(session, route);
           if (activation.error) {
             // The item is not there, so no click opened anything; but the
-            // shell's own failure mark for an unknown screen (an empty id) is
-            // still this state's failure, not the activation's. Only such a
-            // mark is read here: a verdict that fails for the container being
-            // there without the click having opened anything would only
-            // restate the activation error more vaguely.
+            // page's own failure is still this state's failure, not the
+            // activation's: the shell's mark for an unknown screen (an empty
+            // id), and the boot fallback's when the app did not start - the
+            // item is gone with the rest of the app. Anything else would
+            // only restate the activation error more vaguely.
             const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
             let marked;
-            const mark = read.value?.failed;
-            if (read.error === undefined && mark != null && (mark.extensionId ?? '') === '') {
-              const verdict = screenVerdict(
-                { ...read.value, consoleLines: windowLines() },
-                menuRequest(null, route),
-              );
-              if (verdict.status === 'failed') marked = verdict.message;
+            if (read.error === undefined) {
+              const value = read.value ?? {};
+              const mark = value.failed;
+              const ownFailure = (mark != null && (mark.extensionId ?? '') === '') || value.bootFallback != null;
+              if (ownFailure) {
+                const verdict = screenVerdict(
+                  { ...value, consoleLines: windowLines() },
+                  menuRequest(null, route),
+                );
+                if (verdict.status === 'failed') marked = verdict.message;
+              }
             }
             record.environmentError = marked ?? activation.error;
             currentKey = '';

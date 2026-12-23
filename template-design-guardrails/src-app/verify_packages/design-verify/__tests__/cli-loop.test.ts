@@ -480,6 +480,19 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the mark');
   });
 
+  // The menu item is gone because the app never started: the boot fallback
+  // the page still shows is this state's failure, not the missing item.
+  it('names the boot fallback when the menu item is missing because the app never started', async () => {
+    const { code, calls, states } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ container: false, mounted: null, shell: true, bootFallback: 'This page could not be loaded.' }),
+      null,
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toBe('the app did not start: "This page could not be loaded."');
+  });
+
   // The state line is printed through printable at the print point, and a
   // failed load is shot at its own width: neither the page's escape codes
   // nor the previous state's viewport may reach what a person reads.
@@ -504,30 +517,86 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(opened.code).toBe(0);
   });
 
-  // A page for the menu click expression, run over a real DOM: elements with
-  // a label, an optional menu-item- test id, a click and a querySelector for
-  // a clickable child.
-  function clickable(text: string, itemId: string | null = null) {
-    const node = {
-      textContent: text,
-      itemId,
+  // A page for the menu click expression, run over a real DOM: a tree of
+  // elements with a tag, an optional menu-item- test id, a click and the
+  // selector forms the expression uses, in a `vm` context.
+  type ClickNode = {
+    tag: string;
+    testId: string | null;
+    text: string;
+    children: ClickNode[];
+    parent: ClickNode | null;
+    clicked: boolean;
+    textContent: string;
+    click(): void;
+    getAttribute(name: string): string | null;
+    querySelector(selector: string): ClickNode | null;
+    closest(selector: string): ClickNode | null;
+  };
+
+  function clickEl(
+    tag: string,
+    opts: { testId?: string; text?: string } = {},
+    children: ClickNode[] = [],
+  ): ClickNode {
+    const node: ClickNode = {
+      tag,
+      testId: opts.testId ?? null,
+      text: opts.text ?? '',
+      children,
+      parent: null,
       clicked: false,
-      querySelector: () => null,
+      textContent: '',
       click() {
         node.clicked = true;
       },
-      getAttribute: (name: string) => (name === 'data-testid' ? node.itemId : null),
+      getAttribute: (name: string) => (name === 'data-testid' ? node.testId : null),
+      querySelector: (selector: string) => {
+        const tags = selector.split(',').map((part) => part.trim());
+        const walk = (at: ClickNode): ClickNode | null => {
+          for (const child of at.children) {
+            if (tags.includes(child.tag)) return child;
+            const found = walk(child);
+            if (found) return found;
+          }
+          return null;
+        };
+        return walk(node);
+      },
+      closest(selector: string) {
+        const tags = selector.split(',').map((part) => part.trim());
+        for (let at: ClickNode | null = node; at !== null; at = at.parent) {
+          if (tags.includes(`[data-testid^="menu-item-"]`) && typeof at.testId === 'string' && at.testId.startsWith('menu-item-')) {
+            return at;
+          }
+        }
+        return null;
+      },
     };
+    for (const child of children) child.parent = node;
     return node;
   }
 
-  function clickPageOf(...items: ReturnType<typeof clickable>[]) {
+  function clickPageOf(...roots: ClickNode[]) {
+    const all: ClickNode[] = [];
+    const walk = (node: ClickNode) => {
+      all.push(node);
+      for (const child of node.children) walk(child);
+    };
+    for (const root of roots) walk(root);
+    for (const node of all) node.textContent = node.text + node.children.map((child) => child.textContent).join('');
+    const matches = (node: ClickNode, selector: string): boolean =>
+      selector.split(',').some((part) => {
+        const wanted = part.trim();
+        if (wanted === 'li' || wanted === 'button' || wanted === 'a') return node.tag === wanted;
+        if (wanted === '[data-testid^="menu-item-"]') {
+          return typeof node.testId === 'string' && node.testId.startsWith('menu-item-');
+        }
+        throw new Error(`the test DOM cannot match the selector ${wanted}`);
+      });
     return {
       document: {
-        querySelectorAll: (selector: string) =>
-          selector.startsWith('[data-testid')
-            ? items.filter((item) => typeof item.itemId === 'string' && item.itemId.startsWith('menu-item-'))
-            : items,
+        querySelectorAll: (selector: string) => all.filter((node) => matches(node, selector)),
       },
     };
   }
@@ -536,8 +605,8 @@ describe('cli main: the state loop over a scripted page', () => {
   // looked for there first, so a button the page carries before the menu
   // with the same text never takes the click.
   it('clicks the shell menu item although an earlier element carries the same label', async () => {
-    const extra = clickable('Profile');
-    const item = clickable('Profile', 'menu-item-profile');
+    const extra = clickEl('button', { text: 'Profile' });
+    const item = clickEl('button', { testId: 'menu-item-profile', text: 'Profile' });
     const { code, calls } = await run(
       ['--menu', 'Profile', '--widths', '1440'],
       () => ({ mounted: 'profile' }),
@@ -554,7 +623,7 @@ describe('cli main: the state loop over a scripted page', () => {
   // that element, and whatever the page already shows is not the screen the
   // label stands for: a failure, not a measurement of the open screen.
   it('fails a label that only an element outside the shell menu carries', async () => {
-    const extra = clickable('Profile');
+    const extra = clickEl('button', { text: 'Profile' });
     const { code, calls, states } = await run(
       ['--menu', 'Profile', '--widths', '1440'],
       () => ({ mounted: 'home' }),
@@ -570,7 +639,7 @@ describe('cli main: the state loop over a scripted page', () => {
   // A project without this shell has no menu-item- elements and no container:
   // the click falls back to the element the page carries, as before.
   it('clicks a plain element with the label on a page without the shell', async () => {
-    const plain = clickable('Profile');
+    const plain = clickEl('button', { text: 'Profile' });
     const { code, calls } = await run(
       ['--menu', 'Profile', '--widths', '1440'],
       () => ({ container: false, mounted: null }),
@@ -580,6 +649,46 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(0);
     expect(calls.sweeps).toEqual([1440]);
     expect(plain.clicked).toBe(true);
+  });
+
+  // The shell marks the menu item on the element that holds the button
+  // (`<li data-testid="menu-item-x"><button>`): the click goes to the button
+  // inside it, and the id is read from the element the test id names, or the
+  // state would fail as not a menu item of the shell.
+  it('clicks the button inside a shell menu item and keeps the item id', async () => {
+    const button = clickEl('button', { text: 'Profile' });
+    const item = clickEl('li', { testId: 'menu-item-profile' }, [button]);
+    const { code, calls } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ mounted: 'profile' }),
+      'menu-item-profile',
+      clickPageOf(item),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(button.clicked).toBe(true);
+    expect(item.clicked).toBe(false);
+  });
+
+  // A label the plain search found still counts as the shell's menu item when
+  // an ancestor of the label carries a menu-item- test id: the element with
+  // the test id holds more text than the label, so only the label inside it
+  // matches the plain search.
+  it('takes the id from an ancestor of a label the plain search found', async () => {
+    const button = clickEl('button', { text: 'Profile' });
+    const item = clickEl('li', { testId: 'menu-item-profile' }, [
+      clickEl('span', { text: 'Settings and ' }),
+      button,
+    ]);
+    const { code, calls } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ mounted: 'profile' }),
+      'menu-item-profile',
+      clickPageOf(item),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(button.clicked).toBe(true);
   });
 
   // The menu screen opened at the first width, so the page is one of this

@@ -49,7 +49,14 @@ import {
 } from '../runner/chrome.mjs';
 import { CdpSession, newTarget, withoutAddressSecrets } from '../runner/cdp.mjs';
 import { isUrlReachable, startServer } from '../runner/server.mjs';
-import { SCREEN_STATE_EXPRESSION, failureCause, menuRequest, screenRequest, screenVerdict } from '../runner/screen.mjs';
+import {
+  NO_SHELL_GRACE_MS,
+  SCREEN_STATE_EXPRESSION,
+  failureCause,
+  menuRequest,
+  screenRequest,
+  screenVerdict,
+} from '../runner/screen.mjs';
 
 // The CLI's own wiring up to the first browser or server step: every input
 // it cannot honour exits 2 before the server wait and the Chrome lookup. A
@@ -2809,24 +2816,21 @@ describe('screen state', () => {
     });
 
     // A page that carries the shell's boot fallback markup belongs to this
-    // shell: gone without a container past the grace it is a shell that drew
-    // nothing, not a project without a shell.
-    it('never accepts an address without a screen name on a page of this shell that has no container', () => {
+    // shell: the wait holds it to its deadline instead of accepting it at the
+    // grace, and the deadline is what names the failure.
+    it('keeps waiting for a page of this shell that has no container, at the grace and past it', () => {
       const bare = read({ container: false, shell: true });
-      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 4_000 })).toEqual({ status: 'waiting' });
-      const verdict = screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 });
-      expect(verdict.status).toBe('failed');
-      expect(verdict.message).toMatch(/belongs to this shell/);
-      expect(verdict.message).toMatch(/no screen container within 5000ms/);
-      expect(verdict.message).toMatch(/--no-shell/);
+      const waiting = { status: 'waiting', shellNoContainer: true };
+      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 4_000 })).toEqual(waiting);
+      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 })).toEqual(waiting);
       // An acceptance already earned is blocked again while the page carries
       // the shell's markup.
       expect(
         screenVerdict(bare, screenRequest('/'), {
           withoutContainerMs: Number.POSITIVE_INFINITY,
           acceptAfterMs: 5_000,
-        }).status,
-      ).toBe('failed');
+        }),
+      ).toEqual(waiting);
     });
 
     it('accepts the page at the grace with --no-shell even when it carries the shell markup', () => {
@@ -2924,6 +2928,53 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await cappedSettled;
   });
 
+  // A page of the shell whose start or sign-in takes long has no container
+  // yet: the wait holds it to its deadline instead of failing at the grace,
+  // and a container that arrives in time is judged by the normal rules.
+  it('opens a page of the shell whose container arrives after the grace', async () => {
+    vi.useFakeTimers();
+    const bare = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const up = {
+      container: true, failed: null, mounted: 'home', search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const startedAt = Date.now();
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: Date.now() - startedAt < 14_000 ? bare : up }),
+    };
+    const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 20_000 });
+    const settled = expect(waited).resolves.toEqual({ status: 'open' });
+    await vi.advanceTimersByTimeAsync(14_000);
+    await settled;
+  });
+
+  // The same page that never draws the container fails at the deadline of the
+  // ordinary wait, not at the grace: a healthy app whose sign-in takes 6 to
+  // 19 s is waited for, and the message names the whole wait.
+  it('fails a page of the shell without the container at the deadline of the wait, not at the grace', async () => {
+    vi.useFakeTimers();
+    const bare = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const session = { consoleLines: [], evaluate: async () => ({ value: bare }) };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 20_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(NO_SHELL_GRACE_MS);
+    expect(verdict).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message:
+        'this page belongs to this shell, but the shell drew no screen container within 20000ms; ' +
+        '--no-shell measures a page that has no screen container on purpose',
+    });
+  });
+
   // Acceptance and the deadline are judged on one reading of the clock per
   // round: the fake clock moves one millisecond on every reading, so a clock
   // that ticks between two reads of the same round shows up as time the wait
@@ -2974,7 +3025,8 @@ describe('the sweep checks a width runs on the loaded page', () => {
 
   // The shell's boot fallback markup read once keeps the page one of this
   // shell for the load, like the container does: a later read that no longer
-  // reports it must not read as a project without the shell.
+  // reports it must not read as a project without the shell, and the wait
+  // holds the page to its deadline instead of accepting it at the grace.
   it('keeps the shell state a read of the page load saw, like the container', async () => {
     vi.useFakeTimers();
     const withShell = {
@@ -2993,9 +3045,12 @@ describe('the sweep checks a width runs on the loaded page', () => {
       verdict = result as { status: string; message?: string };
     });
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(verdict).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(55_000);
     await waited;
     expect(verdict?.status).toBe('failed');
     expect(verdict?.message).toMatch(/belongs to this shell/);
+    expect(verdict?.message).toMatch(/within 60000ms/);
   });
 
   // --no-shell travels from the run to the verdict through the wait: with it,
