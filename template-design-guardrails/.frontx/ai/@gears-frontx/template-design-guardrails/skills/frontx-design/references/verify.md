@@ -156,7 +156,6 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   user's path) or by its composed address (`--routes "/?screen=orders"`).
   Never pass the bare route value (`/orders`) or an address that names no
   registered screen: the shell leaves the content area empty and the runner
-<<<<<<< HEAD
   reports an environment failure (exit 2). A label is matched first against
   the shell's own menu items (the `menu-item-` test ids, on the element the
   click target sits in), and only on a page that carries no match there - a
