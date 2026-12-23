@@ -184,9 +184,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   grammar stays as `?screen=<name>`, so the state still says which screen it
   measured (`/?screen=orders&token=x` is stored as `/?screen=orders`). Two
   routes that cut to the same label stay two states, the second named with
-  ` (2)`. A waiver's `route` matches the state's route as given or cut, so
-  an entry written before the token was added still holds. The navigation
-  itself uses the addresses as given.
+  ` (2)`. A waiver's `route` matches the state's route as given or the
+  state's label, so an entry written before the token was added still holds;
+  a value that only cuts to a shared form counts when one single route of
+  the run cuts to it, so with two routes that cut alike an entry names its
+  own route. The navigation itself uses the addresses as given.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
@@ -395,8 +397,10 @@ names), and so does the review (`references/review.md`):
   `route` in a `--routes` run and `menu` in a `--menu` run, so an entry with
   both matches in either; give `source` too to waive one screen in both
   checks. The runner matches `route` against the state's route as given or
-  cut to its label (see the navigation flag above), so an entry may name the
-  address with or without the query the runner cuts.
+  the state's label (see the navigation flag above), so an entry may name the
+  address with or without the query the runner cuts; a value that only cuts
+  to a shared form counts when one single route of the run cuts to it, so
+  with two routes that cut alike an entry names its own route.
 - `until` (optional): the last day the entry holds. After it the entry waives
   nothing and the report lists it as expired.
 - A covered finding moves to `waived` with the entry's index and reason; it
