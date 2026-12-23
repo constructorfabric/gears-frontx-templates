@@ -220,11 +220,16 @@ export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+
 
 const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
 const GENERATED_ID_PLACEHOLDER = '<generated-id>';
-// A generated id that is a target's whole `#id` part. The checker leaves such
-// an id out of its targets altogether, so an older report that still holds
-// the `#<generated>` form must drop the `#` with the id to compare equal; an
-// id anywhere else keeps the placeholder below.
-const GENERATED_HASH_ID = new RegExp(`#(?:${GENERATED_ID_PATTERN.source})(?=[.\\s>+~\\[:]|$)`, 'g');
+// A `#id` part that holds a generated token anywhere in it goes with its
+// `#`: describeElement (src/designDefects.ts) leaves such an id out of its
+// target whole, so a library id with a prefix or a suffix around the token
+// is a bare element today and an older report's longer form must drop the
+// same part to compare equal; an id anywhere else keeps the placeholder
+// below.
+const GENERATED_HASH_ID = new RegExp(
+  `#[A-Za-z0-9_:-]*(?:${GENERATED_ID_PATTERN.source})[A-Za-z0-9_:-]*(?=[.\\s>+~\\[:]|$)`,
+  'g',
+);
 
 /**
  * The target with every generated id replaced by one placeholder, so two

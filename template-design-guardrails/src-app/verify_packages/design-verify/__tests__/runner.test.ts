@@ -1278,16 +1278,20 @@ describe('report', () => {
     expect(changed.resolved).toHaveLength(1);
   });
 
-  // describeElement leaves a generated id out of its target, so an older
-  // report that still holds the `#<generated>` form must compare equal to the
-  // bare element the current run names.
+  // The checker leaves a generated id out of its target whole, whatever
+  // carries the token (a prefix, a suffix, or nothing around it), so the
+  // diff drops the whole `#id` part that holds one; an id anywhere else
+  // keeps the placeholder.
   it('drops a generated id that is the whole #id part, keeps the placeholder elsewhere', () => {
     expect(normalizeGeneratedIds('h3#_r_1i_')).toBe('h3');
     expect(normalizeGeneratedIds('h3#\\:r3\\:')).toBe('h3');
     expect(normalizeGeneratedIds('h3#_r_1i_.card')).toBe('h3.card');
+    // A library id with the token inside it: the current run reports the
+    // bare element, so an older report's longer form must read as one.
+    expect(normalizeGeneratedIds('button#radix-:r1:')).toBe('button');
+    expect(normalizeGeneratedIds('a#_r_1i_b')).toBe('a');
     // Not an id part, or not at its end: the placeholder stays.
     expect(normalizeGeneratedIds('[aria-labelledby=_r_1i_]')).toBe('[aria-labelledby=<generated-id>]');
-    expect(normalizeGeneratedIds('a#_r_1i_b')).toBe('a#<generated-id>b');
     // The old form against the new one is the same finding, not a new one.
     const meta = { baseUrl: 'u', themeKey: 'k' };
     const run = (target: string) =>

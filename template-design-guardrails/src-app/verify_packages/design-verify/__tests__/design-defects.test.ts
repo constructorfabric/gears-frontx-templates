@@ -48,7 +48,7 @@ import {
   spacingProbeSpec,
 } from '../src/designDefects';
 import type { DesignDefectFinding, LayoutRole, Rgba, SectionSurface } from '../src/designDefects';
-import { GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_REPORT } from '../runner/report.mjs';
+import { GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_REPORT, normalizeGeneratedIds } from '../runner/report.mjs';
 
 // axe-core's run is stubbed per test: the sweep-failure test below (K-002)
 // makes it reject to assert the rejection is caught, not left as an
@@ -811,6 +811,20 @@ describe('the generated-id pattern, one definition held in two files', () => {
     // `oot` is a body React's base-32 counter can spell - so no rule that
     // still accepts `:r1:` can tell it apart. It stays a match, on purpose.
     expect(GENERATED_ID_PATTERN_CHECKER.test(':root:')).toBe(true);
+  });
+
+  // The checker writes the bare element for an id the generated token
+  // appears in anywhere; the report layer normalizes an older report's
+  // target, and the two must land on the same string or one run's finding
+  // reads as new and resolved against the other.
+  it('the report layer drops the whole #id part the checker leaves out', () => {
+    for (const id of ['_r_1i_', ':r3:', 'base-ui-_r_1i_', 'radix-:r1:', ':root:', 'user_r_12_row', 'checkout']) {
+      const h3 = document.createElement('h3');
+      h3.id = id;
+      const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+      expect(findings).toHaveLength(1);
+      expect(normalizeGeneratedIds(`h3#${id}`)).toBe(findings[0].target);
+    }
   });
 });
 
