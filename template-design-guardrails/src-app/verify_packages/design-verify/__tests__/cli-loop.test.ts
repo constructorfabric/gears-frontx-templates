@@ -32,8 +32,11 @@ type Page = {
   refuseThemeReadAt?: number;
   /** The 0-based count of the setWidth command the browser refuses. */
   failWidthAt?: number;
-  /** The browser refuses the navigation and quotes its address, in the reply or as a command error. */
-  refuseNavigation?: 'reply' | 'error';
+  /**
+   * The browser refuses the navigation and quotes its address, in the reply or
+   * as a command error, or it answers and never commits the page.
+   */
+  refuseNavigation?: 'reply' | 'error' | 'uncommitted';
   /** The console errors the page prints at its load. */
   prints?: string | string[];
 };
@@ -471,7 +474,8 @@ describe('cli main: the state loop over a scripted page', () => {
           // and names the load in the event and the reply; the event is sent
           // before the reply here, as a browser that is already past the
           // commit sends it.
-          if (method === 'Page.navigate') {
+          const refusal = method === 'Page.navigate' && params.url !== 'about:blank' && read(calls.loads, 0, at()).refuseNavigation;
+          if (method === 'Page.navigate' && refusal !== 'uncommitted') {
             this.onmessage?.({
               data: JSON.stringify({
                 method: 'Page.frameNavigated',
@@ -485,8 +489,7 @@ describe('cli main: the state loop over a scripted page', () => {
             for (const line of [page.prints ?? []].flat()) this.say('error', line);
             this.say('log', '[design-defects] clean');
           }
-          const refusal = method === 'Page.navigate' && params.url !== 'about:blank' && read(calls.loads, 0, at()).refuseNavigation;
-          if (refusal) {
+          if (refusal === 'reply' || refusal === 'error') {
             const message = `cannot open ${params.url} or ${new URL(params.url).href} now`;
             const answer = refusal === 'reply' ? { result: { errorText: message } } : { error: { code: -32000, message } };
             this.onmessage?.({ data: JSON.stringify({ id, ...answer }) });
@@ -1495,6 +1498,43 @@ describe('cli main: the state loop over a scripted page', () => {
       }
     },
   );
+
+  // What looks like a login in a route is a path to `new URL()`; the label cuts
+  // it, so the error of a navigation that failed shows the address cut too.
+  const quoted = (shown: string) => `cannot open ${shown} or ${shown} now`;
+  it.each<[NonNullable<Page['refuseNavigation']>, (shown: string) => string]>([
+    ['reply', (shown) => `CDP navigation to ${shown} failed: ${quoted(shown)}`],
+    ['error', (shown) => `CDP -32000: ${quoted(shown)}`],
+    ['uncommitted', (shown) => `the browser did not open ${shown} within 30000ms: `],
+  ])('prints and stores no login look of a route whose navigation fails (%s)', async (refuseNavigation, message) => {
+    // The wait for a commit is 30 s long.
+    vi.useFakeTimers();
+    try {
+      for (const [route, shown] of [
+        ['//u:MADEUP@h/x', 'http://app//h/x'],
+        ['//u:MADE UP@h/x', 'http://app//h/x'],
+        ['//u:MADE UP@h/x?token=KEY', 'http://app//h/x[cut]'],
+        // Nothing to cut: the address stays as it was given.
+        ['/a b/u@h', 'http://app/a b/u@h'],
+      ]) {
+        // The page stays blank, so it names no cause of its own.
+        const blank: Page = { mounted: null, container: false, refuseNavigation };
+        const running = run(['--routes', route, '--widths', '1440'], () => blank);
+        await vi.advanceTimersByTimeAsync(120_000);
+        const { code, calls, states, logged, raw } = await running;
+        expect(code).toBe(2);
+        expect(calls.navigations).toContain(`http://app/${route.slice(1)}`);
+        const given = refuseNavigation !== 'uncommitted' && shown.includes(' ')
+          ? message(shown).replace(` or ${shown} now`, ` or ${new URL(shown).href} now`)
+          : message(shown);
+        expect(states[0].environmentError).toContain(given);
+        expect(logged).toContain(given);
+        expect(logged + raw).not.toMatch(/\bu:|MADE|UP@|token|KEY/);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('stores a plain --url as it was given', async () => {
     const { report, logged } = await run(['--widths', '1440'], () => ({ mounted: 'orders' }), 'menu-item-orders', undefined, 'http://app:8900');

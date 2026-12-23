@@ -138,8 +138,10 @@ export function withoutAddressSecrets(text) {
  * it may be printed or stored: without its login, query and fragment, `[cut]`
  * standing for the last two. `new URL()` alone says what those are, the way
  * the runtime reads the address, so no look of the text decides it
- * (`http:/u:p@h/` holds a login too). An address with nothing to cut is shown
- * as it was given, and one that cannot be read is never shown.
+ * (`http:/u:p@h/` holds a login too). To `new URL()` a `//user:password@`
+ * behind the host is a path; it is cut too, by the rule a route's label goes
+ * by (withoutLogins). An address with nothing to cut is shown as it was given,
+ * and one that cannot be read is never shown.
  *
  * @param {string} address
  * @returns {string}
@@ -153,7 +155,8 @@ export function shownAddress(address) {
   const mark = url.href === href ? '' : CUT;
   url.username = '';
   url.password = '';
-  return url.href === href ? address : url.href + mark;
+  const shown = withoutLogins(url.href) + mark;
+  return shown === href ? address : shown;
 }
 
 /**
