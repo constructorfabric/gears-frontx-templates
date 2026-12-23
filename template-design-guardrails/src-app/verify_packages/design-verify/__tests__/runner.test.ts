@@ -1675,8 +1675,8 @@ describe('CdpSession protocol handling', () => {
     // An address the page's own code wrote: page-relative, and without a scheme.
     expect(withoutAddressSecrets('GET /api/me?token=SECRET failed')).toBe('GET /api/me failed');
     expect(withoutAddressSecrets('//h.test/a?token=SECRET')).toBe('//h.test/a');
-    // One rule, not a list of forms: a run that holds a path slash before
-    // its first `?` or `#` is an address, whatever wrote the run.
+    // One rule, not a list of forms: a run that holds a `/` anywhere is an
+    // address, whatever wrote the run.
     expect(withoutAddressSecrets("fetch('/api/me?token=SECRET')")).toBe("fetch('/api/me");
     expect(withoutAddressSecrets('url=/api/me?token=SECRET')).toBe('url=/api/me');
     expect(withoutAddressSecrets('`/api/me?token=SECRET`')).toBe('`/api/me');
@@ -1713,9 +1713,15 @@ describe('CdpSession protocol handling', () => {
       '[MFE Bootstrap] Failed to load screen orders: TypeError: gone',
     );
     // Ordinary text of the address shape is cut too on purpose: losing words
-    // is better than keeping a secret. A run with no path slash before its
-    // first `?` or `#` is not an address and stays.
+    // is better than keeping a secret. A run with no `/` at all is not an
+    // address and stays; an address may also stand after a `?` or a `#`
+    // inside the same run, so the cut starts at the first of them whatever
+    // came before.
     expect(withoutAddressSecrets('what? no/yes')).toBe('what? no/yes');
+    expect(withoutAddressSecrets('what?no/yes')).toBe('what');
+    expect(withoutAddressSecrets('?next=https://u:p@h.test/cb?token=S')).toBe('');
+    expect(withoutAddressSecrets('failed?https://h.test/a?token=S')).toBe('failed');
+    expect(withoutAddressSecrets('#/login?token=S')).toBe('');
     // Trailing digits after one colon are a query value, not a stack
     // position: a stack frame carries a line and a column.
     expect(withoutAddressSecrets('https://h.test/a?otp=:482913')).toBe('https://h.test/a');

@@ -15,14 +15,14 @@
 // or a login carries is the page's business; what the runner prints and
 // stores is not. One rule decides, not a list of forms: every run of
 // characters without white space, quotes or angle brackets is read as a
-// whole, and a run that holds a `/` before its first `?` or `#` is an
-// address. Everything from that first `?` or `#` goes; only a trailing
+// whole, and a run that holds a `/` anywhere is an address. Everything from
+// the run's first `?` or `#` goes, whatever came before it; only a trailing
 // stack position with line and column and its closing `)` is put back, so a
 // cause still names the frame that threw. The login after `//` up to the
 // last `@` before the next `/`, or before the end of the text when no `/`
-// follows, goes too, with or without a scheme. A run with no `/` before its
-// first `?` or `#` is no address and stays. Ordinary text of the address
-// shape is cut on purpose: losing words is better than keeping a secret.
+// follows, goes too, with or without a scheme. A run with no `/` at all is
+// no address and stays. Ordinary text of the address shape is cut on
+// purpose: losing words is better than keeping a secret.
 const ADDRESS_RUN = /[^\s"<>]+/g;
 const FIRST_QUERY_OR_HASH = /[?#]/;
 /** A trailing :line:column of a stack frame, with its closing `)`. A frame always carries both. */
@@ -66,10 +66,9 @@ function withoutLogins(address) {
  */
 export function withoutAddressSecrets(text) {
   return text.replace(ADDRESS_RUN, (run) => {
+    // A run without any `/` is no address: nothing to cut.
+    if (!run.includes('/')) return run;
     const mark = run.search(FIRST_QUERY_OR_HASH);
-    const slash = run.indexOf('/');
-    // No path slash before the first `?` or `#`: no address, nothing to cut.
-    if (slash === -1 || (mark !== -1 && mark < slash)) return run;
     const head = mark === -1 ? run : run.slice(0, mark);
     const tail = mark === -1 ? '' : (FRAME_TAIL.exec(run.slice(mark))?.[0] ?? '');
     return withoutLogins(head) + tail;
