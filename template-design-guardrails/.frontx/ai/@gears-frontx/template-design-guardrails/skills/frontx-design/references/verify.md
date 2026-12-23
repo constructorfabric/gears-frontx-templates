@@ -55,7 +55,11 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
 - It writes `design-verify-report/static-findings.json`. `--baseline`,
   `--fail-on-findings` and the exit codes work as in the browser runner
   ("Gate a build"); a source file that does not parse is exit 2, and so is
-  a `--src` that selects no file. It follows symbolic links. It lists as
+  a `--src` that selects no file. One limit of the CSS read: css-tree reads
+  a nested rule only when its selector starts with `&`, so valid nested CSS
+  without `&` (`.a { .b { color: red } }`) is a parse error at the selector,
+  with a hint naming the form that is read (`& .b`); write the nested
+  selector with `&`. It follows symbolic links. It lists as
   `SKIPPED`: an entry that cannot be read (a broken link, no access) unless
   an exclude glob covers it, since what it points to is unknown; a link
   cycle or a directory it cannot list, unless excluded; a file the globs

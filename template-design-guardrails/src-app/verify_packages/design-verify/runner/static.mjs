@@ -942,6 +942,54 @@ function valueAtRuleAsWritten(rule) {
 }
 
 /**
+ * The hint a css-tree parse error carries when the piece it stands at is a
+ * nested rule: css-tree reads a nested rule only when its selector starts
+ * with `&`, so a bare selector followed by `{` directly inside a rule's
+ * block is left unread and the error stands at its first word. The selector
+ * is the file text from the end of the previous construct (`;`, `{` or `}`)
+ * up to the block's `{`, and the hint names the form that is read.
+ *
+ * The hint stands only where the unread piece really is a nested rule: the
+ * innermost block holding the error must be a rule's block. A piece inside
+ * an at-rule's block, or one that reaches a `;` or a `}` before any `{` (a
+ * missing colon), is no nested rule, and the message stays as css-tree gave
+ * it.
+ *
+ * @param {string} text the whole stylesheet
+ * @param {Array<{from: number, to: number, rule: boolean}>} blocks the file
+ *   offsets of every parsed rule and at-rule block
+ * @param {number} offset the error's own file offset
+ * @returns {string} the hint, or an empty string
+ */
+function nestedRuleHint(text, blocks, offset) {
+  const block = blocks
+    .filter((b) => b.rule && offset > b.from && offset < b.to)
+    .reduce((inner, b) => (inner === null || b.to - b.from < inner.to - inner.from ? b : inner), null);
+  if (!block) return '';
+  let pieceStart = block.from + 1;
+  for (let i = offset - 1; i > block.from; i -= 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x3b /* ; */ || c === 0x7b /* { */ || c === 0x7d /* } */) {
+      pieceStart = i + 1;
+      break;
+    }
+  }
+  let brace = -1;
+  scan: for (let i = pieceStart; i < block.to; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x7b /* { */) {
+      brace = i;
+      break;
+    }
+    if (c === 0x3b /* ; */ || c === 0x7d /* } */) break scan;
+  }
+  if (brace === -1) return '';
+  const selector = text.slice(pieceStart, brace).trim().replace(/\s+/g, ' ');
+  if (selector === '') return '';
+  return `; nested rules are read only with &, write "& ${selector}"`;
+}
+
+/**
  * @param {ReturnType<typeof checkContext>} ctx
  * @param {string} text
  * @param {string} file root-relative path, for the report
@@ -1091,11 +1139,31 @@ export function checkCss(ctx, text, file, useSites) {
   // stands after every error kept.
   const readable = (error) =>
     !unread || error.line < unread.at.line || (error.line === unread.at.line && error.column < unread.at.column);
+  // The blocks of the parsed tree, for the nested-rule hint: a bare selector
+  // followed by `{` is left unread inside a rule's block, and the block the
+  // error stands in tells that place from a value's or an at-rule's own.
+  const blocks = [];
+  csstree.walk(ast, {
+    visit: 'Rule',
+    enter(rule) {
+      if (rule.block?.loc) blocks.push({ from: rule.block.loc.start.offset, to: rule.block.loc.end.offset, rule: true });
+    },
+  });
+  csstree.walk(ast, {
+    visit: 'Atrule',
+    enter(rule) {
+      if (rule.block?.loc) blocks.push({ from: rule.block.loc.start.offset, to: rule.block.loc.end.offset, rule: false });
+    },
+  });
   const parseErrors = cssErrors
     .concat(valueErrors)
     .filter(readable)
     .sort((a, b) => a.line - b.line || a.column - b.column)
-    .map((error) => `${file}:${error.line}:${error.column}: ${error.message}`);
+    .map((error) =>
+      error.offset === undefined
+        ? `${file}:${error.line}:${error.column}: ${error.message}`
+        : `${file}:${error.line}:${error.column}: ${error.message}${nestedRuleHint(text, blocks, error.offset)}`,
+    );
   if (unread) parseErrors.push(unread.message);
   return { findings, parseErrors };
 }

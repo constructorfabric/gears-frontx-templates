@@ -1347,6 +1347,49 @@ describe('a url in a declaration that is never closed', () => {
   });
 });
 
+// Valid nested CSS is a parse error all the same: css-tree reads a nested
+// rule only when its selector starts with `&`, so it stops at the bare
+// selector and the block after it stays unread. The error and the exit code
+// stay; the message names the form that is read, built from the selector in
+// the file. A parse error of another kind keeps its message to the letter.
+describe('a nested rule without &', () => {
+  it.each([
+    [
+      '.a { .b { color: var(--x); } }',
+      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& .b"',
+    ],
+    [
+      '.a { > .b {} }',
+      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& > .b"',
+    ],
+    [
+      '.a { span {} }',
+      'src/Broken.module.css:1:11: Colon is expected; nested rules are read only with &, write "& span"',
+    ],
+    [
+      '.a { a:hover {} }',
+      'src/Broken.module.css:1:14: Unexpected input; nested rules are read only with &, write "& a:hover"',
+    ],
+  ])('hints the & form for %s', async (css, entry) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(code).toBe(2);
+  });
+
+  it.each([
+    // A missing colon: the piece before the error holds no `{`, so it is no
+    // nested rule and the message stays as css-tree gives it.
+    ['.a { color red; }', 'src/Broken.module.css:1:12: Colon is expected'],
+    // A value bracket that never closes recovers at the `;`: the piece before
+    // the error holds no `{`, and the message stays as css-tree gives it.
+    ['.a { color: rgb(0 0 0; }', 'src/Broken.module.css:1:22: ")" is expected'],
+  ])('keeps the message of %s to the letter', async (css, entry) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(code).toBe(2);
+  });
+});
+
 // The end of the file is where a construct the scan never closes shows, and
 // where a construct with its close must be read as closed: a comment closed
 // by its own four marks, a quote an even run of backslashes does not escape.
