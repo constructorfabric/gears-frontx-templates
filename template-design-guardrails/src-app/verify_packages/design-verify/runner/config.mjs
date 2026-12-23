@@ -4,7 +4,8 @@
  * convention. No I/O — everything here is unit-testable without a browser.
  */
 import path from 'node:path';
-import { withoutAddressSecrets } from './cdp.mjs';
+import { createHash } from 'node:crypto';
+import { keptQuery, withoutLogins } from './cdp.mjs';
 import { SHELL_THEME_KEY, STUDIO_THEME_KEY } from './theme.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -305,42 +306,64 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
   return config.serverCwd || env.INIT_CWD || cwd;
 }
 
+/** The first `?` or `#` of an address: where its query or fragment begins. */
+const QUERY_OR_FRAGMENT = /[?#]/;
+/** The digest mark a label carries when the cut removed something. */
+const LABEL_MARK = / \[[0-9a-f]{8}\]$/;
+
 /**
- * The label a route is printed and stored under: the route as given with
- * every query but a screen's own name cut (runner/cdp.mjs), so a login or a
- * token the person passed in `--url` or `--routes` reaches no printed line,
- * no findings.json, no baseline key and no screenshot name. The navigation
- * itself keeps the address as given.
+ * The label a route is printed and stored under: one identity per route. The
+ * label is the address without its login, its query and its fragment, cut by
+ * the structure of the route alone - its first `?`, then its first `#` - and
+ * never by a scan for addresses in a text, so a quote or a space in a query
+ * value ends nothing. A screen's own name stays in the label, as before
+ * (runner/cdp.mjs keptQuery), so `/?screen=orders` keeps its label whole.
  *
- * @param {string} route
+ * When the cut removed something (a token, a fragment, a login beside a
+ * query), the label ends with ` [xxxxxxxx]`: the first 8 hex digits of the
+ * SHA-256 of the part the cut took away, exactly as the route gave it. Two
+ * routes that differ only behind their first `?` or `#` keep two labels this
+ * way, and the same route keeps one label whatever the order of `--routes`.
+ * The mark is a digest: it holds no value, and a short guessable value could
+ * still be confirmed by someone who tries values against it. A route with
+ * nothing cut keeps the label it always had, with no mark.
+ *
+ * A label given back to this function comes out unchanged: its digest mark
+ * is recognised, so a waiver may name the printed label and a baseline's
+ * stored label reads back as itself. A route that itself ends in that mark
+ * shape is outside the rule and passes through too.
+ *
+ * @param {string} route the route or label as it was given or printed
  */
 export function routeLabel(route) {
-  return withoutAddressSecrets(route);
+  if (LABEL_MARK.test(route)) return route;
+  const at = route.search(QUERY_OR_FRAGMENT);
+  if (at === -1) return withoutLogins(route);
+  const head = route.slice(0, at);
+  const cut = route.slice(at);
+  const label = `${withoutLogins(head)}${keptQuery(cut)}`;
+  if (label === route) return route;
+  const digest = createHash('sha256').update(cut).digest('hex').slice(0, 8);
+  return `${label} [${digest}]`;
 }
 
 /**
  * Expand the verification matrix in sweep order: per route, per theme
  * (each theme change loads the page again), per width (cheap resize innermost).
  * Each state carries the label its route is printed and stored under, decided
- * once here: two routes that clean to the same label stay two states, the
- * second gets ` (2)` and the third ` (3)` in the order given, so neither the
- * screenshot nor the baseline of one replaces the other's.
+ * once by `routeLabel`: one identity per route, so two routes that differ
+ * only behind their first `?` or `#` keep two labels, and two identical
+ * routes are the same state twice.
  *
  * @param {{routes: string[], themes: string[], widths: number[]}} config
  */
 export function expandMatrix(config) {
   const states = [];
-  const used = new Map();
-  const labels = config.routes.map((route) => {
-    const base = routeLabel(route);
-    const seen = (used.get(base) ?? 0) + 1;
-    used.set(base, seen);
-    return seen === 1 ? base : `${base} (${seen})`;
-  });
-  config.routes.forEach((route, at) => {
+  config.routes.forEach((route) => {
+    const label = routeLabel(route);
     for (const theme of config.themes) {
       for (const width of config.widths) {
-        states.push({ route, label: labels[at], theme, width });
+        states.push({ route, label, theme, width });
       }
     }
   });

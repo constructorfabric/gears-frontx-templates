@@ -183,18 +183,22 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   (exit 2) with the message that `--no-shell` does not apply to that page
   and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
-  inputs: an address with a login or a query in `--url` or `--routes`, and a
-  query in `--cdp-url`, is cut to its path everywhere the runner names it
-  (the state lines, the waits, the report, the screenshot names), with one
-  exception - a `screen` entry whose value is a screen name of the router's
-  grammar stays as `?screen=<name>`, so the state still says which screen it
-  measured (`/?screen=orders&token=x` is stored as `/?screen=orders`). Two
-  routes that cut to the same label stay two states, the second named with
-  ` (2)`. A waiver's `route` matches the state's route as given or the
-  state's label, so an entry written before the token was added still holds;
-  a value that only cuts to a shared form counts when one single route of
-  the run cuts to it, so with two routes that cut alike an entry names its
-  own route. The navigation itself uses the addresses as given.
+  inputs: the label of a route is the address without its login, its query
+  and its fragment, cut by the structure of the address - its first `?`,
+  then its first `#` - so a quote or a space in a query value ends nothing.
+  A `screen` entry whose value is a screen name of the router's grammar
+  stays as `?screen=<name>`, so the state still says which screen it
+  measured (`/?screen=orders&token=x` is stored as `/?screen=orders`).
+  When the cut removed something, the label ends with ` [xxxxxxxx]`: the
+  first 8 hex digits of the SHA-256 of the part the cut took away, exactly
+  as the route gave it. The mark is a digest and holds no value; a short
+  guessable value could still be confirmed by someone who tries values
+  against it. A route with nothing cut keeps the label it always had, with
+  no mark (`/?screen=orders` stays `/?screen=orders`). One route has one
+  label, whatever the order of `--routes`, and two identical routes are the
+  same state twice. A baseline's stored routes go through the same cut, so
+  an old report with full routes still compares equal. The navigation
+  itself uses the addresses as given.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
@@ -412,11 +416,11 @@ names), and so does the review (`references/review.md`):
   root). The static check matches `source`. The render runner matches
   `route` in a `--routes` run and `menu` in a `--menu` run, so an entry with
   both matches in either; give `source` too to waive one screen in both
-  checks. The runner matches `route` against the state's route as given or
-  the state's label (see the navigation flag above), so an entry may name the
-  address with or without the query the runner cuts; a value that only cuts
-  to a shared form counts when one single route of the run cuts to it, so
-  with two routes that cut alike an entry names its own route.
+  checks. The runner matches `route` when the label of the value (see the
+  navigation flag above) is the state's label, so an entry may name the
+  route as it was given or the printed label, with or without the digest
+  mark; a bare address that no route of the run carries (`/both` where the
+  run asked for `/both?view=a` and `/both?view=b`) names no state.
 - `until` (optional): the last day the entry holds. After it the entry waives
   nothing and the report lists it as expired.
 - A covered finding moves to `waived` with the entry's index and reason; it

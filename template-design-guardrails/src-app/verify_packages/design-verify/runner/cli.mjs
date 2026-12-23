@@ -436,12 +436,11 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   // The matrix decides the labels (runner/config.mjs) and holds the route
-  // as given: the map below hands the matcher the given route behind each
-  // label, in memory only - the report, the findings.json and the
-  // screenshots carry the label alone.
+  // as given: the navigation and the screen request read the screen name
+  // from it, and the report, the findings.json and the screenshots carry the
+  // label alone.
   const matrix = expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes });
-  const givenByLabel = menuMode ? undefined : new Map(matrix.map((state) => [state.label, state.route]));
-  const coversState = coversRendered(mode, givenByLabel);
+  const coversState = coversRendered(mode);
   const themeTracker = contrastThemeTracker(pairs ? config.themes : []);
 
   // Read the baseline up front: a bad path should fail before minutes of
@@ -1062,7 +1061,6 @@ export async function main(argv = process.argv.slice(2)) {
           // gave them: every state the run was asked for is named the way the
           // report names it, a state the run never reached included.
           requested: menuMode ? config.menus : [...new Set(matrix.map((s) => s.label))],
-          routes: givenByLabel,
         }),
       },
       states,

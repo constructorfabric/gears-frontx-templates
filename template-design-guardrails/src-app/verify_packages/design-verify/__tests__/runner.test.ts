@@ -4,6 +4,7 @@
 // browser-driving CLI itself is exercised end-to-end against a real app, not
 // here - these tests pin the logic every run depends on.
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -18,6 +19,7 @@ import {
   parseArgs,
   resolvePaths,
   resolveServerCwd,
+  routeLabel,
   routeSlug,
   shotName,
   USAGE,
@@ -775,25 +777,106 @@ describe('config', () => {
     ]);
   });
 
-  // The label a state prints and stores is the route cut to its screen name
-  // (runner/cdp.mjs): a token in the route reaches no output, and two routes
-  // that clean to the same label stay two states - ` (2)` and ` (3)` in the
-  // order given - so neither the screenshot nor the baseline of one replaces
-  // the other's.
-  it('labels every state by its route cut to its screen name, and keeps colliding routes two states', () => {
+  // The label a state prints and stores is the route's own identity
+  // (runner/config.mjs routeLabel): a token in the route reaches no output,
+  // and two routes that differ only behind their first `?` or `#` keep two
+  // labels - the digest mark, not the order of `--routes`, tells them apart -
+  // so neither the screenshot nor the baseline of one replaces the other's.
+  it('labels every state by its own route, and keeps two like routes two identities', () => {
     const states = expandMatrix({
       routes: ['/?screen=orders&token=made-up-1', '/?screen=orders;id=5&token=made-up-1', '/'],
       themes: ['light'],
       widths: [1440],
     });
-    expect(states.map((s) => s.label)).toEqual(['/?screen=orders', '/?screen=orders (2)', '/']);
+    const [orders, params, root] = states.map((s) => s.label);
+    expect(root).toBe('/');
+    expect(orders).toBe('/?screen=orders [56450140]');
+    expect(params).not.toBe(orders);
+    expect(params).toMatch(/^\/\?screen=orders \[[0-9a-f]{8}\]$/);
     expect(states.map((s) => s.route)).toEqual([
       '/?screen=orders&token=made-up-1',
       '/?screen=orders;id=5&token=made-up-1',
       '/',
     ]);
-    expect(shotName(states[0].label, 'light', 1440)).toBe('screen-orders-light-1440.png');
-    expect(shotName(states[1].label, 'light', 1440)).toBe('screen-orders-2-light-1440.png');
+    // The screenshot name comes from the label and stays a valid file name.
+    expect(shotName(orders, 'light', 1440)).toBe('screen-orders-56450140-light-1440.png');
+    expect(shotName(params, 'light', 1440)).toMatch(/^screen-orders-[0-9a-f]{8}-light-1440\.png$/);
+  });
+
+  // The digest mark is the first 8 hex digits of the SHA-256 of the part the
+  // cut took away, exactly as the route gave it, so two routes that differ
+  // only behind their first `?` or `#` keep two labels.
+  it('marks a cut label with the digest of the part the cut took away', () => {
+    const digestOf = (cut: string) => createHash('sha256').update(cut).digest('hex').slice(0, 8);
+    expect(routeLabel('/both?view=a')).toBe(`/both [${digestOf('?view=a')}]`);
+    expect(routeLabel('/both?view=b')).toBe(`/both [${digestOf('?view=b')}]`);
+    expect(routeLabel('/both?view=a')).not.toBe(routeLabel('/both?view=b'));
+    expect(routeLabel('/both#/orders')).toBe(`/both [${digestOf('#/orders')}]`);
+    expect(routeLabel('/?screen=orders&token=made-up-1')).toBe(
+      `/?screen=orders [${digestOf('?screen=orders&token=made-up-1')}]`,
+    );
+    // The login goes the way of the query: the label names the address, and
+    // the mark stands for what was cut.
+    expect(routeLabel('http://user:secret@h.test/a?x=1')).toBe(`http://h.test/a [${digestOf('?x=1')}]`);
+  });
+
+  // A route with nothing cut keeps the label it always had, with no mark: a
+  // bare address, and a query that names a screen the router reads. A
+  // parameter behind the screen name is cut, as it always was, so that label
+  // carries the mark.
+  it('keeps the label of a route with nothing cut whole, with no mark', () => {
+    expect(routeLabel('/')).toBe('/');
+    expect(routeLabel('/both')).toBe('/both');
+    expect(routeLabel('/tasks')).toBe('/tasks');
+    expect(routeLabel('/?screen=orders')).toBe('/?screen=orders');
+    expect(routeLabel('/?screen=orders;tab=open')).toMatch(/^\/\?screen=orders \[[0-9a-f]{8}\]$/);
+  });
+
+  // The cut reads the structure of the route: the first `?` or `#` decides,
+  // so a quote or a space in a query value ends nothing, and the mark holds
+  // no value - the digest of the part cut away, which a short guessable value
+  // could still be confirmed against.
+  it('cuts a quoted or spaced query value by the structure of the route', () => {
+    const label = routeLabel('/shell?q="MADE UP"');
+    expect(label).toMatch(/^\/shell \[[0-9a-f]{8}\]$/);
+    expect(label).not.toContain('MADE UP');
+    expect(routeLabel('/a?x=hello world&token=made-up-1')).toMatch(/^\/a \[[0-9a-f]{8}\]$/);
+  });
+
+  // A label given back to routeLabel comes out unchanged: the digest mark is
+  // recognised, so a waiver may name the printed label and a baseline's
+  // stored label reads back as itself.
+  it('gives a label back unchanged, over the labels of all test routes', () => {
+    const routes = [
+      '/',
+      '/both',
+      '/both?view=a',
+      '/both?view=b',
+      '/both#/orders',
+      '/both#/tasks',
+      '/?screen=orders',
+      '/?screen=orders&token=made-up-1',
+      '/?screen=orders;tab=open',
+      '/hash?v=a',
+      '/shell?q="MADE UP"',
+      'http://user:secret@h.test/a?x=1',
+      '/?a=1',
+      '/?a=2',
+    ];
+    for (const route of routes) expect(routeLabel(routeLabel(route)), route).toBe(routeLabel(route));
+  });
+
+  // Two identical routes are the same state twice, and the order of --routes
+  // changes no identity: the label is a function of the route alone.
+  it('gives identical routes one label twice, and keeps labels over a reorder', () => {
+    const twice = expandMatrix({ routes: ['/a', '/a'], themes: ['light'], widths: [1440] });
+    expect(twice.map((s) => s.label)).toEqual(['/a', '/a']);
+    const one = expandMatrix({ routes: ['/both?view=a', '/both?view=b'], themes: ['light'], widths: [1] });
+    const other = expandMatrix({ routes: ['/both?view=b', '/both?view=a'], themes: ['light'], widths: [1] });
+    const labelOf = (states: typeof one, route: string) => states.find((s) => s.route === route)?.label;
+    expect(labelOf(one, '/both?view=a')).toBe(labelOf(other, '/both?view=a'));
+    expect(labelOf(one, '/both?view=b')).toBe(labelOf(other, '/both?view=b'));
+    expect(labelOf(one, '/both?view=a')).not.toBe(labelOf(one, '/both?view=b'));
   });
 
   it('parses --menu labels for action-mounted shells', () => {
@@ -2196,10 +2279,10 @@ describe('baseline diff shared by both runners', () => {
   });
 
   // The route is a label on both sides: a findings.json written before the
-  // labels, with the route's full query, compares equal to today's label, so
-  // a baseline keeps holding across the change and no finding of it reads as
-  // new.
-  it('compares the baseline by the route cleaned on both sides', () => {
+  // labels, with the route's full query, goes through `routeLabel` too, so it
+  // compares equal to today's label and a baseline keeps holding across the
+  // change; a baseline of one route never hides the finding of another.
+  it('compares the baseline by the label of the route on both sides', () => {
     const finding = { id: 'x', target: 'main' };
     const baseline = {
       states: [
@@ -2207,13 +2290,21 @@ describe('baseline diff shared by both runners', () => {
       ],
     };
     const current = {
-      states: [{ route: '/?screen=orders', theme: 'light', width: 1440, findings: [finding] }],
+      states: [{ route: routeLabel('/?screen=orders&token=made-up-1'), theme: 'light', width: 1440, findings: [finding] }],
     };
     const diff = diffReports(baseline as never, current as never);
     expect(diff.new).toEqual([]);
     expect(diff.carriedOver).toBe(1);
     expect(diff.resolved).toEqual([]);
     expect(diff.unverified).toEqual([]);
+    // Another route behind its own query is another identity: the finding it
+    // holds is new, never carried over.
+    const other = {
+      states: [{ route: routeLabel('/?screen=orders&tab=other'), theme: 'light', width: 1440, findings: [finding] }],
+    };
+    const newDiff = diffReports(baseline as never, other as never);
+    expect(newDiff.new).toHaveLength(1);
+    expect(newDiff.carriedOver).toBe(0);
   });
 });
 

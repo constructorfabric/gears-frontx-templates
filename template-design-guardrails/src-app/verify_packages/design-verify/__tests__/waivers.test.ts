@@ -16,6 +16,7 @@ import {
   waiverReport,
   WaiverError,
 } from '../runner/waivers.mjs';
+import { routeLabel } from '../runner/config.mjs';
 import { readSkillJson } from '../runner/skill.mjs';
 
 const registry = readSkillJson('rules/quality-gates.json');
@@ -164,60 +165,55 @@ describe('applyWaivers and the report section', () => {
     expect(coversRendered('menu')(byBoth, { route: 'Orders' })).toBe(true);
   });
 
-  // The state carries the route's cleaned label, the waiver file may hold the
-  // route as it was given: an entry matches either form, so a token added to
-  // `--routes` after the waiver was written does not drop the waiver.
-  it('matches a waiver written with the full route against the state label, and the other way', () => {
-    const [full, clean] = parse([
+  // The state carries the route's label, the waiver file may hold the route
+  // as it was given or the printed label: an entry matches either form, so a
+  // token added to `--routes` after the waiver was written does not drop the
+  // waiver. The label of the value decides, nothing else.
+  it('matches a waiver written with the full route or the label against the state label', () => {
+    const [full, clean, marked] = parse([
       entry({ screen: { route: '/?screen=orders&token=made-up-1' } }),
       entry({ screen: { route: '/?screen=orders' } }),
+      entry({ screen: { route: routeLabel('/?screen=orders&token=made-up-1') } }),
     ]);
-    expect(coversRendered('route')(full, { route: '/?screen=orders' })).toBe(true);
-    expect(coversRendered('route')(clean, { route: '/?screen=orders' })).toBe(true);
-    expect(coversRendered('route')(full, { route: '/?screen=orders&token=made-up-1' })).toBe(true);
-    expect(coversRendered('route')(full, { route: '/?screen=orders (2)' })).toBe(false);
+    const state = { route: routeLabel('/?screen=orders&token=made-up-1') };
+    expect(coversRendered('route')(full, state)).toBe(true);
+    expect(coversRendered('route')(marked, state)).toBe(true);
+    expect(coversRendered('route')(clean, state)).toBe(false);
+    expect(coversRendered('route')(full, { route: '/?screen=orders' })).toBe(false);
   });
 
-  // Two routes that clean to the same label stay two states (` (2)`), and a
-  // waiver for the second must cover the second's state, never the first's:
-  // the cleaned form of its value names both routes alike, so it counts only
-  // when one single route of the run has it. The route as given decides, and
-  // it is never stored or printed - the matcher reads it from the map the run
-  // hands it.
-  it('covers each of two routes that clean alike by its own waiver, and no other', () => {
-    const routes = new Map([
-      ['/?screen=orders', '/?screen=orders&tab=a'],
-      ['/?screen=orders (2)', '/?screen=orders&tab=b'],
+  // One identity per route: two routes that differ only behind their first
+  // `?` or `#` keep two labels, and a waiver covers a state only when the
+  // label of its value is the state's label. A waiver for one route waives
+  // nothing of the other, and the bare address they share covers neither.
+  it('covers each of two routes by its own waiver, and no other', () => {
+    const [first, second, bare, stray] = parse([
+      entry({ screen: { route: '/both?view=a' } }),
+      entry({ screen: { route: '/both?view=b' } }),
+      entry({ screen: { route: '/both' } }),
+      entry({ screen: { route: '/both?view=c' } }),
     ]);
-    const [first, second, clean, stray] = parse([
-      entry({ screen: { route: '/?screen=orders&tab=a' } }),
-      entry({ screen: { route: '/?screen=orders&tab=b' } }),
-      entry({ screen: { route: '/?screen=orders' } }),
-      entry({ screen: { route: '/?screen=orders&tab=c' } }),
-    ]);
-    const state1 = { route: '/?screen=orders' };
-    const state2 = { route: '/?screen=orders (2)' };
-    expect(coversRendered('route', routes)(first, state1)).toBe(true);
-    expect(coversRendered('route', routes)(first, state2)).toBe(false);
-    expect(coversRendered('route', routes)(second, state2)).toBe(true);
-    expect(coversRendered('route', routes)(second, state1)).toBe(false);
-    // An entry written in the shared cleaned form is the label of the first
-    // state and stays its entry alone.
-    expect(coversRendered('route', routes)(clean, state1)).toBe(true);
-    expect(coversRendered('route', routes)(clean, state2)).toBe(false);
-    // A route the run was not asked for covers nothing.
-    expect(coversRendered('route', routes)(stray, state1)).toBe(false);
-    expect(coversRendered('route', routes)(stray, state2)).toBe(false);
+    const stateA = { route: routeLabel('/both?view=a') };
+    const stateB = { route: routeLabel('/both?view=b') };
+    expect(coversRendered('route')(first, stateA)).toBe(true);
+    expect(coversRendered('route')(first, stateB)).toBe(false);
+    expect(coversRendered('route')(second, stateB)).toBe(true);
+    expect(coversRendered('route')(second, stateA)).toBe(false);
+    // The bare address is no route of the run: it names no state.
+    expect(coversRendered('route')(bare, stateA)).toBe(false);
+    expect(coversRendered('route')(bare, stateB)).toBe(false);
+    expect(coversRendered('route')(stray, stateA)).toBe(false);
+    expect(coversRendered('route')(stray, stateB)).toBe(false);
+    // A fragment is part of the identity the same way.
+    const hash = { route: routeLabel('/both#/tasks') };
+    expect(coversRendered('route')(parse([entry({ screen: { route: '/both#/orders' } })])[0], hash)).toBe(false);
+    expect(coversRendered('route')(parse([entry({ screen: { route: '/both#/tasks' } })])[0], hash)).toBe(true);
   });
 
   // The same rule decides the messages about waivers that were not exercised:
-  // an entry for one of two routes that clean alike is exercised or asked for
-  // only through its own route, and a route the run never asked for says so.
-  it('judges the not-exercised messages of routes that clean alike by their own routes', () => {
-    const routes = new Map([
-      ['/?screen=orders', '/?screen=orders&tab=a'],
-      ['/?screen=orders (2)', '/?screen=orders&tab=b'],
-    ]);
+  // an entry is exercised or asked for only through the label of its own
+  // route, the messages name that label, and the section stores it.
+  it('judges the not-exercised messages by the label of the entry route, and stores it', () => {
     const [first, second, never] = parse([
       entry({ gate: 'LAY-005', screen: { route: '/?screen=orders&tab=a' }, reason: 'Measured.' }),
       entry({ gate: 'LAY-005', screen: { route: '/?screen=orders&tab=b' }, reason: 'Asked for, never measured.' }),
@@ -226,23 +222,26 @@ describe('applyWaivers and the report section', () => {
     const report = (exercised: string[], requested: string[]) =>
       waiverReport(
         { file: 'design-waivers.json', waivers: [first, second, never] },
-        { mode: 'route', gates: ['LAY-005'], exercised, requested, routes },
+        { mode: 'route', gates: ['LAY-005'], exercised, requested },
       );
+    const labelA = routeLabel('/?screen=orders&tab=a');
+    const labelB = routeLabel('/?screen=orders&tab=b');
     // The first route measured, the second asked for and never measured: its
     // entry says so, and the entry for the route the run never asked for says
     // what would ask for it.
-    const section = report(['/?screen=orders'], ['/?screen=orders', '/?screen=orders (2)']);
+    const section = report([labelA], [labelA, labelB]);
     expect(section?.unused.map((w) => w.index)).toEqual([0]);
     expect(section?.notApplicable.map((w) => [w.index, w.needs])).toEqual([
-      [1, 'needs a measured state of /?screen=orders&tab=b; each one had an environment failure'],
-      [2, 'needs --routes /?screen=orders&tab=c'],
+      [1, `needs a measured state of ${labelB}; each one had an environment failure`],
+      [2, `needs --routes ${routeLabel('/?screen=orders&tab=c')}`],
     ]);
-    // Both routes measured: the second's entry is exercised through its own
-    // route, never through the label the two share.
-    const measured = report(['/?screen=orders', '/?screen=orders (2)'], [
-      '/?screen=orders',
-      '/?screen=orders (2)',
-    ]);
+    // The section stores the label form of every screen.route, and the
+    // printed lines carry it.
+    expect(section?.notApplicable.map((w) => w.screen.route)).toEqual([labelB, routeLabel('/?screen=orders&tab=c')]);
+    expect(waiverLines(section).join('\n')).toContain(`(route ${labelB})`);
+    // Both routes measured: both entries are exercised through their own
+    // label, never through the bare address the two share.
+    const measured = report([labelA, labelB], [labelA, labelB]);
     expect(measured?.unused.map((w) => w.index)).toEqual([0, 1]);
     expect(measured?.notApplicable.map((w) => w.index)).toEqual([2]);
   });

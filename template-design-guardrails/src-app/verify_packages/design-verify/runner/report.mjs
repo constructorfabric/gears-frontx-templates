@@ -19,6 +19,7 @@
  * baseline diff.
  */
 import { withoutAddressSecrets } from './cdp.mjs';
+import { routeLabel } from './config.mjs';
 import { CONTRAST_CHECK } from './contrast.mjs';
 import { diffFindings, findingsExitCode } from './gate.mjs';
 import { themeMismatch } from './theme.mjs';
@@ -26,15 +27,17 @@ import { applyWaivers, waiverLines } from './waivers.mjs';
 
 /**
  * The label a state's route is read and printed under. A state of this run
- * carries the label already (runner/config.mjs decided it once); a state of a
- * baseline written before the labels carries the route as it was given, and
- * the cut (runner/cdp.mjs) brings it to the same label, so an old
- * findings.json with a full query still compares equal.
+ * carries the label already (runner/config.mjs decided it once, and
+ * `routeLabel` gives a label back unchanged); a state of a baseline written
+ * before the labels carries the route as it was given, and `routeLabel`
+ * brings it to the same label, so an old findings.json with a full query
+ * still compares equal. A state of a menu run carries a menu label, which is
+ * no address: a label with no `/` in it is read as it stands.
  *
  * @param {string} route
  * @returns {string}
  */
-const labelOf = (route) => withoutAddressSecrets(route);
+const labelOf = (route) => (route.includes('/') ? routeLabel(route) : route);
 
 /**
  * @typedef {{route: string, theme: string, width?: number, probedWidth?: number, check?: string,

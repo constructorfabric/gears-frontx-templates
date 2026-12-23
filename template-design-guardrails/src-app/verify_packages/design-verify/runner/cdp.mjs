@@ -75,7 +75,7 @@ const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
  * @param {string} address
  * @returns {string}
  */
-function withoutLogins(address) {
+export function withoutLogins(address) {
   let kept = '';
   let from = 0;
   for (;;) {
@@ -103,7 +103,7 @@ function withoutLogins(address) {
  * @param {string} removed the part of the run the cut takes away
  * @returns {string}
  */
-function keptQuery(removed) {
+export function keptQuery(removed) {
   const screen = SCREEN_ENTRY.exec(removed);
   const name = screen === null ? '' : screen[1].split(';')[0];
   const tail = FRAME_TAIL.exec(removed)?.[0] ?? '';

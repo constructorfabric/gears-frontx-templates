@@ -1280,9 +1280,10 @@ describe('cli main: the state loop over a scripted page', () => {
     );
     expect(code).toBe(0);
     expect(calls.loads).toBe(2);
-    // The screen name stays readable, the token does not.
-    expect(states[0].route).toBe('/?screen=orders');
-    expect(logged).toContain('design-verify: /?screen=orders light 1440px');
+    // The screen name stays readable, the token does not: the label carries
+    // the digest mark of the part the cut took away instead.
+    expect(states[0].route).toBe('/?screen=orders [56450140]');
+    expect(logged).toContain('design-verify: /?screen=orders [56450140] light 1440px');
     expect(logged).toContain('waiting for http://app/');
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
@@ -1334,10 +1335,10 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(states).toHaveLength(4);
     expect(states.map((s: { route: string }) => s.route)).toEqual([
-      '/?screen=orders', '/?screen=tasks', '/?screen=audit', '/?screen=payslips',
+      '/?screen=orders [56450140]', '/?screen=tasks [33aa804d]', '/?screen=audit [91fdcabf]', '/?screen=payslips [1baeabbf]',
     ]);
     expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the page went away');
-    expect(states[1].environmentError).toBe('no screen opened at "/?screen=tasks" within 1ms');
+    expect(states[1].environmentError).toBe('no screen opened at "/?screen=tasks [33aa804d]" within 1ms');
     expect(states[2].environmentError).toBe('screen failed to load (bootstrap): the sweep broke it');
     expect(states[3].environmentError).toContain('connection to the browser was lost');
     // The navigation keeps the addresses as given, token included.
@@ -1356,12 +1357,11 @@ describe('cli main: the state loop over a scripted page', () => {
     }
   });
 
-  // A waiver for one of two routes that clean to the same label covers that
-  // route's own state, never the other's: the run hands the matcher the route
-  // as given behind each label, in memory only, and the entry written in the
-  // shared cleaned form stays the first state's entry. Each finding is waived
-  // by the entry of its own route.
-  it('covers each of two like-labelled routes by its own waiver over the real loop', async () => {
+  // A waiver covers the state of its own route only: two routes that differ
+  // only behind their first `?` keep two identities, so a finding the waiver
+  // of the first route cannot cover still gates on the second, and an entry
+  // for a route the run never asked for waives nothing.
+  it('waives each of two routes by its own waiver, and the other finding gates', async () => {
     const waiverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-waivers-'));
     dirs.push(waiverDir);
     const waiversPath = path.join(waiverDir, 'design-waivers.json');
@@ -1370,14 +1370,14 @@ describe('cli main: the state loop over a scripted page', () => {
       JSON.stringify({
         waivers: [
           { gate: 'LAY-005', screen: { route: '/?screen=orders&tab=a' }, reason: 'First tab on purpose.' },
-          { gate: 'LAY-005', screen: { route: '/?screen=orders&tab=b' }, reason: 'Second tab on purpose.' },
+          { gate: 'LAY-005', screen: { route: '/both#/orders' }, reason: 'A route the run never asked for.' },
         ],
       }),
     );
     const { code, states, raw } = await run(
       [
         '--routes', '/?screen=orders&tab=a,/?screen=orders&tab=b', '--widths', '1440',
-        '--waivers', waiversPath,
+        '--waivers', waiversPath, '--fail-on-findings',
       ],
       () => ({ mounted: 'orders' }),
       'menu-item-orders',
@@ -1385,29 +1385,64 @@ describe('cli main: the state loop over a scripted page', () => {
       'http://app/',
       [{ id: 'control-height-mismatch' }],
     );
-    expect(code).toBe(0);
-    expect(states.map((s: { route: string }) => s.route)).toEqual(['/?screen=orders', '/?screen=orders (2)']);
+    // The finding the waiver of the first tab covers is waived there; the
+    // same finding on the second tab is new for the run and gates.
+    expect(code).toBe(1);
+    expect(states.map((s: { route: string }) => s.route)).toEqual([
+      '/?screen=orders [fa81cd7c]',
+      '/?screen=orders [68592377]',
+    ]);
     const stateOf = (route: string) =>
       states.find((s: { route: string }) => s.route === route) as {
         findings?: Array<{ id: string }>;
         waived?: Array<{ id: string }>;
-        gate?: string;
       };
-    expect(stateOf('/?screen=orders')?.waived?.map((w) => w.id)).toEqual(['control-height-mismatch']);
-    expect(stateOf('/?screen=orders (2)')?.waived?.map((w) => w.id)).toEqual(['control-height-mismatch']);
-    expect(stateOf('/?screen=orders')?.findings).toEqual([]);
-    expect(stateOf('/?screen=orders (2)')?.findings).toEqual([]);
+    expect(stateOf('/?screen=orders [fa81cd7c]')?.waived?.map((w) => w.id)).toEqual(['control-height-mismatch']);
+    expect(stateOf('/?screen=orders [68592377]')?.findings?.map((f) => f.id)).toEqual(['control-height-mismatch']);
+    // The entry for the fragment route the run never asked for says so, in
+    // the label form of its route.
     const section = JSON.parse(raw).waivers;
-    expect(section.applied).toBe(2);
-    expect(section.unused).toEqual([]);
-    expect(section.notApplicable).toEqual([]);
+    expect(section.applied).toBe(1);
+    expect(section.notApplicable.map((w: { needs: string }) => w.needs)).toEqual([
+      'needs --routes /both [f0156d6b]',
+    ]);
+  });
+
+  // A waiver for one route never waives the finding of another route the run
+  // sweeps in its place, however alike the two addresses cut: the old
+  // cleaned-form match is gone, and the finding gates.
+  it('does not waive a finding of the route a waiver for another route names', async () => {
+    const waiverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-waivers-'));
+    dirs.push(waiverDir);
+    const waiversPath = path.join(waiverDir, 'design-waivers.json');
+    fs.writeFileSync(
+      waiversPath,
+      JSON.stringify({
+        waivers: [
+          { gate: 'LAY-005', screen: { route: '/?screen=orders&tab=a' }, reason: 'First tab on purpose.' },
+        ],
+      }),
+    );
+    const { code, states } = await run(
+      ['--routes', '/?screen=orders&tab=b', '--widths', '1440', '--waivers', waiversPath, '--fail-on-findings'],
+      () => ({ mounted: 'orders' }),
+      'menu-item-orders',
+      undefined,
+      'http://app/',
+      [{ id: 'control-height-mismatch' }],
+    );
+    expect(code).toBe(1);
+    const only = states[0] as { findings?: Array<{ id: string }>; waived?: Array<{ id: string }> };
+    expect(only.waived).toBeUndefined();
+    expect(only.findings?.map((f) => f.id)).toEqual(['control-height-mismatch']);
   });
 
   // A findings.json written before the labels, with the route's full query,
-  // still compares equal: the diff cleans the route on both sides, so the
+  // still compares equal: the diff labels the route on both sides, so the
   // finding the baseline held is resolved where the state ran again, never
-  // unverified or new.
-  it('compares an old baseline that holds the route with its full query', async () => {
+  // unverified or new. The baseline of one route never hides the finding of
+  // another: it comes back as new and gates.
+  it('compares an old baseline that holds the route with its full query, and keeps other routes new', async () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-old-baseline-'));
     dirs.push(out);
     const baselinePath = path.join(out, 'old.json');
@@ -1416,23 +1451,33 @@ describe('cli main: the state loop over a scripted page', () => {
       JSON.stringify({
         states: [
           {
-            route: '/?screen=orders&token=made-up-1',
+            route: '/?screen=orders&tab=a',
             theme: 'light',
             width: 1440,
-            findings: [{ id: 'SYS-001', target: 'main' }],
+            findings: [{ id: 'control-height-mismatch' }],
           },
         ],
       }),
     );
     const { code, raw } = await run(
-      ['--routes', '/?screen=orders&token=made-up-1', '--widths', '1440', '--baseline', baselinePath],
+      [
+        '--routes', '/?screen=orders&tab=a,/?screen=orders&tab=b', '--widths', '1440',
+        '--baseline', baselinePath, '--fail-on-findings',
+      ],
       () => ({ mounted: 'orders' }),
+      'menu-item-orders',
+      undefined,
+      'http://app/',
+      [{ id: 'control-height-mismatch' }],
     );
-    expect(code).toBe(0);
     const comparison = JSON.parse(raw).baselineComparison;
-    expect(comparison.new).toEqual([]);
+    // The finding of the first tab is known; the finding of the second tab is
+    // new - the baseline of one route hides nothing of the other.
+    expect(comparison.new).toHaveLength(1);
+    expect(comparison.new[0].route).toBe('/?screen=orders [68592377]');
+    expect(comparison.resolved).toEqual([]);
     expect(comparison.unverified).toEqual([]);
-    expect(comparison.resolved).toHaveLength(1);
-    expect(comparison.resolved[0].route).toBe('/?screen=orders');
+    expect(comparison.carriedOver).toBe(1);
+    expect(code).toBe(1);
   });
 });
