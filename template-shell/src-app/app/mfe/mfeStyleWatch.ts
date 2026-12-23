@@ -138,11 +138,14 @@ export const MFE_STYLES_BOUND_MS = 10_000;
 
 /**
  * The address of a sheet for the console: without its query and hash, which a
- * sheet server may hold a token in.
+ * sheet server may hold a token in, and without its login, which may hold a
+ * secret too. The login ends at the last `@` before the path, where an address
+ * parser ends it, so a password with a raw `@` leaves nothing behind.
  */
 function sheetAddress(address: string): string {
   const cut = address.search(/[?#]/);
-  return cut === -1 ? address : address.slice(0, cut);
+  const kept = cut === -1 ? address : address.slice(0, cut);
+  return kept.replace(/^(\w+:\/\/)[^/]*@/, '$1');
 }
 
 /**
