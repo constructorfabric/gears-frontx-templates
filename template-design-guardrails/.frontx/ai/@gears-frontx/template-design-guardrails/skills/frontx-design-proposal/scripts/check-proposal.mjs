@@ -2849,6 +2849,13 @@ const FIELD_RULES = [
 ];
 
 /**
+ * The "none" answer of a record field (references/record.md, "Record the answer"): the word alone, or with a reason
+ * in the documented "none: <reason>" form. A sentence that only starts with the word ("None of these exist today:
+ * ...") names fields or states, and is no none.
+ */
+const isNoneAnswer = (value) => /^none\s*(?::\s*\S.*)?$/i.test(value.trim());
+
+/**
  * How many "- <label>:" lines a record or a mark holds. The check reads the first; a label on more than one line is a
  * finding, as a reader may take another of its values.
  */
@@ -3109,10 +3116,11 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
         if (kind === 'built' && label === 'States to build') { statesFinding(value, STATE_WORDS[state]); continue; }
         // Data fields names the page's data (references/record.md, "Record the answer"): a page whose Data section
         // is gone has no fields the list could come from, and a page whose Data section is there names data the
-        // record must name; "none" stays the answer of a page that shows no data.
+        // record must name; "none" stays the answer of a page that shows no data, alone or with the reason form
+        // (isNoneAnswer), never a sentence that only starts with the word.
         if (kind === 'filled' && label === 'Data fields') {
-          if (parts?.data === false && !/^none\b/i.test(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
-          else if (parts?.data === true && /^none\b/i.test(value)) add(`"Data fields" is "none" ${STATE_WORDS[state]}, but the page has a Data section; name every field it lists`, 'Data fields');
+          if (parts?.data === false && !isNoneAnswer(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
+          else if (parts?.data === true && isNoneAnswer(value)) add(`"Data fields" is "none" ${STATE_WORDS[state]}, but the page has a Data section; name every field it lists`, 'Data fields');
         }
         if (REQUIREMENTS[kind].fits(value)) continue;
         add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]), label);

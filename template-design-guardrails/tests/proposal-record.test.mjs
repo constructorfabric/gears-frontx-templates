@@ -2054,6 +2054,20 @@ describe('the States to build and Data fields of a selected record against the p
     expect(recordFindings(page)).toEqual([]);
   });
 
+  // An answer that only starts with "none" names fields ("None of these exist today: title, owner; ..."), so it is
+  // a filled list, never "none": held against the page both ways, and "none: <reason>" stays the none it is.
+  it('holds a Data fields answer that only starts with none as the fields it names, not as none', () => {
+    const page = copyOf();
+    const value = 'None of these exist today: title, owner; needs a new data request, to be agreed';
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+    expect(recordFindings(page)).toEqual([]);
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', 'none: the page shows no data'));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
   it('keeps the rules of a record not selected yet: an awaiting record is clean without both sections', () => {
     const page = copyOf();
     withoutSection(page, 'states');

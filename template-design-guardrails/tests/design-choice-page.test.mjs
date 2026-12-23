@@ -2674,6 +2674,20 @@ describe('the checks of the target, the record against its page, and the transfo
       expect(recordFindings(gone)).toEqual([]);
     });
 
+    // An answer that only starts with "none" names fields ("None of these exist today: title, owner; ..."), so it is
+    // a filled list, never "none": held against the page both ways, and "none: <reason>" stays the none it is.
+    it('holds a Data fields answer that only starts with none as the fields it names, not as none', () => {
+      const value = 'None of these exist today: title, owner; needs a new data request, to be agreed';
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(dir)).toEqual([]);
+      const gone = withoutSection('data');
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', 'none: the page shows no data'));
+      expect(recordFindings(gone)).toEqual([]);
+    });
+
     it('keeps the rules of a record not selected yet: the awaiting record is clean without both sections', () => {
       const gone = withoutSection('states');
       writeFileSync(path.join(gone, 'proposal.html'), readText(path.join(gone, 'proposal.html')).replace(new RegExp(`\\n<section class="sec" id="data">[\\s\\S]*?\\n</section>`), '').replace('<li><a href="#data">', '<li data-gone>'));
