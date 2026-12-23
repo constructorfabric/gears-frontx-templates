@@ -1688,6 +1688,14 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('//user:pass@h.test/a?x=1')).toBe('//h.test/a');
     expect(withoutAddressSecrets('//user:pass@h.test/a')).toBe('//h.test/a');
     expect(withoutAddressSecrets('ftp://u:p@h.test/a?x=1')).toBe('ftp://h.test/a');
+    // A host with no path after it: the authority runs to the end of the
+    // text, so the login runs there too and goes the same way.
+    expect(withoutAddressSecrets('https://user:secret@cdn.test')).toBe('https://cdn.test');
+    expect(withoutAddressSecrets('https://user:secret@cdn.test?x=1')).toBe('https://cdn.test');
+    expect(withoutAddressSecrets('//user:pass@h.test#top')).toBe('//h.test');
+    expect(withoutAddressSecrets('at f (https://user:secret@cdn.test:3:4)')).toBe(
+      'at f (https://cdn.test:3:4)',
+    );
     // Two addresses joined without white space both lose their login.
     expect(withoutAddressSecrets('https://u:p@a/x,https://u:p@b/y')).toBe('https://a/x,https://b/y');
     // The lines the runner matches on keep their prefixes after the cut, and

@@ -19,10 +19,10 @@
 // address. Everything from that first `?` or `#` goes; only a trailing
 // stack position with line and column and its closing `)` is put back, so a
 // cause still names the frame that threw. The login after `//` up to the
-// last `@` before the next `/` goes too, with or without a scheme. A run
-// with no `/` before its first `?` or `#` is no address and stays. Ordinary
-// text of the address shape is cut on purpose: losing words is better than
-// keeping a secret.
+// last `@` before the next `/`, or before the end of the text when no `/`
+// follows, goes too, with or without a scheme. A run with no `/` before its
+// first `?` or `#` is no address and stays. Ordinary text of the address
+// shape is cut on purpose: losing words is better than keeping a secret.
 const ADDRESS_RUN = /[^\s"<>]+/g;
 const FIRST_QUERY_OR_HASH = /[?#]/;
 /** A trailing :line:column of a stack frame, with its closing `)`. A frame always carries both. */
@@ -31,7 +31,8 @@ const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
 /**
  * The part of an address before its query with every login removed. A login
  * sits after a `//` and runs to the last `@` before the next `/`, the way
- * URL parsing reads it; the scan restarts at that `/`, so a second address
+ * URL parsing reads it; with no `/` after the authority it runs to the end
+ * of the text instead. The scan restarts at that `/`, so a second address
  * joined to the first without white space is cleaned too.
  *
  * @param {string} address
@@ -44,9 +45,13 @@ function withoutLogins(address) {
     const authority = address.indexOf('//', from);
     if (authority === -1) return kept + address.slice(from);
     const path = address.indexOf('/', authority + 2);
-    if (path === -1) return kept + address.slice(from);
-    const login = address.slice(authority + 2, path);
+    // With no path the authority runs to the end of the text, so the login
+    // runs there too: the last `@` decides what a login carries, exactly as
+    // with a path. A text with no `@` keeps its whole last run, so ordinary
+    // words joined by `//` are not touched.
+    const login = address.slice(authority + 2, path === -1 ? address.length : path);
     kept += address.slice(from, authority + 2) + login.slice(login.lastIndexOf('@') + 1);
+    if (path === -1) return kept;
     from = path;
   }
 }
