@@ -6,33 +6,17 @@
  * The shell (template-shell src-app/app/mfe/MfeScreenContainer.tsx) holds the
  * screen in a `[data-mfe-screen-container]` element. The mounted screen's host
  * inside it carries `data-extension-id="<extension id>"`, and the screen is
- * shown when the host's shadow root (or the host itself without one) holds at
+ * shown when what the host holds (its shadow root, or its children) has at
  * least one visible item that stands outside every `aria-busy="true"` element
- * of the screen. A visible item is a rendered text node, or a leaf element
- * with a box of its own, or an element that draws by itself whatever it holds
- * (svg, canvas, img and the rest), or an element with a box that paints a
- * computed `background-image` other than none (a background colour alone
- * paints nothing the walk can read), or an element whose `::before` or
- * `::after` computes to text and that is rendered, or what the open shadow
- * root of a boxless element holds; nothing inside style, link, script,
- * template or meta is ever an item, and an item that reads `visibility:
- * hidden` is not visible, while the element children and the shadow root of a
- * hidden element are walked, since visibility can be set back inside them.
- * Opacity is not read: a screen that fades in is there. An element with
- * children never counts by its own box, only what is inside it counts - an
- * element that paints a background image or draws pseudo text is the
- * exception, since the painting is its own content. The screen is loading
- * while it holds visible items and every one of them sits inside busy
- * elements (a placeholder, however wrapped), and empty when it holds none;
- * the host's nearest `[data-mfe-style-gate]` must report
- * `data-mfe-styles="applied"`; without such a gate the content alone decides.
- * When the mounted screen itself holds no visible item outside a busy
- * element, the page's dialogs are walked with the same rule: one visible
- * item outside a busy element in a `[role="dialog"]`, `[role="alertdialog"]`
- * or open `dialog` of the document - outside the screen container, the boot
- * fallback and the shell's own modal layer - shows the screen, and the
- * shell's modal layer (`data-modal-layer`, open while it carries
- * `role="dialog"`) is never the screen's content.
+ * of the screen. SCREEN_STATE_EXPRESSION says what a visible item is and which
+ * one rule decides that something is drawn. The screen is loading while it
+ * holds visible items and every one of them sits inside busy elements (a
+ * placeholder, however wrapped), and empty when it holds none; the host's
+ * nearest `[data-mfe-style-gate]` must report `data-mfe-styles="applied"`;
+ * without such a gate the content alone decides. When the mounted screen
+ * itself holds no visible item outside a busy element, the page's dialogs are
+ * walked with the same rule, the shell's own modal layer
+ * (`data-modal-layer`, open while it carries `role="dialog"`) left out.
  *
  * A screen the shell could not load leaves a failure mark - on the container
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
@@ -47,6 +31,7 @@
  * may hold private data: the shell prints the error on the console, so the
  * cause is read from there (see failureCause).
  */
+
 
 /** The attribute naming the screen container the shell renders. */
 export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
@@ -143,140 +128,114 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       }
     }
   }
-  // One rule decides whether the screen is shown: its root holds a visible
-  // item that stands outside every aria-busy="true" element of the screen
-  // (looked up to the screen's root, never beyond it). A visible item is a
-  // text node whose trimmed text is not empty and that is rendered (a Range
-  // around it has a client rectangle with width and height), or a leaf
-  // element whose box has width and height above zero, or an element that
-  // draws by itself whatever it holds, or an element with a box that paints
-  // a computed background image other than none - the painting is its own
-  // content, so a hero picture with an empty child is there, while a
-  // background colour alone paints nothing the walk can read - or an element
-  // whose ::before or ::after computes to text (a counter or an attr()
-  // computes to its text; none, normal, the empty strings and white space
-  // between the quotes hold none) and
-  // that is rendered, whatever box it has. A leaf is an element with no
-  // element children and no text of its own. An element with children never
-  // counts by its own box, only what is inside it counts, so a padded wrapper
-  // around nothing visible is not a shown screen, and an element that holds
-  // an open shadow root but has no box of its own (display: contents, or a
-  // host whose shadow content is out of flow) is read through that shadow
-  // root and then through its light children, while one with a box counts by
-  // the box. Nothing inside
-  // ${NO_CONTENT_SELECTOR} is an item, and an item whose computed
-  // visibility reads hidden is not visible; opacity is not read, so a screen
-  // that fades in is there. A hidden element is no item and text directly
-  // inside it is not visible, but its element children and its shadow root
-  // are walked, since visibility can be set back inside them. One walk per
-  // read, stopping at the first visible item outside a busy element.
-  const isSelfDrawing = (el) => el.matches('${SELF_DRAWING_SELECTOR}') || (el.shadowRoot !== undefined && el.shadowRoot !== null);
-  const hasBox = (el) => {
-    const box = el.getBoundingClientRect();
+  // A screen is shown when its root holds a visible item outside every
+  // aria-busy="true" element of the screen. A visible item is
+  //   - text that is not white space, in an element that is drawn, with a box;
+  //   - a drawn leaf (no element children, shadow root or text) with a box of
+  //     its own;
+  //   - a drawn element with a box that draws by itself, holds an open shadow
+  //     root or paints a background image (a background colour alone paints
+  //     nothing the walk can read);
+  //   - text of a drawn ::before or ::after, whatever box its element has.
+  // An element with children never counts by its own box otherwise, so a
+  // padded wrapper around nothing is no screen: its shadow root and its
+  // children are walked. Nothing inside
+  // ${NO_CONTENT_SELECTOR} is an item.
+  //
+  // The one rule for what is drawn, for an element, a host, a dialog and a
+  // pseudo element alike: computed visibility "visible" and display other
+  // than none, and for a pseudo element (edge) its own and its element's,
+  // which has to be laid out. Opacity is not read, so a screen that fades in
+  // is there. checkVisibility() does not fit: it reads false for display:
+  // contents, whose text and children are drawn, and takes no pseudo
+  // element. An element below display: none keeps its own computed display;
+  // the box each item needs says it is not laid out. A hidden element is
+  // still walked, since visibility can be set back inside it.
+  const isDrawn = (el, edge) => {
+    const style = getComputedStyle(el, edge);
+    if (style.visibility !== 'visible' || style.display === 'none') return false;
+    return edge === undefined || (isDrawn(el) && el.getClientRects().length > 0);
+  };
+  const hasBox = (node) => {
+    const box = node.getBoundingClientRect();
     return box != null && Number(box.width) > 0 && Number(box.height) > 0;
   };
-  // A background image paints the element whatever it holds, so an element
-  // with one and a box of its own draws itself: a hero picture with an empty
-  // child is a shown screen. A background colour paints nothing the walk can
-  // read and counts for nothing here.
-  const hasBackgroundImage = (el) => {
+  const isText = (node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '';
+  const EDGES = ['::before', '::after'];
+  // A pseudo element that is not drawn but takes room in the flow: a box
+  // around nothing else is not the element's own.
+  const takesRoomUndrawn = (el, edge) => {
+    const { content, display, position } = getComputedStyle(el, edge);
+    const generated = Boolean(content) && content !== 'none' && content !== 'normal' && display !== 'none';
+    return generated && position !== 'absolute' && position !== 'fixed' && !isDrawn(el, edge);
+  };
+  const isLeaf = (el) =>
+    !el.shadowRoot &&
+    el.children.length === 0 &&
+    !Array.from(el.childNodes).some(isText) &&
+    !EDGES.some((edge) => takesRoomUndrawn(el, edge));
+  // A surface around a busy part is the placeholder's own, so neither a
+  // background nor the box of a shadow host counts there.
+  const holdsBusy = (root) =>
+    Array.from(root.querySelectorAll('*')).some(
+      (el) => el.getAttribute('aria-busy') === 'true' || (el.shadowRoot ? holdsBusy(el.shadowRoot) : false),
+    );
+  const isSurface = (el) => {
     const image = getComputedStyle(el).backgroundImage;
-    return typeof image === 'string' && image !== '' && image !== 'none';
+    const paints = typeof image === 'string' && image !== '' && image !== 'none';
+    return (paints || Boolean(el.shadowRoot)) && !holdsBusy(el) && !(el.shadowRoot && holdsBusy(el.shadowRoot));
   };
-  // Text a pseudo element draws ('::before', '::after'): its computed
-  // content, when it holds text. The none, normal and empty computed values
-  // hold no text, and white space between the quotes holds none either:
-  // content: " " on ::after is a common way to clear floats, and an
-  // empty wrapper with it shows nothing. A counter or an attr() computes to
-  // its text, so it counts. The element must be rendered: a box the browser
-  // gives an element it does not lay out is no drawing.
-  const drawsPseudoText = (el) => {
-    for (const edge of ['::before', '::after']) {
-      let content;
-      try {
-        content = getComputedStyle(el, edge).content;
-      } catch {
-        content = undefined;
-      }
-      if (typeof content !== 'string') continue;
-      if (content === '' || content === 'none' || content === 'normal') continue;
-      if (content.replace(/^["']|["']$/g, '').trim() !== '') return true;
-    }
-    return false;
+  // The computed content of a pseudo element is a list of strings and other
+  // items (a counter, an image), then its alternative text behind a slash,
+  // which draws nothing. White space in a string draws nothing either:
+  // content: " " on ::after is a common way to clear floats.
+  const drawsText = (el, edge) => {
+    const items = String(getComputedStyle(el, edge).content ?? '').match(/"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"']+/g) ?? [];
+    const alternative = items.indexOf('/');
+    return items
+      .slice(0, alternative === -1 ? items.length : alternative)
+      .some((item) => item !== 'none' && item !== 'normal' && item.replace(/^["']|["']$/g, '').trim() !== '');
   };
-  const ownText = (el) =>
-    Array.from(el.childNodes).some((node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '');
-  const isLeaf = (el) => el.children.length === 0 && !ownText(el);
-  const isHidden = (el) => getComputedStyle(el).visibility === 'hidden';
+  // One walk of what an element holds, its shadow root first, stopping at
+  // the first visible item outside a busy element.
   const visibleItems = (root, rootBusy) => {
     const found = { any: false, free: false };
-    // hidden is whether the element the walk sits under reads
-    // visibility: hidden: its own text keeps its rectangle there, so it is
-    // not visible whatever the Range says.
-    const visit = (parent, busy, hidden) => {
-      for (const node of Array.from(parent.childNodes)) {
-        if (found.free) return;
-        if (node.nodeType === 3) {
-          if (hidden || String(node.textContent ?? '').trim() === '') continue;
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const rect = range.getBoundingClientRect();
-          if (rect != null && Number(rect.width) > 0 && Number(rect.height) > 0) {
-            found.any = true;
-            if (!busy) found.free = true;
+    const count = (busy) => {
+      found.any = true;
+      if (!busy) found.free = true;
+    };
+    const visit = (parent, busy) => {
+      for (const tree of parent.shadowRoot ? [parent.shadowRoot, parent] : [parent]) {
+        for (const node of Array.from(tree.childNodes)) {
+          if (found.free) return;
+          if (isText(node)) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            if (hasBox(range) && isDrawn(parent)) count(busy);
           }
-          continue;
+          if (node.nodeType !== 1 || node.matches('${NO_CONTENT_SELECTOR}')) continue;
+          const nodeBusy = busy || node.getAttribute('aria-busy') === 'true';
+          const drawnByBox =
+            isDrawn(node) && hasBox(node) && (isLeaf(node) || node.matches('${SELF_DRAWING_SELECTOR}') || isSurface(node));
+          if (drawnByBox || EDGES.some((edge) => drawsText(node, edge) && isDrawn(node, edge))) {
+            count(nodeBusy);
+          } else {
+            visit(node, nodeBusy);
+          }
         }
-        if (node.nodeType !== 1 || node.matches('${NO_CONTENT_SELECTOR}')) continue;
-        const insideBusy = busy || node.getAttribute('aria-busy') === 'true';
-        // A hidden element is no item and its own text is not visible, but
-        // its element children and its shadow root are walked: visibility
-        // can be set back inside them.
-        if (isHidden(node)) {
-          if (node.shadowRoot) visit(node.shadowRoot, insideBusy, true);
-          visit(node, insideBusy, true);
-          continue;
-        }
-        // A leaf with a box, or an element that draws by itself, is an item
-        // by its box; text a pseudo element draws is an item of its own,
-        // with no box needed - the element must only be rendered.
-        const draws =
-          ((isSelfDrawing(node) || isLeaf(node)) && hasBox(node)) || drawsPseudoText(node);
-        if (draws && node.getClientRects().length > 0) {
-          found.any = true;
-          if (!insideBusy) found.free = true;
-          continue;
-        }
-        // A box that paints a background image is an item by its box, also
-        // when it has children: the picture is the content.
-        if (hasBackgroundImage(node) && hasBox(node)) {
-          found.any = true;
-          if (!insideBusy) found.free = true;
-          continue;
-        }
-        // No box of its own, so it is no item: what it holds decides, its
-        // shadow root first and then its light children. An element with a
-        // shadow root and a box is an item above and is never walked.
-        if (node.shadowRoot) visit(node.shadowRoot, insideBusy, false);
-        visit(node, insideBusy, false);
       }
     };
-    visit(root, rootBusy === true, false);
+    visit(root, rootBusy);
     return found;
   };
-  // A screen that mounts and draws all of its content in a dialog attached
-  // to document.body holds nothing in its own root, so when the mounted
-  // screen itself has no visible item outside a busy element, the page's
-  // dialogs are walked with the same visibleItems: [role="dialog"],
-  // [role="alertdialog"] and an open dialog element, in the document,
-  // outside the screen container and outside the boot fallback. A dialog
-  // that is, or stands inside, an element with data-modal-layer is the
-  // shell's own modal layer (template-shell src-app/app/mfe/
-  // MfeScreenContainer.tsx writes the attribute on the layer) and is never
-  // the screen's content, whatever the layer holds and whatever a style
-  // gate inside it reports. A dialog that itself carries aria-busy="true",
-  // or stands inside an element that does, is busy as a whole: the walk
-  // over it then reads every item it holds as busy.
+  // A screen can draw all of its content in a dialog attached to
+  // document.body, so when the mounted screen itself has no visible item
+  // outside a busy element, the page's dialogs are walked the same way:
+  // [role="dialog"], [role="alertdialog"] and an open dialog element,
+  // outside the screen container, the boot fallback and the shell's own
+  // modal layer (data-modal-layer, template-shell src-app/app/mfe/
+  // MfeScreenContainer.tsx), which is never the screen's content. A dialog
+  // that is busy, or stands inside a busy element, is busy as a whole.
   const screenDialogs = () =>
     Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')).filter(
       (dialog) =>
@@ -284,8 +243,6 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
         dialog.closest('[data-boot-fallback]') === null &&
         dialog.closest('[data-modal-layer]') === null,
     );
-  const isBusyWhole = (dialog) =>
-    dialog.getAttribute('aria-busy') === 'true' || dialog.closest('[aria-busy="true"]') !== null;
   // The dialogs belong to the page, not to one host of the loop below, so
   // one walk of them is shared by every host and by both legs of the rule.
   let dialogItems = null;
@@ -293,7 +250,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     if (dialogItems !== null) return dialogItems;
     const found = { any: false, free: false };
     for (const dialog of screenDialogs()) {
-      const items = visibleItems(dialog, isBusyWhole(dialog));
+      const items = visibleItems(dialog, dialog.closest('[aria-busy="true"]') !== null);
       if (items.free) {
         found.free = true;
         break;
@@ -314,7 +271,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       const gate = host.closest('[${GATE_ATTRIBUTE}]');
       if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
       if (firstHost === null) firstHost = host;
-      const items = visibleItems(host.shadowRoot ?? host);
+      const items = visibleItems(host, false);
       if (!items.any) continue;
       mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
       // The screen is still loading when every visible item it holds sits

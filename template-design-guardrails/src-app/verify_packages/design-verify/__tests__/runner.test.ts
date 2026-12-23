@@ -2513,8 +2513,12 @@ describe('screen state', () => {
     visibility?: string;
     /** The computed background image, `none` unless the test paints one. */
     backgroundImage?: string;
+    /** The computed display, `block` unless the test says another. */
+    display?: string;
     /** The computed content of the element's pseudo elements, by edge. */
     pseudo?: Record<string, string>;
+    /** What a rule sets on the element's pseudo elements beside their content. */
+    pseudoStyle?: { visibility?: string; display?: string; position?: string };
     /** Whether the element is laid out at all; false is a display: none one. */
     rendered?: boolean;
     hasAttribute(name: string): boolean;
@@ -2746,14 +2750,17 @@ describe('screen state', () => {
             },
           },
           location: page.location,
-          // jsdom has no computed styles: the tests give the visibility, the
-          // background image and the pseudo content on the element itself,
-          // and a pseudo edge reads the edge's own value.
-          getComputedStyle: (el: { visibility?: string; backgroundImage?: string; pseudo?: Record<string, string> }, edge?: string) => ({
-            visibility: el.visibility ?? 'visible',
-            backgroundImage: edge === undefined ? (el.backgroundImage ?? 'none') : undefined,
-            content: edge === undefined ? undefined : el.pseudo?.[edge],
-          }),
+          // jsdom has no computed styles: the tests give them on the element
+          // itself. Visibility is inherited, by a pseudo element from its
+          // element too; display is not.
+          getComputedStyle: (el: FakeElement, edge?: string) => {
+            let from: FakeElement | null = el;
+            while (from !== null && from.visibility === undefined) from = from.parent;
+            const visibility = from?.visibility ?? 'visible';
+            return edge === undefined
+              ? { visibility, display: el.display ?? 'block', backgroundImage: el.backgroundImage ?? 'none' }
+              : { visibility, display: 'inline', ...el.pseudoStyle, content: el.pseudo?.[edge] ?? 'none' };
+          },
         }),
       ),
     );
@@ -3141,6 +3148,109 @@ describe('screen state', () => {
       hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [unrendered] }],
     });
     expect(evaluate(doc)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  /** An element without a box that draws `content` through a pseudo element. */
+  const drawing = (content: string, over: Partial<FakeElement> = {}) =>
+    Object.assign(el('span', {}, [], [], { width: 0, height: 0 }), { pseudo: { '::before': content } }, over);
+  const screenOf = (...content: Array<FakeElement | FakeTextNode>) =>
+    evaluate(screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content }] }));
+  const EMPTY = { mounted: null, busy: null, empty: 'orders' };
+  const LOADING = { mounted: 'orders', busy: 'orders', empty: null };
+  const SHOWN = { mounted: 'orders', busy: null, empty: null };
+
+  // The same rule decides whether a pseudo element is drawn: its own
+  // visibility and display, beside the visibility of its element.
+  it('counts a pseudo element only when it is drawn itself', () => {
+    expect(screenOf(drawing('"x"'))).toMatchObject(SHOWN);
+    expect(screenOf(drawing('"x"', { pseudoStyle: { visibility: 'hidden' } }))).toMatchObject(EMPTY);
+    expect(screenOf(drawing('"x"', { pseudoStyle: { display: 'none' } }))).toMatchObject(EMPTY);
+    expect(screenOf(drawing('"x"', { visibility: 'hidden' }))).toMatchObject(EMPTY);
+    // Hidden text still takes room, so the box of an empty element around it
+    // is no content; a hidden tooltip out of the flow gives the element no box.
+    const rect = { width: 100, height: 24 };
+    const room = { rect, getBoundingClientRect: () => rect };
+    expect(screenOf(drawing('"x"', { ...room, pseudoStyle: { visibility: 'hidden' } }))).toMatchObject(EMPTY);
+    expect(screenOf(drawing('"x"', { ...room, pseudoStyle: { visibility: 'hidden', position: 'absolute' } }))).toMatchObject(SHOWN);
+    expect(screenOf(drawing('"x"', { ...room, pseudoStyle: { display: 'none' } }))).toMatchObject(SHOWN);
+  });
+
+  // The alternative text of a content value, behind its `/`, is for a screen
+  // reader and draws nothing; a `/` inside a string is text.
+  it('reads the content of a pseudo element without its alternative text', () => {
+    for (const content of ['"" / "alt"', '" " / "alt"', "'' / 'alt'", '"" / counter(n)', '"" ""']) {
+      expect(screenOf(drawing(content)), content).toMatchObject(EMPTY);
+    }
+    for (const content of ['"x" / "alt"', '"x" / ""', 'url("a / b.png") / "alt"', '" / "', '"" "x"', '"\\"" / ""', 'counter(n) / ""']) {
+      expect(screenOf(drawing(content)), content).toMatchObject(SHOWN);
+    }
+  });
+
+  // A background around a busy part is the placeholder's own surface: it
+  // counts only on an element that holds no busy part, in no shadow root
+  // either.
+  it('does not take the background of a placeholder for the screen', () => {
+    const painted = (...children: FakeElement[]) => Object.assign(el('div', {}, children), { backgroundImage: 'linear-gradient(#fff, #eee)' });
+    const skeleton = () => el('div', { 'aria-busy': 'true' }, [], [textNode('skeleton')]);
+    const hosting = (rect: { width: number; height: number }, ...content: FakeElement[]) =>
+      Object.assign(el('x-card', {}, [], [], rect), { shadowRoot: el('#shadow-root', {}, content) });
+    const none = { width: 0, height: 0 };
+    const nothing = () => el('span', {}, [], [], none);
+    expect(screenOf(painted(skeleton()))).toMatchObject(LOADING);
+    expect(screenOf(painted(el('div', {}, [skeleton()])))).toMatchObject(LOADING);
+    expect(screenOf(painted(hosting(none, skeleton())))).toMatchObject(LOADING);
+    expect(screenOf(painted(hosting(none, hosting(none, skeleton()))))).toMatchObject(LOADING);
+    // A host with a box of its own is the same surface.
+    expect(screenOf(painted(hosting({ width: 100, height: 24 }, skeleton())))).toMatchObject(LOADING);
+    expect(screenOf(Object.assign(hosting({ width: 100, height: 24 }, skeleton()), { backgroundImage: 'url("a.png")' }))).toMatchObject(LOADING);
+    // With no busy part inside, or with anything beside it, the screen is there.
+    expect(screenOf(painted(nothing()))).toMatchObject(SHOWN);
+    expect(screenOf(painted(hosting(none, nothing())))).toMatchObject(SHOWN);
+    expect(screenOf(painted(skeleton(), el('p', {}, [], [textNode('Orders')])))).toMatchObject(SHOWN);
+    expect(screenOf(painted(nothing()), skeleton())).toMatchObject(SHOWN);
+    // aria-busy="false" is no busy part.
+    expect(screenOf(painted(el('div', { 'aria-busy': 'false' }, [], [], none)))).toMatchObject(SHOWN);
+  });
+
+  // A dialog, and the host of a screen, are drawn by the same rule as any
+  // element: text directly inside a hidden one is not visible, and a child
+  // that sets visibility back is.
+  it('reads no content in a hidden dialog, and the visible child of one', () => {
+    const page = (...dialogs: FakeElement[]) => evaluate(screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied' }], dialogs }));
+    const dialog = (over: Partial<FakeElement> = {}, children: FakeElement[] = [], nodes: FakeElement['childNodes'] = [textNode('Closed panel')]) =>
+      Object.assign(el('div', { role: 'dialog' }, children, children.length > 0 ? children : nodes), over);
+    expect(page(dialog())).toMatchObject(SHOWN);
+    expect(page(dialog({ visibility: 'hidden' }))).toMatchObject(EMPTY);
+    expect(page(dialog({ display: 'none' }))).toMatchObject(EMPTY);
+    expect(page(Object.assign(el('div', {}, [dialog()]), { visibility: 'hidden' }))).toMatchObject(EMPTY);
+    // The page lays out nothing below display: none.
+    expect(page(Object.assign(el('div', {}, [dialog({}, [], [textNode('Closed', { width: 0, height: 0 })])]), { display: 'none' }))).toMatchObject(EMPTY);
+    const child = (visibility: string) => Object.assign(el('p', {}, [], [textNode('Saved')]), { visibility });
+    expect(page(dialog({ visibility: 'hidden' }, [child('visible')]))).toMatchObject(SHOWN);
+    expect(page(dialog({ visibility: 'hidden' }, [child('hidden')]))).toMatchObject(EMPTY);
+    // A closed panel beside an open dialog hides nothing of it.
+    expect(page(dialog({ visibility: 'hidden' }), dialog())).toMatchObject(SHOWN);
+  });
+
+  it('reads the content of a dialog in its own shadow root', () => {
+    const page = (over: Partial<FakeElement>, light: FakeElement['childNodes'], ...content: Array<FakeElement | FakeTextNode>) =>
+      evaluate(
+        screenDom({
+          hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+          dialogs: [
+            Object.assign(el('x-dialog', { role: 'dialog' }, light.filter((n) => n.nodeType === 1) as FakeElement[], light), over, {
+              shadowRoot: el('#shadow-root', {}, content.filter((n) => n.nodeType === 1) as FakeElement[], content),
+            }),
+          ],
+        }),
+      );
+    expect(page({}, [], el('p', {}, [], [textNode('Orders')]))).toMatchObject(SHOWN);
+    expect(page({}, [], textNode('Orders'))).toMatchObject(SHOWN);
+    expect(page({}, [], el('div', { 'aria-busy': 'true' }, [], [textNode('…')]))).toMatchObject(LOADING);
+    expect(page({}, [], el('style'))).toMatchObject(EMPTY);
+    expect(page({ visibility: 'hidden' }, [], textNode('Orders'))).toMatchObject(EMPTY);
+    // Content the dialog's slot shows stands in the light tree.
+    expect(page({}, [el('p', {}, [], [textNode('Orders')])], el('slot', {}, [], [], { width: 0, height: 0 }))).toMatchObject(SHOWN);
   });
 
   it('does not open a screen whose content sits in a template', () => {

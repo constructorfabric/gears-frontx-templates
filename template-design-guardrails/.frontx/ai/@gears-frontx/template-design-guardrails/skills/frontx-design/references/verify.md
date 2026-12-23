@@ -235,30 +235,28 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   it was probed at is `probedWidth`), and a baseline from a run with other
   `--widths` still matches it.
 - A screen counts as shown when it holds at least one visible item that
-  stands outside every `aria-busy="true"` element of the screen: a rendered
-  text node, or a leaf element with a box of its own, or an element that
-  draws by itself whatever it holds (svg, canvas, img and the like), or an
-  element with a box that paints a computed `background-image` other than
-  `none` - a hero picture with an empty child is there, and a background
-  colour alone paints nothing the walk can read - or an element whose
-  `::before` or `::after` computes to text (a counter or an `attr()`
-  computes to its text; `none`, `normal` and the empty strings hold none)
-  and that is not hidden and is rendered (`getClientRects().length > 0`).
+  stands outside every `aria-busy="true"` element of the screen: text, an
+  empty element with a box of its own, an element with a box that draws by
+  itself (svg, canvas, img and the like, or a shadow host) or paints a
+  computed `background-image`, or text of a `::before` or `::after`. A
+  background or a shadow host around a busy part is the placeholder's own
+  surface and does not count; a background colour alone never does. One rule
+  decides that any of these, a dialog included, is drawn: its computed
+  `visibility` is `visible` and its `display` is not `none`, for a pseudo
+  element beside the visibility of its element. A visible child in a hidden
+  element counts, the alternative text of a `content` value (`"" / "alt"`)
+  does not, and opacity is not read, so a screen that fades in is there.
   Nothing inside style, link, script, template or meta is an item, and an
-  item that reads `visibility: hidden` is not visible; opacity is not read,
-  so a screen that fades in is there. An element with children never counts
-  by its own box, only what is inside it counts; an element that paints a
-  background image or draws pseudo text is the exception, since the painting
-  is its own content. The screen is loading while it
-  holds visible items and every one of them sits inside busy elements, and
-  empty when it holds none; both wait, and at the deadline they fail with
-  different words that name the screen. When the screen itself holds no
+  element with children never counts by its own box alone. The screen is
+  loading while it holds visible items and every one of them sits inside busy
+  elements, and empty when it holds none; both wait, and at the deadline they
+  fail with different words that name the screen. When the screen itself holds no
   visible item outside a busy element, its content is asked in the page's
   dialogs too: a `[role="dialog"]`, `[role="alertdialog"]` or open `dialog`
-  in the document, outside the screen container, the boot fallback and the
-  shell's own modal layer. One visible item outside a busy element in such
-  a dialog shows the screen; only busy items in the screen and its dialogs
-  leave it loading. The screen must also hold while it
+  in the document, its shadow root included, outside the screen container,
+  the boot fallback and the shell's own modal layer. One visible item outside
+  a busy element in such a dialog shows the screen; only busy items in the
+  screen and its dialogs leave it loading. The screen must also hold while it
   is measured: after the sweep, and after the
   `DESIGN.md` contrast probe, the runner reads the page once more, and a
   screen that no longer shows makes the measurement an environment failure
