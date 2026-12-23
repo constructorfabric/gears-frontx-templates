@@ -10,21 +10,25 @@
  * without a browser.
  */
 
-// A screen's module can sit behind a signed or session-bound address, and the
-// browser's own errors name such an address whole. What a query, a hash or a
-// login carries is the page's business; what the runner prints and stores is
-// not. The address itself stays, so the cause still names the module. An
-// address runs to the next white space, quote or angle bracket: `)` and `'`
-// are legal in a query and end nothing, so the cut below puts back what a
-// stack line needs.
-const ADDRESS = /(?:https?|wss?):\/\/[^\s"<>]+/gi;
-/** A trailing :line:column of a stack frame, with its closing `)`. */
-const FRAME_TAIL = /(?::\d{1,9}){1,2}\)?$/;
+// A screen's module can sit behind a signed or session-bound address, and
+// the browser's own errors name such an address whole. What a query, a hash
+// or a login carries is the page's business; what the runner prints and
+// stores is not. The address itself stays, so the cause still names the
+// module. An absolute address runs to the next white space, quote or angle
+// bracket, and a page's own code writes addresses without a scheme: those
+// are cut from the slash that opens their path. `)` and `'` are legal in a
+// query and end nothing, so the cut below puts back what a stack line needs.
+const ADDRESS = /(?:https?|wss?):\/\/[^\s"<>]+|(?<![^\s"<>])[('[]?\/[^\s"<>?#]*[?#][^\s"<>]*/gi;
+/** A trailing :line:column of a stack frame, with its closing `)`. A frame always carries both. */
+const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
+/** The login of an address, which URL parsing ends at the last `@` before the path. */
+const ADDRESS_LOGIN = /((?:https?|wss?):\/\/)[^/\s]*@/gi;
 
 /**
  * The text with every address cut to its path: a query, a hash or a login may
- * hold a secret. A trailing :line:column and the closing `)` of a stack line
- * stay.
+ * hold a secret. The login cut is global and unanchored, so a second address
+ * joined to the first without white space is cleaned too. A trailing
+ * :line:column and the closing `)` of a stack line stay.
  *
  * @param {string} text
  * @returns {string}
@@ -36,7 +40,7 @@ export function withoutAddressSecrets(text) {
       cut === -1
         ? address
         : address.slice(0, cut) + (FRAME_TAIL.exec(address.slice(cut))?.[0] ?? '');
-    return kept.replace(/^(\w+:\/\/)[^/@]*@/, '$1');
+    return kept.replace(ADDRESS_LOGIN, '$1');
   });
 }
 

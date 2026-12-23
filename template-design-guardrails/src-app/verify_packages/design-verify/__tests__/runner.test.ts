@@ -1612,6 +1612,30 @@ describe('CdpSession protocol handling', () => {
     );
   });
 
+  // The forms the address reports name: a login runs to the last @ before
+  // the path, an address a page built itself (page-relative, or without a
+  // scheme) carries a query or a hash as well, and two addresses joined
+  // without white space are matched as one. What stays is the address
+  // itself, so the cause still names the module.
+  it('cuts every address form that can carry a secret, and keeps the address itself', () => {
+    // A login ends at the last @ before the path, the way URL parsing reads it.
+    expect(withoutAddressSecrets('https://user@mail.test:secret@host/a.js')).toBe('https://host/a.js');
+    expect(withoutAddressSecrets('https://u:SEC@RET@h.test/a.js')).toBe('https://h.test/a.js');
+    // Two addresses joined without white space are one match to the cutter.
+    expect(withoutAddressSecrets('https://a/x,https://u:p@b/y')).toBe('https://a/x,https://b/y');
+    // An address the page's own code wrote: page-relative, and without a scheme.
+    expect(withoutAddressSecrets('GET /api/me?token=SECRET failed')).toBe('GET /api/me failed');
+    expect(withoutAddressSecrets('//h.test/a?token=SECRET')).toBe('//h.test/a');
+    // Trailing digits after one colon are a query value, not a stack
+    // position: a stack frame carries a line and a column.
+    expect(withoutAddressSecrets('https://h.test/a?otp=:482913')).toBe('https://h.test/a');
+    // A path that starts with @ is a path, not a login.
+    expect(withoutAddressSecrets('https://h.test/@scope/a.js')).toBe('https://h.test/@scope/a.js');
+    // A stack frame keeps its position, here and behind a cut query.
+    expect(withoutAddressSecrets('at f (https://h/a.js?t=S:3:4)')).toBe('at f (https://h/a.js:3:4)');
+    expect(withoutAddressSecrets('at f (https://h/a.js:3:4)')).toBe('at f (https://h/a.js:3:4)');
+  });
+
   // Every way the failure reaches a person reads the cleaned capture: the
   // state line's cause, the page errors part, the summary and findings.json.
   it('a mount failure with a signed address leaves the signature nowhere it prints or stores', async () => {
