@@ -2031,7 +2031,7 @@ describe('the States to build and Data fields of a selected record against the p
     }
   });
 
-  it('takes "none: <reason>" for no page at all: a chosen page needs its states, reason or not', () => {
+  it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
     const page = copyOf();
     select(page);
     writeFileSync(choice(page, 'r2'), set(donor, 'States to build', NONE_REASON));

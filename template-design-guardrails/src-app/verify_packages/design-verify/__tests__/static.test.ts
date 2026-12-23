@@ -1049,7 +1049,7 @@ describe('an at-rule prelude that is never closed', () => {
   // the file after that `)` to the read, so a comment the file never closes
   // can follow - the file then holds two constructs never closed, and the
   // first in the file, the url, is the one reported.
-  it('reports the first of two constructs never closed, the url, not the later comment', async () => {
+  it('reports the first of two constructs never closed, the url, not the later bracket', async () => {
     const { code, report } = await check(
       project({
         'src/Broken.module.css': [
@@ -1248,8 +1248,8 @@ describe('a @value definition whose value is no CSS value', () => {
 // afterwards: the rules after it are read. A value both parse modes refuse is
 // a parse error ('a @value definition whose value is no CSS value' above). A
 // bad url that ends in its own `)` and holds no `;`, `{` or `}` before it
-// swallowed nothing of the file, so the file after it is read - a url the
-// prelude whole is another matter.
+// swallowed nothing of the file, so the file after it is read; a url that
+// takes a whole prelude is another matter.
 describe('a prelude that closes is read on', () => {
   const RULE = '.a { color: #fff; padding: 64px; }';
 

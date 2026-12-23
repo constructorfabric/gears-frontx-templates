@@ -217,8 +217,10 @@ interface UseScreenTranslationsReturn {
   loading: boolean;
   /**
    * The language of the dictionary on screen. Before a dictionary is shown
-   * it is the language the request resolves to; a switch that is still
-   * loading, and a failed import, keep the language still shown.
+   * it is the language the FIRST request resolves to, also when the host
+   * switches meanwhile: a switch starts a new load and the value moves only
+   * when a dictionary lands. A switch that is still loading, and a failed
+   * import, keep the language still shown.
    */
   language: string;
 }

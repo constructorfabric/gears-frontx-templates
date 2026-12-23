@@ -2659,7 +2659,7 @@ describe('the checks of the target, the record against its page, and the transfo
       }
     });
 
-    it('takes "none: <reason>" for no page at all: a chosen page needs its states, reason or not', () => {
+    it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
       const dir = copyOf('team-tasks/r2');
       writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', NONE_REASON));
       rmSync(path.join(dir, 'proposal.html'));
