@@ -286,7 +286,10 @@ export function useScreenTranslations(
             ? {
                 dictionary: prev.dictionary,
                 loading: false,
-                language: prev.dictionary === EMPTY_DICTIONARY ? FALLBACK_LANGUAGE : prev.language,
+                // `loading` is true only in the initial state, and that state
+                // holds the empty dictionary, so a cold failure reports the
+                // fallback language.
+                language: FALLBACK_LANGUAGE,
               }
             : prev
         );
