@@ -134,20 +134,53 @@ export function withoutAddressSecrets(text) {
 }
 
 /**
- * One address of the runner's own inputs (`--url`, `--cdp-url`, a WebSocket
- * address) as it may be printed or stored. It is cut as the one value it is,
- * so the sentence around it keeps its words.
+ * One address the runner opens (`--url`, `--cdp-url`, a WebSocket address) as
+ * it may be printed or stored: without its login, query and fragment, `[cut]`
+ * standing for the last two. `new URL()` alone says what those are, the way
+ * the runtime reads the address, so no look of the text decides it
+ * (`http:/u:p@h/` holds a login too). An address with nothing to cut is shown
+ * as it was given, and one that cannot be read is never shown.
  *
  * @param {string} address
  * @returns {string}
  */
 export function shownAddress(address) {
-  const [kept] = address.split(/[?#]/, 1);
-  return withoutLogins(kept) + (kept === address ? '' : CUT);
+  if (!URL.canParse(address)) return 'an address that cannot be read';
+  const url = new URL(address);
+  const { href } = url;
+  url.search = '';
+  url.hash = '';
+  const mark = url.href === href ? '' : CUT;
+  url.username = '';
+  url.password = '';
+  return url.href === href ? address : url.href + mark;
 }
 
-/** The message of an error the runtime or the browser gave, cut. @param {unknown} error */
-export const errorText = (error) => withoutAddressSecrets(error instanceof Error ? error.message : String(error));
+/**
+ * Text from outside about an address the runner opens. The text may quote that
+ * address, as it was given or as `new URL()` writes it: both are known values
+ * and give way to the shown form before the rest is cut as any outside text.
+ *
+ * @param {string} text
+ * @param {string} address
+ * @returns {string}
+ */
+export function withoutOwnAddress(text, address) {
+  const shown = shownAddress(address);
+  if (shown === address) return withoutAddressSecrets(text);
+  // The longer first: the given form can be the start of the other.
+  const forms = [address, ...(URL.canParse(address) ? [new URL(address).href] : [])].sort((a, b) => b.length - a.length);
+  return withoutAddressSecrets(forms.reduce((rest, form) => rest.replaceAll(form, () => shown), text));
+}
+
+/**
+ * The message of an error the runtime gave for an address the runner opens, cut.
+ *
+ * @param {unknown} error
+ * @param {string} address
+ */
+export const errorText = (error, address) =>
+  withoutOwnAddress(error instanceof Error ? error.message : String(error), address);
 
 export class CdpSession {
   /**
@@ -159,7 +192,7 @@ export class CdpSession {
     this.WebSocketImpl = options.WebSocketImpl ?? globalThis.WebSocket;
     this.commandTimeoutMs = options.commandTimeoutMs ?? 30_000;
     this.nextId = 1;
-    /** @type {Map<number, {resolve: Function, reject: Function, timer: ReturnType<typeof setTimeout>}>} */
+    /** @type {Map<number, {resolve: Function, reject: Function, timer: ReturnType<typeof setTimeout>, address: string}>} */
     this.pending = new Map();
     /**
      * Every console line seen on this session, as the page gave it: a cause is
@@ -210,7 +243,7 @@ export class CdpSession {
       this.ws = new this.WebSocketImpl(this.wsUrl);
     } catch (error) {
       // An address the runtime refuses is named whole in its own error.
-      throw new Error(`CDP WebSocket failed to open: ${shownAddress(this.wsUrl)} (${errorText(error)})`);
+      throw new Error(`CDP WebSocket failed to open: ${shownAddress(this.wsUrl)} (${errorText(error, this.wsUrl)})`);
     }
     await new Promise((resolve, reject) => {
       this.ws.onopen = resolve;
@@ -245,10 +278,10 @@ export class CdpSession {
       return;
     }
     if (msg.id !== undefined && this.pending.has(msg.id)) {
-      const { resolve, reject, timer } = this.pending.get(msg.id);
+      const { resolve, reject, timer, address } = this.pending.get(msg.id);
       clearTimeout(timer);
       this.pending.delete(msg.id);
-      if (msg.error) reject(new Error(`CDP ${msg.error.code}: ${withoutAddressSecrets(String(msg.error.message))}`));
+      if (msg.error) reject(new Error(`CDP ${msg.error.code}: ${withoutOwnAddress(String(msg.error.message), address)}`));
       else resolve(msg.result);
       return;
     }
@@ -335,7 +368,8 @@ export class CdpSession {
         this.close(new Error(`CDP command ${method} got no reply within ${this.commandTimeoutMs}ms`));
       }, this.commandTimeoutMs);
       timer.unref?.();
-      this.pending.set(id, { resolve, reject, timer });
+      // A refused navigation can quote the address it was given.
+      this.pending.set(id, { resolve, reject, timer, address: params.url ?? 'about:blank' });
     });
   }
 
@@ -381,7 +415,7 @@ export class CdpSession {
     const reply = await this.send('Page.navigate', { url });
     if (reply?.errorText) {
       throw new Error(
-        `CDP navigation to ${shownAddress(url)} failed: ${withoutAddressSecrets(reply.errorText)}`,
+        `CDP navigation to ${shownAddress(url)} failed: ${withoutOwnAddress(reply.errorText, url)}`,
       );
     }
     const loaderId = reply?.loaderId;
@@ -482,11 +516,12 @@ export class CdpSession {
  */
 export async function newTarget(cdpHttpUrl, fetchImpl = fetch) {
   const base = cdpHttpUrl.replace(/\/$/, '');
+  const address = `${base}/json/new?about:blank`;
   // The runtime's own error names the whole address, or quotes the answer.
   const outside = (error) => {
-    throw new Error(errorText(error));
+    throw new Error(errorText(error, address));
   };
-  const response = await fetchImpl(`${base}/json/new?about:blank`, { method: 'PUT' }).catch(outside);
+  const response = await fetchImpl(address, { method: 'PUT' }).catch(outside);
   if (!response.ok) {
     throw new Error(`CDP endpoint refused new target: HTTP ${response.status} from ${shownAddress(base)}`);
   }

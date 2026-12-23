@@ -27,7 +27,7 @@ export async function waitForUrl(url, options = {}) {
       await fetchImpl(url, { signal: AbortSignal.timeout(Math.min(intervalMs * 2, 5_000)) });
       return;
     } catch (error) {
-      lastError = errorText(error);
+      lastError = errorText(error, url);
     }
     const ended = options.ended?.();
     if (ended !== undefined) {

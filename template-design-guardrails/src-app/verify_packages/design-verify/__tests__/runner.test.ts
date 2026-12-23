@@ -352,6 +352,128 @@ describe('cli main: inputs checked before any browser work', () => {
     }
   });
 
+  // The runner's own addresses are read by `new URL()`: it finds a login
+  // before the host whatever stands between the scheme and the login, so no
+  // look of the text decides what is cut.
+  const LOGIN_FORMS = ['http:/u:MADEUP@', 'http:u:MADEUP@', 'http:\\\\u:MADEUP@', 'http://u:MADEUP@'];
+  const expectNoSecret = (text: string) => expect(text).not.toMatch(/\bu:|MADE|UP@|token|KEY/);
+  /** Runs `body` with `fetchImpl` in place of the real fetch. */
+  async function withFetch<T>(fetchImpl: (url: string) => Promise<unknown>, body: () => Promise<T>): Promise<T> {
+    vi.stubGlobal('fetch', fetchImpl);
+    try {
+      return await body();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it.each(LOGIN_FORMS)('prints no login or query of --url %s while it waits and when it gives up', async (form) => {
+    const url = `${form}127.0.0.1:8900/?token=KEY`;
+    const shown = 'http://127.0.0.1:8900/[cut]';
+    const refusal = `Request cannot be constructed from a URL that includes credentials: ${shown}`;
+    const attached = await runCli({}, ['--url', url, '--server-timeout-ms', '0']);
+    expect(attached.logged).toContain(`waiting for ${shown} (max 0ms)`);
+    expect(String(attached.thrown)).toBe(`Error: app URL never became reachable within 0ms: ${shown} (${refusal})`);
+    const started = await runCli({}, ['--url', url, '--server-timeout-ms', '0', '--start-server', 'sleep 5']);
+    expect(started.code).toBe(2);
+    expect(started.errors).toContain(`app URL never became reachable within 0ms: ${shown} (${refusal})`);
+    expectNoSecret([attached.logged, attached.errors, String(attached.thrown), started.logged, started.errors].join('\n'));
+  });
+
+  it.each(LOGIN_FORMS)('prints no login or query of --url %s that already answers', async (form) => {
+    const result = await withFetch(
+      async () => ({}),
+      () => runCli({}, ['--url', `${form}127.0.0.1:8900/?token=KEY`, '--start-server', 'exit 0']),
+    );
+    expect(result.code).toBe(2);
+    expect(result.errors).toContain('design-verify: http://127.0.0.1:8900/[cut] already answers');
+    expectNoSecret(result.logged + result.errors);
+  });
+
+  it.each(LOGIN_FORMS)('prints no login or query of --cdp-url %s in the errors of the attach', async (form) => {
+    const args = ['--url', 'http://127.0.0.1:8901/', '--cdp-url', `${form}127.0.0.1:8900/?token=KEY`];
+    const real = fetch;
+    const app = (cdp: (url: string) => Promise<unknown>) => async (url: string) =>
+      url === 'http://127.0.0.1:8901/' ? {} : cdp(url);
+    // The runtime itself refuses an address with a login and quotes it.
+    const quoted = await withFetch(app((url) => real(url, { method: 'PUT' })), () => runCli({}, args));
+    expect(String(quoted.thrown)).toBe(
+      'Error: Request cannot be constructed from a URL that includes credentials: http://127.0.0.1:8900/[cut]',
+    );
+    // An error can also quote the address the way `new URL()` writes it.
+    const written = await withFetch(
+      app(async (url) => { throw new TypeError(`no answer from ${new URL(url).href} at all`); }),
+      () => runCli({}, args),
+    );
+    expect(String(written.thrown)).toBe('Error: no answer from http://127.0.0.1:8900/[cut] at all');
+    const refused = await withFetch(app(async () => ({ ok: false, status: 403 })), () => runCli({}, args));
+    expect(String(refused.thrown)).toBe(
+      'Error: CDP endpoint refused new target: HTTP 403 from http://127.0.0.1:8900/[cut]',
+    );
+    for (const { logged, errors, thrown } of [quoted, written, refused]) expectNoSecret(logged + errors + String(thrown));
+  });
+
+  // The browser names the WebSocket address, so nothing refused it before.
+  it('prints words in place of a WebSocket address that cannot be read', async () => {
+    const attach = (webSocketDebuggerUrl: string, message: (url: string) => string) => {
+      vi.stubGlobal('WebSocket', class {
+        constructor(url: string) {
+          throw new SyntaxError(message(url));
+        }
+      });
+      return withFetch(
+        async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl }) }),
+        () => runCli({}, ['--url', 'http://127.0.0.1:8901/', '--cdp-url', 'http://127.0.0.1:8900']),
+      );
+    };
+    const unreadable = await attach('ws://u:MADE/UP@127.0.0.1:8900/?token=KEY', (url) => `cannot open ${url} now`);
+    expect(String(unreadable.thrown)).toBe(
+      'Error: CDP WebSocket failed to open: an address that cannot be read (cannot open an address that cannot be read now)',
+    );
+    const login = await attach('ws:/u:MADEUP@127.0.0.1:8900/?token=KEY', (url) => `cannot open ${url} now`);
+    expect(String(login.thrown)).toBe(
+      'Error: CDP WebSocket failed to open: ws://127.0.0.1:8900/[cut] (cannot open ws://127.0.0.1:8900/[cut] now)',
+    );
+  });
+
+  // `new URL()` cannot read these, so nothing could ever open them.
+  it.each(['--url', '--cdp-url'])('refuses an address %s cannot read, and does not print it', async (flag) => {
+    for (const value of ['http://u:MADE/UP@127.0.0.1:8900/', '127.0.0.1:8900/?token=KEY', 'http://', ...(flag === '--url' ? [''] : [])]) {
+      const result = await runCli({}, [flag, value, '--server-timeout-ms', '0']);
+      expect(result.code).toBe(2);
+      expect(result.errors).toMatch(new RegExp(`^design-verify: ${flag} is not an address that can be read`));
+      expect(result.logged).toBe('');
+      expectNoSecret(result.errors);
+    }
+    for (const value of [...LOGIN_FORMS, 'http://u:MADE/UP@'].map((form) => `${form}127.0.0.1:8900/?token=KEY`)) {
+      const joined = await runCli({}, [`${flag}=${value}`]);
+      expect(joined.code).toBe(2);
+      expect(joined.errors).toContain(`design-verify: unknown flag: ${flag}=`);
+      expectNoSecret(joined.errors);
+    }
+  });
+
+  it('takes the default and every documented form of both addresses', () => {
+    const shown = USAGE.match(/https?:\/\/[^\s)]+/g) ?? [];
+    expect(shown).toContain('http://127.0.0.1:9222');
+    for (const value of [...shown, DEFAULTS.url, 'http://localhost:5173', 'http://localhost:5791/']) {
+      expect(parseArgs(['--url', value, '--cdp-url', value]).errors).toEqual([]);
+    }
+    // An empty --cdp-url is the default: the run launches its own Chrome.
+    expect(parseArgs(['--cdp-url', '']).errors).toEqual([]);
+  });
+
+  it.each(['http://127.0.0.1:8900', 'http:/127.0.0.1:8900/app'])('prints the plain address %s as it was given', async (url) => {
+    const result = await withFetch(
+      async () => { throw new TypeError(`no answer from ${new URL(url).href}`); },
+      () => runCli({}, ['--url', url, '--server-timeout-ms', '0']),
+    );
+    expect(result.logged).toContain(`waiting for ${url} (max 0ms)`);
+    expect(String(result.thrown)).toBe(
+      `Error: app URL never became reachable within 0ms: ${url} (no answer from ${new URL(url).href})`,
+    );
+  });
+
   // Without --start-server, --url names the server to measure on purpose.
   it('measures the server on --url when no --start-server is given', async () => {    // The same listener refuses the DevTools call, so the run stops right
     // after the server step without any browser.

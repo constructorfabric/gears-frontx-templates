@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { withoutAddressSecrets, withoutLogins } from './cdp.mjs';
+import { shownAddress, withoutAddressSecrets, withoutLogins } from './cdp.mjs';
 import { SHELL_THEME_KEY, STUDIO_THEME_KEY } from './theme.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -84,7 +84,9 @@ export function parseArgs(argv) {
       continue;
     }
     if (!VALUE_FLAGS.has(flag)) {
-      errors.push(`unknown flag: ${withoutAddressSecrets(flag)}`);
+      // `--url=<address>` is no flag of the runner, but it holds its address.
+      const [, name, address] = /^(--url=|--cdp-url=)(.*)$/s.exec(flag) ?? [];
+      errors.push(`unknown flag: ${name ? name + shownAddress(address) : withoutAddressSecrets(flag)}`);
       continue;
     }
     const value = argv[i + 1];
@@ -93,6 +95,16 @@ export function parseArgs(argv) {
       continue;
     }
     i += 1;
+    // Neither the runtime nor the browser opens an address `new URL()` cannot
+    // read. The value is not named: what it holds cannot be told apart. An
+    // empty --cdp-url is the default, a Chrome of the run's own.
+    if ((flag === '--url' || (flag === '--cdp-url' && value !== '')) && !URL.canParse(value)) {
+      errors.push(
+        `${flag} is not an address that can be read: pass one like http://localhost:5173/, ` +
+          'with any "/", "?" or "#" of a login percent-encoded',
+      );
+      continue;
+    }
     switch (flag) {
       case '--routes':
         config.routes = value.split(',').map((r) => r.trim()).filter(Boolean);

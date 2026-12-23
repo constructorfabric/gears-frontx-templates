@@ -32,6 +32,8 @@ type Page = {
   refuseThemeReadAt?: number;
   /** The 0-based count of the setWidth command the browser refuses. */
   failWidthAt?: number;
+  /** The browser refuses the navigation and quotes its address, in the reply or as a command error. */
+  refuseNavigation?: 'reply' | 'error';
   /** The console errors the page prints at its load. */
   prints?: string | string[];
 };
@@ -482,6 +484,13 @@ describe('cli main: the state loop over a scripted page', () => {
             const page = read(calls.loads, 0, at());
             for (const line of [page.prints ?? []].flat()) this.say('error', line);
             this.say('log', '[design-defects] clean');
+          }
+          const refusal = method === 'Page.navigate' && params.url !== 'about:blank' && read(calls.loads, 0, at()).refuseNavigation;
+          if (refusal) {
+            const message = `cannot open ${params.url} or ${new URL(params.url).href} now`;
+            const answer = refusal === 'reply' ? { result: { errorText: message } } : { error: { code: -32000, message } };
+            this.onmessage?.({ data: JSON.stringify({ id, ...answer }) });
+            return;
           }
           const reply =
             method === 'Page.navigate' ? { frameId: 'F', loaderId: `L${id}` } : (rejected ?? result);
@@ -1463,6 +1472,34 @@ describe('cli main: the state loop over a scripted page', () => {
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
     }
+  });
+
+  // `new URL()` finds the login whatever stands between the scheme and it, so
+  // the report and the errors of a refused navigation carry none.
+  it.each(['http:/u:MADEUP@app/', 'http:u:MADEUP@app/', 'http:\\\\u:MADEUP@app/', 'http://u:MADEUP@app/'])(
+    'prints and stores no login of --url %s',
+    async (url) => {
+      const args = ['--routes', '/?screen=orders&token=KEY', '--widths', '1440'];
+      const sweep = (page: Page) => run(args, () => page, 'menu-item-orders', undefined, url);
+      const opened = await sweep({ mounted: 'orders' });
+      expect(opened.code).toBe(0);
+      expect(opened.report.baseUrl).toBe('http://app/');
+      const replied = await sweep({ mounted: null, refuseNavigation: 'reply' });
+      expect(replied.states[0].environmentError).toBe(
+        'CDP navigation to http://app/[cut] failed: cannot open http://app/[cut] or http://app/[cut] now',
+      );
+      const refused = await sweep({ mounted: null, refuseNavigation: 'error' });
+      expect(refused.states[0].environmentError).toContain('cannot open http://app/[cut] or http://app/[cut] now');
+      for (const { logged, raw } of [opened, replied, refused]) {
+        expect(logged + raw).not.toMatch(/\bu:|MADEUP|token|KEY/);
+      }
+    },
+  );
+
+  it('stores a plain --url as it was given', async () => {
+    const { report, logged } = await run(['--widths', '1440'], () => ({ mounted: 'orders' }), 'menu-item-orders', undefined, 'http://app:8900');
+    expect(report.baseUrl).toBe('http://app:8900');
+    expect(logged).toContain('waiting for http://app:8900 (max');
   });
 
   // A quoted value a page's own console line carries is the secret itself:
