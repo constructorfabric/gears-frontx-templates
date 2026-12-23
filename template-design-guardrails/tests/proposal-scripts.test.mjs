@@ -252,6 +252,17 @@ describe('survey-app.mjs', () => {
     expect(survey.survey(rail).chrome.phone, what).toBe('icon-rail');
   });
 
+  // The doc block of parseCssRules says what a block nested in a rule does, so a reader of the parser learns
+  // where the nested text goes without reading the body.
+  it('says in its doc block that a block nested in a rule styles another state or another element', () => {
+    const source = readFileSync(path.join(skill, 'scripts/survey-app.mjs'), 'utf8');
+    const at = source.indexOf('export function parseCssRules');
+    // The doc block is wrapped; the joins are undone before the sentences are read.
+    const doc = source.slice(source.lastIndexOf('/**', at), at).replaceAll('\n * ', ' ');
+    expect(doc).toContain('block nested in a rule styles another state or another element');
+    expect(doc).toContain("its declarations are not the rule's own and are dropped without a skip entry");
+  });
+
   // The scan of a file with a nested block in every rule stays linear in the file's length: the own text of a
   // rule is gathered in one pass, each character read once.
   it('reads a file of rules with nested blocks in linear time', () => {

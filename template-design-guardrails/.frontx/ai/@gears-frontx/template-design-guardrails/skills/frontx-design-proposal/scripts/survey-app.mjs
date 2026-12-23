@@ -771,7 +771,10 @@ const MAX_WIDTH_CONDITION = new RegExp(String.raw`^(?:(?:only\s+)?(?:screen|all)
  * smaller of the two widths, for a caller that needs the phone widths; every
  * other rule has no max. A rule
  * inside any other at-rule is not
- * kept and the file is read on. One pass:
+ * kept and the file is read on. A block nested in a rule styles another state
+ * or another element (&:hover, @starting-style): its declarations are not the
+ * rule's own and are dropped without a skip entry, and the rule keeps the text
+ * read directly in it, on either side of every block nested in it. One pass:
  * each open @media body is a frame with its own brace depth, start and
  * selector, so a body is read where it stands and never scanned again. A
  * semicolon ends an at-statement (@import, @charset, @layer a;, @namespace,
