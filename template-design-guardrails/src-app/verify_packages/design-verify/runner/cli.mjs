@@ -73,10 +73,14 @@ function joinUrl(base, route) {
  * already stands at that address, or at one that differs from it only by a
  * fragment - such a navigation is a same-document one in Chrome and loads
  * nothing, so the app would keep the page it booted without the theme the
- * runner seeded. A page is loaded this way twice per state, before and after
- * the theme seed, and to the same address both times: the router rewrites the
- * page's address once a screen opens or fails, so a reload would open
- * whatever screen the rewritten address names, not the one asked for.
+ * runner seeded. Each navigate of the two waits for its own commit
+ * (runner/cdp.mjs navigate): the reply only says the navigation started, and
+ * a command sent while the browser is still committing the blank page can
+ * lose its reply - chrome-headless-shell does that on every load. A page is
+ * loaded this way twice per state, before and after the theme seed, and to
+ * the same address both times: the router rewrites the page's address once a
+ * screen opens or fails, so a reload would open whatever screen the
+ * rewritten address names, not the one asked for.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {string} url the address as the person asked for it

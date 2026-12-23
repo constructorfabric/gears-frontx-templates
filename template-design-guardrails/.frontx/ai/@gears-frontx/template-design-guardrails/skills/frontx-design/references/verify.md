@@ -121,7 +121,12 @@ The one exit 2 that is not a relay-and-stop is the `--start-server` refusal
 above, when the address already answers: it carries its own remedy. The
 same exit code fires when a screenshot asked for with `--screenshots` could
 not be captured or written (listed as `SCREENSHOT <route> <theme> <width>px`):
-that screen is not verified until the capture succeeds.
+that screen is not verified until the capture succeeds. The runner waits for
+each page it opens to be committed by the browser (the reply to a navigation
+only says the navigation started, and chrome-headless-shell loses the next
+command's reply when it is sent during the commit); "the browser did not open
+the page within N ms" is such an exit 2, and it names a browser that never
+brought the page up, not a broken app.
 
 The shell logs the checker's status in dev; trust the lines:
 

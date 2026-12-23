@@ -248,13 +248,27 @@ describe('cli main: the state loop over a scripted page', () => {
         if (method === 'Runtime.evaluate') result = { result: { value: this.value(params.expression) } };
         if (method === 'Page.captureScreenshot') result = { data: '' };
         queueMicrotask(() => {
+          // The browser commits every navigation, the blank page's included,
+          // and names the load in the event and the reply; the event is sent
+          // before the reply here, as a browser that is already past the
+          // commit sends it.
+          if (method === 'Page.navigate') {
+            this.onmessage?.({
+              data: JSON.stringify({
+                method: 'Page.frameNavigated',
+                params: { frame: { frameId: 'F', loaderId: `L${id}` } },
+              }),
+            });
+          }
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
             const page = read(calls.loads, 0);
             if (page.prints) this.say('error', page.prints);
             this.say('log', '[design-defects] clean');
           }
-          this.onmessage?.({ data: JSON.stringify({ id, result }) });
+          const reply =
+            method === 'Page.navigate' ? { frameId: 'F', loaderId: `L${id}` } : result;
+          this.onmessage?.({ data: JSON.stringify({ id, result: reply }) });
         });
       }
     }

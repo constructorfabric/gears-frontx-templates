@@ -1889,6 +1889,96 @@ describe('CdpSession protocol handling', () => {
     expect(session.pending.size).toBe(0);
   });
 
+  // The reply to Page.navigate only says that the navigation started.
+  // chrome-headless-shell can start the blank page's commit before the next
+  // command arrives, and the reply to that command is then lost; the runner
+  // waits for the main frame to commit the navigation the reply named.
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('waits for the main frame to commit the navigation the reply started', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('about:blank');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { frameId: 'F', loaderId: 'L1' } });
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    ws.reply({ method: 'Page.frameNavigated', params: { frame: { frameId: 'F', loaderId: 'L1' } } });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('keeps a commit that arrived before the reply', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('about:blank');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ method: 'Page.frameNavigated', params: { frame: { frameId: 'F', loaderId: 'L1' } } });
+    ws.reply({ id: sent.id, result: { frameId: 'F', loaderId: 'L1' } });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('ends the wait only on a main-frame commit of the same load', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('about:blank');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { frameId: 'F', loaderId: 'L1' } });
+    // A child frame and another load say nothing about this navigation.
+    ws.reply({
+      method: 'Page.frameNavigated',
+      params: { frame: { frameId: 'child', parentId: 'F', loaderId: 'L1' } },
+    });
+    ws.reply({ method: 'Page.frameNavigated', params: { frame: { frameId: 'F', loaderId: 'L2' } } });
+    await flush();
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    ws.reply({ method: 'Page.frameNavigated', params: { frame: { frameId: 'F', loaderId: 'L1' } } });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('fails when the navigation never commits, naming the page and the time', async () => {
+    const session = new CdpSession('ws://fake', {
+      WebSocketImpl: FakeWebSocket as never,
+      commandTimeoutMs: 50,
+    });
+    await session.connect();
+    const ws = FakeWebSocket.instances.at(-1) as FakeWebSocket;
+    const pending = session.navigate('about:blank');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { frameId: 'F', loaderId: 'L1' } });
+    await expect(pending).rejects.toThrow('the browser did not open about:blank within 50ms');
+  });
+
+  it('ends the navigation wait when the connection is lost during it', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('about:blank');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { frameId: 'F', loaderId: 'L1' } });
+    ws.onclose?.();
+    await expect(pending).rejects.toThrow(/connection to the browser was lost/);
+  });
+
+  it('waits for nothing when the reply carries no loader id', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('http://x/#fragment');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { frameId: 'F' } });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('names the errorText of a navigation the browser refused', async () => {
+    const { session, ws } = await connected();
+    const pending = session.navigate('http://x/');
+    const sent = JSON.parse(ws.sent.at(-1) as string);
+    ws.reply({ id: sent.id, result: { errorText: 'ERR_NAME_NOT_RESOLVED' } });
+    await expect(pending).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
+  });
+
   it('collects console lines and waitForConsoleLine matches only from the given index', async () => {
     const { session, ws } = await connected();
     ws.reply({

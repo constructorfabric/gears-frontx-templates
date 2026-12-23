@@ -107,6 +107,21 @@ export class CdpSession {
      * @type {Error | null}
      */
     this.closed = null;
+    /**
+     * The loader ids whose main-frame navigation the browser has committed,
+     * from `Page.frameNavigated`. An event can arrive before the reply that
+     * names the same load, so what arrived is kept and a navigate that comes
+     * later finds its commit here.
+     * @type {Set<string>}
+     */
+    this.committedNavigations = new Set();
+    /**
+     * The navigations waiting for their commit: `{loaderId, timer, settle,
+     * reject}`. Bounded by each waiter's own timer, and ended at once when
+     * the session closes.
+     * @type {Set<{loaderId: string, timer: ReturnType<typeof setTimeout>, settle: Function, reject: Function}>}
+     */
+    this.navigationWaiters = new Set();
   }
 
   async connect() {
@@ -154,6 +169,22 @@ export class CdpSession {
       else resolve(msg.result);
       return;
     }
+    if (msg.method === 'Page.frameNavigated') {
+      // A navigation is committed when the main frame - a frame with no
+      // parentId - reports the loader id the navigation reply named. A child
+      // frame, or an event of another load, says nothing about the navigation
+      // the runner waits for.
+      const frame = msg.params?.frame;
+      if (frame && frame.parentId === undefined && typeof frame.loaderId === 'string' && frame.loaderId !== '') {
+        this.committedNavigations.add(frame.loaderId);
+        for (const waiter of [...this.navigationWaiters]) {
+          if (waiter.loaderId !== frame.loaderId) continue;
+          this.navigationWaiters.delete(waiter);
+          clearTimeout(waiter.timer);
+          waiter.settle();
+        }
+      }
+    }
     if (msg.method === 'Runtime.consoleAPICalled') {
       const text = (msg.params.args ?? [])
         .map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? a.type)))
@@ -197,6 +228,14 @@ export class CdpSession {
   markClosed(reason) {
     if (this.closed) return;
     this.closed = reason;
+    // A navigation wait the closing answers: its commit event can never
+    // arrive on a socket that is gone.
+    const waiters = [...this.navigationWaiters];
+    this.navigationWaiters.clear();
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(reason);
+    }
   }
 
   send(method, params = {}) {
@@ -240,9 +279,58 @@ export class CdpSession {
     return { value: result.result?.value };
   }
 
-  /** @param {string} url */
+  /**
+   * Navigate the page and wait until the main frame has committed that
+   * navigation: a `Page.frameNavigated` whose frame has no `parentId` and
+   * whose `loaderId` is the one the reply named. The reply only says that the
+   * navigation started, and chrome-headless-shell can be past the blank
+   * page's commit before the next command arrives, which loses the reply to
+   * that command - so the commit is what this waits for, not the reply. The
+   * commit event can arrive before the reply; what arrived is kept, so the
+   * order does not matter. A reply with no `loaderId` is a navigation within
+   * the document and has nothing to wait for; a reply with an `errorText` is
+   * an error that names it. The wait is bounded by the command timeout: a
+   * browser that never commits the page fails the run, it does not stall it.
+   *
+   * @param {string} url
+   */
   async navigate(url) {
-    await this.send('Page.navigate', { url });
+    const reply = await this.send('Page.navigate', { url });
+    if (reply?.errorText) {
+      throw new Error(
+        `CDP navigation to ${withoutAddressSecrets(url)} failed: ${withoutAddressSecrets(reply.errorText)}`,
+      );
+    }
+    const loaderId = reply?.loaderId;
+    if (typeof loaderId !== 'string' || loaderId === '') return;
+    if (this.committedNavigations.has(loaderId)) return;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.navigationWaiters.delete(waiter);
+        reject(
+          new Error(
+            `the browser did not open ${withoutAddressSecrets(url)} within ${this.commandTimeoutMs}ms: ` +
+              'the navigation the reply started was never committed',
+          ),
+        );
+      }, this.commandTimeoutMs);
+      timer.unref?.();
+      const waiter = {
+        loaderId,
+        timer,
+        settle: resolve,
+        reject,
+      };
+      this.navigationWaiters.add(waiter);
+      // The session can close between the reply and this registration: the
+      // closing above never saw the waiter, so the reason it kept is applied
+      // here.
+      if (this.closed) {
+        this.navigationWaiters.delete(waiter);
+        clearTimeout(timer);
+        reject(this.closed);
+      }
+    });
   }
 
   /** @param {number} width @param {number} [height] */
