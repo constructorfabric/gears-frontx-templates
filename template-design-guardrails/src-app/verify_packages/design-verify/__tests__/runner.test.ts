@@ -1315,6 +1315,25 @@ describe('report', () => {
     expect(diff.carriedOver).toBe(1);
   });
 
+  // A comma ends an `#id` part like any other selector boundary: a target
+  // that is a comma-joined selector list normalizes each part by the same
+  // rule, so two runs that differ only in the generated ids read as one
+  // finding.
+  it('ends an #id part at a comma of a joined selector list', () => {
+    expect(normalizeGeneratedIds('div#_r_1i_,div#_r_2i_')).toBe('div,div');
+    // Parts with no tag name before the `#` keep their prefix and suffix,
+    // the rule of the single-target case, now per part of the list.
+    expect(normalizeGeneratedIds('#radix-\\:r1\\:-trigger,#radix-\\:r1\\:-content')).toBe(
+      '#radix-<generated-id>-trigger,#radix-<generated-id>-content',
+    );
+    const meta = { baseUrl: 'u', themeKey: 'k' };
+    const run = (target: string) =>
+      buildReport(meta, [{ route: '/a', theme: 'light', width: 320, findings: [{ id: 'tiny-text', target, detail: 'd' }] }]);
+    const diff = diffReports(run('div#_r_1i_,div#_r_2i_'), run('div,div'));
+    expect(diff.new).toEqual([]);
+    expect(diff.carriedOver).toBe(1);
+  });
+
   // An axe target keeps its id: axe writes its own selector, whose `#id`
   // carries no tag name before it, so the placeholder takes the token's
   // place and the prefix and suffix around it stay. Two ids that differ

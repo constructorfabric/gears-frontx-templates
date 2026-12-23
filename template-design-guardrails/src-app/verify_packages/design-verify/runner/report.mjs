@@ -226,9 +226,11 @@ const GENERATED_ID_PLACEHOLDER = '<generated-id>';
 // own checker (an axe selector); it keeps its prefix and suffix around the
 // placeholder, so two ids that differ outside the generated token stay two
 // different targets and a violation moved from one element to the other is
-// not read as carried over. The part is matched first and tested after, so
+// not read as carried over. A part ends at a selector boundary, a comma
+// included, so every part of a comma-joined selector list is judged by the
+// same rule. The part is matched first and tested after, so
 // the scan stays linear in the length of the target.
-const HASH_ID_PART = /#(?:[\w:-]|\\:)+(?=[.\s>+~[:]|$)/g;
+const HASH_ID_PART = /#(?:[\w:-]|\\:)+(?=[.\s>+~[:,]|$)/g;
 const ID_NAME_CHARACTER = /[A-Za-z0-9_-]/;
 /** A tag name starts at the target's start or after one of these. */
 const TAG_BOUNDARY = /[\s>+~,]/;
