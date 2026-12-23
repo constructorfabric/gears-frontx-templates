@@ -171,7 +171,9 @@ describe('cli main: the state loop over a scripted page', () => {
     testId: string | null = 'menu-item-orders',
     clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
     baseUrl = 'http://app/',
+    sweep: Array<{ id: string }> = [],
   ) {
+    const SWEEP = sweep;
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-'));
     dirs.push(out);
     const calls = {
@@ -223,7 +225,7 @@ describe('cli main: the state loop over a scripted page', () => {
           // the next one.
           const swept = read(calls.loads, width, at());
           if (swept.sweepError) this.say('error', swept.sweepError);
-          return swept.sweepFindings ?? [];
+          return swept.sweepFindings ?? SWEEP;
         }
         if (expression.includes('data-mfe-screen-container')) {
           calls.reads += 1;
@@ -1180,6 +1182,52 @@ describe('cli main: the state loop over a scripted page', () => {
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
     }
+  });
+
+  // A waiver for one of two routes that clean to the same label covers that
+  // route's own state, never the other's: the run hands the matcher the route
+  // as given behind each label, in memory only, and the entry written in the
+  // shared cleaned form stays the first state's entry. Each finding is waived
+  // by the entry of its own route.
+  it('covers each of two like-labelled routes by its own waiver over the real loop', async () => {
+    const waiverDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-waivers-'));
+    dirs.push(waiverDir);
+    const waiversPath = path.join(waiverDir, 'design-waivers.json');
+    fs.writeFileSync(
+      waiversPath,
+      JSON.stringify({
+        waivers: [
+          { gate: 'LAY-005', screen: { route: '/?screen=orders&tab=a' }, reason: 'First tab on purpose.' },
+          { gate: 'LAY-005', screen: { route: '/?screen=orders&tab=b' }, reason: 'Second tab on purpose.' },
+        ],
+      }),
+    );
+    const { code, states, raw } = await run(
+      [
+        '--routes', '/?screen=orders&tab=a,/?screen=orders&tab=b', '--widths', '1440',
+        '--waivers', waiversPath,
+      ],
+      () => ({ mounted: 'orders' }),
+      'menu-item-orders',
+      'http://app/',
+      [{ id: 'control-height-mismatch' }],
+    );
+    expect(code).toBe(0);
+    expect(states.map((s: { route: string }) => s.route)).toEqual(['/?screen=orders', '/?screen=orders (2)']);
+    const stateOf = (route: string) =>
+      states.find((s: { route: string }) => s.route === route) as {
+        findings?: Array<{ id: string }>;
+        waived?: Array<{ id: string }>;
+        gate?: string;
+      };
+    expect(stateOf('/?screen=orders')?.waived?.map((w) => w.id)).toEqual(['control-height-mismatch']);
+    expect(stateOf('/?screen=orders (2)')?.waived?.map((w) => w.id)).toEqual(['control-height-mismatch']);
+    expect(stateOf('/?screen=orders')?.findings).toEqual([]);
+    expect(stateOf('/?screen=orders (2)')?.findings).toEqual([]);
+    const section = JSON.parse(raw).waivers;
+    expect(section.applied).toBe(2);
+    expect(section.unused).toEqual([]);
+    expect(section.notApplicable).toEqual([]);
   });
 
   // A findings.json written before the labels, with the route's full query,
