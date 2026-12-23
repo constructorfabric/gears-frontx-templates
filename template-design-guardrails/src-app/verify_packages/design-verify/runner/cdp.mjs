@@ -112,7 +112,7 @@ export class CdpSession {
     this.ws = new this.WebSocketImpl(this.wsUrl);
     await new Promise((resolve, reject) => {
       this.ws.onopen = resolve;
-      this.ws.onerror = () => reject(new Error(`CDP WebSocket failed to open: ${this.wsUrl}`));
+      this.ws.onerror = () => reject(new Error(`CDP WebSocket failed to open: ${withoutAddressSecrets(this.wsUrl)}`));
     });
     this.ws.onmessage = (event) => this.handleMessage(String(event.data));
     // A socket that dies mid-command must not leave navigate()/evaluate()/
@@ -121,11 +121,11 @@ export class CdpSession {
     // wait treats a failed page read as waiting) must be able to tell a
     // lost connection from a page that answered badly.
     this.ws.onerror = () => {
-      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket error: ${this.wsUrl})`));
+      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket error: ${withoutAddressSecrets(this.wsUrl)})`));
       this.rejectPending(this.closed);
     };
     this.ws.onclose = () => {
-      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket closed: ${this.wsUrl})`));
+      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket closed: ${withoutAddressSecrets(this.wsUrl)})`));
       this.rejectPending(this.closed);
     };
     await this.send('Runtime.enable');

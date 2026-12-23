@@ -1695,6 +1695,31 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('https://h.test/@scope/a.js')).toBe('https://h.test/@scope/a.js');
   });
 
+  // The DevTools address of a remote browser can carry a token of its own,
+  // and the connection errors name it: they are cut by the same rule as the
+  // page's lines, or the token reaches findings.json with the reason.
+  it('cuts the browser address in the connection errors', async () => {
+    const session = new CdpSession('ws://u:p@h.test/devtools/agent?token=SECRET', {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const opening = session.connect();
+    const ws = FakeWebSocket.instances.at(-1) as FakeWebSocket;
+    ws.onopen = null;
+    ws.onerror?.();
+    await expect(opening).rejects.toThrow('CDP WebSocket failed to open: ws://h.test/devtools/agent');
+
+    const liveSession = new CdpSession('ws://u:p@h.test/devtools/agent?token=SECRET', {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    await liveSession.connect();
+    const live = { session: liveSession, ws: FakeWebSocket.instances.at(-1) as FakeWebSocket };
+    live.ws.onclose?.();
+    expect(live.session.closed?.message).toBe(
+      'connection to the browser was lost (CDP WebSocket closed: ws://h.test/devtools/agent)',
+    );
+    await expect(live.session.evaluate('1')).rejects.toThrow(/connection to the browser was lost/);
+  });
+
   it('rejects in-flight commands when the socket closes or the session is closed', async () => {
     const { session, ws } = await connected();
     const navigating = session.navigate('http://x/');
