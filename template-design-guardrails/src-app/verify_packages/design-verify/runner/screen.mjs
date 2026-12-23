@@ -433,6 +433,18 @@ export function screenVerdict(read, request, wait = {}) {
   if (read.bootFallback != null) {
     return { status: 'failed', message: `the app did not start: "${read.bootFallback}"` };
   }
+  // The person said this project's pages have no screen container on
+  // purpose. A page load that has one - this read, or an earlier read of the
+  // same load - is not what the word describes, so the call is wrong: the
+  // state fails at once, for every kind of request, and the flag has to be
+  // dropped. A failure mark and a visible boot fallback are named first, as
+  // they would be without the flag.
+  if (wait.noShell === true && (read.container || wait.containerSeen === true)) {
+    return {
+      status: 'failed',
+      message: 'this page has the shell\'s screen container, so --no-shell does not apply to it: drop the flag',
+    };
+  }
   // The mounted screen still shows only its loading placeholder, or is
   // mounted and shows nothing: nothing on it can be measured yet, so what
   // would open holds instead, and the wait's deadline names that screen.

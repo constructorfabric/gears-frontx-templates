@@ -3038,6 +3038,55 @@ describe('screen state', () => {
       ).toEqual({ status: 'open' });
     });
 
+    // --no-shell is the person's word that this project's pages have no
+    // screen container on purpose. A page load that has one is not what the
+    // word describes, so the call is wrong: the state fails at once, for
+    // every kind of request, and the message says to drop the flag.
+    it('fails at once when --no-shell is given and the page has the container', () => {
+      const request = screenRequest('/?screen=orders');
+      const message =
+        'this page has the shell\'s screen container, so --no-shell does not apply to it: drop the flag';
+      expect(screenVerdict(read({ mounted: 'orders', search: '?screen=orders' }), request, { noShell: true })).toEqual({
+        status: 'failed',
+        message,
+      });
+      // A container an earlier read of the same page load saw is enough.
+      expect(screenVerdict(read({}), request, { noShell: true, containerSeen: true })).toEqual({
+        status: 'failed',
+        message,
+      });
+      // Every kind of request: a root address, a menu item with an id, and
+      // one the click found no element for.
+      expect(screenVerdict(read({}), screenRequest('/'), { noShell: true })).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict(read({}), menuRequest('orders'), { noShell: true })).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict(read({}), menuRequest(null, 'Profile'), { noShell: true })).toEqual({
+        status: 'failed',
+        message,
+      });
+    });
+
+    it('names a screen failure mark and a visible boot fallback before the --no-shell refusal', () => {
+      const request = screenRequest('/?screen=orders');
+      const marked = read({
+        failed: { extensionId: 'orders', stage: 'bootstrap', message: 'the mark' },
+        consoleLines: [],
+      });
+      expect(screenVerdict(marked, request, { noShell: true })).toEqual({
+        status: 'failed',
+        message: 'screen failed to load (bootstrap, orders): the mark',
+      });
+      expect(screenVerdict(read({ bootFallback: 'This page could not be loaded.' }), request, { noShell: true })).toEqual({
+        status: 'failed',
+        message: 'the app did not start: "This page could not be loaded."',
+      });
+    });
+
     // A mounted screen whose whole content still reports busy is not shown
     // yet: the wait holds for every kind of request, and the wait's deadline
     // names that screen instead of a bare timeout.
@@ -3519,6 +3568,33 @@ describe('the sweep checks a width runs on the loaded page', () => {
     expect(verdict).toEqual({
       status: 'failed',
       message: 'screen "orders" is mounted and shows nothing after 1000ms',
+    });
+  });
+
+  // --no-shell measures a page that has no screen container on purpose. A
+  // container the page draws anyway - at once, or later than the grace, at
+  // another width of the same page - is not what the word describes: the
+  // wait fails at once and names the wrong call.
+  it('fails a --no-shell wait whose page draws the container anyway', async () => {
+    vi.useFakeTimers();
+    const bare = { container: false, failed: null, mounted: null, search: '?screen=orders', anyShadowRoot: false };
+    const withContainer = {
+      container: true, failed: null, mounted: null, search: '?screen=orders', anyShadowRoot: true,
+    };
+    const reads = [bare, withContainer];
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: reads.length > 1 ? reads.shift() : reads[0] }),
+    };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, request, { timeoutMs: 60_000, noShell: true }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'this page has the shell\'s screen container, so --no-shell does not apply to it: drop the flag',
     });
   });
 

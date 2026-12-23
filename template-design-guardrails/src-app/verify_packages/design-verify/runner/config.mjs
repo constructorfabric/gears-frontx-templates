@@ -240,8 +240,12 @@ Usage: node runner/cli.mjs [flags]
                             container on purpose: an address without a screen
                             name is measured as it is once the wait has sat
                             out the grace, even when the page carries the
-                            shell's boot fallback markup. Everything else is
-                            judged as without the flag
+                            shell's boot fallback markup. It silences nothing
+                            else: a visible boot fallback and a screen's own
+                            failure mark still fail, and a page that has the
+                            shell's screen container - this read, or an
+                            earlier read of the same load - fails at once
+                            with the remedy to drop the flag
   --baseline <file>         Compare against a prior findings.json: the report
                             and summary split findings into new, resolved, and
                             carried-over relative to it. With

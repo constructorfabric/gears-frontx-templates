@@ -173,9 +173,15 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   normal rules. One that never draws the container is a failure at the
   deadline of the wait: it belongs to this shell, and a page of this shell is
   never read as a project without one. Only `--no-shell` changes that: pass
-  it when this project's pages have no screen container on purpose, and an
-  address without a screen name is measured as it is once the wait has sat
-  out the grace (5 s, at most the wait's deadline).
+  it when this project's pages have no screen container on purpose (the
+  project removed the shell's screen container by design), and an address
+  without a screen name is measured as it is once the wait has sat out the
+  grace (5 s, at most the wait's deadline). The flag silences nothing else:
+  a visible boot fallback and a screen's own failure mark still fail and are
+  named first, and a page that has the shell's screen container - the read
+  that saw it, or an earlier read of the same page load - fails at once
+  (exit 2) with the message that `--no-shell` does not apply to that page
+  and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
   inputs: an address with a login or a query in `--url` or `--routes`, and a
   query in `--cdp-url`, is cut to its path everywhere the runner names it

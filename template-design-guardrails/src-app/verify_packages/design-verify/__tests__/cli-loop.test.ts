@@ -1134,6 +1134,26 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[0].appliedTheme).toBeUndefined();
   });
 
+  // --no-shell is the person's word that this project's pages have no screen
+  // container on purpose. The fake page has one (every read answers
+  // container: true), so the flag does not apply to it: the state is an
+  // environment failure at once, for a menu click the same as for an
+  // address, and the message says to drop the flag.
+  it('fails a --no-shell run whose page has the shell container', async () => {
+    const message =
+      'this page has the shell\'s screen container, so --no-shell does not apply to it: drop the flag';
+    const routed = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440', '--no-shell'],
+      () => ({ mounted: 'orders' }),
+    );
+    expect(routed.code).toBe(2);
+    expect(routed.calls.sweeps).toEqual([]);
+    expect(routed.states[0].environmentError).toBe(message);
+    const menu = await run(['--menu', 'Orders', '--widths', '1440', '--no-shell'], () => ({ mounted: 'orders' }));
+    expect(menu.code).toBe(2);
+    expect(menu.states[0].environmentError).toBe(message);
+  });
+
   // The record is stored as the page gave it, and JSON.stringify escapes
   // only U+0000 to U+001F: a C1 character (U+007F to U+009F) in a page error
   // would reach findings.json raw, and a terminal that accepts 8-bit
