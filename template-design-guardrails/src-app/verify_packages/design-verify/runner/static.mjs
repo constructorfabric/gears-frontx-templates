@@ -778,6 +778,19 @@ function closedString(text, start, end) {
 }
 
 /**
+ * Whether the url token from start to end is closed by its final `)`: a `)`
+ * after an odd run of backslashes is an escaped one (`url(foo\)`) and the
+ * token the tokenizer read to the end of the text stays unclosed, though it
+ * ends in a `)` all the same.
+ */
+function closedUrl(text, start, end) {
+  if (text.charCodeAt(end - 1) !== 0x29 /* ) */) return false;
+  let slashes = 0;
+  for (let i = end - 2; i >= start && text.charCodeAt(i) === 0x5c /* \ */; i -= 1) slashes += 1;
+  return slashes % 2 === 0;
+}
+
+/**
  * What a bad url token that swallowed something of the file says, or null
  * when it swallowed nothing: one that never reaches its `)` took the rest of
  * the text into itself (`unclosed url`); one that ends in its own `)` while
@@ -840,8 +853,8 @@ function firstNeverClosed(text) {
     const closedBy = CLOSED_BY.get(type);
     if (closedBy && open.at(-1)?.bracket === closedBy) open.pop();
     if (type === TOKEN_TYPE.Url) {
-      // A url token the tokenizer accepted ends at its `)`.
-      if (text.charCodeAt(end - 1) !== 0x29 /* ) */ && tail === undefined) tail = { offset: start, message: 'unclosed url' };
+      // A url token the tokenizer accepted ends at its unescaped `)`.
+      if (!closedUrl(text, start, end) && tail === undefined) tail = { offset: start, message: 'unclosed url' };
     } else if (type === TOKEN_TYPE.BadUrl) {
       const message = badUrlMessage(text, start, end);
       if (tail === undefined && message !== null) tail = { offset: start, message };
@@ -857,12 +870,12 @@ function firstNeverClosed(text) {
 }
 
 /**
- * The first comment or string token a stylesheet never closes, outside the
- * at-rule preludes their own scan read: a comment or a string inside a
- * prelude is that prelude's construct. Brackets are not this scan's defect -
- * at the top level they are the rules' own blocks - and an unclosed comment
- * or string takes the whole rest of the file into one token, so at most one
- * is found.
+ * The first comment, string or url token a stylesheet never closes, outside
+ * the at-rule preludes their own scan read: a comment, a string or a url
+ * inside a prelude is that prelude's construct. Brackets are not this scan's
+ * defect - at the top level they are the rules' own blocks - and an unclosed
+ * comment, string or url takes the whole rest of the file into one token, so
+ * at most one is found.
  *
  * @param {string} text the whole stylesheet
  * @param {Array<[number, number]>} preludes the file offsets of the raw
@@ -878,7 +891,9 @@ function unclosedTokenOutside(text, preludes) {
         ? 'unclosed comment'
         : type === TOKEN_TYPE.String && !closedString(text, start, end)
           ? 'unclosed string'
-          : null;
+          : type === TOKEN_TYPE.Url && !closedUrl(text, start, end)
+            ? 'unclosed url'
+            : null;
     if (message === null) return;
     if (preludes.some(([from, to]) => start >= from && start < to)) return;
     found = { offset: start, message };
@@ -939,14 +954,15 @@ function valueAtRuleAsWritten(rule) {
  * The parse errors carry what css-tree reports as it parses, and what this
  * read refuses on its own: an at-rule prelude with a bracket, a bad url that
  * swallowed something of the file, a comment or a string never closed, a
- * comment or string never closed outside a prelude, and a `@value` definition
- * whose value is no CSS value. Each of the first five takes the whole rest
- * of the file into one raw token, so nothing after it is read - a stylesheet
- * not read to its end is not clean. A definition that holds no CSS value - a
- * selector, a media condition, a value with `!important`, or a value a lost
- * `;` glued the next at-rule or rule to - is one parse error at the place of
- * the at-rule and the run ends with exit code 2; the file after it is read
- * whole. Nothing after the first never-closed construct is read, so
+ * comment, a string or a url never closed outside a prelude, and a `@value`
+ * definition whose value is no CSS value. Each of the first five takes the
+ * whole rest of the file into one raw token, so nothing after it is read - a
+ * stylesheet not read to its end is not clean. A definition that holds no CSS
+ * value - a selector, a media condition, a value with `!important`, or a
+ * value a lost `;` glued the next at-rule or rule to - is one parse error at
+ * the place of the at-rule and the run ends with exit code 2; the file after
+ * it is read whole. Nothing after the first never-closed construct is read,
+ * so
  * no css-tree error from inside the unread part reports; an error that stands
  * before that place stays.
  */
@@ -1062,9 +1078,9 @@ export function checkCss(ctx, text, file, useSites) {
       }
     },
   });
-  // A comment or a string never closed outside every prelude is the same kind
-  // of unread file: the whole rest of the stylesheet sits inside that one
-  // token, so nothing after it is read either.
+  // A comment, a string or a url never closed outside every prelude is the
+  // same kind of unread file: the whole rest of the stylesheet sits inside
+  // that one token, so nothing after it is read either.
   const unclosed = unclosedTokenOutside(text, preludes);
   if (unclosed) unreadAt(unclosed.offset, unclosed.message);
   // The unread part begins where the first construct never closed opens:

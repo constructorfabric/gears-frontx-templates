@@ -1301,6 +1301,52 @@ describe('a string that is never closed', () => {
   });
 });
 
+// A url token in a declaration is read by the whole file's own scan, not by a
+// prelude scan: one that never reaches its `)` takes the rest of the file into
+// itself, so everything after it is unread, like a comment or a string that
+// never closes. A `)` after an odd run of backslashes is an escaped one and
+// closes nothing. Every url below stands in a declaration, outside a prelude.
+describe('a url in a declaration that is never closed', () => {
+  it.each([
+    // No white space up to the end of the file: the token runs to the end and
+    // the rule `.b` after it is inside it, unread.
+    [
+      'a url that takes the rest of the file',
+      '.a{background:url(foo;}.b{color:#fff;margin:7px}',
+      'src/Broken.module.css:1:15: unclosed url',
+    ],
+    // The `)` at the end is escaped, so the token runs to the end of the file
+    // and never closes, like a plain unclosed one.
+    [
+      'a url whose last ) an odd run of backslashes escapes',
+      '.a{background:url(foo\\)}',
+      'src/Broken.module.css:1:15: unclosed url',
+    ],
+  ])('reports %s, at the url', async (_what, css, entry) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(2);
+  });
+
+  // A url with its close is no defect, whatever it holds: the rules after it
+  // are read.
+  it.each([
+    ['a plain url', '.a{background:url(foo.png)}'],
+    ['a data url with ; and , inside', '.a{background:url(data:image/svg+xml;a,b)}'],
+    ['a url with an escaped character inside', '.a{background:url(a\\ b.png)}'],
+    ['a url with an escaped ) inside', '.a{background:url(foo\\).png)}'],
+    ['an empty url', '.a{background:url()}'],
+    ['a quoted url', '.a{background:url("x;y,z")}'],
+    ['a url that ends the file with its )', '.a{background:url(foo.png)}'],
+  ])('reads %s clean', async (_what, css) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(0);
+  });
+});
+
 // The end of the file is where a construct the scan never closes shows, and
 // where a construct with its close must be read as closed: a comment closed
 // by its own four marks, a quote an even run of backslashes does not escape.
