@@ -178,6 +178,75 @@ describe('applyWaivers and the report section', () => {
     expect(coversRendered('route')(full, { route: '/?screen=orders (2)' })).toBe(false);
   });
 
+  // Two routes that clean to the same label stay two states (` (2)`), and a
+  // waiver for the second must cover the second's state, never the first's:
+  // the cleaned form of its value names both routes alike, so it counts only
+  // when one single route of the run has it. The route as given decides, and
+  // it is never stored or printed - the matcher reads it from the map the run
+  // hands it.
+  it('covers each of two routes that clean alike by its own waiver, and no other', () => {
+    const routes = new Map([
+      ['/?screen=orders', '/?screen=orders&tab=a'],
+      ['/?screen=orders (2)', '/?screen=orders&tab=b'],
+    ]);
+    const [first, second, clean, stray] = parse([
+      entry({ screen: { route: '/?screen=orders&tab=a' } }),
+      entry({ screen: { route: '/?screen=orders&tab=b' } }),
+      entry({ screen: { route: '/?screen=orders' } }),
+      entry({ screen: { route: '/?screen=orders&tab=c' } }),
+    ]);
+    const state1 = { route: '/?screen=orders' };
+    const state2 = { route: '/?screen=orders (2)' };
+    expect(coversRendered('route', routes)(first, state1)).toBe(true);
+    expect(coversRendered('route', routes)(first, state2)).toBe(false);
+    expect(coversRendered('route', routes)(second, state2)).toBe(true);
+    expect(coversRendered('route', routes)(second, state1)).toBe(false);
+    // An entry written in the shared cleaned form is the label of the first
+    // state and stays its entry alone.
+    expect(coversRendered('route', routes)(clean, state1)).toBe(true);
+    expect(coversRendered('route', routes)(clean, state2)).toBe(false);
+    // A route the run was not asked for covers nothing.
+    expect(coversRendered('route', routes)(stray, state1)).toBe(false);
+    expect(coversRendered('route', routes)(stray, state2)).toBe(false);
+  });
+
+  // The same rule decides the messages about waivers that were not exercised:
+  // an entry for one of two routes that clean alike is exercised or asked for
+  // only through its own route, and a route the run never asked for says so.
+  it('judges the not-exercised messages of routes that clean alike by their own routes', () => {
+    const routes = new Map([
+      ['/?screen=orders', '/?screen=orders&tab=a'],
+      ['/?screen=orders (2)', '/?screen=orders&tab=b'],
+    ]);
+    const [first, second, never] = parse([
+      entry({ gate: 'LAY-005', screen: { route: '/?screen=orders&tab=a' }, reason: 'Measured.' }),
+      entry({ gate: 'LAY-005', screen: { route: '/?screen=orders&tab=b' }, reason: 'Asked for, never measured.' }),
+      entry({ gate: 'LAY-005', screen: { route: '/?screen=orders&tab=c' }, reason: 'Never asked for.' }),
+    ]);
+    const report = (exercised: string[], requested: string[]) =>
+      waiverReport(
+        { file: 'design-waivers.json', waivers: [first, second, never] },
+        { mode: 'route', gates: ['LAY-005'], exercised, requested, routes },
+      );
+    // The first route measured, the second asked for and never measured: its
+    // entry says so, and the entry for the route the run never asked for says
+    // what would ask for it.
+    const section = report(['/?screen=orders'], ['/?screen=orders', '/?screen=orders (2)']);
+    expect(section?.unused.map((w) => w.index)).toEqual([0]);
+    expect(section?.notApplicable.map((w) => [w.index, w.needs])).toEqual([
+      [1, 'needs a measured state of /?screen=orders&tab=b; each one had an environment failure'],
+      [2, 'needs --routes /?screen=orders&tab=c'],
+    ]);
+    // Both routes measured: the second's entry is exercised through its own
+    // route, never through the label the two share.
+    const measured = report(['/?screen=orders', '/?screen=orders (2)'], [
+      '/?screen=orders',
+      '/?screen=orders (2)',
+    ]);
+    expect(measured?.unused.map((w) => w.index)).toEqual([0, 1]);
+    expect(measured?.notApplicable.map((w) => w.index)).toEqual([2]);
+  });
+
   it('reports a render entry whose screen key cannot apply to the run mode, never as unused', () => {
     const waivers = parse([
       entry({ gate: 'LAY-005', screen: { route: '/?screen=orders' } }),

@@ -156,6 +156,46 @@ export function coversSource(waiver, finding) {
 }
 
 /**
+ * The label a route of the run was given, with a ` (2)`-style suffix taken
+ * off: `expandMatrix` (runner/config.mjs) suffixes the labels of routes that
+ * clean alike, while what a waiver's value cleans to is the unsuffixed form.
+ *
+ * @param {string} label
+ * @returns {string}
+ */
+const labelBase = (label) => label.replace(/ \(\d+\)$/, '');
+
+/**
+ * What a waiver entry's value covers, as the labels it may name: the value
+ * itself, the label of a route whose address as given is exactly the value,
+ * and - only when one single route of the run cleans to it - the value's
+ * cleaned form. Two routes that clean alike are told apart by their labels
+ * (` (2)`), so a cleaned value naming the shape they share would cover the
+ * wrong state and counts for neither.
+ *
+ * @param {string} value the entry's `screen.route` (or `screen.menu`) value
+ * @param {Map<string, string> | undefined} routes the run's labels with the
+ *   route each was given as; the given route is never stored or printed
+ * @returns {Set<string>} the labels the value names, value included
+ */
+function coveredLabels(value, routes) {
+  const labels = new Set([value]);
+  if (routes === undefined) {
+    // No map of the run's routes (a unit test, or menu mode, whose labels are
+    // no addresses): the value's own cleaned form is all that can be told.
+    labels.add(withoutAddressSecrets(value));
+    return labels;
+  }
+  for (const [label, given] of routes) {
+    if (given === value) labels.add(label);
+  }
+  const cleaned = withoutAddressSecrets(value);
+  const alike = [...routes.keys()].filter((label) => labelBase(label) === cleaned);
+  if (alike.length === 1) labels.add(alike[0]);
+  return labels;
+}
+
+/**
  * The render runner's screen selector: the exact `--routes` entry, or the
  * exact `--menu` label in menu mode. An entry with both keys matches in
  * either mode.
@@ -163,15 +203,18 @@ export function coversSource(waiver, finding) {
  * The state carries the route's cleaned label (runner/config.mjs), while a
  * waiver file may hold the route as it was given: an entry matches either
  * form, so a token added to `--routes` after the entry was written does not
- * drop the waiver.
+ * drop the waiver. Which labels a value names is the one rule
+ * (`coveredLabels`), the same the not-exercised messages are decided by.
  *
  * @param {'route' | 'menu'} mode
+ * @param {Map<string, string>} [routes] the run's labels with the route each
+ *   was given as (route mode); the given route is never stored or printed
  */
-export function coversRendered(mode) {
+export function coversRendered(mode, routes) {
   return (waiver, state) => {
     const value = waiver.screen[mode];
     if (value === undefined) return false;
-    return value === state.route || withoutAddressSecrets(value) === state.route;
+    return coveredLabels(value, routes).has(state.route);
   };
 }
 
@@ -182,11 +225,13 @@ export function coversRendered(mode) {
  * state of the exact route or menu label (render runner).
  *
  * @param {Waiver} waiver
- * @param {{mode: 'source' | 'route' | 'menu', exercised: Set<string>, requested?: Set<string>}} run
+ * @param {{mode: 'source' | 'route' | 'menu', exercised: Set<string>, requested?: Set<string>,
+ *   routes?: Map<string, string>}} run
  *   `exercised`: the files read, or the routes or menu labels with a measured
- *   state; `requested`: the routes or menu labels the run was asked to sweep
+ *   state; `requested`: the routes or menu labels the run was asked to sweep;
+ *   `routes`: the run's labels with the route each was given as (route mode)
  */
-export function unexercised(waiver, { mode, exercised, requested }) {
+export function unexercised(waiver, { mode, exercised, requested, routes }) {
   const value = waiver.screen[mode];
   if (value === undefined) {
     if (mode === 'source') return 'needs screen.source';
@@ -200,8 +245,9 @@ export function unexercised(waiver, { mode, exercised, requested }) {
       : `needs a file matching ${value} under --src; none of the files read matches`;
   }
   // The run exercises and asks for labels; the entry may hold the route as it
-  // was given. Either form counts.
-  const forms = new Set([value, withoutAddressSecrets(value)]);
+  // was given. The labels the value names are the one rule the coverage is
+  // decided by (coveredLabels).
+  const forms = coveredLabels(value, routes);
   if ([...forms].some((form) => exercised.has(form))) return undefined;
   if (requested && [...forms].some((form) => requested.has(form))) {
     return `needs a measured state of ${value}; each one had an environment failure`;
@@ -225,15 +271,22 @@ export function unexercised(waiver, { mode, exercised, requested }) {
  *
  * @param {{file?: string, waivers: Waiver[]}} loaded
  * @param {{mode: 'source' | 'route' | 'menu', gates: Iterable<string>,
- *   exercised: Iterable<string>, requested?: Iterable<string>}} runner
+ *   exercised: Iterable<string>, requested?: Iterable<string>,
+ *   routes?: Map<string, string>}} runner
  *   the screen key this run matches, every gate the runner can report (from
  *   its rules data), and the screens the run exercised and was asked for
- *   (see unexercised)
+ *   (see unexercised); `routes`: the run's labels with the route each was
+ *   given as (route mode), in memory only
  */
-export function waiverReport(loaded, { mode, gates, exercised, requested }) {
+export function waiverReport(loaded, { mode, gates, exercised, requested, routes }) {
   if (!loaded.file) return undefined;
   const reported = new Set(gates);
-  const run = { mode, exercised: new Set(exercised), ...(requested ? { requested: new Set(requested) } : {}) };
+  const run = {
+    mode,
+    exercised: new Set(exercised),
+    ...(requested ? { requested: new Set(requested) } : {}),
+    ...(routes ? { routes } : {}),
+  };
   const describe = (w) => ({
     index: w.index,
     gate: w.gate,

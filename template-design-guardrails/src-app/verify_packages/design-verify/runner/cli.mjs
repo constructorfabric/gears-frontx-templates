@@ -391,6 +391,7 @@ export async function main(argv = process.argv.slice(2)) {
   const root = projectRoot();
   const config = resolvePaths(parsed.config, root);
   const mode = config.menus.length > 0 ? 'menu' : 'route';
+  const menuMode = mode === 'menu';
   // The base address as it is printed and stored: a login or a query the
   // person passed in `--url` is cut by the one cutter (runner/cdp.mjs). The
   // navigation itself keeps the address as given.
@@ -427,7 +428,13 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`design-verify: ${error.message}`);
     return 2;
   }
-  const coversState = coversRendered(mode);
+  // The matrix decides the labels (runner/config.mjs) and holds the route
+  // as given: the map below hands the matcher the given route behind each
+  // label, in memory only - the report, the findings.json and the
+  // screenshots carry the label alone.
+  const matrix = expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes });
+  const givenByLabel = menuMode ? undefined : new Map(matrix.map((state) => [state.label, state.route]));
+  const coversState = coversRendered(mode, givenByLabel);
   const themeTracker = contrastThemeTracker(pairs ? config.themes : []);
 
   // Read the baseline up front: a bad path should fail before minutes of
@@ -566,7 +573,6 @@ export async function main(argv = process.argv.slice(2)) {
     await session.connect();
 
     fs.mkdirSync(config.outDir, { recursive: true });
-    const menuMode = config.menus.length > 0;
     const states = [];
     let currentKey = '';
     /** The screen request the loaded page is judged against, kept across the widths that reuse the page. */
@@ -727,7 +733,7 @@ export async function main(argv = process.argv.slice(2)) {
     // it hit. One catch around the work of one state decides which.
     let connectionLost = false;
 
-    for (const state of expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes })) {
+    for (const state of matrix) {
       // `route` stays the address as the person gave it: the navigation and
       // the screen request read the screen name from it. `label` is what the
       // state prints and stores (runner/config.mjs decided it once); a menu
@@ -1051,10 +1057,11 @@ export async function main(argv = process.argv.slice(2)) {
           mode,
           gates: reportedGates,
           exercised: measuredScreens(states),
-          // The routes the run was asked to sweep, as the labels the states
-          // carry: a state the run asked for is named the way the report
-          // names it.
-          requested: [...new Set(states.filter((s) => !s.check).map((s) => s.route))],
+          // The routes the run was asked to sweep, as the labels the matrix
+          // gave them: every state the run was asked for is named the way the
+          // report names it, a state the run never reached included.
+          requested: menuMode ? config.menus : [...new Set(matrix.map((s) => s.label))],
+          routes: givenByLabel,
         }),
       },
       states,
