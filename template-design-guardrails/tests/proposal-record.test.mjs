@@ -2068,6 +2068,21 @@ describe('the States to build and Data fields of a selected record against the p
     expect(recordFindings(page)).toEqual([]);
   });
 
+  // A none is the word at the start that no other word follows: the text ends, or white space and then punctuation.
+  // "None of these exist today: ..." stays the filled list it names.
+  it('takes a none answer with punctuation as none', () => {
+    const page = copyOf();
+    withoutSection(page, 'data');
+    select(page);
+    for (const value of ['None.', 'none (static page)', 'none - static page']) {
+      writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+      expect(recordFindings(page), value).toEqual([]);
+    }
+    const value = 'None of these exist today: title, owner';
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+  });
+
   it('keeps the rules of a record not selected yet: an awaiting record is clean without both sections', () => {
     const page = copyOf();
     withoutSection(page, 'states');

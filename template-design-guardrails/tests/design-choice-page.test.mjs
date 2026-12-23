@@ -2688,6 +2688,19 @@ describe('the checks of the target, the record against its page, and the transfo
       expect(recordFindings(gone)).toEqual([]);
     });
 
+    // A none is the word at the start that no other word follows: the text ends, or white space and then punctuation.
+    // "None of these exist today: ..." stays the filled list it names.
+    it('takes a none answer with punctuation as none', () => {
+      const gone = withoutSection('data');
+      for (const value of ['None.', 'none (static page)', 'none - static page']) {
+        writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+        expect(recordFindings(gone), value).toEqual([]);
+      }
+      const value = 'None of these exist today: title, owner';
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    });
+
     it('keeps the rules of a record not selected yet: the awaiting record is clean without both sections', () => {
       const gone = withoutSection('states');
       writeFileSync(path.join(gone, 'proposal.html'), readText(path.join(gone, 'proposal.html')).replace(new RegExp(`\\n<section class="sec" id="data">[\\s\\S]*?\\n</section>`), '').replace('<li><a href="#data">', '<li data-gone>'));

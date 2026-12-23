@@ -2812,11 +2812,12 @@ const FIELD_RULES = [
 ];
 
 /**
- * The "none" answer of a record field (references/record.md, "Record the answer"): the word alone, or with a reason
- * in the documented "none: <reason>" form. A sentence that only starts with the word ("None of these exist today:
- * ...") names fields or states, and is no none.
+ * The "none" answer of a record field (references/record.md, "Record the answer"): the word alone, with a reason in
+ * the documented "none: <reason>" form, or a short tag after the word ("None.", "none (static page)", "none - static
+ * page"). The word is a none when no other word follows it: the text ends, or white space and then punctuation. A
+ * sentence that only starts with the word ("None of these exist today: ...") names fields or states, and is no none.
  */
-const isNoneAnswer = (value) => /^none\s*(?::\s*\S.*)?$/i.test(value.trim());
+const isNoneAnswer = (value) => /^none(?:$|[^\p{L}\p{N}_\s]|\s+[^\p{L}\p{N}_\s])/iu.test(value.trim());
 
 /**
  * How many "- <label>:" lines a record or a mark holds. The check reads the first; a label on more than one line is a
