@@ -888,7 +888,9 @@ function unclosedTokenOutside(text, preludes) {
 
 /**
  * The 1-based line and column of an offset in the file text: the place a
- * parse error names.
+ * parse error names. The line ends are the CSS ones, the mapping css-tree
+ * itself uses for the errors it reports: `\n`, `\r` and `\f` each end one
+ * line, and `\r\n` ends one line, not two.
  *
  * @param {string} text the whole stylesheet
  * @param {number} offset
@@ -898,7 +900,10 @@ function lineColumnAt(text, offset) {
   let line = 1;
   let lineStart = 0;
   for (let i = 0; i < offset; i += 1) {
-    if (text.charCodeAt(i) === 0x0a /* \n */) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a /* \n */ || code === 0x0c /* \f */ || code === 0x0d /* \r */) {
+      // A `\r\n` pair is one line end: step over its `\n`.
+      if (code === 0x0d && text.charCodeAt(i + 1) === 0x0a) i += 1;
       line += 1;
       lineStart = i + 1;
     }

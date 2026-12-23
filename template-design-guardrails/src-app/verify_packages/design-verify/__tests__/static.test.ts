@@ -1104,6 +1104,23 @@ describe('an at-rule prelude that is never closed', () => {
     expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
     expect(code).toBe(2);
   });
+
+  // A bad url that ends in its own `)` and holds a `{` or a `}` crossed a
+  // block on the way, and whether it swallowed anything is not told by the
+  // shape, so it reports whatever it holds. The read goes on after it, so the
+  // rule after it reports too - the table above holds only urls that
+  // swallowed their way past the rule, whose findings are gone.
+  it.each([
+    ['@import url(a{b c);', 'src/Broken.module.css:1:9: bad url, quote it or close it'],
+    ['@import url(a}b c);', 'src/Broken.module.css:1:9: bad url, quote it or close it'],
+    // The first of two bad urls in one prelude is the one named.
+    ['@value a: url(a b;c) url(d e;f);', 'src/Broken.module.css:1:11: bad url, quote it or close it'],
+  ])('names %s and reads the rule after it', async (prelude, entry) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(2);
+  });
 });
 
 // A definition whose value css-tree reads as a CSS value reports like a local
@@ -1191,6 +1208,25 @@ describe('a @value definition whose value is no CSS value', () => {
     expect(code).toBe(2);
   });
 
+  // The cut is at the 80th character: the quote of a definition of exactly 80
+  // characters is whole, and one more character cuts it to 77 with `...`.
+  it.each([
+    [
+      'whole at 80',
+      '@value sel: .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;',
+      '"@value sel: .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"',
+    ],
+    [
+      'cut at 81',
+      '@value sel: .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;',
+      '"@value sel: .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."',
+    ],
+  ])('keeps the quote of a definition of 80 characters %s', async (_what, prelude, quoted) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
+    expect(report.parseErrors).toEqual([`src/Broken.module.css:1:1: the value of ${quoted} is not a CSS value`]);
+    expect(code).toBe(2);
+  });
+
   it('reports the definition and the rule of another file beside it', async () => {
     const { code, findings, report } = await check(
       project({
@@ -1224,6 +1260,8 @@ describe('a prelude that closes is read on', () => {
     ['@value a: \\(;'],
     ['@import url(foo bar.css);'],
     ['@value a: 8px /*/ x */;'],
+    // The `]` closes the `[` the value opens, so the prelude ends at the `;`.
+    ['@value a: [8px];'],
   ])('reads the rule after %s without a parse error', async (prelude) => {
     const { code, findings, report } = await check(project({ 'src/Ok.module.css': `${prelude}\n${RULE}` }));
     expect(report.parseErrors).toEqual([]);
@@ -1263,6 +1301,34 @@ describe('a string that is never closed', () => {
   });
 });
 
+// The end of the file is where a construct the scan never closes shows, and
+// where a construct with its close must be read as closed: a comment closed
+// by its own four marks, a quote an even run of backslashes does not escape.
+// Each input below is the whole file, so no rule follows any of them.
+describe('a construct at the end of the file', () => {
+  it.each([
+    ['a comment closed by its own four marks', '.a{}/**/'],
+    ['a string whose quote an even run of backslashes does not escape', '.a{content:"b\\\\"'],
+  ])('reads %s clean', async (_what, css) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(0);
+  });
+
+  it.each([
+    ['a comment whose last `/` no `*` stands before', '.a{}/* x /', 'src/Broken.module.css:1:5: unclosed comment'],
+    ['a url token without its `)`', '@import url(', 'src/Broken.module.css:1:9: unclosed url'],
+    ['a bad url that a later comment follows', '@value a: url(a b;c) /* x', 'src/Broken.module.css:1:11: bad url, quote it or close it'],
+    ['a bad url that a later string follows', '@value a: url(a b;c) "x', 'src/Broken.module.css:1:11: bad url, quote it or close it'],
+  ])('reports %s once, at its place', async (_what, css, entry) => {
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(findings).toEqual([]);
+    expect(code).toBe(2);
+  });
+});
+
 // The unread part begins where the first construct that is never closed opens:
 // nothing after that place is read, so a css-tree error from inside the unread
 // part is read out of raw content and does not follow the entry, while an
@@ -1296,6 +1362,30 @@ describe('the parse errors of a file that is not read to its end', () => {
       'src/Broken.module.css:1:22: ")" is expected',
       'src/Broken.module.css:2:1: unclosed comment',
     ]);
+    expect(code).toBe(2);
+  });
+});
+
+// css-tree counts `\n`, `\r`, `\f` and `\r\n` as one line end each (its
+// offset-to-location mapping), so the place the scan names must count them the
+// same way: a file whose lines end in `\r` or `\f` alone otherwise puts the
+// unread place on line 1, and a css-tree error that stands before it on a
+// later line is dropped as unread with the rest of the file.
+describe('every line end counts', () => {
+  const BODY = '.b { color: rgb(0 0 0; }';
+  it.each([
+    ['\\n', '\n'],
+    ['\\r', '\r'],
+    ['\\f', '\f'],
+    ['\\r\\n', '\r\n'],
+  ])('names the errors before the unread part when the lines end in %s', async (_end, eol) => {
+    const css = `.a { top: 0; }${eol}${BODY}${eol}/* x${eol}.z { color: #abc; }`;
+    const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([
+      'src/Broken.module.css:2:22: ")" is expected',
+      'src/Broken.module.css:3:1: unclosed comment',
+    ]);
+    expect(findings).toEqual([]);
     expect(code).toBe(2);
   });
 });
