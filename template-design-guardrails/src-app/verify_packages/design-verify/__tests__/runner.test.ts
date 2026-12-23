@@ -897,6 +897,19 @@ describe('config', () => {
     expect(routeLabel('/a?x=hello world&token=made-up-1')).toMatch(/^\/a \[[0-9a-f]{8}\]$/);
   });
 
+  // A route that itself ends in the mark shape is no label: a text is a
+  // label only when what stands before the mark is itself unchanged by
+  // routeLabel; anything else is a route and is cut like any route.
+  it('cuts a route that ends in the mark shape when the part before it is no label', () => {
+    const digestOf = (cut: string) => createHash('sha256').update(cut).digest('hex').slice(0, 8);
+    const cut = '?token=MADEUP [abcdef12]';
+    expect(routeLabel(`/x${cut}`)).toBe(`/x [${digestOf(cut)}]`);
+    // A label reads back as itself: what stands before its mark is the label
+    // of a route with nothing cut.
+    expect(routeLabel('/both [abcdef12]')).toBe('/both [abcdef12]');
+    expect(routeLabel('/x [abcdef12]')).toBe('/x [abcdef12]');
+  });
+
   // A label given back to routeLabel comes out unchanged: the digest mark is
   // recognised, so a waiver may name the printed label and a baseline's
   // stored label reads back as itself.
@@ -2402,6 +2415,24 @@ describe('baseline diff shared by both runners', () => {
     const newDiff = diffReports(baseline as never, other as never);
     expect(newDiff.new).toHaveLength(1);
     expect(newDiff.carriedOver).toBe(0);
+  });
+
+  // A stored route without a path still goes through routeLabel: a text is
+  // read by its `?`, `#` and `/`, so `?v=a` reaches the state's key by its
+  // label and an old baseline of a query-only route still compares equal. A
+  // menu label carries none of the three and is compared equal to itself.
+  it('compares a baseline route that holds no slash by its label', () => {
+    const finding = { id: 'x', target: 'main' };
+    const baseline = {
+      states: [{ route: '?v=a', theme: 'light', width: 1440, findings: [finding] }],
+    };
+    const current = {
+      states: [{ route: routeLabel('?v=a'), theme: 'light', width: 1440, findings: [finding] }],
+    };
+    const diff = diffReports(baseline as never, current as never);
+    expect(diff.carriedOver).toBe(1);
+    expect(diff.new).toEqual([]);
+    expect(diff.unverified).toEqual([]);
   });
 });
 

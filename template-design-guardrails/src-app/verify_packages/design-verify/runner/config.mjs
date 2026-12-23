@@ -330,13 +330,19 @@ const LABEL_MARK = / \[[0-9a-f]{8}\]$/;
  *
  * A label given back to this function comes out unchanged: its digest mark
  * is recognised, so a waiver may name the printed label and a baseline's
- * stored label reads back as itself. A route that itself ends in that mark
- * shape is outside the rule and passes through too.
+ * stored label reads back as itself. A text is a label only when what stands
+ * before the mark is itself unchanged by this function; anything else is a
+ * route and is cut like any route, so a route that merely ends in the mark
+ * shape keeps no text a cut should have taken.
  *
  * @param {string} route the route or label as it was given or printed
  */
 export function routeLabel(route) {
-  if (LABEL_MARK.test(route)) return route;
+  const mark = LABEL_MARK.exec(route);
+  if (mark !== null) {
+    const before = route.slice(0, mark.index);
+    if (routeLabel(before) === before) return route;
+  }
   const at = route.search(QUERY_OR_FRAGMENT);
   if (at === -1) return withoutLogins(route);
   const head = route.slice(0, at);

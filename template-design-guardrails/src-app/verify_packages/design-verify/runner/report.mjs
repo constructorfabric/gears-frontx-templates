@@ -30,14 +30,15 @@ import { applyWaivers, waiverLines } from './waivers.mjs';
  * carries the label already (runner/config.mjs decided it once, and
  * `routeLabel` gives a label back unchanged); a state of a baseline written
  * before the labels carries the route as it was given, and `routeLabel`
- * brings it to the same label, so an old findings.json with a full query
- * still compares equal. A state of a menu run carries a menu label, which is
- * no address: a label with no `/` in it is read as it stands.
+ * brings it to the same label when the text holds a `/`, a `?` or a `#`, so
+ * an old findings.json with a full query still compares equal. A menu label
+ * carries none of the three and is read as it stands.
  *
  * @param {string} route
  * @returns {string}
  */
-const labelOf = (route) => (route.includes('/') ? routeLabel(route) : route);
+const ROUTE_TEXT = /[/?#]/;
+const labelOf = (route) => (ROUTE_TEXT.test(route) ? routeLabel(route) : route);
 
 /**
  * @typedef {{route: string, theme: string, width?: number, probedWidth?: number, check?: string,
@@ -294,7 +295,10 @@ export function normalizeGeneratedIds(target) {
 function findingKey(state, finding) {
   return JSON.stringify([
     state.check ?? 'sweep',
-    labelOf(state.route),
+    // The key always goes through routeLabel: a baseline route without a
+    // path (`?v=a`) holds no `/`, and only the label of it can match the
+    // state it was swept under.
+    routeLabel(state.route),
     state.theme,
     keyWidth(state),
     finding.id ?? 'unknown-rule',
@@ -309,7 +313,10 @@ function findingKey(state, finding) {
  * @param {{check?: string, route: string, theme: string, width?: number}} state
  */
 function stateKey(state) {
-  return JSON.stringify([state.check ?? 'sweep', labelOf(state.route), state.theme, keyWidth(state)]);
+  // The key always goes through routeLabel, the way the label was decided
+  // once for the state (runner/config.mjs): a menu label is compared equal
+  // to itself, and a baseline route without a path still reaches its label.
+  return JSON.stringify([state.check ?? 'sweep', routeLabel(state.route), state.theme, keyWidth(state)]);
 }
 
 /**
