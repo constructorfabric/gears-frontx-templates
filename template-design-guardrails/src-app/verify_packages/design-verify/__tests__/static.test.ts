@@ -1418,6 +1418,58 @@ describe('a nested rule without &', () => {
     expect(report.parseErrors).toEqual([entry]);
     expect(code).toBe(2);
   });
+
+  // A file is written over several lines, so the block's own white space and
+  // its comments stand in front of the selector, and they are no part of it:
+  // the hint reads the selector alone, and an ordinary indented file keeps
+  // its hint. A comment is taken out of the named selector too.
+  it.each([
+    [
+      'a nested rule first in its block',
+      '.a {\n  .b { color: red }\n}\n',
+      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+    ],
+    [
+      'a nested rule after a declaration',
+      '.a {\n  color: red;\n  .b { color: red }\n}\n',
+      'src/Broken.module.css:3:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+    ],
+    [
+      'a nested rule after a comment',
+      '.a {\n  /* the head */\n  .b { color: red }\n}\n',
+      'src/Broken.module.css:3:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+    ],
+    [
+      'a selector list over two lines',
+      '.a {\n  .b,\n  .c { color: red }\n}\n',
+      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b, .c"',
+    ],
+    [
+      'a comment inside the selector',
+      '.a {\n  .b /* the card */ { color: red }\n}\n',
+      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &, write "& .b"',
+    ],
+    [
+      'a nested rule whose selector already holds &',
+      '.a {\n  .d & { color: red }\n}\n',
+      'src/Broken.module.css:2:3: Identifier is expected; nested rules are read only with &',
+    ],
+  ])('hints the & form for %s written over several lines', async (_what, css, entry) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(code).toBe(2);
+  });
+
+  // A missing colon followed by a rule on the next line is still a broken
+  // declaration: the piece holds the declaration and the next selector, and
+  // the break stands after neither a comma nor a combinator, so no hint.
+  it('keeps no hint for a missing colon followed by a rule on the next line', async () => {
+    const { code, report } = await check(
+      project({ 'src/Broken.module.css': '.a {\n  color red\n  .b { color: red }\n}\n' }),
+    );
+    expect(report.parseErrors).toEqual(['src/Broken.module.css:2:9: Colon is expected']);
+    expect(code).toBe(2);
+  });
 });
 
 // The end of the file is where a construct the scan never closes shows, and

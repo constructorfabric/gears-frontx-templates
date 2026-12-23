@@ -947,7 +947,10 @@ function valueAtRuleAsWritten(rule) {
  * with `&`, so a bare selector followed by `{` directly inside a rule's
  * block is left unread and the error stands at its first word. The selector
  * is the file text from the end of the previous construct (`;`, `{` or `}`)
- * up to the block's `{`, and the hint names the form that is read.
+ * up to the block's `{`, and the hint names the form that is read. The white
+ * space and the comments in front of the selector belong to the block, and a
+ * comment is no part of the named selector either, so the check reads the
+ * selector alone after they are taken off.
  *
  * The hint stands only where the unread piece really is a nested rule: the
  * innermost block holding the error must be a rule's block. A piece inside
@@ -990,18 +993,40 @@ function nestedRuleHint(text, blocks, offset) {
   }
   if (brace === -1) return '';
   const piece = text.slice(pieceStart, brace);
+  // The white space and the comments in front of the selector belong to the
+  // block, not to it: the check reads the selector alone, so a line break
+  // inside that front matter is the file's indentation and never a broken
+  // declaration.
+  const isSpace = (c) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c;
+  let start = 0;
+  for (;;) {
+    while (start < piece.length && isSpace(piece.charCodeAt(start))) start += 1;
+    if (piece.charCodeAt(start) === 0x2f /* / */ && piece.charCodeAt(start + 1) === 0x2a /* * */) {
+      const end = piece.indexOf('*/', start + 2);
+      start = end === -1 ? piece.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  // A comment is no part of the selector either: taken out, the break check
+  // reads the breaks of the selector alone, and the hint names the selector
+  // without it. A comment never closed takes the rest of the piece with it.
+  const body = piece
+    .slice(start)
+    .replace(/\/\*[^]*?\*\//g, ' ')
+    .replace(/\/\*[^]*$/, ' ');
   // A line break that stands after neither a comma nor a combinator is a
   // broken declaration with the next rule glued to it, not a selector over
   // lines: the piece is no nested rule, and the message stays as css-tree
   // gave it. A break after `,`, `>`, `+` or `~` is how a selector list or a
   // long compound selector is written over lines.
-  for (let i = 0; i < piece.length; i += 1) {
-    const c = piece.charCodeAt(i);
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body.charCodeAt(i);
     if (c !== 0x0a /* \n */ && c !== 0x0d /* \r */) continue;
     let before = i - 1;
-    while (before >= 0 && (piece.charCodeAt(before) === 0x20 || piece.charCodeAt(before) === 0x09)) before -= 1;
+    while (before >= 0 && (body.charCodeAt(before) === 0x20 || body.charCodeAt(before) === 0x09)) before -= 1;
     if (before < 0) return '';
-    const prev = piece.charCodeAt(before);
+    const prev = body.charCodeAt(before);
     if (
       prev !== 0x2c /* , */ &&
       prev !== 0x3e /* > */ &&
@@ -1011,7 +1036,7 @@ function nestedRuleHint(text, blocks, offset) {
       return '';
     }
   }
-  const selector = piece.trim().replace(/\s+/g, ' ');
+  const selector = body.trim().replace(/\s+/g, ' ');
   if (selector === '') return '';
   // A selector that already holds a `&` is not a bare selector moved to the
   // start: `.d &` written as `& .d &` is another selector. The hint then
