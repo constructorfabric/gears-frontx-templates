@@ -2465,11 +2465,14 @@ describe('screen state', () => {
   };
 
   const matchesSelector = (node: FakeElement, selector: string): boolean => {
-    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)\])?$/.exec(selector);
+    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)(?:="([a-z-]+)")?\])?$/.exec(selector);
     if (!parts) throw new Error(`the test DOM cannot match the selector ${selector}`);
-    const [, tag, attribute] = parts;
+    const [, tag, attribute, value] = parts;
     if (tag !== undefined && node.tag !== tag) return false;
     if (attribute !== undefined && !(attribute in node.attributes)) return false;
+    if (attribute !== undefined && value !== undefined && node.attributes[attribute] !== value) {
+      return false;
+    }
     return true;
   };
 
@@ -2541,6 +2544,9 @@ describe('screen state', () => {
     strayShadow = false,
     container = true,
     boot = 'absent',
+    dialogs = [],
+    containerDialogs = [],
+    bootDialogs = [],
   }: {
     hosts?: Host[];
     mark?: Mark;
@@ -2549,6 +2555,12 @@ describe('screen state', () => {
     container?: boolean;
     /** The shell's boot fallback element as index.html holds and reveals it. */
     boot?: 'absent' | 'visible' | 'visible-empty' | 'hidden' | 'display-none';
+    /** Dialogs that stand on the body, outside the container. */
+    dialogs?: FakeElement[];
+    /** Dialogs that stand inside the shell's screen container. */
+    containerDialogs?: FakeElement[];
+    /** Dialogs that stand inside the boot fallback element. */
+    bootDialogs?: FakeElement[];
   }): { document: object; location: object } {
     const body = el('body');
     if (boot !== 'absent') {
@@ -2560,11 +2572,13 @@ describe('screen state', () => {
       const text = el('p', { 'data-boot-fallback-text': '' });
       text.textContent = boot === 'visible-empty' ? '   ' : 'This page could not be loaded.';
       append(overlay, text);
+      for (const dialog of bootDialogs) append(overlay, dialog);
       append(body, overlay);
     }
     if (container) {
       const box = el('div', { 'data-mfe-screen-container': '' });
       append(body, box);
+      for (const dialog of containerDialogs) append(box, dialog);
       for (const host of hosts) {
         let parent: FakeElement = box;
         if (host.gate !== 'none') {
@@ -2632,13 +2646,15 @@ describe('screen state', () => {
       stray.shadowRoot = el('#shadow-root', {}, [el('div')]);
       append(body, stray);
     }
+    for (const dialog of dialogs) append(body, dialog);
     const all: FakeElement[] = [];
     const walk = (node: FakeElement) => {
       all.push(node);
       for (const child of node.children) walk(child);
     };
     walk(body);
-    const found = (selector: string) => (selector === '*' ? all : all.filter((node) => matchesSelector(node, selector)));
+    const found = (selector: string) =>
+      selector === '*' ? all : all.filter((node) => matchesSelectorList(node, selector));
     return {
       document: {
         querySelector: (selector: string) => found(selector)[0] ?? null,
@@ -2696,6 +2712,7 @@ describe('screen state', () => {
       bootFallback: null,
       busy: null,
       empty: null,
+      modalLayer: false,
     });
   });
 
@@ -2792,6 +2809,7 @@ describe('screen state', () => {
       bootFallback: null,
       busy: null,
       empty: null,
+      modalLayer: false,
     });
   });
 
@@ -3132,6 +3150,145 @@ describe('screen state', () => {
     expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
   });
 
+  // A screen that mounts and draws all of its content in a dialog attached
+  // to document.body holds nothing in its own root: without the dialog walk
+  // such a screen reads as empty and its state ends at the deadline. When
+  // the mounted screen itself has no visible item outside a busy element,
+  // the page's dialogs are walked with the same visibleItems, and one free
+  // item in one of them shows the screen.
+  it('opens a screen whose content stands in a dialog on the body', () => {
+    const cases: Array<[string, FakeElement]> = [
+      ['role=dialog', el('div', { role: 'dialog' }, [], [textNode('Orders')])],
+      ['role=alertdialog', el('div', { role: 'alertdialog' }, [], [textNode('Orders')])],
+      ['dialog[open]', el('dialog', { open: '' }, [], [textNode('Orders')])],
+    ];
+    for (const [name, dialog] of cases) {
+      const doc = screenDom({
+        hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+        dialogs: [dialog],
+      });
+      expect(evaluate(doc), name).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    }
+  });
+
+  it('does not open a screen through a dialog element that is not open', () => {
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [el('dialog', {}, [], [textNode('Orders')])],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  it('reads a screen whose dialog holds only busy content as still loading', () => {
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [el('div', { role: 'dialog' }, [], [placeholder()])],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: 'orders', empty: null });
+  });
+
+  it('reads a dialog that is busy as a whole as still loading', () => {
+    // aria-busy on the dialog itself.
+    const itself = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [el('div', { role: 'dialog', 'aria-busy': 'true' }, [], [textNode('Orders')])],
+    });
+    expect(evaluate(itself)).toMatchObject({ mounted: 'orders', busy: 'orders', empty: null });
+    // aria-busy on an element the dialog stands inside.
+    const held = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [
+        el('div', { 'aria-busy': 'true' }, [el('div', { role: 'dialog' }, [], [textNode('Orders')])]),
+      ],
+    });
+    expect(evaluate(held)).toMatchObject({ mounted: 'orders', busy: 'orders', empty: null });
+  });
+
+  it('does not walk a dialog inside the screen container or the boot fallback', () => {
+    // The shell's own markup in the container is never the screen's content.
+    const boxed = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      containerDialogs: [el('div', { role: 'dialog' }, [], [textNode('Orders')])],
+    });
+    expect(evaluate(boxed)).toMatchObject({ mounted: null, empty: 'orders' });
+    // The boot fallback is judged before the walk: a dialog that stands in a
+    // dismissed fallback is not the screen's content either.
+    const booted = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      boot: 'hidden',
+      bootDialogs: [el('div', { role: 'dialog' }, [], [textNode('Orders')])],
+    });
+    expect(evaluate(booted)).toMatchObject({ mounted: null, empty: 'orders' });
+  });
+
+  it('opens a screen whose dialog holds an embedded extension with a gate of its own', () => {
+    // An extension embedded in the screen's dialog carries its own style
+    // gate, and the gate rule of the container's hosts is not the dialog
+    // walk's: what the embedded extension holds decides as it stands.
+    const embedded = el(
+      'div',
+      { 'data-extension-id': 'widget', 'data-mfe-style-gate': '', 'data-mfe-styles': 'pending' },
+      [el('div')],
+    );
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [el('div', { role: 'dialog' }, [embedded])],
+    });
+    expect(evaluate(doc)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+  });
+
+  // The shell's modal layer (MfeScreenContainer.tsx writes data-modal-layer
+  // on it) is the shell's own dialog over the screen, never the screen's
+  // content: a dialog that is, or stands inside, the layer is not walked,
+  // whatever the layer holds and whatever a style gate inside it reports.
+  it('reads the shell modal layer as open and never as the screen content', () => {
+    const layer = (content: FakeElement[], closed = false) =>
+      el(
+        'div',
+        closed
+          ? { 'data-modal-layer': '', 'data-modal-open': 'false' }
+          : { 'data-modal-layer': '', 'data-modal-open': 'true', role: 'dialog' },
+        content,
+      );
+    const errorCard = el('div', {}, [], [textNode('Something went wrong')]);
+    // An open layer over an empty screen: the card in it is no content, the
+    // screen stays empty, and the read names the layer open.
+    const open = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [layer([errorCard])],
+    });
+    expect(evaluate(open)).toMatchObject({ mounted: null, empty: 'orders', modalLayer: true });
+    // A closed layer is not open and holds no content either way.
+    const closed = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [layer([errorCard], true)],
+    });
+    expect(evaluate(closed)).toMatchObject({ mounted: null, empty: 'orders', modalLayer: false });
+    // A healthy screen under an open layer is shown as before.
+    const healthy = screenDom({
+      hosts: [{ id: 'orders', shadow: true, reveal: true, gate: 'applied' }],
+      dialogs: [layer([errorCard])],
+    });
+    expect(evaluate(healthy)).toMatchObject({ mounted: 'orders', busy: null, modalLayer: true });
+  });
+
+  it('fails an app that did not start even when a dialog stands open on the body', () => {
+    // The boot fallback overlay covers the whole page, so it is judged
+    // before any dialog of the page: a screen whose dialog holds content is
+    // still behind an app that never started.
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      boot: 'visible',
+      dialogs: [el('div', { role: 'dialog' }, [], [textNode('Orders')])],
+    });
+    expect(
+      screenVerdict({ ...evaluate(doc), consoleLines: [] }, screenRequest('/?screen=orders')),
+    ).toEqual({
+      status: 'failed',
+      message: 'the app did not start: "This page could not be loaded."',
+    });
+  });
+
   describe('failureCause', () => {
     const STYLES_PREFIX = '[MFE Bootstrap] Failed to load the styles of a screen';
 
@@ -3438,6 +3595,27 @@ describe('screen state', () => {
       expect(
         screenVerdict(read({ mounted: 'other', search: '?screen=other', busy: 'other' }), screenRequest('/?screen=orders')),
       ).toEqual({ status: 'waiting' });
+    });
+
+    // The screen's own dialogs are part of the one shown rule, so a screen
+    // that shows nothing under the shell's open modal layer waits with the
+    // layer named for the deadline; under a healthy layer - no dialog open
+    // over the screen - the plain words hold, and a busy screen is named by
+    // its own id whatever the layer does.
+    it('names the shell modal layer on the empty wait only while its dialog is open', () => {
+      const request = screenRequest('/?screen=orders');
+      expect(screenVerdict(read({ empty: 'orders', modalLayer: true }), request)).toEqual({
+        status: 'waiting',
+        empty: 'orders',
+        modalLayer: true,
+      });
+      expect(screenVerdict(read({ empty: 'orders' }), request)).toEqual({
+        status: 'waiting',
+        empty: 'orders',
+      });
+      expect(
+        screenVerdict(read({ mounted: 'orders', search: '?screen=orders', busy: 'orders', modalLayer: true }), request),
+      ).toEqual({ status: 'waiting', busy: 'orders' });
     });
 
     // A shell that has not drawn its container yet - the page still behind its

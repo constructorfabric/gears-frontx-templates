@@ -250,7 +250,13 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   is its own content. The screen is loading while it
   holds visible items and every one of them sits inside busy elements, and
   empty when it holds none; both wait, and at the deadline they fail with
-  different words that name the screen. The screen must also hold while it
+  different words that name the screen. When the screen itself holds no
+  visible item outside a busy element, its content is asked in the page's
+  dialogs too: a `[role="dialog"]`, `[role="alertdialog"]` or open `dialog`
+  in the document, outside the screen container, the boot fallback and the
+  shell's own modal layer. One visible item outside a busy element in such
+  a dialog shows the screen; only busy items in the screen and its dialogs
+  leave it loading. The screen must also hold while it
   is measured: after the sweep, and after the
   `DESIGN.md` contrast probe, the runner reads the page once more, and a
   screen that no longer shows makes the measurement an environment failure
@@ -263,8 +269,8 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   report as one whose probe did not hold - never a silent pass. The rule has
   limits a person should know: a placeholder without `aria-busy="true"`
   counts as shown; an empty element that has a box of its own counts as
-  shown; a screen whose only content is attached outside the screen's own
-  root (a dialog mounted on `document.body`) is read as showing nothing; a
+  shown; a screen that draws nothing itself and only opens the shell's modal
+  extension reads as showing nothing; a
   placeholder that comes and goes entirely while the sweep runs is not seen;
   a busy part inside a screen that shows anything else does not stop
   the check; a screen that stays wholly busy for good fails as an

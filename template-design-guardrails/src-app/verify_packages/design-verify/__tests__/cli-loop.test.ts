@@ -56,11 +56,14 @@ function crashedScreenRead(): Record<string, unknown> {
     querySelectorAll(selector: string): Node[];
   };
   const matchesSelector = (node: Node, selector: string): boolean => {
-    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)\])?$/.exec(selector);
+    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)(?:="([a-z-]+)")?\])?$/.exec(selector);
     if (!parts) throw new Error(`the test DOM cannot match the selector ${selector}`);
-    const [, tag, attribute] = parts;
+    const [, tag, attribute, value] = parts;
     if (tag !== undefined && node.tag !== tag) return false;
     if (attribute !== undefined && !(attribute in node.attributes)) return false;
+    if (attribute !== undefined && value !== undefined && node.attributes[attribute] !== value) {
+      return false;
+    }
     return true;
   };
   const matches = (node: Node, selector: string): boolean =>
@@ -452,6 +455,24 @@ describe('cli main: the state loop over a scripted page', () => {
     // The printed line names the page's own exception, not only the wait's
     // timeout: the cause sits in the console, the mark carries nothing.
     expect(logged).toContain('error: TypeError: screen crashed on render');
+  });
+
+  // A screen that draws nothing itself and only sits under the shell's open
+  // modal extension reads as showing nothing: at the deadline the message
+  // says so - the dialog open over the screen is the shell's layer, not
+  // content of the screen the wait was measuring.
+  it('names the shell modal layer in the deadline of a screen that shows nothing under it', async () => {
+    const read = { ...crashedScreenRead(), modalLayer: true } as unknown as Page;
+    const { code, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => read,
+    );
+    expect(code).toBe(2);
+    const message =
+      'screen "orders" is mounted and shows nothing after 1ms; ' +
+      "the shell's modal dialog is open over it and is not the screen's content";
+    expect(states[0].environmentError).toBe(message);
+    expect(logged).toContain(`1440px - ENVIRONMENT: ${message} - page errors:`);
   });
 
   it('a failed screen costs its theme no contrast probe', async () => {

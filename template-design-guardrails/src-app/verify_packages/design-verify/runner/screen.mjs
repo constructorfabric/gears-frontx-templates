@@ -26,6 +26,13 @@
  * elements (a placeholder, however wrapped), and empty when it holds none;
  * the host's nearest `[data-mfe-style-gate]` must report
  * `data-mfe-styles="applied"`; without such a gate the content alone decides.
+ * When the mounted screen itself holds no visible item outside a busy
+ * element, the page's dialogs are walked with the same rule: one visible
+ * item outside a busy element in a `[role="dialog"]`, `[role="alertdialog"]`
+ * or open `dialog` of the document - outside the screen container, the boot
+ * fallback and the shell's own modal layer - shows the screen, and the
+ * shell's modal layer (`data-modal-layer`, open while it carries
+ * `role="dialog"`) is never the screen's content.
  *
  * A screen the shell could not load leaves a failure mark - on the container
  * itself or on an element inside it: `data-frontx-screen-load-failed` holds
@@ -87,6 +94,9 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
  *                 every one of them sits inside busy elements, else null
  *   empty         the id of a mounted screen whose root holds no visible
  *                 item at all, else null
+ *   modalLayer    whether the shell's modal layer stands open over the
+ *                 page (`role="dialog"` on the element that carries
+ *                 `data-modal-layer`)
  *
  * Deliberately free of `instanceof` and helpers: the runner evaluates it in
  * the page, and the tests run it in a `vm` context over another realm's DOM.
@@ -195,7 +205,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     Array.from(el.childNodes).some((node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '');
   const isLeaf = (el) => el.children.length === 0 && !ownText(el);
   const isHidden = (el) => getComputedStyle(el).visibility === 'hidden';
-  const visibleItems = (root) => {
+  const visibleItems = (root, rootBusy) => {
     const found = { any: false, free: false };
     // hidden is whether the element the walk sits under reads
     // visibility: hidden: its own text keeps its rectangle there, so it is
@@ -248,31 +258,88 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
         visit(node, insideBusy, false);
       }
     };
-    visit(root, false, false);
+    visit(root, rootBusy === true, false);
+    return found;
+  };
+  // A screen that mounts and draws all of its content in a dialog attached
+  // to document.body holds nothing in its own root, so when the mounted
+  // screen itself has no visible item outside a busy element, the page's
+  // dialogs are walked with the same visibleItems: [role="dialog"],
+  // [role="alertdialog"] and an open dialog element, in the document,
+  // outside the screen container and outside the boot fallback. A dialog
+  // that is, or stands inside, an element with data-modal-layer is the
+  // shell's own modal layer (template-shell src-app/app/mfe/
+  // MfeScreenContainer.tsx writes the attribute on the layer) and is never
+  // the screen's content, whatever the layer holds and whatever a style
+  // gate inside it reports. A dialog that itself carries aria-busy="true",
+  // or stands inside an element that does, is busy as a whole: the walk
+  // over it then reads every item it holds as busy.
+  const screenDialogs = () =>
+    Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')).filter(
+      (dialog) =>
+        dialog.closest('[data-mfe-screen-container]') === null &&
+        dialog.closest('[data-boot-fallback]') === null &&
+        dialog.closest('[data-modal-layer]') === null,
+    );
+  const isBusyWhole = (dialog) =>
+    dialog.getAttribute('aria-busy') === 'true' || dialog.closest('[aria-busy="true"]') !== null;
+  // The dialogs belong to the page, not to one host of the loop below, so
+  // one walk of them is shared by every host and by both legs of the rule.
+  let dialogItems = null;
+  const walkedDialogs = () => {
+    if (dialogItems !== null) return dialogItems;
+    const found = { any: false, free: false };
+    for (const dialog of screenDialogs()) {
+      const items = visibleItems(dialog, isBusyWhole(dialog));
+      if (items.free) {
+        found.free = true;
+        break;
+      }
+      if (items.any) found.any = true;
+    }
+    dialogItems = found;
     return found;
   };
   let mounted = null;
   let busy = null;
   let empty = null;
   if (container) {
+    // The first host the gate lets through: when every host root shows
+    // nothing, the page's dialogs are judged against it.
+    let firstHost = null;
     for (const host of container.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')) {
       const gate = host.closest('[${GATE_ATTRIBUTE}]');
       if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
+      if (firstHost === null) firstHost = host;
       const items = visibleItems(host.shadowRoot ?? host);
-      if (!items.any) {
-        // The screen is mounted and shows nothing: the wait names it at its
-        // deadline instead of a bare timeout. Another host may still show.
-        if (empty === null) empty = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
-        continue;
-      }
+      if (!items.any) continue;
       mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
       // The screen is still loading when every visible item it holds sits
       // inside busy elements: a placeholder alone, however it is wrapped. A
       // part that is busy inside a screen with anything else in it does not
-      // stop the check.
-      if (!items.free) busy = mounted;
+      // stop the check. Its dialogs are asked with it, and one free item in
+      // one of them shows the screen.
+      if (!items.free && !walkedDialogs().free) busy = mounted;
       empty = null;
       break;
+    }
+    if (mounted === null && firstHost !== null) {
+      // Every host root shows nothing: the screen's content may stand in a
+      // dialog of the page. One free item in one of its dialogs shows the
+      // screen; only busy items there leave it loading; nothing at all
+      // leaves it empty.
+      const dialogs = walkedDialogs();
+      const firstId = firstHost.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
+      if (dialogs.free) {
+        mounted = firstId;
+        empty = null;
+      } else if (dialogs.any) {
+        mounted = firstId;
+        busy = mounted;
+        empty = null;
+      } else if (empty === null) {
+        empty = firstId;
+      }
     }
   }
   // The shell's boot fallback (template-shell/index.html): the element stands
@@ -292,6 +359,14 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     const text = bootFallbackElement.querySelectorAll('[data-boot-fallback-text]')[0];
     bootFallback = text ? String(text.textContent ?? '').trim() : '';
   }
+  // The shell's modal layer over the screen (data-modal-layer,
+  // template-shell src-app/app/mfe/MfeScreenContainer.tsx): it is open while
+  // the layer itself carries role="dialog". The wait names it at its
+  // deadline when the screen under it shows nothing - the dialog open over
+  // the screen is the shell's, and it is no content of the screen.
+  const modalLayerElement = document.querySelector('[data-modal-layer]');
+  const modalLayer =
+    modalLayerElement !== null && modalLayerElement.getAttribute('role') === 'dialog';
   return {
     container: container !== null,
     failed,
@@ -302,6 +377,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     bootFallback,
     busy,
     empty,
+    modalLayer,
   };
 })()`;
 
@@ -461,13 +537,16 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean,
- *   shell?: boolean, bootFallback?: string | null, busy?: string | null, empty?: string | null, consoleLines?: string[]}} read
+ *   shell?: boolean, bootFallback?: string | null, busy?: string | null, empty?: string | null,
+ *   modalLayer?: boolean, consoleLines?: string[]}} read
  *   `shell`: whether the page holds the shell's boot fallback element;
  *   `bootFallback`: the trimmed text of that fallback when its overlay is
  *   visible (an empty text counts), else null; `busy`: the mounted screen's
  *   id while every visible item it holds sits inside busy elements, else
  *   null; `empty`: the id of a mounted screen whose root holds no visible
- *   item at all, else null
+ *   item at all, else null; `modalLayer`: whether the shell's modal layer
+ *   stands open over the page (`role="dialog"` on the element that carries
+ *   `data-modal-layer`)
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null, label?: string}} request
  * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
@@ -482,7 +561,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   project's pages have no screen container on purpose. Defaults keep the
  *   page waiting for the full grace.
  * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, busy?: string,
- *   empty?: string, shellNoContainer?: true, message?: string}}
+ *   empty?: string, modalLayer?: true, shellNoContainer?: true, message?: string}}
  */
 export function screenVerdict(read, request, wait = {}) {
   const mark = read.failed;
@@ -522,11 +601,16 @@ export function screenVerdict(read, request, wait = {}) {
   // would open holds instead, and the wait's deadline names that screen.
   const busy = typeof read.busy === 'string' && read.busy !== '' ? read.busy : null;
   const empty = typeof read.empty === 'string' && read.empty !== '' ? read.empty : null;
+  // The shell's modal layer stands open over a screen that shows nothing:
+  // the wait names it at the deadline, since the dialog over the screen is
+  // the shell's and reads as no content of the screen.
   const shown = (isShown) =>
     isShown
       ? (busy !== null ? { status: 'waiting', busy } : { status: 'open' })
       : empty !== null
-        ? { status: 'waiting', empty }
+        ? (read.modalLayer === true
+            ? { status: 'waiting', empty, modalLayer: true }
+            : { status: 'waiting', empty })
         : { status: 'waiting' };
   // Whether the page belongs to this shell: a read of this page load saw the
   // shell's boot fallback element, or this read does.
