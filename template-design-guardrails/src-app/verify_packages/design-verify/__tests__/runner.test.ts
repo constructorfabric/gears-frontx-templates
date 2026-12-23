@@ -2078,13 +2078,40 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('GET /api/find?name="a &b=1 c" done')).toBe('GET /api/find done');
   });
 
+  // A single quote right behind an entry's `=` opens a quoted value exactly as
+  // a double quote does: the value, its quotes included, goes with the query
+  // the entry belongs to, up to the next single quote on the line, or to the
+  // end of the line when no closing one stands there. A single quote is
+  // otherwise an ordinary character of a run - an address a line stands in
+  // single quotes keeps its own closing quote, and the words of the line keep
+  // their apostrophes.
+  it('removes a single-quoted query value with the query it belongs to', () => {
+    expect(withoutAddressSecrets("GET /api/find?name='MADEUP' failed")).toBe('GET /api/find failed');
+    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x' failed")).toBe('GET /api/find failed');
+    // A joined entry with a quoted value of its own behind a single-quoted
+    // one belongs to the same query.
+    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x'&token=\"S2 y\" failed")).toBe(
+      'GET /api/find failed',
+    );
+    // A quote with no closing one on the line: the rest of the line goes.
+    expect(withoutAddressSecrets("GET /api/find?name='MADEUP x failed")).toBe('GET /api/find');
+    // A single quote that closes the quotes the address stands in opens
+    // nothing and stays, with or without a value behind the entry's `=`.
+    expect(withoutAddressSecrets("'http://a/x?k=' failed 'keep'")).toBe("'http://a/x' failed 'keep'");
+    expect(withoutAddressSecrets("'http://a/x?k=1' failed 'keep'")).toBe("'http://a/x' failed 'keep'");
+    // A single quote that is no entry's value is an ordinary character: every
+    // word of the line stays and only the query goes.
+    expect(withoutAddressSecrets("it's at http://a/x?k=1 and isn't")).toBe("it's at http://a/x and isn't");
+  });
+
   // The scan of a line stays linear in its length: one pass, every character
   // consumed once, the search for a closing quote never going back.
   it('cleans 200 kB lines under a second, quoted values and bare quotes included', () => {
     const values = '?a="'.repeat(55_000);
+    const singleValues = "?a='".repeat(55_000);
     const quotes = '"'.repeat(210_000);
     const spaced = '?x=" ' + 'word '.repeat(40_000);
-    for (const line of [values, quotes, spaced]) {
+    for (const line of [values, singleValues, quotes, spaced]) {
       expect(line.length).toBeGreaterThan(200_000);
       const started = Date.now();
       withoutAddressSecrets(line);

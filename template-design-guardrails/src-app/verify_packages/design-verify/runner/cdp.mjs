@@ -14,7 +14,7 @@
 // the browser's own errors name such an address whole. What a query, a hash
 // or a login carries is the page's business; what the runner prints and
 // stores is not. One rule decides, not a list of forms: every run of
-// characters without white space, quotes or angle brackets is read as a
+// characters without white space, a double quote or angle brackets is read as a
 // whole, and a run that holds a `/` anywhere is an address. Everything from
 // the run's first `?` or `#` goes, whatever came before it; only a trailing
 // stack position with line and column and its closing `)` is put back, so a
@@ -41,15 +41,16 @@
 // value with a space and no later continuation cannot be told from ordinary
 // words: it stays, and a secret the page put in it survives.
 //
-// A double quote right behind an entry's `=` opens a quoted value
-// (`name="MADEUP x"`): the value, its quotes included, is part of the
-// address's own match, so the query the entry belongs to takes it away, and
-// a quote with no closing one on the line takes the rest of the line with
-// it. A quote that closes the quotes the address stands in ends the address
-// and opens nothing - the address stands in quotes when the character right
-// before its first character is the same quote - so the words after it stay.
-// An entry behind a quoted value belongs to the query as before, also one
-// with a quoted value of its own.
+// A single or double quote right behind an entry's `=` opens a quoted value
+// (`name="MADEUP x"`, `name='MADEUP x'`): the value, its quotes included, is
+// part of the address's own match, so the query the entry belongs to takes it
+// away, and a quote with no closing one on the line takes the rest of the line
+// with it. A quote that closes the quotes the address stands in ends the
+// address and opens nothing - the address stands in double quotes when the
+// character right before its first character is a double quote, and in single
+// quotes when its own first character is one, since a single quote does not
+// end a run - so the words after it stay. An entry behind a quoted value
+// belongs to the query as before, also one with a quoted value of its own.
 //
 // The query is not dropped blindly: a `screen` entry whose value is a name
 // of the router's grammar (from the entry's start to its first `;`) is kept
@@ -176,18 +177,22 @@ const RUN_BREAK = /[\s<>]/;
 /**
  * The runs of one line, in order, out of one scan. A run is what an address
  * can be made of: characters without white space, angle brackets or a double
- * quote. A double quote right behind an entry's `=` opens a quoted value
- * (runner/cdp.mjs header): the value, its quotes included, joins the run's
- * text and the run ends there, so the query the entry belongs to takes it
- * away; with no closing quote on the line the value runs to the end of the
- * line. Any other double quote ends the run and stays in the line as it is.
+ * quote. A single quote is an ordinary character of a run - `fetch('...')` is
+ * one run, and the words of a line keep their apostrophes - except in its two
+ * roles. A single or double quote right behind an entry's `=` opens a quoted
+ * value (runner/cdp.mjs header): the value, its quotes included, joins the
+ * run's text and the run ends there, so the query the entry belongs to takes
+ * it away; with no closing quote on the line the value runs to the end of the
+ * line. A single quote in a run that stands in single quotes - the run's own
+ * first character is one - closes them: it ends the run and stays in the line.
+ * Any other double quote ends the run and stays in the line as it is.
  *
- * A quote the scan passed on its own stands right behind the next run: the
- * run then stands in quotes - the character right before its first character
- * is the same quote - and a quote right behind an entry's `=` closes them
- * instead of opening a value. A quote a value's own scan consumed says
- * nothing about the run behind it, so an entry behind a quoted value opens a
- * quoted value of its own.
+ * A double quote the scan passed on its own stands right behind the next run:
+ * the run then stands in quotes - the character right before its first
+ * character is the same quote - and a quote right behind an entry's `=`
+ * closes them instead of opening a value. A quote a value's own scan consumed
+ * says nothing about the run behind it, so an entry behind a quoted value
+ * opens a quoted value of its own.
  *
  * The scan is linear in the length of the line: every character is consumed
  * once, and the search for a closing quote never goes back.
@@ -213,6 +218,13 @@ function scanRuns(line) {
     }
     const start = i;
     const standsInQuotes = quotedBefore && start > 0 && line.charCodeAt(start - 1) === 0x22;
+    // A run whose own first character is a single quote stands in single
+    // quotes: a later single quote of the run closes them and ends the run,
+    // whatever the run holds. A single quote before a run always joins the
+    // run itself, since a single quote does not end a run - so the run's own
+    // first character is where its single quotes are told from, and a quote a
+    // value's own scan consumed says nothing about the run behind it.
+    const standsInApostrophes = line.charCodeAt(start) === 0x27;
     quotedBefore = false;
     let text = '';
     for (;;) {
@@ -226,6 +238,24 @@ function scanRuns(line) {
           i = end;
         }
         break;
+      }
+      if (ch === "'") {
+        // A single quote is an ordinary character of the run - `fetch('...')`
+        // is one run, and the words of a line keep their apostrophes - except
+        // in its two roles: behind an entry's `=` it opens a quoted value
+        // that may hold white space, and in a run that stands in single
+        // quotes it closes them, ends the run and stays in the line.
+        if (standsInApostrophes && i > start) break;
+        if (ENTRY_AT_END.test(text)) {
+          const close = line.indexOf("'", i + 1);
+          const end = close === -1 ? line.length : close + 1;
+          text += line.slice(i, end);
+          i = end;
+          break;
+        }
+        text += ch;
+        i += 1;
+        continue;
       }
       text += ch;
       i += 1;

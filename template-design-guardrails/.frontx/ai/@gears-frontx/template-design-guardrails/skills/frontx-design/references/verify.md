@@ -201,10 +201,10 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   itself uses the addresses as given. The cut has limits a page line can
   fall into: a bare `#word` and a `name=value` with no `?`, `#` or `&`
   before it stay, and a quoted value right behind an entry's `=`
-  (`name="MADEUP x"`) is the secret itself and goes with the query it
-  belongs to, quotes included; a quote with no closing one on the line
-  takes the rest of the line with it, and a quote that closes the quotes
-  the address stands in ends the address and opens nothing.
+  (`name="MADEUP x"`, `name='MADEUP x'`) is the secret itself and goes with
+  the query it belongs to, quotes included; a quote with no closing one on
+  the line takes the rest of the line with it, and a quote that closes the
+  quotes the address stands in ends the address and opens nothing.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
