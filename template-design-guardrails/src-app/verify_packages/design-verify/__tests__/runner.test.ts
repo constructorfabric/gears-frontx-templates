@@ -1998,7 +1998,7 @@ describe('screen state', () => {
     shadow?: boolean;
     gate?: 'applied' | 'pending' | 'none';
     /** The children the shadow root holds; the default is the gate sheet or one element. */
-    content?: Array<'style' | 'link' | 'element' | 'gate-sheet'>;
+    content?: Array<'style' | 'link' | 'element' | 'gate-sheet' | FakeElement>;
   };
   type Mark = {
     on: 'container' | 'inside' | 'gate';
@@ -2027,6 +2027,8 @@ describe('screen state', () => {
     style: { display?: string };
     /** The element's text, of which only the boot fallback's text carries any. */
     textContent?: string;
+    /** The child nodes, of which the expression reads the direct text: the element children by default. */
+    childNodes: Array<FakeElement | { nodeType: number; textContent: string }>;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
@@ -2047,11 +2049,17 @@ describe('screen state', () => {
   const matchesSelectorList = (node: FakeElement, selector: string): boolean =>
     selector.split(',').some((part) => matchesSelector(node, part.trim()));
 
-  function el(tag: string, attributes: Record<string, string> = {}, children: FakeElement[] = []): FakeElement {
+  function el(
+    tag: string,
+    attributes: Record<string, string> = {},
+    children: FakeElement[] = [],
+    childNodes: FakeElement['childNodes'] = children,
+  ): FakeElement {
     const node: FakeElement = {
       tag,
       attributes,
       children,
+      childNodes,
       parent: null,
       shadowRoot: null,
       style: {},
@@ -2136,13 +2144,15 @@ describe('screen state', () => {
         if (host.shadow) {
           const kinds = host.content ?? (host.reveal ? ['element'] : ['gate-sheet']);
           const children = kinds.map((kind) =>
-            kind === 'style'
-              ? el('style')
-              : kind === 'link'
-                ? el('link')
-                : kind === 'gate-sheet'
-                  ? el('style', { 'data-mfe-style-gate-sheet': '' })
-                  : el('div'),
+            typeof kind === 'string'
+              ? kind === 'style'
+                ? el('style')
+                : kind === 'link'
+                  ? el('link')
+                  : kind === 'gate-sheet'
+                    ? el('style', { 'data-mfe-style-gate-sheet': '' })
+                    : el('div')
+              : kind,
           );
           element.shadowRoot = el('#shadow-root', {}, children);
         } else if (host.reveal) {
@@ -2226,6 +2236,7 @@ describe('screen state', () => {
       anyShadowRoot: true,
       shell: false,
       bootFallback: null,
+      busy: null,
     });
   });
 
@@ -2320,6 +2331,7 @@ describe('screen state', () => {
       anyShadowRoot: true,
       shell: false,
       bootFallback: null,
+      busy: null,
     });
   });
 
@@ -2351,6 +2363,58 @@ describe('screen state', () => {
     expect(evaluate(screenDom({ boot: 'hidden' }))).toMatchObject({ shell: true, bootFallback: null });
     expect(evaluate(screenDom({ boot: 'display-none' }))).toMatchObject({ shell: true, bootFallback: null });
     expect(evaluate(screenDom({}))).toMatchObject({ shell: false, bootFallback: null });
+  });
+
+  // A screen that still shows only its loading placeholder is not shown yet:
+  // its whole content reporting busy is loading, however the placeholder is
+  // wrapped; anything beside it - a title, a second card - means the screen
+  // is shown and is measured. `mounted` keeps its meaning either way.
+  const textNode = (value: string) => ({ nodeType: 3, textContent: value });
+  const placeholder = () => el('div', { role: 'status', 'aria-busy': 'true' });
+
+  it('reads a screen whose whole content is busy as still loading', () => {
+    const alone = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [placeholder()] }] });
+    expect(evaluate(alone)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+    // One wrapper around the placeholder is busy in turn.
+    const wrapped = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('div', {}, [placeholder()])] }],
+    });
+    expect(evaluate(wrapped)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+    // A style beside the placeholder is never content.
+    const styled = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('style'), placeholder()] }],
+    });
+    expect(evaluate(styled)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+  });
+
+  it('reads a screen with anything beside its busy placeholder as shown', () => {
+    // A title with text of its own beside a busy card: the screen is shown.
+    const titled = screenDom({
+      hosts: [
+        {
+          id: 'orders',
+          shadow: true,
+          gate: 'applied',
+          content: [el('h1', {}, [], [textNode('Orders')]), el('div', { 'aria-busy': 'true' })],
+        },
+      ],
+    });
+    expect(evaluate(titled)).toMatchObject({ mounted: 'orders', busy: null });
+
+    // A busy table as the only content is still loading - until it frees.
+    const table = el('table', { 'aria-busy': 'true' }, [
+      el('tr', {}, [el('td', {}, [], [textNode('12')])]),
+    ]);
+    const loading = screenDom({ hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [table] }] });
+    expect(evaluate(loading)).toMatchObject({ mounted: 'orders', busy: 'orders' });
+    delete table.attributes['aria-busy'];
+    expect(evaluate(loading)).toMatchObject({ mounted: 'orders', busy: null });
+
+    // A placeholder that stopped reporting busy is a shown screen.
+    const off = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [el('div', { 'aria-busy': 'false' })] }],
+    });
+    expect(evaluate(off)).toMatchObject({ mounted: 'orders', busy: null });
   });
 
   describe('failureCause', () => {
@@ -2574,6 +2638,27 @@ describe('screen state', () => {
       expect(
         screenVerdict({ ...bare, anyShadowRoot: true, shell: true }, menuRequest(null, 'Profile'), { noShell: true }),
       ).toEqual({ status: 'open' });
+    });
+
+    // A mounted screen whose whole content still reports busy is not shown
+    // yet: the wait holds for every kind of request, and the wait's deadline
+    // names that screen instead of a bare timeout.
+    it('holds a mounted screen whose whole content is busy, for every request', () => {
+      const loading = read({ mounted: 'orders', search: '?screen=orders', busy: 'orders' });
+      expect(screenVerdict(loading, screenRequest('/?screen=orders'))).toEqual({ status: 'waiting', busy: 'orders' });
+      expect(screenVerdict(read({ mounted: 'orders', busy: 'orders' }), screenRequest('/'))).toEqual({
+        status: 'waiting',
+        busy: 'orders',
+      });
+      expect(screenVerdict(loading, menuRequest('orders'))).toEqual({ status: 'waiting', busy: 'orders' });
+      // The screen free again is open as before.
+      expect(
+        screenVerdict(read({ mounted: 'orders', search: '?screen=orders' }), screenRequest('/?screen=orders')),
+      ).toEqual({ status: 'open' });
+      // Another screen being busy says nothing about the requested one.
+      expect(
+        screenVerdict(read({ mounted: 'other', search: '?screen=other', busy: 'other' }), screenRequest('/?screen=orders')),
+      ).toEqual({ status: 'waiting' });
     });
 
     // A shell that has not drawn its container yet - the page still behind its
@@ -2932,6 +3017,39 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await waited;
     expect(verdict).toEqual({ status: 'open', noShell: true });
+  });
+
+  // A screen whose whole content still reports busy is never swept: the wait
+  // ends at its deadline with a failure that names the screen, and one that
+  // frees before the deadline opens as usual.
+  it('fails at the deadline naming a screen whose content is still busy', async () => {
+    vi.useFakeTimers();
+    const loading = {
+      container: true, failed: null, mounted: 'orders', search: '?screen=orders', anyShadowRoot: true, busy: 'orders',
+    };
+    const shown = {
+      container: true, failed: null, mounted: 'orders', search: '?screen=orders', anyShadowRoot: true, busy: null,
+    };
+    const reads = [loading, loading];
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: reads.length > 1 ? reads.shift() : reads[0] }),
+    };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'screen "orders" is still loading: all of its content still reports aria-busy="true" after 1000ms',
+    });
+
+    const freeSession = { consoleLines: [], evaluate: async () => ({ value: shown }) };
+    await expect(waitForScreen(freeSession as never, request, { timeoutMs: 1_000 })).resolves.toEqual({
+      status: 'open',
+    });
   });
 
   // The acceptance is the load's verdict for the page as it stood: once the

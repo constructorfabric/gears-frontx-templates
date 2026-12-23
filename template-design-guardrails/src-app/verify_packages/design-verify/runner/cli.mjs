@@ -183,7 +183,11 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
   let acceptedWithoutShell = pageShell?.noShell === true;
   // The last read error is what the timeout names: a read that fails is not a
   // verdict, and after the deadline it is the only evidence the wait holds.
+  // A screen the last read showed as still loading is what the deadline
+  // names instead: all of its content reporting busy says more than a bare
+  // timeout does.
   let lastReadError;
+  let lastBusy;
   for (;;) {
     let read;
     try {
@@ -254,8 +258,20 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         }
         return verdict;
       }
+      // A wait the verdict explains: the screen it names is still loading,
+      // and it is what the deadline reports; a verdict that waits for
+      // another reason clears the last one.
+      lastBusy = verdict.busy;
     }
     if (now >= deadline) {
+      if (lastBusy !== undefined) {
+        return {
+          status: 'failed',
+          message:
+            `screen "${lastBusy}" is still loading: all of its content still reports aria-busy="true" ` +
+            `after ${timeoutMs}ms`,
+        };
+      }
       const why = lastReadError === undefined ? '' : `: ${lastReadError}`;
       return {
         status: 'failed',

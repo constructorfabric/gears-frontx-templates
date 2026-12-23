@@ -191,6 +191,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   not depend on the width, so that state is keyed by theme alone (the width
   it was probed at is `probedWidth`), and a baseline from a run with other
   `--widths` still matches it.
+- A screen counts as shown when the shell mounts it with anything in it that
+  is not a style or stylesheet link. A loading placeholder without
+  `aria-busy="true"` counts as shown; a part that reports busy inside a
+  screen that shows anything else does not stop the check; a screen whose
+  only content is one element (however wrapped) that stays busy for good
+  fails as an environment failure naming that screen, never clean.
 - The runner does not switch data states. States behind user actions or
   mocks (`references/state-completeness.md`) need the manual protocol; name
   them unverified if neither path reached them.

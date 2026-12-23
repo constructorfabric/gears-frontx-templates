@@ -52,7 +52,7 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
 
 /**
  * The page expression that reads the screen state. Returns
- * `{container, failed, mounted, search, anyShadowRoot, shell, bootFallback}`:
+ * `{container, failed, mounted, search, anyShadowRoot, shell, bootFallback, busy}`:
  *
  *   container     whether the page has the shell's screen container
  *   failed        the failure mark as `{extensionId, stage, message}`, or
@@ -65,6 +65,8 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
  *   shell         whether the page holds the shell's boot fallback element
  *   bootFallback  the trimmed text of the fallback when its overlay is
  *                 visible (an empty text counts), else null
+ *   busy          the mounted screen's id while its whole content is still
+ *                 loading, else null
  *
  * Deliberately free of `instanceof` and helpers: the runner evaluates it in
  * the page, and the tests run it in a `vm` context over another realm's DOM.
@@ -111,14 +113,33 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       }
     }
   }
+  // An element is busy when it says aria-busy="true", or when it carries no
+  // text of its own (its direct text nodes, trimmed) and every element child
+  // that is not a style or link is busy in turn: a wrapper around a loading
+  // placeholder counts, a busy card beside a title does not.
+  const busyElement = (el) => {
+    if (el.getAttribute('aria-busy') === 'true') return true;
+    const ownText = Array.from(el.childNodes).some(
+      (node) => node.nodeType === 3 && String(node.textContent ?? '').trim() !== '',
+    );
+    if (ownText) return false;
+    const elementChildren = Array.from(el.children).filter((child) => !child.matches('${NO_CONTENT_SELECTOR}'));
+    return elementChildren.length > 0 && elementChildren.every(busyElement);
+  };
   let mounted = null;
+  let busy = null;
   if (container) {
     for (const host of container.querySelectorAll('[${EXTENSION_ID_ATTRIBUTE}]')) {
       const root = host.shadowRoot ?? host;
-      if (!Array.from(root.children).some((child) => !child.matches('${NO_CONTENT_SELECTOR}'))) continue;
+      const content = Array.from(root.children).filter((child) => !child.matches('${NO_CONTENT_SELECTOR}'));
+      if (content.length === 0) continue;
       const gate = host.closest('[${GATE_ATTRIBUTE}]');
       if (gate && gate.getAttribute('data-mfe-styles') !== 'applied') continue;
       mounted = host.getAttribute('${EXTENSION_ID_ATTRIBUTE}');
+      // The screen is still loading when its whole content is busy: a
+      // placeholder alone, however it is wrapped. A part that is busy inside
+      // a screen with anything else in it does not stop the check.
+      if (content.every(busyElement)) busy = mounted;
       break;
     }
   }
@@ -147,6 +168,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     anyShadowRoot: Array.from(document.querySelectorAll('*')).some((el) => el.shadowRoot !== undefined && el.shadowRoot !== null),
     shell: bootFallbackElement !== null,
     bootFallback,
+    busy,
   };
 })()`;
 
@@ -305,10 +327,11 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean,
- *   shell?: boolean, bootFallback?: string | null, consoleLines?: string[]}} read
+ *   shell?: boolean, bootFallback?: string | null, busy?: string | null, consoleLines?: string[]}} read
  *   `shell`: whether the page holds the shell's boot fallback element;
  *   `bootFallback`: the trimmed text of that fallback when its overlay is
- *   visible (an empty text counts), else null
+ *   visible (an empty text counts), else null; `busy`: the mounted screen's
+ *   id while its whole content is still loading, else null
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null, label?: string}} request
  * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
@@ -322,7 +345,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   to the read's own `shell`); `noShell`: the person's word that this
  *   project's pages have no screen container on purpose. Defaults keep the
  *   page waiting for the full grace.
- * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, message?: string}}
+ * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, busy?: string, message?: string}}
  */
 export function screenVerdict(read, request, wait = {}) {
   const mark = read.failed;
@@ -345,6 +368,12 @@ export function screenVerdict(read, request, wait = {}) {
   if (read.bootFallback != null) {
     return { status: 'failed', message: `the app did not start: "${read.bootFallback}"` };
   }
+  // The mounted screen still shows only its loading placeholder: nothing on
+  // it can be measured yet, so what would open holds instead, and the wait's
+  // deadline names that screen.
+  const busy = typeof read.busy === 'string' && read.busy !== '' ? read.busy : null;
+  const shown = (isShown) =>
+    isShown ? (busy !== null ? { status: 'waiting', busy } : { status: 'open' }) : { status: 'waiting' };
   // Whether the page belongs to this shell: a read of this page load saw the
   // shell's boot fallback element, or this read does.
   const shell = wait.shell ?? read.shell === true;
@@ -400,10 +429,10 @@ export function screenVerdict(read, request, wait = {}) {
           message: `the address "${request.route}" names no screen; a screen's address is "/?screen=<name>"`,
         };
       }
-      return read.mounted !== null ? { status: 'open' } : { status: 'waiting' };
+      return shown(read.mounted !== null);
     }
     const named = searchNames(read.search);
-    return read.mounted !== null && named === request.screen ? { status: 'open' } : { status: 'waiting' };
+    return shown(read.mounted !== null && named === request.screen);
   }
   if (request.extensionId === null) {
     // The container is there, so the label was looked for among the shell's
@@ -416,5 +445,5 @@ export function screenVerdict(read, request, wait = {}) {
         'no menu-item- element has this label',
     };
   }
-  return read.mounted === request.extensionId ? { status: 'open' } : { status: 'waiting' };
+  return shown(read.mounted === request.extensionId);
 }
