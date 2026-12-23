@@ -2036,43 +2036,47 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('#/login?token=made-up-1')).toBe('');
   });
 
-  // A quote that opens right after the `=` of a query or fragment entry
-  // belongs to the value, and the value runs to its closing quote on that
-  // line: the cut keeps it, and only the entries behind the closing quote are
-  // still cut. The quote that closes an address is not a value's own: it ends
-  // the run as it always has, and the address inside the quotes is cut.
-  it('keeps a quoted query value, and cuts the entries behind its closing quote', () => {
-    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"')).toBe('GET /api/find"MADEUP x"');
-    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"&token=S')).toBe(
-      'GET /api/find"MADEUP x',
+  // A double quote right behind an entry's `=` opens a quoted value, and the
+  // value is the secret itself: it goes with the query the entry belongs to,
+  // quotes included. The entries behind the value belong to the query as
+  // before, also one with a quoted value of its own.
+  it('removes a quoted query value with the query it belongs to', () => {
+    expect(withoutAddressSecrets('GET /api/find?name="MADEUP" failed')).toBe('GET /api/find failed');
+    expect(withoutAddressSecrets("GET /api/find?name='MADEUP' failed")).toBe('GET /api/find failed');
+    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x"&token=S2 failed')).toBe(
+      'GET /api/find failed',
     );
-    expect(withoutAddressSecrets('GET /api/find?name="MADE UP x" failed')).toBe(
-      'GET /api/find"MADE UP x" failed',
+    // A fragment entry's quoted value goes the same way.
+    expect(withoutAddressSecrets('http://h/p#access_token="MADEUP y" z')).toBe('http://h/p z');
+    // A quote with no closing one on the line: the rest of the line goes.
+    expect(withoutAddressSecrets('GET /api/find?name="MADEUP x failed')).toBe('GET /api/find');
+    expect(withoutAddressSecrets('?name="unclosed x')).toBe('');
+    // A quote that closes the quotes the address stands in ends the address
+    // and opens nothing: the quotes and the words behind it stay.
+    expect(withoutAddressSecrets('"http://a/x?k=" failed "keep"')).toBe('"http://a/x" failed "keep"');
+    expect(withoutAddressSecrets('{"url":"/x?k=","b":"keep"}')).toBe('{"url":"/x","b":"keep"}');
+    expect(withoutAddressSecrets('"http://a/x?k=1" failed "keep"')).toBe('"http://a/x" failed "keep"');
+    // An entry behind the quoted value belongs to the query as before, also
+    // one with a quoted value of its own; a joined entry inside the value is
+    // part of the value and goes with it.
+    expect(withoutAddressSecrets('GET /api/find?name="a x"&keep="b y"&token=S done')).toBe(
+      'GET /api/find done',
     );
-    // A fragment entry's quoted value is kept the same way.
-    expect(withoutAddressSecrets('#name="MADEUP x"')).toBe('"MADEUP x"');
-    // A quote with no close on its line opens no value: the line is read as
-    // before.
-    expect(withoutAddressSecrets('?name="unclosed x')).toBe('"unclosed x');
-    // The quote that closes an address still ends it: the address inside the
-    // quotes loses its query, the quotes and the words after stay.
-    expect(withoutAddressSecrets('"http://a/x?k=1" failed')).toBe('"http://a/x" failed');
-    expect(withoutAddressSecrets('load "http://a/x?k=1" done')).toBe('load "http://a/x" done');
-    // The value of a quoted entry is no continuation ground: an `&name=`
-    // inside the quotes is part of the value and stays with it.
-    expect(withoutAddressSecrets('GET /api/find?name="a &b=1 c" done')).toBe(
-      'GET /api/find"a  c" done',
-    );
+    expect(withoutAddressSecrets('GET /api/find?name="a &b=1 c" done')).toBe('GET /api/find done');
   });
 
-  // The scan of the quoted values stays linear in the length of the line: one
-  // pass for the runs, and each quote is consumed once.
-  it('cleans a 200 kB line with quoted values in under a second', () => {
-    const line = '?x=" ' + 'word '.repeat(40_000);
-    expect(line.length).toBeGreaterThan(200_000);
-    const started = Date.now();
-    withoutAddressSecrets(line);
-    expect(Date.now() - started).toBeLessThan(1_000);
+  // The scan of a line stays linear in its length: one pass, every character
+  // consumed once, the search for a closing quote never going back.
+  it('cleans 200 kB lines under a second, quoted values and bare quotes included', () => {
+    const values = '?a="'.repeat(55_000);
+    const quotes = '"'.repeat(210_000);
+    const spaced = '?x=" ' + 'word '.repeat(40_000);
+    for (const line of [values, quotes, spaced]) {
+      expect(line.length).toBeGreaterThan(200_000);
+      const started = Date.now();
+      withoutAddressSecrets(line);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    }
   });
 
   // The DevTools address of a remote browser can carry a token of its own,

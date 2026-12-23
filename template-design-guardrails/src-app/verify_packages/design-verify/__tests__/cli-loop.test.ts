@@ -1311,6 +1311,20 @@ describe('cli main: the state loop over a scripted page', () => {
     }
   });
 
+  // A quoted value a page's own console line carries is the secret itself:
+  // it goes with the query it belongs to before the line is captured, so
+  // neither the printed output nor findings.json holds it.
+  it('prints and stores no quoted value a page console line carries', async () => {
+    const { logged, raw } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => ({ mounted: null, prints: 'GET /api/find?name="MADEUP x" failed' }),
+    );
+    expect(logged).toContain('page errors: error: GET /api/find failed');
+    for (const place of [logged, raw]) {
+      expect(place).not.toContain('MADEUP');
+    }
+  });
+
   // The same rule holds on a run where things go wrong: a sweep command the
   // browser refused, a screen that breaks while it is measured, a lost
   // connection and the applied-theme read all name the page by its label.
