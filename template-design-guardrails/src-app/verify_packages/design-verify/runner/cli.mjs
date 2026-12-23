@@ -132,13 +132,16 @@ async function activateMenu(session, label) {
  * screen never opens without the container, and an address without one is
  * only measured as a project without this shell once the grace
  * (runner/screen.mjs NO_SHELL_GRACE_MS, at most this wait's timeout) has
- * passed without it. The grace counts from the page load, not from this
- * wait: a container read once, here or by an earlier wait of the same page
- * load (`pageShell`), makes the page one of this shell, so a read without
- * the container after that is a page that lost it and is waited for to the
- * deadline. A page accepted without the shell carries that in `pageShell`
- * too, and loses the acceptance again once a read sees the container, so
- * the page's later widths are held to the normal rules.
+ * passed without it. The grace is clocked from the start of this wait, and
+ * this wait begins after the page load and the wait for the checker's
+ * console line, so a page is accepted without the shell no earlier than the
+ * grace after its load agreed - a project without this shell only waits
+ * longer, never shorter. A container read once, here or by an earlier wait
+ * of the same page load (`pageShell`), makes the page one of this shell, so
+ * a read without the container after that is a page that lost it and is
+ * waited for to the deadline. A page accepted without the shell carries
+ * that in `pageShell` too, and loses the acceptance again once a read sees
+ * the container, so the page's later widths are held to the normal rules.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
@@ -199,18 +202,18 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
           pageShell.noShell = false;
         }
       }
+      // The three shell states, read before the call: a page whose container
+      // was seen is never a project without the shell, so its time without
+      // the container stays at the start; a page already accepted is read as
+      // accepted at once; otherwise the time is what this wait has clocked.
+      let withoutContainerMs = Date.now() - startedAt;
+      if (containerSeen) withoutContainerMs = 0;
+      if (acceptedWithoutShell) withoutContainerMs = Number.POSITIVE_INFINITY;
       const verdict = screenVerdict(
         { ...read.value, consoleLines: windowLines() },
         request,
         {
-          // A page whose container was seen is never a project without the
-          // shell, so its time without the container stays at the start; a
-          // page already accepted is read as accepted at once.
-          withoutContainerMs: acceptedWithoutShell
-            ? Number.POSITIVE_INFINITY
-            : containerSeen
-              ? 0
-              : Date.now() - startedAt,
+          withoutContainerMs,
           acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
         },
       );
