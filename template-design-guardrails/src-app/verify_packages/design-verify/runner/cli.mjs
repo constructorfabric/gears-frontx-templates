@@ -500,9 +500,10 @@ export async function main(argv = process.argv.slice(2)) {
         return 2;
       }
       const serverCwd = resolveServerCwd(config);
-      // The command's own text can carry a secret of the person's inputs
-      // (`--start-server "npm run dev -- --token=..."`): the printed name is
-      // cleaned by the one cutter. The command itself runs as given.
+      // The command's own text can carry a secret of the person's inputs: the
+      // addresses in it are cut by the one cutter (its query, hash and login
+      // go), its other arguments are printed as given (`--token=...` of the
+      // command stays). The command itself runs as given.
       console.log(`design-verify: starting dev server: ${withoutAddressSecrets(config.startServer)} (in ${serverCwd})`);
       server = startServer(config.startServer, { cwd: serverCwd });
       cleanups.push(server.stop);
