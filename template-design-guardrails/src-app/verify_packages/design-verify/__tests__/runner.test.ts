@@ -786,6 +786,14 @@ describe('config', () => {
     expect(parseArgs([]).errors).toEqual([]);
   });
 
+  // The person's word that this project's pages have no screen container on
+  // purpose; off by default, and the usage text is where a person meets it.
+  it('parses --no-shell as an off-by-default flag and documents it', () => {
+    expect(parseArgs([]).config.noShell).toBe(false);
+    expect(parseArgs(['--no-shell']).config.noShell).toBe(true);
+    expect(USAGE).toMatch(/--no-shell/);
+  });
+
   // A run addresses a screen either by a composed --routes address or by
   // walking --menu; the address list is what the loop loads, so a comma list
   // must come out as one request per screen.
@@ -2015,6 +2023,10 @@ describe('screen state', () => {
     parent: FakeElement | null;
     shadowRoot: FakeElement | null;
     parentElement: FakeElement | null;
+    /** The inline style, of which the expression reads only `display`. */
+    style: { display?: string };
+    /** The element's text, of which only the boot fallback's text carries any. */
+    textContent?: string;
     hasAttribute(name: string): boolean;
     getAttribute(name: string): string | null;
     matches(selector: string): boolean;
@@ -2042,6 +2054,7 @@ describe('screen state', () => {
       children,
       parent: null,
       shadowRoot: null,
+      style: {},
       get parentElement() {
         return node.parent;
       },
@@ -2076,21 +2089,35 @@ describe('screen state', () => {
     parent.children.push(child);
   };
 
-  /** A page with the shell's screen container, its hosts, and an optional failure mark. */
+  /** A page with the shell's screen container, its hosts, an optional failure mark and an optional boot fallback. */
   function screenDom({
     hosts = [],
     mark,
     search = '',
     strayShadow = false,
     container = true,
+    boot = 'absent',
   }: {
     hosts?: Host[];
     mark?: Mark;
     search?: string;
     strayShadow?: boolean;
     container?: boolean;
+    /** The shell's boot fallback element as index.html holds and reveals it. */
+    boot?: 'absent' | 'visible' | 'visible-empty' | 'hidden' | 'display-none';
   }): { document: object; location: object } {
     const body = el('body');
+    if (boot !== 'absent') {
+      // Outside the container, as index.html keeps it: the element survives
+      // the app's mount and is revealed and dismissed inline.
+      const overlay = el('div', { 'data-boot-fallback': '' });
+      if (boot === 'hidden') overlay.attributes.hidden = '';
+      overlay.style = { display: boot === 'display-none' ? 'none' : 'flex' };
+      const text = el('p', { 'data-boot-fallback-text': '' });
+      text.textContent = boot === 'visible-empty' ? '   ' : 'This page could not be loaded.';
+      append(overlay, text);
+      append(body, overlay);
+    }
     if (container) {
       const box = el('div', { 'data-mfe-screen-container': '' });
       append(body, box);
@@ -2197,6 +2224,8 @@ describe('screen state', () => {
       mounted: 'orders',
       search: '?screen=orders',
       anyShadowRoot: true,
+      shell: false,
+      bootFallback: null,
     });
   });
 
@@ -2289,6 +2318,8 @@ describe('screen state', () => {
       mounted: null,
       search: '?screen=orders',
       anyShadowRoot: true,
+      shell: false,
+      bootFallback: null,
     });
   });
 
@@ -2300,6 +2331,26 @@ describe('screen state', () => {
       ],
     });
     expect(evaluate(doc).mounted).toBe('first');
+  });
+
+  // The shell's boot fallback (template-shell/index.html): the element stands
+  // outside the root and survives the app's mount, so a page that holds it
+  // belongs to this shell, and one the app has not dismissed covers the whole
+  // page. index.html reveals it by taking `hidden` off and writing an inline
+  // `display: flex`, and dismisses it by writing `hidden` and `display: none`
+  // back, so both must be read; the text may be empty and still counts.
+  it('reads the shell boot fallback element and the text of the visible one', () => {
+    expect(evaluate(screenDom({ boot: 'visible' }))).toMatchObject({
+      shell: true,
+      bootFallback: 'This page could not be loaded.',
+    });
+    expect(evaluate(screenDom({ boot: 'visible-empty' }))).toMatchObject({
+      shell: true,
+      bootFallback: '',
+    });
+    expect(evaluate(screenDom({ boot: 'hidden' }))).toMatchObject({ shell: true, bootFallback: null });
+    expect(evaluate(screenDom({ boot: 'display-none' }))).toMatchObject({ shell: true, bootFallback: null });
+    expect(evaluate(screenDom({}))).toMatchObject({ shell: false, bootFallback: null });
   });
 
   describe('failureCause', () => {
@@ -2586,6 +2637,96 @@ describe('screen state', () => {
         message: 'screen failed to load (styles): http://host/missing.css',
       });
     });
+
+    // The boot fallback overlay covers the whole page, so nothing else on it
+    // can be measured: the app did not start, whatever was asked for.
+    const BOOT_TEXT = 'This page could not be loaded.';
+
+    it('fails at once on a visible boot fallback, in every mode, container or not', () => {
+      const message = `the app did not start: "${BOOT_TEXT}"`;
+      expect(screenVerdict(read({ bootFallback: BOOT_TEXT }), screenRequest('/?screen=orders'))).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict(read({ bootFallback: BOOT_TEXT }), screenRequest('/'))).toEqual({
+        status: 'failed',
+        message,
+      });
+      const bare = read({ container: false, bootFallback: BOOT_TEXT });
+      expect(screenVerdict(bare, screenRequest('/?screen=orders'))).toEqual({ status: 'failed', message });
+      expect(screenVerdict(read({ bootFallback: BOOT_TEXT }), menuRequest(null))).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null))).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict(bare, menuRequest('orders'))).toEqual({ status: 'failed', message });
+    });
+
+    it('lets a failure mark of a screen come before the boot fallback', () => {
+      const verdict = screenVerdict(
+        read({
+          failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' },
+          bootFallback: BOOT_TEXT,
+          consoleLines: [MOUNT_LINE],
+        }),
+        screenRequest('/?screen=orders'),
+      );
+      expect(verdict.message).toBe('screen failed to load (mount, orders): TypeError: gone');
+    });
+
+    it('fails on a visible fallback whose text is empty', () => {
+      expect(screenVerdict(read({ bootFallback: '' }), screenRequest('/'))).toEqual({
+        status: 'failed',
+        message: 'the app did not start: ""',
+      });
+    });
+
+    it('reads a page whose fallback is dismissed as any other page of the shell', () => {
+      expect(screenVerdict(read({ shell: true, mounted: 'orders' }), screenRequest('/'))).toEqual({ status: 'open' });
+      expect(screenVerdict(read({ shell: true }), screenRequest('/'))).toEqual({ status: 'waiting' });
+    });
+
+    // A page that carries the shell's boot fallback markup belongs to this
+    // shell: gone without a container past the grace it is a shell that drew
+    // nothing, not a project without a shell.
+    it('never accepts an address without a screen name on a page of this shell that has no container', () => {
+      const bare = read({ container: false, shell: true });
+      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 4_000 })).toEqual({ status: 'waiting' });
+      const verdict = screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 });
+      expect(verdict.status).toBe('failed');
+      expect(verdict.message).toMatch(/belongs to this shell/);
+      expect(verdict.message).toMatch(/no screen container within 5000ms/);
+      expect(verdict.message).toMatch(/--no-shell/);
+      // An acceptance already earned is blocked again while the page carries
+      // the shell's markup.
+      expect(
+        screenVerdict(bare, screenRequest('/'), {
+          withoutContainerMs: Number.POSITIVE_INFINITY,
+          acceptAfterMs: 5_000,
+        }).status,
+      ).toBe('failed');
+    });
+
+    it('accepts the page at the grace with --no-shell even when it carries the shell markup', () => {
+      const bare = read({ container: false, shell: true });
+      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000, noShell: true })).toEqual({
+        status: 'open',
+        noShell: true,
+      });
+    });
+
+    it('keeps the wait rules for an address that names a screen and a menu item with an id', () => {
+      const bare = read({ container: false, shell: true });
+      expect(screenVerdict(bare, screenRequest('/?screen=orders'), { withoutContainerMs: 10_000 })).toEqual({
+        status: 'waiting',
+      });
+      expect(screenVerdict(bare, menuRequest('orders'), { withoutContainerMs: 10_000 })).toEqual({
+        status: 'waiting',
+      });
+    });
   });
 });
 
@@ -2710,6 +2851,53 @@ describe('the sweep checks a width runs on the loaded page', () => {
     });
     await vi.advanceTimersByTimeAsync(60_000);
     await settled;
+  });
+
+  // The shell's boot fallback markup read once keeps the page one of this
+  // shell for the load, like the container does: a later read that no longer
+  // reports it must not read as a project without the shell.
+  it('keeps the shell state a read of the page load saw, like the container', async () => {
+    vi.useFakeTimers();
+    const withShell = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const bare = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: false, bootFallback: null,
+    };
+    const reads = [withShell, bare];
+    const session = {
+      consoleLines: [],
+      evaluate: async () => ({ value: reads.length > 1 ? reads.shift() : reads[0] }),
+    };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 60_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waited;
+    expect(verdict?.status).toBe('failed');
+    expect(verdict?.message).toMatch(/belongs to this shell/);
+  });
+
+  // --no-shell travels from the run to the verdict through the wait: with it,
+  // a page of the shell that never draws the container is measured as a page
+  // without one, at the grace like any project without the shell.
+  it('passes --no-shell from the run to the page it waits for', async () => {
+    vi.useFakeTimers();
+    const bare = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const session = { consoleLines: [], evaluate: async () => ({ value: bare }) };
+    let verdict: { status: string; noShell?: boolean } | undefined;
+    const waited = waitForScreen(session as never, screenRequest('/'), {
+      timeoutMs: 60_000,
+      noShell: true,
+    }).then((result) => {
+      verdict = result as { status: string; noShell?: boolean };
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waited;
+    expect(verdict).toEqual({ status: 'open', noShell: true });
   });
 
   // The acceptance is the load's verdict for the page as it stood: once the

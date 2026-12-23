@@ -26,6 +26,7 @@ export const DEFAULTS = Object.freeze({
   settleMs: 700,
   screenshots: false,
   failOnFindings: false,
+  noShell: false,
   baseline: '',
   waivers: '',
   designMd: '',
@@ -48,7 +49,7 @@ const VALUE_FLAGS = new Set([
   '--waivers',
   '--design-md',
 ]);
-const BOOL_FLAGS = new Set(['--fail-on-findings', '--screenshots', '--no-screenshots', '--help']);
+const BOOL_FLAGS = new Set(['--fail-on-findings', '--screenshots', '--no-screenshots', '--no-shell', '--help']);
 
 /**
  * `Number.parseInt` swallows suffixes (`700ms` -> 700, `1.5` -> 1); only a
@@ -76,6 +77,7 @@ export function parseArgs(argv) {
       if (flag === '--fail-on-findings') config.failOnFindings = true;
       else if (flag === '--screenshots') config.screenshots = true;
       else if (flag === '--no-screenshots') config.screenshots = false;
+      else if (flag === '--no-shell') config.noShell = true;
       else config.help = true;
       continue;
     }
@@ -233,6 +235,12 @@ Usage: node runner/cli.mjs [flags]
                             it on the closing full pass for the final visual
                             review)
   --no-screenshots          Explicitly skip PNG capture
+  --no-shell                Say that this project's pages have no screen
+                            container on purpose: an address without a screen
+                            name is measured as it is once the wait has sat
+                            out the grace, even when the page carries the
+                            shell's boot fallback markup. Everything else is
+                            judged as without the flag
   --baseline <file>         Compare against a prior findings.json: the report
                             and summary split findings into new, resolved, and
                             carried-over relative to it. With

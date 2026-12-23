@@ -139,18 +139,19 @@ async function activateMenu(session, label) {
  * longer, never shorter. A container read once, here or by an earlier wait
  * of the same page load (`pageShell`), makes the page one of this shell, so
  * a read without the container after that is a page that lost it and is
- * waited for to the deadline. A page accepted without the shell carries
- * that in `pageShell` too, and loses the acceptance again once a read sees
- * the container, so the page's later widths are held to the normal rules.
- * A menu request whose item carries an extension id waits for the container
- * like an address that names a screen; only an item without an id falls back
- * to a mounted shadow root, and only while no container was seen on this
- * page load (runner/screen.mjs screenVerdict).
+ * waited for to the deadline; the shell's boot fallback element read once
+ * does the same for the shell itself. A page accepted without the shell
+ * carries that in `pageShell` too, and loses the acceptance again once a
+ * read sees the container, so the page's later widths are held to the
+ * normal rules. A menu request whose item carries an extension id waits for
+ * the container like an address that names a screen; only an item without
+ * an id falls back to a mounted shadow root, and only while no container
+ * was seen on this page load (runner/screen.mjs screenVerdict).
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
- * @param {{timeoutMs: number, label?: string, pageShell?: {containerSeen: boolean, noShell: boolean},
- *   consoleLines?: () => string[]}} timing
+ * @param {{timeoutMs: number, label?: string, pageShell?: {containerSeen: boolean, noShell: boolean, shellSeen?: boolean},
+ *   consoleLines?: () => string[], noShell?: boolean}} timing
  *   `consoleLines`: the console lines the failure cause is read from; for a
  *   state that reuses a loaded page this is every line since that page's
  *   load (runner/cli.mjs main loop), because the screen can fail while
@@ -158,18 +159,21 @@ async function activateMenu(session, label) {
  *   outside both the load's window and this state's own lines; the whole
  *   session console when not given; `label`: the clicked menu item, for the
  *   menu timeout; `pageShell`: what the waits of this page load have seen of
- *   the shell's container, `containerSeen` once a read saw it and `noShell`
- *   once the page was accepted without it
+ *   the shell, `containerSeen` once a read saw the container, `noShell` once
+ *   the page was accepted without it and `shellSeen` once a read saw the
+ *   shell's boot fallback element; `noShell`: the run's --no-shell, the
+ *   person's word that this project's pages have no screen container
  * @returns {Promise<ReturnType<typeof screenVerdict>>}
  */
-export async function waitForScreen(session, request, { timeoutMs, label, pageShell, consoleLines }) {
+export async function waitForScreen(session, request, { timeoutMs, label, pageShell, consoleLines, noShell }) {
   const windowLines = consoleLines ?? (() => session.consoleLines);
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
-  // The shell's container as this page load has shown it, seeded from what
-  // the earlier waits of the same page load saw (pageShell) and written back
-  // there for the waits after this one.
+  // The shell's container and boot fallback element as this page load has
+  // shown them, seeded from what the earlier waits of the same page load saw
+  // (pageShell) and written back there for the waits after this one.
   let containerSeen = pageShell?.containerSeen === true;
+  let shellSeen = pageShell?.shellSeen === true;
   let acceptedWithoutShell = pageShell?.noShell === true;
   // The last read error is what the timeout names: a read that fails is not a
   // verdict, and after the deadline it is the only evidence the wait holds.
@@ -210,6 +214,12 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
           pageShell.noShell = false;
         }
       }
+      if (read.value?.shell) {
+        // The page holds the shell's boot fallback element: it belongs to
+        // this shell for the whole load, whatever it shows later.
+        shellSeen = true;
+        if (pageShell) pageShell.shellSeen = true;
+      }
       // The three shell states, read before the call: a page whose container
       // was seen is never a project without the shell, so its time without
       // the container stays at the start; a page already accepted is read as
@@ -227,6 +237,8 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
           withoutContainerMs,
           acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
           containerSeen,
+          shell: shellSeen,
+          noShell: noShell === true,
         },
       );
       if (verdict.status !== 'waiting') {
@@ -505,13 +517,14 @@ export async function main(argv = process.argv.slice(2)) {
     /** The console end of the loaded page's evidence window. */
     let pageUntilIndex = 0;
     /**
-     * What the waits of the loaded page have seen of the shell's container:
-     * `containerSeen` once a read saw it, `noShell` once the page was
-     * accepted without it. Shared by the load's wait and every width's
+     * What the waits of the loaded page have seen of the shell:
+     * `containerSeen` once a read saw the container, `noShell` once the page
+     * was accepted without it, `shellSeen` once a read saw the shell's boot
+     * fallback element. Shared by the load's wait and every width's
      * pre-sweep wait, so the grace counts from the page load and an
      * acceptance ends when the container shows.
      */
-    let pageShell = { containerSeen: false, noShell: false };
+    let pageShell = { containerSeen: false, noShell: false, shellSeen: false };
 
     /**
      * Finishes one sweep state: stores the console window it covers, takes
@@ -582,7 +595,7 @@ export async function main(argv = process.argv.slice(2)) {
 
       if (!reusesPage) {
         // A new page load: the waits start over on what the shell has shown.
-        pageShell = { containerSeen: false, noShell: false };
+        pageShell = { containerSeen: false, noShell: false, shellSeen: false };
         // The address as the person gave it, read before any navigation: the
         // router rewrites the page's address once a screen opens.
         let request = menuMode ? menuRequest(null) : screenRequest(route);
@@ -653,6 +666,7 @@ export async function main(argv = process.argv.slice(2)) {
           timeoutMs: config.sweepTimeoutMs,
           label: route,
           pageShell,
+          noShell: config.noShell,
         });
         if (verdict.status === 'failed') {
           record.environmentError = verdict.message;
@@ -718,6 +732,7 @@ export async function main(argv = process.argv.slice(2)) {
         timeoutMs: config.sweepTimeoutMs,
         label: route,
         pageShell,
+        noShell: config.noShell,
       });
       if (screen.status !== 'open') {
         record.environmentError = screen.message;

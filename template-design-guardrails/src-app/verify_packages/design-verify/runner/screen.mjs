@@ -52,7 +52,7 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
 
 /**
  * The page expression that reads the screen state. Returns
- * `{container, failed, mounted, search, anyShadowRoot}`:
+ * `{container, failed, mounted, search, anyShadowRoot, shell, bootFallback}`:
  *
  *   container     whether the page has the shell's screen container
  *   failed        the failure mark as `{extensionId, stage, message}`, or
@@ -62,6 +62,9 @@ const FAILURE_MESSAGE_ATTRIBUTE = 'data-frontx-screen-load-message';
  *   mounted       the extension id of the shown screen's host, or null
  *   search        the page's address query, which the router rewrites
  *   anyShadowRoot whether any element on the page has a shadow root
+ *   shell         whether the page holds the shell's boot fallback element
+ *   bootFallback  the trimmed text of the fallback when its overlay is
+ *                 visible (an empty text counts), else null
  *
  * Deliberately free of `instanceof` and helpers: the runner evaluates it in
  * the page, and the tests run it in a `vm` context over another realm's DOM.
@@ -119,12 +122,31 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       break;
     }
   }
+  // The shell's boot fallback (template-shell/index.html): the element stands
+  // outside the root, so it survives the app's mount and only the app's own
+  // dismiss decides it. A page that holds it belongs to this shell, and one
+  // the app has not dismissed yet covers the whole page - the reveal takes
+  // the hidden attribute off and writes an inline display of its own, the
+  // dismissal writes both back, so both are read; the text may be empty and
+  // the overlay still counts as visible.
+  const bootFallbackElement = document.querySelector('[data-boot-fallback]');
+  let bootFallback = null;
+  if (
+    bootFallbackElement &&
+    !bootFallbackElement.hasAttribute('hidden') &&
+    ((bootFallbackElement.style && bootFallbackElement.style.display) || '') !== 'none'
+  ) {
+    const text = bootFallbackElement.querySelectorAll('[data-boot-fallback-text]')[0];
+    bootFallback = text ? String(text.textContent ?? '').trim() : '';
+  }
   return {
     container: container !== null,
     failed,
     mounted,
     search: location.search,
     anyShadowRoot: Array.from(document.querySelectorAll('*')).some((el) => el.shadowRoot !== undefined && el.shadowRoot !== null),
+    shell: bootFallbackElement !== null,
+    bootFallback,
   };
 })()`;
 
@@ -254,7 +276,17 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * belongs to a project without this shell and is measured as it is. A page
  * accepted that way carries `noShell`, so the caller does not wait for it
  * again at its other widths, while a container that appears later is judged
- * by the normal rules.
+ * by the normal rules. A page that carries the shell's boot fallback element
+ * (`shell`) belongs to this shell whatever it shows, so that acceptance never
+ * happens for it: past the grace it is a shell that drew no container, which
+ * is a failure unless the person said `noShell` - that this project's pages
+ * have no screen container on purpose.
+ *
+ * Before all of that, a page whose boot fallback overlay is visible is a
+ * failure at once, in every mode and for every request, container or not:
+ * the overlay covers the whole page, so the app did not start and nothing
+ * else on the page can be measured. A failure mark of a screen still comes
+ * first, since it says which screen failed and why.
  *
  * A menu request whose item carries an extension id waits for the container
  * the same way: a shadow root of something else on the page - a widget behind
@@ -266,15 +298,24 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * stops reading as the screen.
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
- *   mounted: string | null, search: string, anyShadowRoot: boolean, consoleLines?: string[]}} read
+ *   mounted: string | null, search: string, anyShadowRoot: boolean,
+ *   shell?: boolean, bootFallback?: string | null, consoleLines?: string[]}} read
+ *   `shell`: whether the page holds the shell's boot fallback element;
+ *   `bootFallback`: the trimmed text of that fallback when its overlay is
+ *   visible (an empty text counts), else null
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null}} request
- * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number}} [wait]
+ * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
+ *   shell?: boolean, noShell?: boolean}} [wait]
  *   `withoutContainerMs`: how long this wait has read the page without the
  *   container (Infinity for a page already accepted); `containerSeen`: whether
  *   a read of this page load has seen the container; `acceptAfterMs`: how
  *   long that makes it a project without this shell, at most the wait's
- *   timeout. Defaults keep the page waiting for the full grace.
+ *   timeout; `shell`: whether a read of this page load has seen the shell's
+ *   boot fallback element, kept for the load like `containerSeen` (defaults
+ *   to the read's own `shell`); `noShell`: the person's word that this
+ *   project's pages have no screen container on purpose. Defaults keep the
+ *   page waiting for the full grace.
  * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, message?: string}}
  */
 export function screenVerdict(read, request, wait = {}) {
@@ -292,11 +333,34 @@ export function screenVerdict(read, request, wait = {}) {
       };
     }
   }
+  // The boot fallback overlay is fixed over the whole page, so nothing the
+  // request names can be measured while it stands: the app did not start.
+  // An empty text still counts, since the overlay itself is up.
+  if (read.bootFallback != null) {
+    return { status: 'failed', message: `the app did not start: "${read.bootFallback}"` };
+  }
+  // Whether the page belongs to this shell: a read of this page load saw the
+  // shell's boot fallback element, or this read does.
+  const shell = wait.shell ?? read.shell === true;
   if (!read.container) {
     if (request.mode === 'route') {
       if (request.screen !== null) return { status: 'waiting' };
       const without = wait.withoutContainerMs ?? 0;
       if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
+      // The page carries the shell's own markup, so it is this shell's page:
+      // a shell that drew no container in the grace is a shell that did not
+      // come up, not a project without a shell. With --no-shell the person
+      // said this project's pages have no screen container on purpose, and
+      // the page is measured as it is.
+      if (shell && !wait.noShell) {
+        const grace = wait.acceptAfterMs ?? NO_SHELL_GRACE_MS;
+        return {
+          status: 'failed',
+          message:
+            `this page belongs to this shell, but the shell drew no screen container within ${grace}ms; ` +
+            '--no-shell measures a page that has no screen container on purpose',
+        };
+      }
       return { status: 'open', noShell: true };
     }
     // A menu request with an extension id is judged by the shell's container,

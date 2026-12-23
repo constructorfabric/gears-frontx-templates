@@ -15,6 +15,9 @@ type Page = {
   mounted: string | null;
   failed?: object | null;
   container?: boolean;
+  /** What the page read of the shell's boot fallback (runner/screen.mjs). */
+  shell?: boolean;
+  bootFallback?: string | null;
   sweepError?: string;
   prints?: string;
 };
@@ -371,6 +374,41 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.firstReadAt > 0).toBe(true);
     expect(calls.sweepAt - calls.firstReadAt).toBeGreaterThanOrEqual(1000);
     expect(states[0].environmentError).toBeUndefined();
+  });
+
+  // The shell's boot fallback overlay covers the whole page: the app did not
+  // start, so the state is an environment failure at once, and the printed
+  // line carries the page's own error next to it (pageErrorsSuffix).
+  it('fails a page still on the shell boot fallback, and names the app error in the printed line', async () => {
+    const { code, calls, states, logged } = await run(
+      ['--routes', '/', '--widths', '1440'],
+      () => ({
+        container: false,
+        mounted: null,
+        shell: true,
+        bootFallback: 'This page could not be loaded.',
+        prints: 'TypeError: boot failed',
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toBe('the app did not start: "This page could not be loaded."');
+    expect(logged).toContain('1440px - ENVIRONMENT: the app did not start: "This page could not be loaded."');
+    expect(logged).toContain('error: TypeError: boot failed');
+  });
+
+  // A shell that stands on its fallback markup but never drew the container
+  // is a shell that drew nothing, not a project without a shell: the page is
+  // never measured as it is, with or without the grace.
+  it('fails an address without a screen name whose shell never drew the container', async () => {
+    const { code, calls, states } = await run(
+      ['--routes', '/', '--widths', '1440'],
+      () => ({ container: false, mounted: null, shell: true }),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toMatch(/belongs to this shell/);
+    expect(states[0].environmentError).toMatch(/--no-shell/);
   });
 
   // The pre-sweep wait shares pageShell with the load's wait: once a read of
