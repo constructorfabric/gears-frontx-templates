@@ -66,6 +66,15 @@ export function parseWholeInteger(raw) {
 }
 
 /**
+ * Whether `--url` or `--cdp-url` can open the address. The scheme is asked as
+ * well: `new URL()` reads `localhost:8900` as the scheme `localhost:`.
+ *
+ * @param {string} address
+ */
+const isHttpAddress = (address) =>
+  URL.canParse(address) && ['http:', 'https:'].includes(new URL(address).protocol);
+
+/**
  * @param {string[]} argv raw args after the script name
  * @returns {{config: typeof DEFAULTS & {help: boolean}, errors: string[]}}
  */
@@ -86,7 +95,8 @@ export function parseArgs(argv) {
     if (!VALUE_FLAGS.has(flag)) {
       // `--url=<address>` is no flag of the runner, but it holds its address.
       const [, name, address] = /^(--url=|--cdp-url=)(.*)$/s.exec(flag) ?? [];
-      errors.push(`unknown flag: ${name ? name + shownAddress(address) : withoutAddressSecrets(flag)}`);
+      const shown = isHttpAddress(address ?? '') ? shownAddress(address) : 'an address that cannot be read';
+      errors.push(`unknown flag: ${name ? name + shown : withoutAddressSecrets(flag)}`);
       continue;
     }
     const value = argv[i + 1];
@@ -95,12 +105,12 @@ export function parseArgs(argv) {
       continue;
     }
     i += 1;
-    // Neither the runtime nor the browser opens an address `new URL()` cannot
-    // read. The value is not named: what it holds cannot be told apart. An
-    // empty --cdp-url is the default, a Chrome of the run's own.
-    if ((flag === '--url' || (flag === '--cdp-url' && value !== '')) && !URL.canParse(value)) {
+    // The run opens nothing but http and https. The value is not named: what
+    // it holds cannot be told apart. An empty --cdp-url is the default, a
+    // Chrome of the run's own.
+    if ((flag === '--url' || (flag === '--cdp-url' && value !== '')) && !isHttpAddress(value)) {
       errors.push(
-        `${flag} is not an address that can be read: pass one like http://localhost:5173/, ` +
+        `${flag} is not an address that can be read: it has to start with http:// or https://, like http://localhost:5173/, ` +
           'with any "/", "?" or "#" of a login percent-encoded',
       );
       continue;

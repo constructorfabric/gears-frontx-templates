@@ -436,7 +436,8 @@ describe('cli main: inputs checked before any browser work', () => {
     );
   });
 
-  // `new URL()` cannot read these, so nothing could ever open them.
+  // `new URL()` cannot read these, so nothing could ever open them. The joined
+  // form is an unknown flag, and prints its address without the login.
   it.each(['--url', '--cdp-url'])('refuses an address %s cannot read, and does not print it', async (flag) => {
     for (const value of ['http://u:MADE/UP@127.0.0.1:8900/', '127.0.0.1:8900/?token=KEY', 'http://', ...(flag === '--url' ? [''] : [])]) {
       const result = await runCli({}, [flag, value, '--server-timeout-ms', '0']);
@@ -451,6 +452,42 @@ describe('cli main: inputs checked before any browser work', () => {
       expect(joined.errors).toContain(`design-verify: unknown flag: ${flag}=`);
       expectNoSecret(joined.errors);
     }
+  });
+
+  // `new URL()` reads `localhost:8900` as the scheme `localhost:` and
+  // `u:MADEUP@h:8900` as `u:`: neither can be opened, so the run says so
+  // before it waits for a server.
+  it.each(['--url', '--cdp-url'].flatMap((flag) =>
+    ['127.0.0.1:8900', 'localhost:8900', 'u:MADEUP@h:8900', 'ws://127.0.0.1:8900/'].map((value) => [flag, value])))(
+    'refuses %s %s, which does not start with http:// or https://, before any request',
+    async (flag, value) => {
+      const request = vi.fn(async () => { throw new TypeError('no answer'); });
+      const result = await withFetch(request, () => runCli({}, [flag, value, '--server-timeout-ms', '0']));
+      expect(result.code).toBe(2);
+      const [refusal, ...rest] = result.errors.split('\n');
+      expect(refusal).toMatch(new RegExp(`^design-verify: ${flag} .*has to start with http:// or https://`));
+      expect(rest).toEqual(['run with --help for usage']);
+      expect(result.errors).not.toContain(value);
+      expectNoSecret(result.errors);
+      expect(result.logged).toBe('');
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['--url', '--cdp-url'])('prints no login of the joined form %s=u:<password>@<host>', async (flag) => {
+    const joined = await runCli({}, [`${flag}=u:MADEUP@h:8900`]);
+    expect(joined.code).toBe(2);
+    expect(joined.errors).toContain(`design-verify: unknown flag: ${flag}=`);
+    expectNoSecret(joined.errors);
+  });
+
+  it('takes HTTP://localhost:8900 for both addresses: a scheme has no case', async () => {
+    const url = 'HTTP://localhost:8900';
+    const request = vi.fn(async () => { throw new TypeError('no answer'); });
+    const result = await withFetch(request, () => runCli({}, ['--url', url, '--cdp-url', url, '--server-timeout-ms', '0']));
+    expect(result.errors).toBe('');
+    expect(request).toHaveBeenCalled();
+    expect(String(result.thrown)).toContain(`app URL never became reachable within 0ms: ${url}`);
   });
 
   it('takes the default and every documented form of both addresses', () => {

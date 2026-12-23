@@ -184,11 +184,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
   inputs, as `new URL()` reads them: `--url` and `--cdp-url` show without
-  login, query and fragment, and one that cannot be read stops the run with
-  exit 2, its value not printed. Two things are no login to it and stay:
-  `user:password@host` without `http://`, which reads as the scheme `user:`,
-  and a `//user:password@` inside a path, which the error of a refused
-  navigation names. A route is known by its label: the path without a login,
+  login, query and fragment, and one that cannot be read or does not start
+  with `http://` or `https://` (`localhost:5173`) stops the run with exit 2,
+  its value not printed. One thing is no login to it and stays: a
+  `//user:password@` inside a path, which the error of a refused navigation
+  names. A route is known by its label: the path without a login,
   `?screen=<name>` when the query names a screen, and ` [xxxxxxxx]` when
   anything was cut (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`).
   The mark is the first 8 hex digits of the SHA256 hash of the exact text that
