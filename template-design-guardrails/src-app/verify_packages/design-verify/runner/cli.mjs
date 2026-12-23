@@ -189,6 +189,10 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
       if (session.closed) throw session.closed;
       read = { error: error instanceof Error ? error.message : String(error) };
     }
+    // One reading of the clock per round: the grace and the deadline are
+    // judged on the same moment, so the clock cannot tick over between the
+    // two and turn a page accepted at the grace into a timeout.
+    const now = Date.now();
     if (read.error !== undefined) {
       lastReadError = read.error;
     } else {
@@ -213,7 +217,7 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
       // The container state goes to the verdict too, so a menu request
       // without an id keeps its shadow-root fallback only while this page
       // load has shown no container.
-      let withoutContainerMs = Date.now() - startedAt;
+      let withoutContainerMs = now - startedAt;
       if (containerSeen) withoutContainerMs = 0;
       if (acceptedWithoutShell) withoutContainerMs = Number.POSITIVE_INFINITY;
       const verdict = screenVerdict(
@@ -233,7 +237,7 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         return verdict;
       }
     }
-    if (Date.now() >= deadline) {
+    if (now >= deadline) {
       const why = lastReadError === undefined ? '' : `: ${lastReadError}`;
       return {
         status: 'failed',

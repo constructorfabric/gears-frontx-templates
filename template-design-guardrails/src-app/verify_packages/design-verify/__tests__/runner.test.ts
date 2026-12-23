@@ -2418,6 +2418,33 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await cappedSettled;
   });
 
+  // Acceptance and the deadline are judged on one reading of the clock per
+  // round: the fake clock moves one millisecond on every reading, so a clock
+  // that ticks between two reads of the same round shows up as time the wait
+  // never spent, and a page accepted at the grace reads as a timeout.
+  it('judges acceptance and the deadline on one reading of the clock', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let reading = 0;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => {
+      reading += 1;
+      return reading;
+    });
+    const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
+    const opened = vi.fn();
+    const waited = waitForScreen(fakeSession([bare]) as never, screenRequest('/'), {
+      timeoutMs: 150,
+    }).then(opened);
+    try {
+      for (let i = 0; i < 300 && opened.mock.calls.length === 0; i += 1) {
+        await vi.advanceTimersByTimeAsync(250);
+      }
+      expect(opened).toHaveBeenCalledWith({ status: 'open', noShell: true });
+      await waited;
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   // A container read once makes the page one of this shell: a page that lost
   // the container again after the grace must not read as a project without
   // the shell and be swept clean.
