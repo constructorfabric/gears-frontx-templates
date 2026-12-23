@@ -248,4 +248,64 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(states[0].environmentError).toContain('menu item "Orders" could not be clicked: not-found');
   });
+
+  // A socket that dies while the loop reads the page must not read as a page
+  // that keeps waiting: the reply can never come, so the run would stall on
+  // the command timer or end without a report, and a crashed browser would
+  // look like a measured run. The read the connection dies in is the screen
+  // read of the load's wait - the one place a rejection says nothing about
+  // the page - and it is never answered.
+  it('ends the run when the connection to the browser is lost mid-read', async () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-lost-'));
+    dirs.push(out);
+    let answered = false;
+    class DyingPage {
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: () => void;
+      closed = false;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      close() {}
+      send(data: string) {
+        if (this.closed) return; // a closed socket drops what it is sent
+        const { id, method, params } = JSON.parse(data);
+        if (
+          method === 'Runtime.evaluate' &&
+          String(params.expression).includes('data-mfe-screen-container') &&
+          answered
+        ) {
+          this.closed = true;
+          queueMicrotask(() => this.onclose?.());
+          return;
+        }
+        if (method === 'Runtime.evaluate') answered = true;
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, result: {} }) }));
+      }
+    }
+    vi.stubGlobal('WebSocket', DyingPage);
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://fake' }) }));
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A lost connection ends the run at once; the race only bounds how long
+    // the case itself waits, and 3s is far below the 30s command timer.
+    const ended: { code?: number; error?: unknown; stalled?: boolean } = await Promise.race([
+      main([
+        '--url', 'http://app/', '--cdp-url', 'http://chrome', '--out', out,
+        '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
+        '--routes', '/?screen=orders', '--widths', '1440',
+      ]).then(
+        (code) => ({ code }),
+        (error: unknown) => ({ error }),
+      ),
+      new Promise<{ stalled: boolean }>((r) => setTimeout(() => r({ stalled: true }), 3_000)),
+    ]);
+    expect(ended.stalled).toBeUndefined();
+    expect(ended.code).toBeUndefined();
+    expect(String(ended.error)).toContain('connection to the browser was lost');
+    // No report on the disk: a run that lost the browser verified nothing.
+    expect(fs.existsSync(path.join(out, 'findings.json'))).toBe(false);
+  });
 });

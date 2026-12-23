@@ -172,6 +172,11 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
       // The read runs right after the theme reload and the menu click, so the
       // page's context can still be destroyed by a router or an auth redirect
       // that is still moving it. Such a read says nothing about the screen.
+      // A session that is closed says even less about the screen and can
+      // never answer again: the connection to the browser is gone and the run
+      // ends with it, instead of polling a socket that drops every command
+      // until the command timer fires.
+      if (session.closed) throw session.closed;
       read = { error: error instanceof Error ? error.message : String(error) };
     }
     if (read.error !== undefined) {

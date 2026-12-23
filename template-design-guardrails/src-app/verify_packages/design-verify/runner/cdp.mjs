@@ -55,6 +55,14 @@ export class CdpSession {
     /** @type {string[]} every console line seen on this session */
     this.consoleLines = [];
     this.ws = null;
+    /**
+     * Why the session is over, set once the socket errors or closes or the
+     * session is closed, and never cleared: a closed socket answers nothing,
+     * so every command after that must fail at once instead of stalling on
+     * its own deadline.
+     * @type {Error | null}
+     */
+    this.closed = null;
   }
 
   async connect() {
@@ -68,9 +76,18 @@ export class CdpSession {
     });
     this.ws.onmessage = (event) => this.handleMessage(String(event.data));
     // A socket that dies mid-command must not leave navigate()/evaluate()/
-    // screenshot() awaiting a reply that can never arrive.
-    this.ws.onerror = () => this.rejectPending(new Error(`CDP WebSocket error: ${this.wsUrl}`));
-    this.ws.onclose = () => this.rejectPending(new Error(`CDP WebSocket closed: ${this.wsUrl}`));
+    // screenshot() awaiting a reply that can never arrive. The reason is
+    // kept on the session: a caller that catches a rejection (the screen
+    // wait treats a failed page read as waiting) must be able to tell a
+    // lost connection from a page that answered badly.
+    this.ws.onerror = () => {
+      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket error: ${this.wsUrl})`));
+      this.rejectPending(this.closed);
+    };
+    this.ws.onclose = () => {
+      this.markClosed(new Error(`connection to the browser was lost (CDP WebSocket closed: ${this.wsUrl})`));
+      this.rejectPending(this.closed);
+    };
     await this.send('Runtime.enable');
     await this.send('Log.enable');
     await this.send('Page.enable');
@@ -132,7 +149,14 @@ export class CdpSession {
     }
   }
 
+  /** Keep the first reason the session ended. @param {Error} reason */
+  markClosed(reason) {
+    if (this.closed) return;
+    this.closed = reason;
+  }
+
   send(method, params = {}) {
+    if (this.closed) return Promise.reject(this.closed);
     const id = this.nextId;
     this.nextId += 1;
     this.ws.send(JSON.stringify({ id, method, params }));
@@ -215,9 +239,15 @@ export class CdpSession {
     }
   }
 
-  /** @param {Error} [reason] why the session is going away */
+  /**
+   * End the session: every command still in flight is rejected with
+   * `reason`, and every command sent after this fails at once with it.
+   *
+   * @param {Error} [reason] why the session is going away
+   */
   close(reason = new Error('CDP session closed')) {
-    this.rejectPending(reason);
+    this.markClosed(reason);
+    this.rejectPending(this.closed);
     try {
       this.ws?.close();
     } catch {
