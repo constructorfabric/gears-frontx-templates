@@ -162,13 +162,15 @@ describe('cli main: the state loop over a scripted page', () => {
    * change while it is measured. `clickPage`, when given, is the page the
    * menu click expression runs over (a real DOM in a `vm` context, as
    * SCREEN_STATE_EXPRESSION is run over); without it the click sees the one
-   * default menu item, or none when `testId` is null.
+   * default menu item, or none when `testId` is null. `baseUrl` replaces
+   * the `--url` the run passes (a login test needs one of its own).
    */
   async function run(
     args: string[],
     read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number }) => Page,
     testId: string | null = 'menu-item-orders',
     clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
+    baseUrl = 'http://app/',
   ) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-'));
     dirs.push(out);
@@ -324,16 +326,21 @@ describe('cli main: the state loop over a scripted page', () => {
     vi.stubGlobal('WebSocket', FakePage);
     vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://fake' }) }));
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const code = await main([
-      '--url', 'http://app/', '--cdp-url', 'http://chrome', '--out', out,
+      '--url', baseUrl, '--cdp-url', 'http://chrome', '--out', out,
       '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
       ...args,
     ]);
     const raw = fs.readFileSync(path.join(out, 'findings.json'), 'utf8');
     const report = JSON.parse(raw);
-    return { code, calls, states: report.states, logged: log.mock.calls.flat().join('\n'), raw };
+    // Everything the runner printed: log, warn and error, in call order.
+    const printed = [log, warn, error]
+      .flatMap((spy) => spy.mock.calls.flat())
+      .map(String)
+      .join('\n');
+    return { code, calls, states: report.states, logged: printed, raw };
   }
 
   it('reuses one load for every width, and each state carries that load\'s console lines', async () => {
@@ -1150,5 +1157,61 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states).toHaveLength(1);
     expect(states[0].environmentError).toContain('connection to the browser was lost');
     expect(fs.existsSync(path.join(dirs.at(-1) as string, 'findings.json'))).toBe(true);
+  });
+
+  // A login in `--url` and a token in `--routes` are the runner's own inputs:
+  // they reach no printed line, no findings.json value and no written file
+  // name. The navigation itself uses the addresses as given, and the state
+  // still says which screen it measured: the route's label keeps the screen
+  // name (`/?screen=orders`).
+  it('prints and stores no login from --url and no token from --routes', async () => {
+    const { code, calls, states, logged, raw } = await run(
+      ['--routes', '/?screen=orders&token=made-up-1', '--widths', '1440', '--screenshots'],
+      () => ({ mounted: 'orders' }),
+      'menu-item-orders',
+      'http://user:made-up@app/',
+    );
+    expect(code).toBe(0);
+    expect(calls.loads).toBe(2);
+    // The screen name stays readable, the token does not.
+    expect(states[0].route).toBe('/?screen=orders');
+    expect(logged).toContain('design-verify: /?screen=orders light 1440px');
+    expect(logged).toContain('waiting for http://app/');
+    for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
+      expect(place).not.toContain('made-up');
+    }
+  });
+
+  // A findings.json written before the labels, with the route's full query,
+  // still compares equal: the diff cleans the route on both sides, so the
+  // finding the baseline held is resolved where the state ran again, never
+  // unverified or new.
+  it('compares an old baseline that holds the route with its full query', async () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-old-baseline-'));
+    dirs.push(out);
+    const baselinePath = path.join(out, 'old.json');
+    fs.writeFileSync(
+      baselinePath,
+      JSON.stringify({
+        states: [
+          {
+            route: '/?screen=orders&token=made-up-1',
+            theme: 'light',
+            width: 1440,
+            findings: [{ id: 'SYS-001', target: 'main' }],
+          },
+        ],
+      }),
+    );
+    const { code, raw } = await run(
+      ['--routes', '/?screen=orders&token=made-up-1', '--widths', '1440', '--baseline', baselinePath],
+      () => ({ mounted: 'orders' }),
+    );
+    expect(code).toBe(0);
+    const comparison = JSON.parse(raw).baselineComparison;
+    expect(comparison.new).toEqual([]);
+    expect(comparison.unverified).toEqual([]);
+    expect(comparison.resolved).toHaveLength(1);
+    expect(comparison.resolved[0].route).toBe('/?screen=orders');
   });
 });

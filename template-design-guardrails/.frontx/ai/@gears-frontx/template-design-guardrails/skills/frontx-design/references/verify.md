@@ -155,6 +155,7 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   user's path) or by its composed address (`--routes "/?screen=orders"`).
   Never pass the bare route value (`/orders`) or an address that names no
   registered screen: the shell leaves the content area empty and the runner
+<<<<<<< HEAD
   reports an environment failure (exit 2). A label is matched first against
   the shell's own menu items (the `menu-item-` test ids, on the element the
   click target sits in), and only on a page that carries no match there - a
@@ -175,6 +176,17 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   it when this project's pages have no screen container on purpose, and an
   address without a screen name is measured as it is once the wait has sat
   out the grace (5 s, at most the wait's deadline).
+- What the runner prints and stores carries no login or token of its own
+  inputs: an address with a login or a query in `--url` or `--routes`, and a
+  query in `--cdp-url`, is cut to its path everywhere the runner names it
+  (the state lines, the waits, the report, the screenshot names), with one
+  exception - a `screen` entry whose value is a screen name of the router's
+  grammar stays as `?screen=<name>`, so the state still says which screen it
+  measured (`/?screen=orders&token=x` is stored as `/?screen=orders`). Two
+  routes that cut to the same label stay two states, the second named with
+  ` (2)`. A waiver's `route` matches the state's route as given or cut, so
+  an entry written before the token was added still holds. The navigation
+  itself uses the addresses as given.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
@@ -382,7 +394,9 @@ names), and so does the review (`references/review.md`):
   root). The static check matches `source`. The render runner matches
   `route` in a `--routes` run and `menu` in a `--menu` run, so an entry with
   both matches in either; give `source` too to waive one screen in both
-  checks.
+  checks. The runner matches `route` against the state's route as given or
+  cut to its label (see the navigation flag above), so an entry may name the
+  address with or without the query the runner cuts.
 - `until` (optional): the last day the entry holds. After it the entry waives
   nothing and the report lists it as expired.
 - A covered finding moves to `waived` with the entry's index and reason; it

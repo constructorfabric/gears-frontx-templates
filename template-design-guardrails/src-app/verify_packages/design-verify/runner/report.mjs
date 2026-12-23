@@ -18,10 +18,23 @@
  * counted and printed, never findings, so they neither gate nor enter the
  * baseline diff.
  */
+import { withoutAddressSecrets } from './cdp.mjs';
 import { CONTRAST_CHECK } from './contrast.mjs';
 import { diffFindings, findingsExitCode } from './gate.mjs';
 import { themeMismatch } from './theme.mjs';
 import { applyWaivers, waiverLines } from './waivers.mjs';
+
+/**
+ * The label a state's route is read and printed under. A state of this run
+ * carries the label already (runner/config.mjs decided it once); a state of a
+ * baseline written before the labels carries the route as it was given, and
+ * the cut (runner/cdp.mjs) brings it to the same label, so an old
+ * findings.json with a full query still compares equal.
+ *
+ * @param {string} route
+ * @returns {string}
+ */
+const labelOf = (route) => withoutAddressSecrets(route);
 
 /**
  * @typedef {{route: string, theme: string, width?: number, probedWidth?: number, check?: string,
@@ -199,7 +212,7 @@ function keyWidth(state) {
 /** `route theme widthpx`, or `route theme` for a state with no key width. @param {StateResult} state */
 function stateLabel(state) {
   const width = keyWidth(state);
-  return `${state.route} ${state.theme}` + (width === null ? '' : ` ${width}px`);
+  return `${labelOf(state.route)} ${state.theme}` + (width === null ? '' : ` ${width}px`);
 }
 
 /**
@@ -278,7 +291,7 @@ export function normalizeGeneratedIds(target) {
 function findingKey(state, finding) {
   return JSON.stringify([
     state.check ?? 'sweep',
-    state.route,
+    labelOf(state.route),
     state.theme,
     keyWidth(state),
     finding.id ?? 'unknown-rule',
@@ -293,7 +306,7 @@ function findingKey(state, finding) {
  * @param {{check?: string, route: string, theme: string, width?: number}} state
  */
 function stateKey(state) {
-  return JSON.stringify([state.check ?? 'sweep', state.route, state.theme, keyWidth(state)]);
+  return JSON.stringify([state.check ?? 'sweep', labelOf(state.route), state.theme, keyWidth(state)]);
 }
 
 /**
@@ -316,7 +329,7 @@ function diffEntry({ state, finding }) {
   const width = keyWidth(state);
   return {
     ...(state.check ? { check: state.check } : {}),
-    route: state.route,
+    route: labelOf(state.route),
     theme: state.theme,
     ...(width === null ? {} : { width }),
     id: finding.id ?? 'unknown-rule',
@@ -493,7 +506,11 @@ export function summaryLines(report, diff) {
   for (const [gate, count] of Object.entries(s.byGate ?? {})) {
     lines.push(`  gate ${gate}: ${count}`);
   }
-  lines.push(...waiverLines(report.waivers));
+  // The waiver lines quote the person's own waiver file, whose `screen`
+  // values can carry a login or a query: the printed line is cleaned by the
+  // one cutter. The report keeps the section as the file gives it, since the
+  // file itself is the record of the waivers.
+  lines.push(...waiverLines(report.waivers).map((line) => withoutAddressSecrets(line)));
   for (const state of report.states) {
     if (state.environmentError) {
       lines.push(`  ENVIRONMENT ${stateLabel(state)}: ${state.environmentError}`);

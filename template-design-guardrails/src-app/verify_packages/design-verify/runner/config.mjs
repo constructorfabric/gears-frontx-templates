@@ -4,6 +4,7 @@
  * convention. No I/O — everything here is unit-testable without a browser.
  */
 import path from 'node:path';
+import { withoutAddressSecrets } from './cdp.mjs';
 import { SHELL_THEME_KEY, STUDIO_THEME_KEY } from './theme.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -301,20 +302,44 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
 }
 
 /**
+ * The label a route is printed and stored under: the route as given with
+ * every query but a screen's own name cut (runner/cdp.mjs), so a login or a
+ * token the person passed in `--url` or `--routes` reaches no printed line,
+ * no findings.json, no baseline key and no screenshot name. The navigation
+ * itself keeps the address as given.
+ *
+ * @param {string} route
+ */
+export function routeLabel(route) {
+  return withoutAddressSecrets(route);
+}
+
+/**
  * Expand the verification matrix in sweep order: per route, per theme
  * (each theme change loads the page again), per width (cheap resize innermost).
+ * Each state carries the label its route is printed and stored under, decided
+ * once here: two routes that clean to the same label stay two states, the
+ * second gets ` (2)` and the third ` (3)` in the order given, so neither the
+ * screenshot nor the baseline of one replaces the other's.
  *
  * @param {{routes: string[], themes: string[], widths: number[]}} config
  */
 export function expandMatrix(config) {
   const states = [];
-  for (const route of config.routes) {
+  const used = new Map();
+  const labels = config.routes.map((route) => {
+    const base = routeLabel(route);
+    const seen = (used.get(base) ?? 0) + 1;
+    used.set(base, seen);
+    return seen === 1 ? base : `${base} (${seen})`;
+  });
+  config.routes.forEach((route, at) => {
     for (const theme of config.themes) {
       for (const width of config.widths) {
-        states.push({ route, theme, width });
+        states.push({ route, label: labels[at], theme, width });
       }
     }
-  }
+  });
   return states;
 }
 

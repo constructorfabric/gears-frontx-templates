@@ -18,6 +18,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { withoutAddressSecrets } from './cdp.mjs';
 
 export const WAIVERS_FILE = 'design-waivers.json';
 
@@ -159,10 +160,19 @@ export function coversSource(waiver, finding) {
  * exact `--menu` label in menu mode. An entry with both keys matches in
  * either mode.
  *
+ * The state carries the route's cleaned label (runner/config.mjs), while a
+ * waiver file may hold the route as it was given: an entry matches either
+ * form, so a token added to `--routes` after the entry was written does not
+ * drop the waiver.
+ *
  * @param {'route' | 'menu'} mode
  */
 export function coversRendered(mode) {
-  return (waiver, state) => waiver.screen[mode] !== undefined && waiver.screen[mode] === state.route;
+  return (waiver, state) => {
+    const value = waiver.screen[mode];
+    if (value === undefined) return false;
+    return value === state.route || withoutAddressSecrets(value) === state.route;
+  };
 }
 
 /**
@@ -189,8 +199,13 @@ export function unexercised(waiver, { mode, exercised, requested }) {
       ? undefined
       : `needs a file matching ${value} under --src; none of the files read matches`;
   }
-  if (exercised.has(value)) return undefined;
-  if (requested?.has(value)) return `needs a measured state of ${value}; each one had an environment failure`;
+  // The run exercises and asks for labels; the entry may hold the route as it
+  // was given. Either form counts.
+  const forms = new Set([value, withoutAddressSecrets(value)]);
+  if ([...forms].some((form) => exercised.has(form))) return undefined;
+  if (requested && [...forms].some((form) => requested.has(form))) {
+    return `needs a measured state of ${value}; each one had an environment failure`;
+  }
   return `needs ${mode === 'menu' ? '--menu' : '--routes'} ${value}`;
 }
 

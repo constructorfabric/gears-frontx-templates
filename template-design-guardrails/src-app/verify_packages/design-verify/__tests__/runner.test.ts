@@ -768,11 +768,32 @@ describe('config', () => {
   it('expands the matrix route-outermost, width-innermost', () => {
     const states = expandMatrix({ routes: ['/a'], themes: ['light', 'dark'], widths: [1440, 320] });
     expect(states).toEqual([
-      { route: '/a', theme: 'light', width: 1440 },
-      { route: '/a', theme: 'light', width: 320 },
-      { route: '/a', theme: 'dark', width: 1440 },
-      { route: '/a', theme: 'dark', width: 320 },
+      { route: '/a', label: '/a', theme: 'light', width: 1440 },
+      { route: '/a', label: '/a', theme: 'light', width: 320 },
+      { route: '/a', label: '/a', theme: 'dark', width: 1440 },
+      { route: '/a', label: '/a', theme: 'dark', width: 320 },
     ]);
+  });
+
+  // The label a state prints and stores is the route cut to its screen name
+  // (runner/cdp.mjs): a token in the route reaches no output, and two routes
+  // that clean to the same label stay two states - ` (2)` and ` (3)` in the
+  // order given - so neither the screenshot nor the baseline of one replaces
+  // the other's.
+  it('labels every state by its route cut to its screen name, and keeps colliding routes two states', () => {
+    const states = expandMatrix({
+      routes: ['/?screen=orders&token=made-up-1', '/?screen=orders;id=5&token=made-up-1', '/'],
+      themes: ['light'],
+      widths: [1440],
+    });
+    expect(states.map((s) => s.label)).toEqual(['/?screen=orders', '/?screen=orders (2)', '/']);
+    expect(states.map((s) => s.route)).toEqual([
+      '/?screen=orders&token=made-up-1',
+      '/?screen=orders;id=5&token=made-up-1',
+      '/',
+    ]);
+    expect(shotName(states[0].label, 'light', 1440)).toBe('screen-orders-light-1440.png');
+    expect(shotName(states[1].label, 'light', 1440)).toBe('screen-orders-2-light-1440.png');
   });
 
   it('parses --menu labels for action-mounted shells', () => {
@@ -1788,6 +1809,63 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('https://h.test/@scope/a.js')).toBe('https://h.test/@scope/a.js');
   });
 
+  // A run without a `/` is still a query when it opens or joins a `name=`
+  // entry: a page that logs `location.search` prints it without a slash, and
+  // the token must go the way a query in an address goes. Text that carries
+  // no query entry stays.
+  it('reads a run without a slash as a query when it holds a query entry', () => {
+    expect(withoutAddressSecrets('?screen=orders&token=made-up-1')).toBe('?screen=orders');
+    expect(withoutAddressSecrets('?token=made-up-1')).toBe('');
+    expect(withoutAddressSecrets('token=made-up-1&x=1')).toBe('');
+    expect(withoutAddressSecrets('screen=orders&token=made-up-1')).toBe('?screen=orders');
+    // Ordinary text holds no query entry: `name=` needs a `?` or `&` before
+    // the name, or an `&` before it.
+    expect(withoutAddressSecrets('why?')).toBe('why?');
+    expect(withoutAddressSecrets('#fff')).toBe('#fff');
+    expect(withoutAddressSecrets('a=b')).toBe('a=b');
+    expect(withoutAddressSecrets('x&y')).toBe('x&y');
+    expect(withoutAddressSecrets('Error #12')).toBe('Error #12');
+    expect(withoutAddressSecrets('#a=b')).toBe('#a=b');
+  });
+
+  // The space splits a query value into runs the address rule reads one by
+  // one: after a run whose query was cut, everything on the line up to and
+  // including the last run that holds `&name=` is the rest of that query and
+  // goes with it. The words after it stay. A single value with a space and
+  // no later `&name=` cannot be told from ordinary words and stays.
+  it('drops the rest of a query the space split, up to its last joined entry', () => {
+    expect(withoutAddressSecrets('https://host.example/orders?q=a b&token=made-up-1 failed')).toBe(
+      'https://host.example/orders failed',
+    );
+    expect(
+      withoutAddressSecrets('https://h.test/p?q=a b&token=made-up-1 mid c&token=made-up-1 done'),
+    ).toBe('https://h.test/p done');
+    // An address later on the line is no continuation: it keeps its path.
+    expect(withoutAddressSecrets('https://h.test/a?q=x y&z=1 https://h.test/b')).toBe(
+      'https://h.test/a https://h.test/b',
+    );
+    expect(withoutAddressSecrets('https://h.test/p?q=a b c')).toBe('https://h.test/p b c');
+  });
+
+  // The screen's name must stay readable everywhere: a query that names a
+  // screen of the router's grammar keeps `?screen=<name>`, the rest of the
+  // query goes. A value outside the grammar is no clean name and the query
+  // goes whole. The hash goes as today.
+  it('keeps the screen name of a cut query, and cuts every other query whole', () => {
+    expect(withoutAddressSecrets('/?screen=orders&token=made-up-1')).toBe('/?screen=orders');
+    expect(withoutAddressSecrets('?screen=orders;id=5&token=made-up-1')).toBe('?screen=orders');
+    expect(withoutAddressSecrets('https://h.test/?screen=login&next=https://u:p@h.test/cb')).toBe(
+      'https://h.test/?screen=login',
+    );
+    expect(withoutAddressSecrets('/?screen=Orders&token=made-up-1')).toBe('/');
+    expect(withoutAddressSecrets('/?theme=dark&screen=orders&token=made-up-1')).toBe(
+      '/?screen=orders',
+    );
+    // The hash never stays, with or without a screen name before it.
+    expect(withoutAddressSecrets('/?screen=orders#top')).toBe('/?screen=orders');
+    expect(withoutAddressSecrets('#/login?token=made-up-1')).toBe('');
+  });
+
   // The DevTools address of a remote browser can carry a token of its own,
   // and the connection errors name it: they are cut by the same rule as the
   // page's lines, or the token reaches findings.json with the reason.
@@ -2082,6 +2160,27 @@ describe('baseline diff shared by both runners', () => {
     }
     expect(exitCode(renderReport, { failOnFindings: true }, renderDiff)).toBe(1);
     expect(exitCode(renderReport, { failOnFindings: true }, { ...renderDiff, new: [] })).toBe(0);
+  });
+
+  // The route is a label on both sides: a findings.json written before the
+  // labels, with the route's full query, compares equal to today's label, so
+  // a baseline keeps holding across the change and no finding of it reads as
+  // new.
+  it('compares the baseline by the route cleaned on both sides', () => {
+    const finding = { id: 'x', target: 'main' };
+    const baseline = {
+      states: [
+        { route: '/?screen=orders&token=made-up-1', theme: 'light', width: 1440, findings: [finding] },
+      ],
+    };
+    const current = {
+      states: [{ route: '/?screen=orders', theme: 'light', width: 1440, findings: [finding] }],
+    };
+    const diff = diffReports(baseline as never, current as never);
+    expect(diff.new).toEqual([]);
+    expect(diff.carriedOver).toBe(1);
+    expect(diff.resolved).toEqual([]);
+    expect(diff.unverified).toEqual([]);
   });
 });
 

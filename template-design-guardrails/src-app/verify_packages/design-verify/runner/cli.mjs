@@ -391,6 +391,10 @@ export async function main(argv = process.argv.slice(2)) {
   const root = projectRoot();
   const config = resolvePaths(parsed.config, root);
   const mode = config.menus.length > 0 ? 'menu' : 'route';
+  // The base address as it is printed and stored: a login or a query the
+  // person passed in `--url` is cut by the one cutter (runner/cdp.mjs). The
+  // navigation itself keeps the address as given.
+  const shownUrl = withoutAddressSecrets(config.url);
 
   // The gate of every rule id and the waiver file, before any sweeping: a
   // waiver the run cannot honour fails now, not after minutes of work.
@@ -456,11 +460,13 @@ export async function main(argv = process.argv.slice(2)) {
         // app. A second server would die on the occupied port (or bind
         // elsewhere), so the run starts nothing and refuses.
         console.error(
-          `design-verify: ${config.url} already answers, but this run did not start that server, ` +
-            `so it cannot tell whether it is this project's app. Either stop the server holding it ` +
-            `and run again; or pass --url with a free port and start the server there (the template ` +
-            `shell's dev:all takes the host port from FRONTX_VERIFY_HOST_PORT); or run without ` +
-            `--start-server to measure the running server on purpose`,
+          withoutAddressSecrets(
+            `design-verify: ${config.url} already answers, but this run did not start that server, ` +
+              `so it cannot tell whether it is this project's app. Either stop the server holding it ` +
+              `and run again; or pass --url with a free port and start the server there (the template ` +
+              `shell's dev:all takes the host port from FRONTX_VERIFY_HOST_PORT); or run without ` +
+              `--start-server to measure the running server on purpose`,
+          ),
         );
         return 2;
       }
@@ -497,7 +503,7 @@ export async function main(argv = process.argv.slice(2)) {
         for (const signal of Object.keys(SIGNAL_EXIT_CODES)) process.off(signal, stopOnSignal);
       });
     }
-    console.log(`design-verify: waiting for ${config.url} (max ${config.serverTimeoutMs}ms)`);
+    console.log(`design-verify: waiting for ${shownUrl} (max ${config.serverTimeoutMs}ms)`);
     // The server's own words say why it never answered (a port in use, a
     // failed build); a healthy start never prints them.
     const printServerOutput = async () => {
@@ -525,9 +531,11 @@ export async function main(argv = process.argv.slice(2)) {
       const ended = server && !interrupted ? server.ended() : undefined;
       if (ended === undefined) return false;
       console.error(
-        `design-verify: ${config.url} answered, but after the answer the server command this run started ` +
-          `was found ended (${ended}): nothing this run started serves ${config.url} now, so it is not measured. ` +
-          `Run again, or pass --url with a free port`,
+        withoutAddressSecrets(
+          `design-verify: ${config.url} answered, but after the answer the server command this run started ` +
+            `was found ended (${ended}): nothing this run started serves ${config.url} now, so it is not measured. ` +
+            `Run again, or pass --url with a free port`,
+        ),
       );
       await printServerOutput();
       return true;
@@ -720,14 +728,21 @@ export async function main(argv = process.argv.slice(2)) {
     let connectionLost = false;
 
     for (const state of expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes })) {
+      // `route` stays the address as the person gave it: the navigation and
+      // the screen request read the screen name from it. `label` is what the
+      // state prints and stores (runner/config.mjs decided it once); a menu
+      // label is no address and is shown as given.
       const { route, theme, width } = state;
+      const label = menuMode ? route : state.label;
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
-      const record = { route, theme, width };
+      const record = { route: label, theme, width };
       // The request this state is judged by, read by the catch too: the
       // address or menu label as the person gave it, or the clicked item once
-      // the activation answered.
-      let request = menuMode ? menuRequest(null, route) : screenRequest(route);
+      // the activation answered. The request carries the label, so the wait's
+      // messages name no token; the screen name and the root decision come
+      // from the route as given.
+      let request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label };
       // The state's console window starts before its own page load, so lines
       // printed while the page loads are in it. A width that reuses the
       // loaded page covers the load's window and its own lines only
@@ -749,8 +764,11 @@ export async function main(argv = process.argv.slice(2)) {
           // A new page load: the waits start over on what the shell has shown.
           pageShell = { containerSeen: false, noShell: false, shellSeen: false };
           // The address as the person gave it, read before any navigation: the
-          // router rewrites the page's address once a screen opens.
-          request = menuMode ? menuRequest(null, route) : screenRequest(route);
+          // router rewrites the page's address once a screen opens. The
+          // request carries the label, so the wait's messages name no token;
+          // the screen name and the root decision come from the route as
+          // given.
+          request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label };
           const address = menuMode ? config.url : joinUrl(config.url, route);
           await loadAddress(session, address);
           // The app restores its theme from localStorage at boot, so store it on
@@ -789,7 +807,7 @@ export async function main(argv = process.argv.slice(2)) {
             console.warn(
               printable(
                 `design-verify: no [design-defects] line within ${config.sweepTimeoutMs}ms ` +
-                  `at ${route} (${theme}) - attempting on-demand sweep anyway`,
+                  `at ${label} (${theme}) - attempting on-demand sweep anyway`,
               ),
             );
           }
@@ -1027,13 +1045,16 @@ export async function main(argv = process.argv.slice(2)) {
 
     const report = buildReport(
       {
-        baseUrl: config.url,
+        baseUrl: shownUrl,
         themeKey: config.themeKey,
         waivers: waiverReport(waivers, {
           mode,
           gates: reportedGates,
           exercised: measuredScreens(states),
-          requested: menuMode ? config.menus : config.routes,
+          // The routes the run was asked to sweep, as the labels the states
+          // carry: a state the run asked for is named the way the report
+          // names it.
+          requested: [...new Set(states.filter((s) => !s.check).map((s) => s.route))],
         }),
       },
       states,
@@ -1063,6 +1084,11 @@ export async function main(argv = process.argv.slice(2)) {
  *   needsReview?: Array<{id?: string, detail?: string, target?: string}>,
  *   environmentError?: string, appliedTheme?: string | null, screenshot?: string, screenshotError?: string,
  *   consoleLines?: string[]}} StateRecord
+ *
+ * `route` is the state's label (runner/config.mjs routeLabel): the address
+ * as the person gave it, cut to its path and its screen's own name, so a
+ * login or a token in `--url` or `--routes` reaches no printed line, no
+ * findings.json and no screenshot name.
  */
 
 if (isEntryPoint(import.meta.url)) {

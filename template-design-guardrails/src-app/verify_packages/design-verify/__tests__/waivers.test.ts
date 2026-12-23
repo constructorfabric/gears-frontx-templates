@@ -164,6 +164,20 @@ describe('applyWaivers and the report section', () => {
     expect(coversRendered('menu')(byBoth, { route: 'Orders' })).toBe(true);
   });
 
+  // The state carries the route's cleaned label, the waiver file may hold the
+  // route as it was given: an entry matches either form, so a token added to
+  // `--routes` after the waiver was written does not drop the waiver.
+  it('matches a waiver written with the full route against the state label, and the other way', () => {
+    const [full, clean] = parse([
+      entry({ screen: { route: '/?screen=orders&token=made-up-1' } }),
+      entry({ screen: { route: '/?screen=orders' } }),
+    ]);
+    expect(coversRendered('route')(full, { route: '/?screen=orders' })).toBe(true);
+    expect(coversRendered('route')(clean, { route: '/?screen=orders' })).toBe(true);
+    expect(coversRendered('route')(full, { route: '/?screen=orders&token=made-up-1' })).toBe(true);
+    expect(coversRendered('route')(full, { route: '/?screen=orders (2)' })).toBe(false);
+  });
+
   it('reports a render entry whose screen key cannot apply to the run mode, never as unused', () => {
     const waivers = parse([
       entry({ gate: 'LAY-005', screen: { route: '/?screen=orders' } }),

@@ -20,13 +20,40 @@
 // stack position with line and column and its closing `)` is put back, so a
 // cause still names the frame that threw. The login after `//` up to the
 // last `@` before the next `/`, or before the end of the text when no `/`
-// follows, goes too, with or without a scheme. A run with no `/` at all is
-// no address and stays. Ordinary text of the address shape is cut on
-// purpose: losing words is better than keeping a secret.
+// follows, goes too, with or without a scheme.
+//
+// A run with no `/` at all is a query, not ordinary text, when it opens a
+// query entry from its first `?` or `#` (`?name=`), or when it holds a
+// joined one (`&name=`); the query goes the way an address's goes. A page
+// that logs `location.search` prints its query without a slash, so without
+// this the token stayed in the line. Text that holds no query entry stays:
+// `why?`, `#fff`, `a=b`, `x&y`, `Error #12`.
+//
+// The space takes a query value apart into runs, so after a run whose query
+// was cut, everything on the same line up to and including the last run that
+// holds `&name=` is the rest of that query and goes with it; the words after
+// it stay. A single value with a space and no later `&name=` cannot be told
+// from ordinary words: it stays, and a secret the page put in it survives.
+//
+// The query is not dropped blindly: a `screen` entry whose value is a name
+// of the router's grammar (from the entry's start to its first `;`) is kept
+// as `?screen=<name>`, so a state's route, its label and its screenshot name
+// keep saying which screen was measured. A value outside the grammar is no
+// clean name, so the query goes whole. The hash goes as today. The
+// navigation itself uses the address as given; only what is printed and
+// stored is cleaned.
 const ADDRESS_RUN = /[^\s"<>]+/g;
 const FIRST_QUERY_OR_HASH = /[?#]/;
 /** A trailing :line:column of a stack frame, with its closing `)`. A frame always carries both. */
 const FRAME_TAIL = /(?::\d{1,9}){2}\)?$/;
+/** A query entry: a name, its `=`, opened by the query's own `?` or by `&`. */
+const QUERY_ENTRY = /(?:^|[?&])[^\s"'<>&=#]+=/;
+/** A query entry that joins a previous one: `&name=`. */
+const NEXT_QUERY_ENTRY = /&[^\s"'<>&=#]+=/;
+/** The screen entry of a query: its value runs to the next `&`, the `#` or the run's end. */
+const SCREEN_ENTRY = /(?:^|[?&])screen=([^&#\s"'<>]*)/;
+/** A screen name of the router's grammar. */
+const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
 
 /**
  * The part of an address before its query with every login removed. A login
@@ -57,22 +84,113 @@ function withoutLogins(address) {
 }
 
 /**
+ * What the cut leaves where the query of one run stood: `?screen=<name>`
+ * when the removed part holds a screen entry whose value is a name of the
+ * router's grammar (up to the entry's first `;`), the run's trailing stack
+ * position with line and column and its closing `)` in every case, else
+ * nothing.
+ *
+ * @param {string} removed the part of the run the cut takes away
+ * @returns {string}
+ */
+function keptQuery(removed) {
+  const screen = SCREEN_ENTRY.exec(removed);
+  const name = screen === null ? '' : screen[1].split(';')[0];
+  const tail = FRAME_TAIL.exec(removed)?.[0] ?? '';
+  return (SCREEN_NAME.test(name) ? `?screen=${name}` : '') + tail;
+}
+
+/**
+ * One run of a line, cleaned. A run that holds a `/` is an address: its
+ * query, hash and login go, its path stays. A run without a `/` loses its
+ * query only when it reads as one: a query entry from its first `?` or `#`,
+ * or a joined `&name=` entry anywhere, with the whole run as the query when
+ * no `?` or `#` stands before it. Text without a query entry stays.
+ *
+ * @param {string} run
+ * @returns {{text: string, queryCut: boolean}} what stays of the run, and
+ *   whether its query was cut (the rest-of-the-query rule reads it)
+ */
+function cleanRun(run) {
+  const mark = run.search(FIRST_QUERY_OR_HASH);
+  if (!run.includes('/')) {
+    if (mark === -1) {
+      // No `?` and no `#`: the run reads as a query only when a joined entry
+      // names one (`&name=`); the whole run is that query then, and it goes.
+      // `a=b` alone opens no query and stays.
+      if (!NEXT_QUERY_ENTRY.test(run)) return { text: run, queryCut: false };
+      return { text: keptQuery(run), queryCut: true };
+    }
+    const removed = run.slice(mark);
+    if (!QUERY_ENTRY.test(removed) && !NEXT_QUERY_ENTRY.test(run)) return { text: run, queryCut: false };
+    return { text: run.slice(0, mark) + keptQuery(removed), queryCut: true };
+  }
+  if (mark === -1) return { text: withoutLogins(run), queryCut: false };
+  return { text: withoutLogins(run.slice(0, mark)) + keptQuery(run.slice(mark)), queryCut: true };
+}
+
+/**
+ * One line of the text, cleaned. After a run whose query was cut, everything
+ * on the line up to and including the last run that holds `&name=` is the
+ * rest of the query the space took apart and goes with it; the words after
+ * it stay. A single value with a space and no later `&name=` cannot be told
+ * from ordinary words: it stays.
+ *
+ * @param {string} line
+ * @returns {string}
+ */
+function cleanLine(line) {
+  const runs = [...line.matchAll(ADDRESS_RUN)];
+  if (runs.length === 0) return line;
+  const cleaned = runs.map((match) => cleanRun(match[0]));
+  // The span the rest of the query covers: from the end of the first cut run
+  // to the end of the last later run that holds `&name=`, or no span at all
+  // when no later run joins the query.
+  let dropFrom = -1;
+  let dropTo = -1;
+  for (let i = 0; i < runs.length; i += 1) {
+    if (!cleaned[i].queryCut) continue;
+    dropFrom = runs[i].index + runs[i][0].length;
+    for (let j = runs.length - 1; j > i; j -= 1) {
+      if (NEXT_QUERY_ENTRY.test(runs[j][0])) {
+        dropTo = runs[j].index + runs[j][0].length;
+        break;
+      }
+    }
+    break;
+  }
+  let out = '';
+  let copiedTo = 0;
+  for (let i = 0; i < runs.length; i += 1) {
+    const start = runs[i].index;
+    const end = start + runs[i][0].length;
+    if (dropFrom !== -1 && start >= dropFrom && end <= dropTo) {
+      // The run sits in the rest of the query: it and the space before it go
+      // with the value they continued.
+      copiedTo = end;
+      continue;
+    }
+    out += line.slice(copiedTo, start) + cleaned[i].text;
+    copiedTo = end;
+  }
+  return out + line.slice(copiedTo);
+}
+
+/**
  * The text with every address cut to its path: a query, a hash or a login may
- * hold a secret. A trailing :line:column and the closing `)` of a stack line
- * stay.
+ * hold a secret. A run without a `/` is read as a query by the same rule, and
+ * the rest of a query the space took apart goes with the query. The screen's
+ * own name stays readable (keptQuery). A trailing :line:column and the
+ * closing `)` of a stack line stay.
  *
  * @param {string} text
  * @returns {string}
  */
 export function withoutAddressSecrets(text) {
-  return text.replace(ADDRESS_RUN, (run) => {
-    // A run without any `/` is no address: nothing to cut.
-    if (!run.includes('/')) return run;
-    const mark = run.search(FIRST_QUERY_OR_HASH);
-    const head = mark === -1 ? run : run.slice(0, mark);
-    const tail = mark === -1 ? '' : (FRAME_TAIL.exec(run.slice(mark))?.[0] ?? '');
-    return withoutLogins(head) + tail;
-  });
+  // The rest-of-the-query rule is a rule about one line: a stack trace's
+  // frames are cleaned line by line, and one frame's cut never reaches into
+  // the next.
+  return text.split('\n').map(cleanLine).join('\n');
 }
 
 export class CdpSession {
