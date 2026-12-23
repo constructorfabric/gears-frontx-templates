@@ -862,6 +862,69 @@ describe('a var() fallback in a @value definition', () => {
   });
 });
 
+// A value css-tree refuses with custom property parsing on can still parse
+// without it, and a value both modes refuse is skipped: a broken value never
+// stops the run and never takes the findings around it with it.
+describe('a value with an unclosed bracket or brace', () => {
+  it('keeps the run and the findings of the files around a broken @value fallback', async () => {
+    const { code, findings, report } = await check(
+      project({
+        'src/Broken.module.css': '@value a: var(--x, [b);',
+        'src/Good.module.css': '.good { color: #fff; }',
+      }),
+    );
+    expect(code).toBe(0);
+    expect(report.summary.parseErrors).toBe(0);
+    expect(findings.map((f) => `${f.file}:${f.line} ${f.kind} ${f.found}`)).toEqual([
+      'src/Good.module.css:1 color #fff in color',
+    ]);
+  });
+
+  it('reports the literal before a broken fallback in a style object', async () => {
+    const { code, findings } = await check(
+      project({
+        'src/Broken.tsx': "export const B = () => <div style={{ padding: '64px var(--x, [a)' }} />;",
+      }),
+    );
+    expect(code).toBe(0);
+    expect(found(findings)).toEqual(['spacing 64px in padding']);
+  });
+
+  it('reads a definition kind from a use site whose value has a broken fallback', async () => {
+    const { code, findings } = await check(
+      project({
+        'src/Site.tsx': "export const S = () => <div style={{ '--pad': '8px', padding: 'var(--pad, [a)' }} />;",
+      }),
+    );
+    expect(code).toBe(0);
+    expect(found(findings)).toEqual(['spacing 8px in --pad']);
+  });
+
+  it('skips a style value both modes refuse and runs on', async () => {
+    const { code, findings } = await check(
+      project({
+        'src/Both.tsx': "export const C = () => <div style={{ padding: '{b', margin: '2px' }} />;",
+      }),
+    );
+    expect(code).toBe(0);
+    expect(found(findings)).toEqual(['spacing 2px in margin']);
+  });
+
+  it('skips a @value definition both modes refuse and runs on', async () => {
+    const { code, findings, report } = await check(
+      project({
+        // The unclosed bracket of the definition value swallows the rest of
+        // the file into the raw @value prelude, so the definition is the
+        // whole read and is skipped.
+        'src/Both.module.css': '@value bad: rgb(0, [0);',
+      }),
+    );
+    expect(code).toBe(0);
+    expect(report.summary.parseErrors).toBe(0);
+    expect(findings).toEqual([]);
+  });
+});
+
 describe('TSX and TS', () => {
   it('reports native elements, roles and anchors the kit covers, and inline style literals', async () => {
     const root = project({

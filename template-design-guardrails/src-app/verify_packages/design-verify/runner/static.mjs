@@ -275,6 +275,31 @@ function walkOutsideVar(value, enter) {
 }
 
 /**
+ * One value parsed the way every value read here parses: custom property
+ * parsing on, like every CSS parse here, so a var() fallback comes back as a
+ * Value node the walks can read, not one Raw node that hides its literals and
+ * its var() reads. In that mode css-tree throws on an unclosed `[`, `{` or
+ * backtick inside a var() fallback, where the default mode keeps the fallback
+ * as one Raw node: the default mode's parse then stands in, and only the
+ * fallback's own content hides. When both modes refuse the value, null: the
+ * value is skipped, the run is not.
+ *
+ * @param {string} text
+ * @param {{positions?: boolean}} [options]
+ * @returns {any | null} a css-tree Value node, or null when both modes refuse
+ */
+function parseValue(text, options = {}) {
+  for (const parseCustomProperty of [true, false]) {
+    try {
+      return csstree.parse(text, { context: 'value', ...options, parseCustomProperty });
+    } catch {
+      // the other mode's parse, or null when both refuse the value
+    }
+  }
+  return null;
+}
+
+/**
  * The colour channel keywords relative colour syntax gives each colour
  * function: the origin's channels, by the CSS Color 5 grammar. `color()` names
  * `r g b` or `x y z` by its colour space. `alpha` is not a colour channel.
@@ -754,16 +779,10 @@ export function checkCss(ctx, text, file, useSites) {
       if (!def) return;
       // Read as a local custom property definition: by name and shape, like
       // `--name: value` in a declaration, and through the same declaration
-      // loops (the literal kinds and the shell-token rule). Custom property
-      // parsing on, like every CSS parse here: without it css-tree keeps a
-      // var() fallback as one Raw node, and the fallback's own literals and
-      // var() reads hide inside it. Its references are bare identifiers, so
-      // the use sites are read under both spellings.
-      const value = csstree.parse(def.value, {
-        context: 'value',
-        positions: true,
-        parseCustomProperty: true,
-      });
+      // loops (the literal kinds and the shell-token rule). Its references
+      // are bare identifiers, so the use sites are read under both spellings.
+      const value = parseValue(def.value, { positions: true });
+      if (!value) return;
       const useSites = new Set([...(sites.get(`--${def.name}`) ?? []), ...(sites.get(def.name) ?? [])]);
       for (const hit of literalsInValue(ctx, `--${def.name}`, value, useSites)) {
         findings.push({
@@ -853,15 +872,8 @@ export function checkScript(ctx, ts, text, file) {
       if (!key) continue;
       const text = literalText(prop.initializer);
       if (text === undefined) continue;
-      let value;
-      try {
-        // Custom properties on, like the CSS path: without it css-tree keeps
-        // a var() fallback as one Raw node, and the fallback's own literals
-        // and var() reads hide inside it.
-        value = csstree.parse(text, { context: 'value', parseCustomProperty: true });
-      } catch {
-        continue;
-      }
+      const value = parseValue(text);
+      if (!value) continue;
       const property = cssProperty(key).toLowerCase();
       csstree.walk(value, function enter(node) {
         // A reference is CSS, not a token to regex: parsed with css-tree the
@@ -897,15 +909,8 @@ export function checkScript(ctx, ts, text, file) {
       const init = prop.initializer;
       const text = literalText(init);
       if (text !== undefined) {
-        let value;
-        try {
-          // The same parse checkCss runs on a CSS file: a var() fallback
-          // comes back as a Value node the walks can read, not one Raw node
-          // that hides its literals and its var() reads.
-          value = csstree.parse(text, { context: 'value', parseCustomProperty: true });
-        } catch {
-          continue;
-        }
+        const value = parseValue(text);
+        if (!value) continue;
         for (const hit of literalsInValue(ctx, property, value, varUseSites.get(property.toLowerCase()))) {
           findings.push({ ...literalFinding(ctx, hit.kind, hit.found, property), ...at(init) });
         }
