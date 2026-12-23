@@ -18,7 +18,16 @@ type Page = {
   /** What the page read of the shell's boot fallback (runner/screen.mjs). */
   shell?: boolean;
   bootFallback?: string | null;
+  /** The failure line the shell prints while the page is measured (a sweep or a probe). */
   sweepError?: string;
+  /** What the sweep returns instead of an empty list. */
+  sweepFindings?: unknown[];
+  /** Commands whose expression carries this are refused by the browser. */
+  failExpression?: string;
+  /** Commands whose expression carries this close the browser mid-call. */
+  dieExpression?: string;
+  /** What the page answers when the applied theme cannot be read. */
+  themeReadError?: string;
   prints?: string;
 };
 
@@ -144,18 +153,20 @@ describe('cli main: the state loop over a scripted page', () => {
   };
 
   /**
-   * Runs main over a fake CDP target. `read(load, width)` is what the page
-   * shows at that page load and width, `load` counting every load of an
+   * Runs main over a fake CDP target. `read(load, width, at)` is what the
+   * page shows at that page load and width, `load` counting every load of an
    * address: the loop loads each page twice (before and after the theme
    * seed), so one route+theme spans two loads. The theme takes on a page
-   * only when a load happened after the seed was written. `clickPage`, when
-   * given, is the page the menu click expression runs over (a real DOM in a
-   * `vm` context, as SCREEN_STATE_EXPRESSION is run over); without it the
-   * click sees the one default menu item, or none when `testId` is null.
+   * only when a load happened after the seed was written. `at` counts what
+   * the page has been through: `sweeps` and `probes` so far, so a page can
+   * change while it is measured. `clickPage`, when given, is the page the
+   * menu click expression runs over (a real DOM in a `vm` context, as
+   * SCREEN_STATE_EXPRESSION is run over); without it the click sees the one
+   * default menu item, or none when `testId` is null.
    */
   async function run(
     args: string[],
-    read: (load: number, width: number) => Page,
+    read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number }) => Page,
     testId: string | null = 'menu-item-orders',
     clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
   ) {
@@ -168,6 +179,7 @@ describe('cli main: the state loop over a scripted page', () => {
       shots: [] as number[],
       shotGaps: [] as number[],
       probes: [] as number[],
+      refused: [] as string[],
       reads: 0,
       firstReadAt: 0,
       sweepAt: 0,
@@ -177,6 +189,13 @@ describe('cli main: the state loop over a scripted page', () => {
     let search = '';
     let seeded: string | null = null;
     let loadedAfterSeed = false;
+    // What the page has been through when the page is asked what it shows.
+    const at = () => ({
+      sweeps: calls.sweeps.length,
+      probes: calls.probes.length,
+      refused: calls.refused.length,
+      reads: calls.reads,
+    });
     class FakePage {
       onopen?: () => void;
       onmessage?: (event: { data: string }) => void;
@@ -189,6 +208,7 @@ describe('cli main: the state loop over a scripted page', () => {
         this.onmessage?.({ data: JSON.stringify({ method: 'Runtime.consoleAPICalled', params: { type, args: [{ value }] } }) });
       }
       value(expression: string): unknown {
+        const page = read(calls.loads, width, at());
         if (expression.includes('__frontxDesignDefects')) {
           calls.sweeps.push(width);
           calls.sweepAt = Date.now();
@@ -199,13 +219,14 @@ describe('cli main: the state loop over a scripted page', () => {
           // The shell prints its failure line while the page is being swept,
           // so a screen can fail after the sweep of one width and be read at
           // the next one.
-          if (read(calls.loads, width).sweepError) this.say('error', read(calls.loads, width).sweepError as string);
-          return [];
+          const swept = read(calls.loads, width, at());
+          if (swept.sweepError) this.say('error', swept.sweepError);
+          return swept.sweepFindings ?? [];
         }
         if (expression.includes('data-mfe-screen-container')) {
           calls.reads += 1;
           if (calls.firstReadAt === 0) calls.firstReadAt = Date.now();
-          return { container: true, failed: null, search, anyShadowRoot: true, ...read(calls.loads, width) };
+          return { container: true, failed: null, search, anyShadowRoot: true, ...page };
         }
         if (expression.includes("'li,button,a'")) {
           if (clickPage) return vm.runInNewContext(expression, clickPage);
@@ -214,6 +235,9 @@ describe('cli main: the state loop over a scripted page', () => {
         }
         if (expression.includes('data-design-md-probe')) {
           calls.probes.push(width);
+          // The shell prints its failure line while the probe paints too.
+          const probed = read(calls.loads, width, at());
+          if (probed.sweepError) this.say('error', probed.sweepError);
           return { results: [PAIR_RESULT] };
         }
         if (expression.includes('localStorage.setItem')) {
@@ -222,6 +246,7 @@ describe('cli main: the state loop over a scripted page', () => {
           return undefined;
         }
         if (expression.includes('data-theme-id')) {
+          if (page.themeReadError !== undefined) return { error: page.themeReadError };
           return { id: loadedAfterSeed ? seeded : null, attribute: null, stored: null };
         }
         return undefined;
@@ -245,9 +270,29 @@ describe('cli main: the state loop over a scripted page', () => {
           calls.shotGaps.push(Date.now() - widthAt);
         }
         let result: object = {};
-        if (method === 'Runtime.evaluate') result = { result: { value: this.value(params.expression) } };
+        let rejected: object | null = null;
+        let died = false;
+        if (method === 'Runtime.evaluate') {
+          const page = read(calls.loads, width, at());
+          // A command the browser refuses - a page that navigated or closed
+          // while it was addressed - is a rejected call, not a page answer.
+          if (page.failExpression !== undefined && String(params.expression).includes(page.failExpression)) {
+            calls.refused.push(String(params.expression).slice(0, 40));
+            rejected = { error: { code: -32000, message: 'Inspected target navigated or closed' } };
+          } else if (page.dieExpression !== undefined && String(params.expression).includes(page.dieExpression)) {
+            // A browser that goes away mid-command drops it and closes the
+            // socket; nothing is answered.
+            died = true;
+          } else {
+            result = { result: { value: this.value(params.expression) } };
+          }
+        }
         if (method === 'Page.captureScreenshot') result = { data: '' };
         queueMicrotask(() => {
+          if (died) {
+            this.onclose?.();
+            return;
+          }
           // The browser commits every navigation, the blank page's included,
           // and names the load in the event and the reply; the event is sent
           // before the reply here, as a browser that is already past the
@@ -262,13 +307,13 @@ describe('cli main: the state loop over a scripted page', () => {
           }
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
-            const page = read(calls.loads, 0);
+            const page = read(calls.loads, 0, at());
             if (page.prints) this.say('error', page.prints);
             this.say('log', '[design-defects] clean');
           }
           const reply =
-            method === 'Page.navigate' ? { frameId: 'F', loaderId: `L${id}` } : result;
-          this.onmessage?.({ data: JSON.stringify({ id, result: reply }) });
+            method === 'Page.navigate' ? { frameId: 'F', loaderId: `L${id}` } : (rejected ?? result);
+          this.onmessage?.({ data: JSON.stringify(rejected ? { id, ...rejected } : { id, result: reply }) });
         });
       }
     }
@@ -793,6 +838,183 @@ describe('cli main: the state loop over a scripted page', () => {
         ' - page errors: error: load 1 broke | error: load 2 broke' +
         ' | error: [MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it',
     );
+  });
+
+  // The sweep runs for seconds over a page that can go bad while it runs,
+  // and the loop read the page only before it: a screen that failed or left
+  // during the sweep was reported clean, and with one width the failure was
+  // lost for good. After the sweep the page is read once more by the same
+  // rule the pre-sweep wait used, and only an open verdict lets the sweep's
+  // result stand.
+  it('does not store the sweep of a screen that broke while it was measured', async () => {
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      (_load, _width, at) =>
+        at.sweeps > 0
+          ? {
+              mounted: null,
+              failed: mark,
+              sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it',
+              sweepFindings: [{ id: 'overlay-overlap', detail: 'x', target: 'button' }],
+            }
+          : { mounted: 'orders' },
+    );
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the sweep broke it');
+    // The findings the sweep answered are not stored, and the report counts
+    // none.
+    expect(states[0].findings).toBeUndefined();
+    expect(JSON.stringify(states)).not.toContain('overlay-overlap');
+    expect(logged).toContain('1440px - ENVIRONMENT: screen failed to load (bootstrap): the sweep broke it');
+    expect(calls.sweeps).toEqual([1440]);
+    // The page failed, so the next width loads it again.
+    expect(calls.loads).toBe(2);
+  });
+
+  it('loads the page again for the next width when the screen broke during the sweep', async () => {
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440,768'],
+      (load, _width, at) =>
+        load <= 2 && at.sweeps > 0
+          ? { mounted: null, failed: mark, sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it' }
+          : { mounted: 'orders' },
+    );
+    if (process.env.DV_DEBUG) {
+      process.stderr.write('STATES:' + JSON.stringify(states) + '\n');
+    }
+    // The first width is an environment failure, so the run exits 2 even
+    // though the second width measured the page it loaded again.
+    expect(code).toBe(2);
+    // The first width failed, so the second loaded the page again and
+    // measured it there.
+    expect(calls.loads).toBe(4);
+    expect(calls.sweeps).toEqual([1440, 768]);
+    expect(states.map((s: { environmentError?: string }) => s.environmentError)).toEqual([expect.any(String), undefined]);
+    expect(states[0].environmentError).toContain('the sweep broke it');
+    expect(states[1].findings).toEqual([]);
+  });
+
+  // A sweep whose command the browser refused - the page navigated away
+  // while it was addressed - is judged by the screen that comes after it:
+  // the page's own cause, not the general CDP error.
+  it('names the screen when the page went away during the sweep', async () => {
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      (load, _width, at) =>
+        load <= 2 && (at.sweeps > 0 || at.refused > 0)
+          ? { mounted: null, failed: mark }
+          : {
+              mounted: 'orders',
+              prints: '[MFE Bootstrap] Failed to bootstrap MFE: the page went away',
+              failExpression: '__frontxDesignDefects',
+            },
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the page went away');
+    expect(states[0].environmentError).not.toContain('CDP -32000');
+  });
+
+  // The screen can come back on its own: what the sweep read is then not
+  // trusted, so the page is swept once more and read once more, and the
+  // second result is the width's - swept twice, stored once. The busy read is
+  // the post-sweep one: the third screen read of the run, after the first
+  // sweep.
+  it('sweeps again when the screen showed its placeholder again and stores the second sweep once', async () => {
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      (_load, _width, at) =>
+        at.sweeps === 1 && at.reads === 2 ? { mounted: 'orders', busy: 'orders' } : { mounted: 'orders' },
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440, 1440]);
+    expect(states).toHaveLength(1);
+    expect(states[0].environmentError).toBeUndefined();
+    expect(states[0].findings).toEqual([]);
+  });
+
+  it('gives a healthy screen one read after the sweep and no extra wait', async () => {
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const { code, calls, states } = await run(
+        ['--routes', '/?screen=orders', '--widths', '1440,768'],
+        () => ({ mounted: 'orders' }),
+      );
+      expect(code).toBe(0);
+      // One load wait, one pre-sweep check and one post-sweep read per
+      // width: nothing more, and no polling pause anywhere in the run.
+      expect(calls.reads).toBe(5);
+      expect(calls.sweeps).toEqual([1440, 768]);
+      expect(states).toHaveLength(2);
+      expect(timerSpy.mock.calls.filter((timer) => timer[1] === 250)).toHaveLength(0);
+    } finally {
+      timerSpy.mockRestore();
+    }
+  });
+
+  it('sweeps a page accepted without the shell once, without waiting for a container again', async () => {
+    const { code, calls, states } = await run(['--routes', '/', '--widths', '1440', '--sweep-timeout-ms', '1200'], () => ({
+      container: false,
+      mounted: null,
+    }));
+    expect(code).toBe(0);
+    // Accepted at the grace and swept once: the post-sweep read opens the
+    // page the same way and no second sweep happens.
+    expect(calls.sweeps).toEqual([1440]);
+    expect(states[0].environmentError).toBeUndefined();
+  });
+
+  // The probe paints and reads the page like the sweep does, so the same
+  // rule applies: when the screen no longer shows, the probe is neither
+  // stored nor printed, the theme stays for the next page of this theme to
+  // probe, and the width fails in its own wait.
+  it('stores no contrast probe taken from a screen that broke while it was probed', async () => {
+    const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+    dirs.push(path.dirname(designMd));
+    fs.writeFileSync(designMd, DESIGN_MD);
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440', '--design-md', designMd],
+      (load, _width, at) =>
+        load <= 2 && at.probes > 0 && at.sweeps === 0
+          ? { mounted: null, failed: mark, sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the probe broke it' }
+          : { mounted: load <= 2 ? 'orders' : 'tasks' },
+    );
+    expect(code).toBe(2);
+    // The first page's probe was thrown away and the theme was measured on
+    // the second page instead; the broken width failed in its own wait.
+    expect(calls.probes).toEqual([1440, 1440]);
+    const probed = states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(probed).toHaveLength(1);
+    expect(probed[0]).toMatchObject({ theme: 'light', probedWidth: 1440, findings: [] });
+    expect(states[0].environmentError).toContain('the probe broke it');
+    expect(states[0].check).toBeUndefined();
+  });
+
+  it('says so when no page is left to probe a theme whose probe broke', async () => {
+    const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+    dirs.push(path.dirname(designMd));
+    fs.writeFileSync(designMd, DESIGN_MD);
+    const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { code, calls, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440', '--design-md', designMd],
+      (_load, _width, at) =>
+        at.probes > 0 && at.sweeps === 0
+          ? { mounted: null, failed: mark, sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the probe broke it' }
+          : { mounted: 'orders' },
+    );
+    expect(code).toBe(2);
+    expect(calls.probes).toEqual([1440]);
+    // No silent pass: the theme's pairs are named as never measured.
+    const probed = states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(probed).toHaveLength(1);
+    expect(probed[0].environmentError).toBe(
+      'contrast not measured: the page probed for this theme did not stay open while it was probed',
+    );
+    expect(logged).toContain('contrast not measured');
   });
 
   // The record is stored as the page gave it, and JSON.stringify escapes

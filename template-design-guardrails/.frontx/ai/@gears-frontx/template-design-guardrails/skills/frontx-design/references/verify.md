@@ -205,7 +205,17 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   `aria-busy="true"` counts as shown; a part that reports busy inside a
   screen that shows anything else does not stop the check; a screen whose
   only content is one element (however wrapped) that stays busy for good
-  fails as an environment failure naming that screen, never clean.
+  fails as an environment failure naming that screen, never clean. The
+  screen must also hold while it is measured: after the sweep, and after the
+  `DESIGN.md` contrast probe, the runner reads the page once more, and a
+  screen that no longer shows makes the measurement an environment failure
+  of that width with the page's cause - the sweep's findings are not stored
+  and the next width loads the page again. A screen that shows its loading
+  placeholder again after the sweep is swept once more; one that loses the
+  screen a second time is a failure that says the screen did not stay open
+  while it was measured. A theme whose probe page broke is probed by its
+  next page, and a theme with no page left to probe it is named in the
+  report as one whose probe did not hold - never a silent pass.
 - The runner does not switch data states. States behind user actions or
   mocks (`references/state-completeness.md`) need the manual protocol; name
   them unverified if neither path reached them.

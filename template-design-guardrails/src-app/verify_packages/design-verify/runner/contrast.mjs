@@ -212,16 +212,21 @@ export const CONTRAST_CHECK = 'design-md-contrast';
  * saw open; a theme left with no such page keeps its pairs out of the report
  * unless the report says so, which `unprobedStates` makes it do. The runner
  * asks `shouldProbe` only for a page whose screen opened, so a page that
- * never shows its screen costs its theme nothing. No browser here: the CLI
- * owns every page interaction.
+ * never shows its screen costs its theme nothing. A page whose screen stopped
+ * showing while the probe ran measured nothing: `release` gives the theme
+ * back for the next page of that theme to probe, and when no page is left,
+ * `unprobedStates` names it as one whose probe did not hold. No browser here:
+ * the CLI owns every page interaction.
  *
  * @param {string[]} themes the run's themes, probed only when the run has
  *   DESIGN.md pairs (the CLI passes an empty list without them)
- * @returns {{shouldProbe(theme: string): boolean, unprobedStates(): Array<*>}}
+ * @returns {{shouldProbe(theme: string): boolean, release(theme: string): void,
+ *   unprobedStates(): Array<*>}}
  */
 export function contrastThemeTracker(themes) {
   const wanted = new Set(themes);
   const probed = new Set();
+  const released = new Set();
   return {
     /**
      * Whether this theme's probe belongs on the page just measured: the first
@@ -235,10 +240,24 @@ export function contrastThemeTracker(themes) {
       return true;
     },
     /**
-     * One state per theme with no page whose screen opened, so the report says
-     * why its pairs are missing instead of passing silently. Every path here
-     * has pages behind it - they loaded, but never showed the theme's screen -
-     * so the message names a shown screen, not a load.
+     * Gives the theme back for another page to probe: the page just measured
+     * stopped showing its screen while the probe ran, so what it read says
+     * nothing about the theme's tokens. When no page of the theme stays open,
+     * the theme lands in `unprobedStates` as one whose probe did not hold.
+     *
+     * @param {string} theme
+     */
+    release(theme) {
+      if (!wanted.has(theme)) return;
+      probed.delete(theme);
+      released.add(theme);
+    },
+    /**
+     * One state per theme with no page whose screen opened, or whose probe
+     * did not hold, so the report says why its pairs are missing instead of
+     * passing silently. A theme never probed has pages behind it - they
+     * loaded, but never showed the theme's screen - so the message names a
+     * shown screen, not a load.
      */
     unprobedStates() {
       return [...wanted]
@@ -247,7 +266,9 @@ export function contrastThemeTracker(themes) {
           check: CONTRAST_CHECK,
           route: 'DESIGN.md',
           theme,
-          environmentError: 'contrast not measured: no page of this theme showed its screen',
+          environmentError: released.has(theme)
+            ? 'contrast not measured: the page probed for this theme did not stay open while it was probed'
+            : 'contrast not measured: no page of this theme showed its screen',
         }));
     },
   };
