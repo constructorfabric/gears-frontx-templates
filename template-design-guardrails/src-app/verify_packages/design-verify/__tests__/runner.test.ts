@@ -1682,6 +1682,8 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('`/api/me?token=SECRET`')).toBe('`/api/me');
     expect(withoutAddressSecrets('./a.js?sig=SECRET')).toBe('./a.js');
     expect(withoutAddressSecrets('h.test/a?token=SECRET')).toBe('h.test/a');
+    expect(withoutAddressSecrets('at (/api/me?token=SECRET)')).not.toContain('SECRET');
+    expect(withoutAddressSecrets("load '/api/me?token=SECRET'")).not.toContain('SECRET');
     // The login goes with or without a scheme.
     expect(withoutAddressSecrets('//user:pass@h.test/a?x=1')).toBe('//h.test/a');
     expect(withoutAddressSecrets('//user:pass@h.test/a')).toBe('//h.test/a');
@@ -1756,6 +1758,25 @@ describe('CdpSession protocol handling', () => {
     const failing = third.session.send('Page.navigate');
     third.ws.onerror?.();
     await expect(failing).rejects.toThrow(/CDP WebSocket error/);
+  });
+
+  // A socket that dies between two commands answers nothing and fires
+  // nothing, so every later command must fail at once with the first reason
+  // the session ended, instead of stalling on its own deadline and naming
+  // the timeout the cause.
+  it.each<[string, (session: CdpSession, ws: FakeWebSocket) => void, RegExp]>([
+    ['the socket closed', (_session, ws) => ws.onclose?.(), /connection to the browser was lost.*closed/],
+    ['the socket failed', (_session, ws) => ws.onerror?.(), /connection to the browser was lost.*error/],
+    ['the session was closed', (session) => session.close(new Error('no reply')), /no reply/],
+  ])('refuses the next command at once after %s, with the first reason', async (_what, end, reason) => {
+    const { session, ws } = await connected();
+    end(session, ws);
+    session.close(new Error('a later reason'));
+    const sent = ws.sent.length;
+    const next = session.evaluate('1');
+    next.catch(() => undefined);
+    expect(ws.sent).toHaveLength(sent);
+    await expect(next).rejects.toThrow(reason);
   });
 
   it('tears the session down when a command gets no reply within the deadline', async () => {
@@ -2510,12 +2531,15 @@ describe('the sweep checks a width runs on the loaded page', () => {
   it('sweeps a page the load already accepted without the shell, without waiting again', async () => {
     const bare = { container: false, failed: null, mounted: null, search: '', anyShadowRoot: false };
     const session = fakeSession([bare]) as never;
-    await expect(
-      waitForScreen(session, screenRequest('/'), {
-        timeoutMs: 0,
-        pageShell: { containerSeen: false, noShell: true },
-      }),
-    ).resolves.toEqual({ status: 'open', noShell: true });
+    vi.useFakeTimers();
+    const opened = vi.fn();
+    const waited = waitForScreen(session, screenRequest('/'), {
+      timeoutMs: 60_000,
+      pageShell: { containerSeen: false, noShell: true },
+    }).then(opened);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened).toHaveBeenCalledWith({ status: 'open', noShell: true });
+    await waited;
   });
 
   // A width that reuses the page reads its evidence from the window the state
@@ -2641,41 +2665,44 @@ describe('the failure screenshot', () => {
   it('gives a real width change the settle time before the picture, and a width that stands none', async () => {
     vi.useFakeTimers();
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-shot-'));
-    const taken: Array<number | null> = [];
-    let at: number | null = null;
-    const session = {
-      get width() {
-        return at;
-      },
-      setWidth: async (width: number) => {
-        at = width;
-      },
-      screenshot: async () => {
-        taken.push(at);
-        return 'png';
-      },
-    };
-    const changed = screenshotState(
-      session as never,
-      { route: '/', theme: 'dark', width: 320 },
-      out,
-      40,
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    expect(taken).toEqual([]);
-    await vi.advanceTimersByTimeAsync(40);
-    await expect(changed).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
-    expect(taken).toEqual([320]);
+    try {
+      const taken: Array<number | null> = [];
+      let at: number | null = null;
+      const session = {
+        get width() {
+          return at;
+        },
+        setWidth: async (width: number) => {
+          at = width;
+        },
+        screenshot: async () => {
+          taken.push(at);
+          return 'png';
+        },
+      };
+      const changed = screenshotState(
+        session as never,
+        { route: '/', theme: 'dark', width: 320 },
+        out,
+        40,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(taken).toEqual([]);
+      await vi.advanceTimersByTimeAsync(40);
+      await expect(changed).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
+      expect(taken).toEqual([320]);
 
-    const standing = screenshotState(
-      session as never,
-      { route: '/', theme: 'dark', width: 320 },
-      out,
-      40,
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    await expect(standing).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
-    expect(taken).toEqual([320, 320]);
-    fs.rmSync(out, { recursive: true, force: true });
+      const standing = screenshotState(
+        session as never,
+        { route: '/', theme: 'dark', width: 320 },
+        out,
+        40,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(standing).resolves.toEqual({ screenshot: shotName('/', 'dark', 320) });
+      expect(taken).toEqual([320, 320]);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
   });
 });

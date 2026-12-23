@@ -69,12 +69,14 @@ describe('cli main: the state loop over a scripted page', () => {
       navigations: [] as string[],
       sweeps: [] as number[],
       shots: [] as number[],
+      shotGaps: [] as number[],
       probes: [] as number[],
       reads: 0,
       firstReadAt: 0,
       sweepAt: 0,
     };
     let width = 0;
+    let widthAt = 0;
     let search = '';
     let seeded: string | null = null;
     let loadedAfterSeed = false;
@@ -136,14 +138,17 @@ describe('cli main: the state loop over a scripted page', () => {
             search = new URL(params.url).search;
           }
         }
-        if (method === 'Emulation.setDeviceMetricsOverride') width = params.width;
-        if (method === 'Page.captureScreenshot') calls.shots.push(width);
-        const result =
-          method === 'Runtime.evaluate'
-            ? { result: { value: this.value(params.expression) } }
-            : method === 'Page.captureScreenshot'
-              ? { data: '' }
-              : {};
+        if (method === 'Emulation.setDeviceMetricsOverride') {
+          width = params.width;
+          widthAt = Date.now();
+        }
+        if (method === 'Page.captureScreenshot') {
+          calls.shots.push(width);
+          calls.shotGaps.push(Date.now() - widthAt);
+        }
+        let result: object = {};
+        if (method === 'Runtime.evaluate') result = { result: { value: this.value(params.expression) } };
+        if (method === 'Page.captureScreenshot') result = { data: '' };
         queueMicrotask(() => {
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
@@ -165,8 +170,8 @@ describe('cli main: the state loop over a scripted page', () => {
       '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
       ...args,
     ]);
-    const report = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
     const raw = fs.readFileSync(path.join(out, 'findings.json'), 'utf8');
+    const report = JSON.parse(raw);
     return { code, calls, states: report.states, logged: log.mock.calls.flat().join('\n'), raw };
   }
 
@@ -361,6 +366,52 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(calls.sweeps).toEqual([1440]);
     expect(states[1].environmentError).toBe('menu item "Orders" was clicked but no screen mounted within 1ms');
+  });
+
+  // A width whose load failed never reaches the loop's own setWidth, so the
+  // shot's own width call is the one that changes the width: it gives the
+  // layout the settle the run was given, or the picture lands on a layout
+  // still moving.
+  it('gives the shot of a failed load the settle time the run was given', async () => {
+    const { calls } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440', '--screenshots', '--settle-ms', '80'],
+      () => ({ mounted: null }),
+    );
+    expect(calls.shots).toEqual([1440]);
+    expect(calls.shotGaps[0]).toBeGreaterThanOrEqual(70);
+  });
+
+  // The menu item carries no extension id, so its request falls back to a
+  // mounted shadow root - but only while no container was seen on this page
+  // load. Once the first width opened in the container, a later width without
+  // it is a page that lost it, and the foreign shadow root must not give the
+  // missing screen a clean sweep.
+  it('fails a width that lost the container, for a menu item without an extension id', async () => {
+    const { code, calls } = await run(
+      ['--menu', 'Orders', '--widths', '1440,768'],
+      (_load, width) => (width === 768 ? { container: false, mounted: null } : { mounted: 'orders' }),
+      'orders',
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([1440]);
+  });
+
+  // A page reused by the next width keeps the failure mark an earlier width
+  // left in it, so a cause read from before this page's first read names an
+  // earlier page's error as this width's own.
+  it('names no cause of an earlier page for a later width of a reused page', async () => {
+    const failed = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    let firstWidthRead = false;
+    const { calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440,768'],
+      (load, width) => {
+        if (load <= 2) return { mounted: 'orders', prints: '[MFE Bootstrap] Failed to bootstrap MFE: another page' };
+        if (width === 1440) firstWidthRead = true;
+        return { mounted: 'tasks', failed: firstWidthRead && width === 768 ? failed : null };
+      },
+    );
+    expect(calls.sweeps).toEqual([1440, 768, 1440]);
+    expect(states[3].environmentError).toBe('screen failed to load (bootstrap): the mark');
   });
 
   it('reports a menu item that is not on the page', async () => {
