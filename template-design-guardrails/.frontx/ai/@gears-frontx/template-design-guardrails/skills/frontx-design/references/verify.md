@@ -216,6 +216,19 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   while it was measured. A theme whose probe page broke is probed by its
   next page, and a theme with no page left to probe it is named in the
   report as one whose probe did not hold - never a silent pass.
+- One refused browser command (the browser answers a command with
+  "Inspected target navigated or closed" because the page navigated or
+  closed while it was addressed) costs the one state it hit, not the run:
+  the state is an environment failure named by the page when the page can
+  still say what happened and by the command's own error when it cannot,
+  the states measured before it stay in the report, and the next state
+  loads its page again and is measured. A theme whose probe command was
+  refused is given back to the next page of that theme, like a probe whose
+  page broke. A connection the browser dropped (a closed socket, a command
+  that is never answered) cannot be measured around: the state it hit is an
+  environment failure that says the connection to the browser was lost, the
+  states behind it are not made up, and the run still writes
+  `findings.json` and the summary, and exits 2.
 - The runner does not switch data states. States behind user actions or
   mocks (`references/state-completeness.md`) need the manual protocol; name
   them unverified if neither path reached them.

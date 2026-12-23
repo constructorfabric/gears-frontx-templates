@@ -881,9 +881,6 @@ describe('cli main: the state loop over a scripted page', () => {
           ? { mounted: null, failed: mark, sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it' }
           : { mounted: 'orders' },
     );
-    if (process.env.DV_DEBUG) {
-      process.stderr.write('STATES:' + JSON.stringify(states) + '\n');
-    }
     // The first width is an environment failure, so the run exits 2 even
     // though the second width measured the page it loaded again.
     expect(code).toBe(2);
@@ -1017,6 +1014,79 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(logged).toContain('contrast not measured');
   });
 
+  // One refused browser command must not cost the run its report and every
+  // state measured before it: the command is an environment failure of the
+  // one state it hit, the next state loads its page again and is measured,
+  // and the run goes on. The seed, the theme read, the sweep and the contrast
+  // probe are the commands of one state, and each is refused here.
+  it.each([
+    ['the theme seed', 'localStorage.setItem', 3],
+    ['the theme read', 'data-theme-id', 4],
+    ['the sweep', '__frontxDesignDefects', 4],
+  ])('costs one state when %s is refused, and measures the next state', async (_what, expression, loads) => {
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440'],
+      // One refused command, the first that matches: the page of the second
+      // route loads after it and is measured whole.
+      (_load, _width, at) => ({
+        mounted: _load <= 1 ? 'orders' : 'tasks',
+        failExpression: at.refused === 0 ? expression : undefined,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+    expect(states[0].findings).toBeUndefined();
+    // The second state loaded its own page and was measured; a page spans
+    // two loads (before and after the theme seed), and the refused command
+    // decides how many loads the broken state got through first.
+    expect(calls.loads).toBe(loads);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(states[1].environmentError).toBeUndefined();
+    expect(states[1].findings).toEqual([]);
+  });
+
+  it('costs one state when the contrast probe is refused, and probes the next page', async () => {
+    const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+    dirs.push(path.dirname(designMd));
+    fs.writeFileSync(designMd, DESIGN_MD);
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440', '--design-md', designMd],
+      (_load, _width, at) => ({
+        mounted: _load <= 1 ? 'orders' : 'tasks',
+        failExpression: at.refused === 0 ? 'data-design-md-probe' : undefined,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+    // The probe command was refused before it ran, so only the next page of
+    // the theme probes it, and measures it.
+    expect(calls.probes).toEqual([1440]);
+    const probed = states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(probed).toHaveLength(1);
+    expect(probed[0]).toMatchObject({ theme: 'light', probedWidth: 1440 });
+  });
+
+  // A lost connection cannot be measured around: the state it hit is stored
+  // as an environment failure, the states not reached are not made up, the
+  // states measured before are kept, and findings.json and the summary are
+  // still written with exit 2.
+  it('stores the state the connection was lost in, and keeps the states measured before', async () => {
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440'],
+      // The second state's page is the one the browser goes away with, on
+      // the load that takes the theme (a page spans two loads).
+      (load) => ({ mounted: 'orders', dieExpression: load === 4 ? 'data-mfe-screen-container' : undefined }),
+    );
+    expect(code).toBe(2);
+    expect(states).toHaveLength(2);
+    expect(states[0].environmentError).toBeUndefined();
+    expect(states[0].findings).toEqual([]);
+    expect(states[1].environmentError).toContain('connection to the browser was lost');
+    expect(calls.loads).toBe(4);
+  });
+
   // The record is stored as the page gave it, and JSON.stringify escapes
   // only U+0000 to U+001F: a C1 character (U+007F to U+009F) in a page error
   // would reach findings.json raw, and a terminal that accepts 8-bit
@@ -1036,58 +1106,17 @@ describe('cli main: the state loop over a scripted page', () => {
   // the command timer or end without a report, and a crashed browser would
   // look like a measured run. The read the connection dies in is the screen
   // read of the load's wait - the one place a rejection says nothing about
-  // the page - and it is never answered.
-  it('ends the run when the connection to the browser is lost mid-read', async () => {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-lost-'));
-    dirs.push(out);
-    let answered = false;
-    class DyingPage {
-      onopen?: () => void;
-      onmessage?: (event: { data: string }) => void;
-      onclose?: () => void;
-      closed = false;
-      constructor() {
-        queueMicrotask(() => this.onopen?.());
-      }
-      close() {}
-      send(data: string) {
-        if (this.closed) return; // a closed socket drops what it is sent
-        const { id, method, params } = JSON.parse(data);
-        if (
-          method === 'Runtime.evaluate' &&
-          String(params.expression).includes('data-mfe-screen-container') &&
-          answered
-        ) {
-          this.closed = true;
-          queueMicrotask(() => this.onclose?.());
-          return;
-        }
-        if (method === 'Runtime.evaluate') answered = true;
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, result: {} }) }));
-      }
-    }
-    vi.stubGlobal('WebSocket', DyingPage);
-    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://fake' }) }));
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    // A lost connection ends the run at once; the race only bounds how long
-    // the case itself waits, and 3s is far below the 30s command timer.
-    const ended: { code?: number; error?: unknown; stalled?: boolean } = await Promise.race([
-      main([
-        '--url', 'http://app/', '--cdp-url', 'http://chrome', '--out', out,
-        '--themes', 'light', '--settle-ms', '1', '--sweep-timeout-ms', '1',
-        '--routes', '/?screen=orders', '--widths', '1440',
-      ]).then(
-        (code) => ({ code }),
-        (error: unknown) => ({ error }),
-      ),
-      new Promise<{ stalled: boolean }>((r) => setTimeout(() => r({ stalled: true }), 3_000)),
-    ]);
-    expect(ended.stalled).toBeUndefined();
-    expect(ended.code).toBeUndefined();
-    expect(String(ended.error)).toContain('connection to the browser was lost');
-    // No report on the disk: a run that lost the browser verified nothing.
-    expect(fs.existsSync(path.join(out, 'findings.json'))).toBe(false);
+  // the page - and it is never answered. The run still ends with a report:
+  // the state it died in is its environment failure.
+  it('ends the run with a report when the connection to the browser is lost mid-read', async () => {
+    const { code, calls, states } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => ({ mounted: 'orders', dieExpression: 'data-mfe-screen-container' }),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states).toHaveLength(1);
+    expect(states[0].environmentError).toContain('connection to the browser was lost');
+    expect(fs.existsSync(path.join(dirs.at(-1) as string, 'findings.json'))).toBe(true);
   });
 });

@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { parseArgs, expandMatrix, resolvePaths, resolveServerCwd, shotName, USAGE } from './config.mjs';
-import { CdpSession, newTarget } from './cdp.mjs';
+import { CdpSession, newTarget, withoutAddressSecrets } from './cdp.mjs';
 import { findChrome, launchChrome } from './chrome.mjs';
 import { isUrlReachable, waitForUrl, startServer } from './server.mjs';
 import {
@@ -667,11 +667,46 @@ export async function main(argv = process.argv.slice(2)) {
       }
     };
 
+    /**
+     * What the page itself says went wrong, read when a command of a state
+     * was rejected: the same verdict the state's screen is judged by, when
+     * the page answers and carries a failure. A rejection names the command;
+     * the page's own failure is the cause a person can act on. The read can
+     * fail the same way the command did, and then it says nothing.
+     *
+     * @param {Parameters<typeof screenVerdict>[1]} request
+     * @param {() => string[]} causeLines
+     * @returns {Promise<string | undefined>}
+     */
+    const pageCause = async (request, causeLines) => {
+      try {
+        const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+        if (read.error !== undefined) return undefined;
+        const verdict = screenVerdict({ ...read.value, consoleLines: causeLines() }, request);
+        return verdict.status === 'failed' ? verdict.message : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    /** The message of a rejected command, cleaned like every printed line. */
+    const commandMessage = (error) =>
+      printable(withoutAddressSecrets(error instanceof Error ? error.message : String(error)));
+
+    // A rejected command while the session is alive costs one state; a lost
+    // connection (a command timeout included) stops the run after the state
+    // it hit. One catch around the work of one state decides which.
+    let connectionLost = false;
+
     for (const state of expandMatrix({ ...config, routes: menuMode ? config.menus : config.routes })) {
       const { route, theme, width } = state;
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route, theme, width };
+      // The request this state is judged by, read by the catch too: the
+      // address or menu label as the person gave it, or the clicked item once
+      // the activation answered.
+      let request = menuMode ? menuRequest(null, route) : screenRequest(route);
       // The state's console window starts before its own page load, so lines
       // printed while the page loads are in it. A width that reuses the
       // loaded page covers the load's window and its own lines only
@@ -688,244 +723,274 @@ export async function main(argv = process.argv.slice(2)) {
       const causeFrom = reusesPage ? pageFromIndex : ownFrom;
       const causeLines = () => session.consoleLines.slice(causeFrom);
 
-      if (!reusesPage) {
-        // A new page load: the waits start over on what the shell has shown.
-        pageShell = { containerSeen: false, noShell: false, shellSeen: false };
-        // The address as the person gave it, read before any navigation: the
-        // router rewrites the page's address once a screen opens.
-        let request = menuMode ? menuRequest(null, route) : screenRequest(route);
-        const address = menuMode ? config.url : joinUrl(config.url, route);
-        await loadAddress(session, address);
-        // The app restores its theme from localStorage at boot, so store it on
-        // the app's origin and load the requested address again for it to take
-        // effect (the checker re-sweeps). The requested address again, not a
-        // reload: the router may have rewritten the page's address once a
-        // screen opened or failed. runner/theme.mjs says which keys and how
-        // each state checks that the theme took.
-        await session.waitForConsoleLine(SWEEP_LINE, ownFrom, config.sweepTimeoutMs);
-        const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
-        if (set.error) {
-          record.environmentError = `could not set theme: ${set.error}`;
-          currentKey = '';
-          await finishState(record, windowLines, causeLines);
-          continue;
-        }
-        const beforeSecondLoad = session.consoleLines.length;
-        await loadAddress(session, address);
-        const sweepLine = await session.waitForConsoleLine(
-          SWEEP_LINE,
-          beforeSecondLoad,
-          config.sweepTimeoutMs,
-        );
-        const failure = session.consoleLines
-          .slice(beforeSecondLoad)
-          .find((line) => VERIFY_PKG_FAILURE.test(line));
-        if (failure) {
-          record.environmentError = failure;
-          currentKey = '';
-          await finishState(record, windowLines, causeLines);
-          continue;
-        }
-        if (!sweepLine) {
-          console.warn(
-            printable(
-              `design-verify: no [design-defects] line within ${config.sweepTimeoutMs}ms ` +
-                `at ${route} (${theme}) - attempting on-demand sweep anyway`,
-            ),
-          );
-        }
-        if (menuMode) {
-          const activation = await activateMenu(session, route);
-          if (activation.error) {
-            // The item is not there, so no click opened anything; but the
-            // page's own failure is still this state's failure, not the
-            // activation's: the shell's mark for an unknown screen (an empty
-            // id), and the boot fallback's when the app did not start - the
-            // item is gone with the rest of the app. Anything else would
-            // only restate the activation error more vaguely.
-            const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
-            let marked;
-            if (read.error === undefined) {
-              const value = read.value ?? {};
-              const mark = value.failed;
-              const ownFailure = (mark != null && (mark.extensionId ?? '') === '') || value.bootFallback != null;
-              if (ownFailure) {
-                const verdict = screenVerdict(
-                  { ...value, consoleLines: windowLines() },
-                  menuRequest(null, route),
-                );
-                if (verdict.status === 'failed') marked = verdict.message;
-              }
-            }
-            record.environmentError = marked ?? activation.error;
+      try {
+        if (!reusesPage) {
+          // A new page load: the waits start over on what the shell has shown.
+          pageShell = { containerSeen: false, noShell: false, shellSeen: false };
+          // The address as the person gave it, read before any navigation: the
+          // router rewrites the page's address once a screen opens.
+          request = menuMode ? menuRequest(null, route) : screenRequest(route);
+          const address = menuMode ? config.url : joinUrl(config.url, route);
+          await loadAddress(session, address);
+          // The app restores its theme from localStorage at boot, so store it on
+          // the app's origin and load the requested address again for it to take
+          // effect (the checker re-sweeps). The requested address again, not a
+          // reload: the router may have rewritten the page's address once a
+          // screen opened or failed. runner/theme.mjs says which keys and how
+          // each state checks that the theme took.
+          await session.waitForConsoleLine(SWEEP_LINE, ownFrom, config.sweepTimeoutMs);
+          const set = await session.evaluate(themeSeedExpression(config.themeKey, theme));
+          if (set.error) {
+            record.environmentError = `could not set theme: ${set.error}`;
             currentKey = '';
             await finishState(record, windowLines, causeLines);
             continue;
           }
-          request = menuRequest(activation.extensionId, route);
-        }
-        const verdict = await waitForScreen(session, request, {
-          consoleLines: causeLines,
-          timeoutMs: config.sweepTimeoutMs,
-          label: route,
-          pageShell,
-          noShell: config.noShell,
-        });
-        if (verdict.status === 'failed') {
-          record.environmentError = verdict.message;
-          currentKey = '';
-          await finishState(record, windowLines, causeLines);
-          continue;
-        }
-        // The page of this route and theme is loaded and shows what was
-        // asked for, so the widths after this one can reuse it. Every failed
-        // path above cleared the key, so a broken page is never inherited.
-        currentKey = pageKey;
-        pageRequest = request;
-        pageFromIndex = ownFrom;
-        // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
-        // the first page of that theme whose screen the wait saw open. A page
-        // that never shows its screen costs its theme nothing; a page accepted
-        // without the shell counts, since it is the page the project shows.
-        if (themeTracker.shouldProbe(theme)) {
-          await session.setWidth(width);
-          await new Promise((r) => setTimeout(r, config.settleMs));
-          const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
-          let probe;
-          let probeRejected;
-          try {
-            probe = await session.evaluate(probeExpression(pairs));
-          } catch (error) {
-            if (session.closed) throw error;
-            probeRejected = error;
+          const beforeSecondLoad = session.consoleLines.length;
+          await loadAddress(session, address);
+          const sweepLine = await session.waitForConsoleLine(
+            SWEEP_LINE,
+            beforeSecondLoad,
+            config.sweepTimeoutMs,
+          );
+          const failure = session.consoleLines
+            .slice(beforeSecondLoad)
+            .find((line) => VERIFY_PKG_FAILURE.test(line));
+          if (failure) {
+            record.environmentError = failure;
+            currentKey = '';
+            await finishState(record, windowLines, causeLines);
+            continue;
           }
-          // The probe paints and reads the page for a while, so the screen is
-          // read once more after it, by the same rule the load's wait used:
-          // when the screen no longer shows, what the probe read says nothing
-          // about the theme. It is neither stored nor printed, and the theme
-          // is measured by the next page of this theme instead - this width
-          // goes on into its own wait, which names the failure. No page left
-          // to probe the theme is named in the report as one whose probe did
-          // not hold.
-          const after = await screenNow(request, causeLines);
-          if (after.status !== 'open') {
-            themeTracker.release(theme);
-          } else {
-            if (probeRejected !== undefined) throw probeRejected;
-            const contrast = contrastState({
-              theme,
-              width,
-              pairs,
-              applied,
-              themeKey: config.themeKey,
-              probe,
-              spec: contrastSpec,
-              gateFor,
-            });
-            contrast.consoleLines = windowLines();
-            states.push(contrast);
-            console.log(
+          if (!sweepLine) {
+            console.warn(
               printable(
-                `design-verify: DESIGN.md contrast ${theme} - ` +
-                  (contrast.environmentError
-                    ? `ENVIRONMENT: ${contrast.environmentError}`
-                    : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
-                      (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+                `design-verify: no [design-defects] line within ${config.sweepTimeoutMs}ms ` +
+                  `at ${route} (${theme}) - attempting on-demand sweep anyway`,
               ),
             );
           }
+          if (menuMode) {
+            const activation = await activateMenu(session, route);
+            if (activation.error) {
+              // The item is not there, so no click opened anything; but the
+              // page's own failure is still this state's failure, not the
+              // activation's: the shell's mark for an unknown screen (an empty
+              // id), and the boot fallback's when the app did not start - the
+              // item is gone with the rest of the app. Anything else would
+              // only restate the activation error more vaguely.
+              const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
+              let marked;
+              if (read.error === undefined) {
+                const value = read.value ?? {};
+                const mark = value.failed;
+                const ownFailure =
+                  (mark != null && (mark.extensionId ?? '') === '') || value.bootFallback != null;
+                if (ownFailure) {
+                  const verdict = screenVerdict(
+                    { ...value, consoleLines: windowLines() },
+                    menuRequest(null, route),
+                  );
+                  if (verdict.status === 'failed') marked = verdict.message;
+                }
+              }
+              record.environmentError = marked ?? activation.error;
+              currentKey = '';
+              await finishState(record, windowLines, causeLines);
+              continue;
+            }
+            request = menuRequest(activation.extensionId, route);
+          }
+          const verdict = await waitForScreen(session, request, {
+            consoleLines: causeLines,
+            timeoutMs: config.sweepTimeoutMs,
+            label: route,
+            pageShell,
+            noShell: config.noShell,
+          });
+          if (verdict.status === 'failed') {
+            record.environmentError = verdict.message;
+            currentKey = '';
+            await finishState(record, windowLines, causeLines);
+            continue;
+          }
+          // The page of this route and theme is loaded and shows what was
+          // asked for, so the widths after this one can reuse it. Every failed
+          // path above cleared the key, so a broken page is never inherited.
+          currentKey = pageKey;
+          pageRequest = request;
+          pageFromIndex = ownFrom;
+          // Tokens are page-wide: probe the DESIGN.md pairs once per theme, on
+          // the first page of that theme whose screen the wait saw open. A page
+          // that never shows its screen costs its theme nothing; a page accepted
+          // without the shell counts, since it is the page the project shows.
+          if (themeTracker.shouldProbe(theme)) {
+            await session.setWidth(width);
+            await new Promise((r) => setTimeout(r, config.settleMs));
+            const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+            let probe;
+            let probeRejected;
+            try {
+              probe = await session.evaluate(probeExpression(pairs));
+            } catch (error) {
+              if (session.closed) throw error;
+              probeRejected = error;
+            }
+            // The probe paints and reads the page for a while, so the screen is
+            // read once more after it, by the same rule the load's wait used:
+            // when the screen no longer shows, what the probe read says nothing
+            // about the theme. It is neither stored nor printed, and the theme
+            // is measured by the next page of this theme instead - this width
+            // goes on into its own wait, which names the failure. No page left
+            // to probe the theme is named in the report as one whose probe did
+            // not hold.
+            const after = await screenNow(request, causeLines);
+            if (after.status !== 'open') {
+              themeTracker.release(theme);
+            } else {
+              if (probeRejected !== undefined) {
+                // The probe command was refused, so this page measured no
+                // tokens: give the theme back for the next page of this
+                // theme to probe, the way a probe whose screen stopped
+                // showing does.
+                themeTracker.release(theme);
+                throw probeRejected;
+              }
+              const contrast = contrastState({
+                theme,
+                width,
+                pairs,
+                applied,
+                themeKey: config.themeKey,
+                probe,
+                spec: contrastSpec,
+                gateFor,
+              });
+              contrast.consoleLines = windowLines();
+              states.push(contrast);
+              console.log(
+                printable(
+                  `design-verify: DESIGN.md contrast ${theme} - ` +
+                    (contrast.environmentError
+                      ? `ENVIRONMENT: ${contrast.environmentError}`
+                      : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
+                        (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+                ),
+              );
+            }
+          }
+          // Where the load's own evidence ends: a width that reuses the page
+          // takes the load's lines up to here, not the widths swept since.
+          pageUntilIndex = session.consoleLines.length;
         }
-        // Where the load's own evidence ends: a width that reuses the page
-        // takes the load's lines up to here, not the widths swept since.
-        pageUntilIndex = session.consoleLines.length;
-      }
 
-      await session.setWidth(width);
-      await new Promise((r) => setTimeout(r, config.settleMs));
-      // The screen is checked once more right before the sweep, at every
-      // width, with the same wait the load used: a screen that failed after it
-      // opened, left the page or whose styles gate closed again is a failure
-      // of this state too, not only of the one that loaded the page. A page
-      // the load accepted without the shell is not waited for again, until a
-      // read sees the container (pageShell carries both). Only an open
-      // verdict lets the sweep run: a waiting one that never opens, a failed
-      // one or an unreadable page is an environment failure, so a page
-      // without the screen is never swept and never reported clean.
-      const screen = await waitForScreen(session, pageRequest, {
-        consoleLines: causeLines,
-        timeoutMs: config.sweepTimeoutMs,
-        label: route,
-        pageShell,
-        noShell: config.noShell,
-      });
-      if (screen.status !== 'open') {
-        record.environmentError = screen.message;
-        // This page failed, so the next width loads its own page again rather
-        // than inherit the broken one and repeat its failure.
-        currentKey = '';
-        await finishState(record, windowLines, causeLines);
-        continue;
-      }
-
-      let applied = await session.evaluate(appliedThemeExpression(config.themeKey));
-      let result = await sweepOnce();
-      // The sweep runs over the page for seconds, and the page can go bad
-      // while it runs. Whatever the sweep gave back - a result, an error or a
-      // refused call - the screen is read once more by the same rule the
-      // pre-sweep wait used, and only an open verdict lets the sweep's result
-      // stand: a screen that is not there says nothing about it. A healthy
-      // screen costs this one read and no delay.
-      let after = await screenNow(pageRequest, causeLines);
-      if (after.status !== 'open') {
-        // The ordinary wait decides what this width is: a screen that comes
-        // back within the deadline makes the sweep untrusted and taken again;
-        // one that does not is this width's environment failure, with the
-        // cause the page named, and the next width loads its page again.
-        const waited = await waitForScreen(session, pageRequest, {
+        await session.setWidth(width);
+        await new Promise((r) => setTimeout(r, config.settleMs));
+        // The screen is checked once more right before the sweep, at every
+        // width, with the same wait the load used: a screen that failed after it
+        // opened, left the page or whose styles gate closed again is a failure
+        // of this state too, not only of the one that loaded the page. A page
+        // the load accepted without the shell is not waited for again, until a
+        // read sees the container (pageShell carries both). Only an open
+        // verdict lets the sweep run: a waiting one that never opens, a failed
+        // one or an unreadable page is an environment failure, so a page
+        // without the screen is never swept and never reported clean.
+        const screen = await waitForScreen(session, pageRequest, {
           consoleLines: causeLines,
           timeoutMs: config.sweepTimeoutMs,
           label: route,
           pageShell,
           noShell: config.noShell,
         });
-        if (waited.status !== 'open') {
-          record.environmentError = waited.message;
+        if (screen.status !== 'open') {
+          record.environmentError = screen.message;
+          // This page failed, so the next width loads its own page again rather
+          // than inherit the broken one and repeat its failure.
           currentKey = '';
           await finishState(record, windowLines, causeLines);
           continue;
         }
-        // The screen showed its placeholder again: what the sweep read is not
-        // trusted, so the page is swept once more and read once more. At most
-        // two sweeps per width; one that again loses the screen while it is
-        // measured is a width that was never measured.
-        const appliedAgain = await session.evaluate(appliedThemeExpression(config.themeKey));
-        result = await sweepOnce();
-        after = await screenNow(pageRequest, causeLines);
+
+        let applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+        let result = await sweepOnce();
+        // The sweep runs over the page for seconds, and the page can go bad
+        // while it runs. Whatever the sweep gave back - a result, an error or a
+        // refused call - the screen is read once more by the same rule the
+        // pre-sweep wait used, and only an open verdict lets the sweep's result
+        // stand: a screen that is not there says nothing about it. A healthy
+        // screen costs this one read and no delay.
+        let after = await screenNow(pageRequest, causeLines);
         if (after.status !== 'open') {
-          record.environmentError = 'the screen did not stay open while it was measured';
+          // The ordinary wait decides what this width is: a screen that comes
+          // back within the deadline makes the sweep untrusted and taken again;
+          // one that does not is this width's environment failure, with the
+          // cause the page named, and the next width loads its page again.
+          const waited = await waitForScreen(session, pageRequest, {
+            consoleLines: causeLines,
+            timeoutMs: config.sweepTimeoutMs,
+            label: route,
+            pageShell,
+            noShell: config.noShell,
+          });
+          if (waited.status !== 'open') {
+            record.environmentError = waited.message;
+            currentKey = '';
+            await finishState(record, windowLines, causeLines);
+            continue;
+          }
+          // The screen showed its placeholder again: what the sweep read is not
+          // trusted, so the page is swept once more and read once more. At most
+          // two sweeps per width; one that again loses the screen while it is
+          // measured is a width that was never measured.
+          const appliedAgain = await session.evaluate(appliedThemeExpression(config.themeKey));
+          result = await sweepOnce();
+          after = await screenNow(pageRequest, causeLines);
+          if (after.status !== 'open') {
+            record.environmentError = 'the screen did not stay open while it was measured';
+            currentKey = '';
+            await finishState(record, windowLines, causeLines);
+            continue;
+          }
+          applied = appliedAgain;
+        }
+        // A sweep that itself failed on a page whose screen is open keeps
+        // today's error.
+        if (result.rejected !== undefined) throw result.rejected;
+        sweepState(record, {
+          applied,
+          themeKey: config.themeKey,
+          sweep: result.sweep,
+          gateFor,
+          waivers: waivers.waivers,
+          coversState,
+        });
+        await finishState(record, windowLines, causeLines);
+      } catch (error) {
+        // One place catches for the work of one state: a rejected command must
+        // not cost the run its report and the states measured before it. A
+        // lost connection (a command timeout included) stops the run after the
+        // state it hit, with what was measured kept; any other rejection is an
+        // environment failure of this one state, named by the page when the
+        // page can still say what happened, and the next state loads its page
+        // again.
+        if (session.closed) {
+          record.environmentError = printable(session.closed.message);
+          await finishState(record, windowLines, causeLines);
+          connectionLost = true;
+        } else {
+          record.environmentError = (await pageCause(request, causeLines)) ?? commandMessage(error);
           currentKey = '';
           await finishState(record, windowLines, causeLines);
-          continue;
         }
-        applied = appliedAgain;
       }
-      // A sweep that itself failed on a page whose screen is open keeps
-      // today's error.
-      if (result.rejected !== undefined) throw result.rejected;
-      sweepState(record, {
-        applied,
-        themeKey: config.themeKey,
-        sweep: result.sweep,
-        gateFor,
-        waivers: waivers.waivers,
-        coversState,
-      });
-      await finishState(record, windowLines, causeLines);
+      if (connectionLost) break;
     }
 
     // A theme left with no page whose screen opened was never probed: say so
-    // rather than leave its pairs out of the report.
-    states.push(...themeTracker.unprobedStates());
+    // rather than leave its pairs out of the report. A run that lost the
+    // browser says nothing about the themes it never reached - the states
+    // behind them were never made.
+    if (!connectionLost) states.push(...themeTracker.unprobedStates());
 
     const report = buildReport(
       {
