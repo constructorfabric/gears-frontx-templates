@@ -183,7 +183,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   (exit 2) with the message that `--no-shell` does not apply to that page
   and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
-  inputs. A route is known by its label: the path without a login,
+  inputs, as `new URL()` reads them: `--url` and `--cdp-url` show without
+  login, query and fragment, and one that cannot be read stops the run with
+  exit 2, its value not printed. Two things are no login to it and stay:
+  `user:password@host` without `http://`, which reads as the scheme `user:`,
+  and a `//user:password@` inside a path, which the error of a refused
+  navigation names. A route is known by its label: the path without a login,
   `?screen=<name>` when the query names a screen, and ` [xxxxxxxx]` when
   anything was cut (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`).
   The mark is the first 8 hex digits of the SHA256 hash of the exact text that
@@ -202,8 +207,13 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   position on that line are lost, and a value with a raw line break is cut
   only up to the break. A list of entries without its `?` goes from its first
   entry (`see a=1&b=2` is `see [cut]`); a lone `name=value` is an ordinary word
-  and stays. The navigation uses every address as given, and the
+  and stays, and so does a bare list whose later entries have no `=`
+  (`token=x&flag`). The navigation uses every address as given, and the
   cause of a failed screen is found in the lines as the page printed them.
+  Two things are stored and printed whole: the selector of a finding
+  (`target`), an address in the page's markup included
+  (`form[action="/f?token=..."]`), since it is the finding's identity, and
+  the value of a sweep that returns something other than a list.
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
@@ -268,8 +278,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   report as one whose probe did not hold - never a silent pass. The rule has
   limits a person should know: a placeholder without `aria-busy="true"`
   counts as shown; an empty element that has a box of its own counts as
-  shown; a screen that draws nothing itself and only opens the shell's modal
-  extension reads as showing nothing; a
+  shown; a screen under `content-visibility: hidden` or
+  `hidden="until-found"` counts as shown; a screen that draws nothing itself
+  and only opens the shell's modal extension reads as showing nothing, and so
+  does one whose only content is a pseudo element of a `display: contents`
+  element; a
   placeholder that comes and goes entirely while the sweep runs is not seen;
   a busy part inside a screen that shows anything else does not stop
   the check; a screen that stays wholly busy for good fails as an
