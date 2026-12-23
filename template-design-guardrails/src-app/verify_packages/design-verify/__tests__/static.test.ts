@@ -1388,6 +1388,36 @@ describe('a nested rule without &', () => {
     expect(report.parseErrors).toEqual([entry]);
     expect(code).toBe(2);
   });
+
+  // A selector that already holds a `&` is another form than the one the
+  // hint names: `.d &` moved to the start is not `& .d &`. The hint then says
+  // only when a nested rule is read, and names no replacement.
+  it.each([
+    [
+      '.a { .d & { color: red } }',
+      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &',
+    ],
+  ])('hints no replacement when the selector already holds & (%s)', async (css, entry) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(code).toBe(2);
+  });
+
+  // A piece whose line break stands after neither a comma nor a combinator
+  // is a broken declaration, not a selector over lines: no hint, the message
+  // stays as css-tree gives it. A selector list over two lines keeps its
+  // hint, its break stands after the comma.
+  it.each([
+    ['.a { color red\n.b { color: red } }', 'src/Broken.module.css:1:12: Colon is expected'],
+    [
+      '.a { .b,\n.c { color: red } }',
+      'src/Broken.module.css:1:6: Identifier is expected; nested rules are read only with &, write "& .b, .c"',
+    ],
+  ])('reads a line break in the piece (%s)', async (css, entry) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': css }));
+    expect(report.parseErrors).toEqual([entry]);
+    expect(code).toBe(2);
+  });
 });
 
 // The end of the file is where a construct the scan never closes shows, and

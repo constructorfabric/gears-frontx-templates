@@ -953,7 +953,12 @@ function valueAtRuleAsWritten(rule) {
  * innermost block holding the error must be a rule's block. A piece inside
  * an at-rule's block, or one that reaches a `;` or a `}` before any `{` (a
  * missing colon), is no nested rule, and the message stays as css-tree gave
- * it.
+ * it. So is a piece that holds a line break standing after neither a comma
+ * nor a combinator (`>`, `+`, `~`): that is a broken declaration with the
+ * next rule glued to it, not a selector over lines. And a selector that
+ * already holds a `&` gets no replacement named: `.d &` written as `& .d &`
+ * is another selector, so the hint then says only that a nested rule is read
+ * when its selector starts with `&`.
  *
  * @param {string} text the whole stylesheet
  * @param {Array<{from: number, to: number, rule: boolean}>} blocks the file
@@ -984,8 +989,34 @@ function nestedRuleHint(text, blocks, offset) {
     if (c === 0x3b /* ; */ || c === 0x7d /* } */) break scan;
   }
   if (brace === -1) return '';
-  const selector = text.slice(pieceStart, brace).trim().replace(/\s+/g, ' ');
+  const piece = text.slice(pieceStart, brace);
+  // A line break that stands after neither a comma nor a combinator is a
+  // broken declaration with the next rule glued to it, not a selector over
+  // lines: the piece is no nested rule, and the message stays as css-tree
+  // gave it. A break after `,`, `>`, `+` or `~` is how a selector list or a
+  // long compound selector is written over lines.
+  for (let i = 0; i < piece.length; i += 1) {
+    const c = piece.charCodeAt(i);
+    if (c !== 0x0a /* \n */ && c !== 0x0d /* \r */) continue;
+    let before = i - 1;
+    while (before >= 0 && (piece.charCodeAt(before) === 0x20 || piece.charCodeAt(before) === 0x09)) before -= 1;
+    if (before < 0) return '';
+    const prev = piece.charCodeAt(before);
+    if (
+      prev !== 0x2c /* , */ &&
+      prev !== 0x3e /* > */ &&
+      prev !== 0x2b /* + */ &&
+      prev !== 0x7e /* ~ */
+    ) {
+      return '';
+    }
+  }
+  const selector = piece.trim().replace(/\s+/g, ' ');
   if (selector === '') return '';
+  // A selector that already holds a `&` is not a bare selector moved to the
+  // start: `.d &` written as `& .d &` is another selector. The hint then
+  // names only the rule, and no replacement.
+  if (selector.includes('&')) return '; nested rules are read only with &';
   return `; nested rules are read only with &, write "& ${selector}"`;
 }
 
