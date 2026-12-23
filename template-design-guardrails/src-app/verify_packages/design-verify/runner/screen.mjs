@@ -208,13 +208,23 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * again at its other widths, while a container that appears later is judged
  * by the normal rules.
  *
+ * A menu request whose item carries an extension id waits for the container
+ * the same way: a shadow root of something else on the page - a widget behind
+ * a redirect to sign-in - is not that item's screen, and the wait's timeout
+ * is the failure. Only an item whose test id carries no id falls back to a
+ * mounted shadow root, and only while no container was seen on this page
+ * load (`wait.containerSeen`): once the shell drew its container, the page is
+ * one of this shell even when the container goes again, and any shadow root
+ * stops reading as the screen.
+ *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean, consoleLines?: string[]}} read
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
  *   | {mode: 'menu', extensionId: string | null}} request
- * @param {{withoutContainerMs?: number, acceptAfterMs?: number}} [wait]
+ * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number}} [wait]
  *   `withoutContainerMs`: how long this wait has read the page without the
- *   container (Infinity for a page already accepted); `acceptAfterMs`: how
+ *   container (Infinity for a page already accepted); `containerSeen`: whether
+ *   a read of this page load has seen the container; `acceptAfterMs`: how
  *   long that makes it a project without this shell, at most the wait's
  *   timeout. Defaults keep the page waiting for the full grace.
  * @returns {{status: 'open' | 'waiting' | 'failed', noShell?: true, message?: string}}
@@ -241,8 +251,16 @@ export function screenVerdict(read, request, wait = {}) {
       if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
       return { status: 'open', noShell: true };
     }
-    // Menu mode falls back to a mounted shadow root, which is what its old
-    // wait looked for.
+    // A menu request with an extension id is judged by the shell's container,
+    // like an address that names a screen: a shadow root of something else -
+    // a widget behind a redirect to sign-in - says nothing about that screen,
+    // and only the wait's timeout ends it.
+    if (request.extensionId !== null) return { status: 'waiting' };
+    // An item whose test id carries no id falls back to a mounted shadow
+    // root, and only while no container was seen on this page load: once the
+    // shell drew its container, the page is one of this shell even when the
+    // container goes again, and any shadow root stops reading as the screen.
+    if (wait.containerSeen === true) return { status: 'waiting' };
     return read.anyShadowRoot ? { status: 'open' } : { status: 'waiting' };
   }
   if (request.mode === 'route') {

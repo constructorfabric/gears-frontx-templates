@@ -347,6 +347,22 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(opened.code).toBe(0);
   });
 
+  // The menu screen opened at the first width, so the page is one of this
+  // shell's; at the second width the container is gone and a shadow root of
+  // something else stands (the harness keeps `anyShadowRoot` true). A request
+  // with the clicked item's extension id waits for the container, so this
+  // width is an environment failure - the foreign shadow root must not give
+  // the missing screen a clean sweep.
+  it('fails a width whose page lost the container the menu screen opened in', async () => {
+    const { code, calls, states } = await run(
+      ['--menu', 'Orders', '--widths', '1440,768'],
+      (_load, width) => (width === 768 ? { container: false, mounted: 'other' } : { mounted: 'orders' }),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(states[1].environmentError).toBe('menu item "Orders" was clicked but no screen mounted within 1ms');
+  });
+
   it('reports a menu item that is not on the page', async () => {
     const { code, states } = await run(['--menu', 'Orders', '--widths', '1440'], () => ({ mounted: 'home' }), null);
     expect(code).toBe(2);

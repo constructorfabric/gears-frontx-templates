@@ -2192,9 +2192,24 @@ describe('screen state', () => {
       const boxed = read({ mounted: 'orders', search: '?screen=orders' });
       expect(screenVerdict(boxed, screenRequest('/?screen=orders')).status).toBe('open');
       expect(screenVerdict(read({}), screenRequest('/?screen=orders')).status).toBe('waiting');
+      // A clicked item whose id is known waits for the container like an
+      // address that names a screen: an unrelated shadow root - a widget
+      // behind a redirect to sign-in - says nothing about that screen.
       const bare = read({ container: false });
-      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest('orders')).status).toBe('open');
+      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest('orders')).status).toBe('waiting');
       expect(screenVerdict(bare, menuRequest('orders')).status).toBe('waiting');
+    });
+
+    it('falls back to a mounted shadow root without an id only while no container was seen', () => {
+      const bare = read({ container: false });
+      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null))).toEqual({ status: 'open' });
+      expect(screenVerdict(bare, menuRequest(null)).status).toBe('waiting');
+      // The container was seen earlier on this page load and is gone now: the
+      // page is this shell's, so any shadow root is no longer read as the
+      // screen and the wait holds the page to the container's rules.
+      expect(
+        screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null), { containerSeen: true }),
+      ).toEqual({ status: 'waiting' });
     });
 
     // A shell that has not drawn its container yet - the page still behind its

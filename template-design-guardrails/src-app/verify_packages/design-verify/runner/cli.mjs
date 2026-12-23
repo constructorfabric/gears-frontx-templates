@@ -142,6 +142,10 @@ async function activateMenu(session, label) {
  * waited for to the deadline. A page accepted without the shell carries
  * that in `pageShell` too, and loses the acceptance again once a read sees
  * the container, so the page's later widths are held to the normal rules.
+ * A menu request whose item carries an extension id waits for the container
+ * like an address that names a screen; only an item without an id falls back
+ * to a mounted shadow root, and only while no container was seen on this
+ * page load (runner/screen.mjs screenVerdict).
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {Parameters<typeof screenVerdict>[1]} request
@@ -206,6 +210,9 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
       // was seen is never a project without the shell, so its time without
       // the container stays at the start; a page already accepted is read as
       // accepted at once; otherwise the time is what this wait has clocked.
+      // The container state goes to the verdict too, so a menu request
+      // without an id keeps its shadow-root fallback only while this page
+      // load has shown no container.
       let withoutContainerMs = Date.now() - startedAt;
       if (containerSeen) withoutContainerMs = 0;
       if (acceptedWithoutShell) withoutContainerMs = Number.POSITIVE_INFINITY;
@@ -215,6 +222,7 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         {
           withoutContainerMs,
           acceptAfterMs: Math.min(NO_SHELL_GRACE_MS, timeoutMs),
+          containerSeen,
         },
       );
       if (verdict.status !== 'waiting') {
