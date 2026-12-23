@@ -1864,6 +1864,22 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('https://h.test/p?q=a b c')).toBe('https://h.test/p b c');
   });
 
+  // A run that opens its own query is no continuation of the query before
+  // it, even when it holds `&name=` too: only a run that continues the query
+  // (an `&name=` with no `?` of its own before it) ends the rest of the
+  // query, and the search for continuations starts anew behind a run that
+  // opens its own query. The words between the two queries stay.
+  it('ends the rest of a query at a run that opens its own query, and starts anew behind it', () => {
+    expect(
+      withoutAddressSecrets('load of http://a.example/x?v=1 failed, caused by http://b.example/z?k=1&l=2'),
+    ).toBe('load of http://a.example/x failed, caused by http://b.example/z');
+    expect(
+      withoutAddressSecrets(
+        'https://h.test/p?q=a b&token=made-up-1 mid https://h.test/q?x=2 c&token=made-up-1 done',
+      ),
+    ).toBe('https://h.test/p mid https://h.test/q done');
+  });
+
   // The screen's name must stay readable everywhere: a query that names a
   // screen of the router's grammar keeps `?screen=<name>`, the rest of the
   // query goes. A value outside the grammar is no clean name and the query

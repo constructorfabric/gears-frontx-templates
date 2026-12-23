@@ -34,9 +34,12 @@
 //
 // The space takes a query value apart into runs, so after a run whose query
 // was cut, everything on the same line up to and including the last run that
-// holds `&name=` is the rest of that query and goes with it; the words after
-// it stay. A single value with a space and no later `&name=` cannot be told
-// from ordinary words: it stays, and a secret the page put in it survives.
+// continues the query is the rest of that query and goes with it; the words
+// after it stay. A run continues the query when it holds `&name=` and no `?`
+// of its own stands before it; a run that opens its own query is cleaned as
+// itself, and the search for continuations starts anew behind it. A single
+// value with a space and no later continuation cannot be told from ordinary
+// words: it stays, and a secret the page put in it survives.
 //
 // The query is not dropped blindly: a `screen` entry whose value is a name
 // of the router's grammar (from the entry's start to its first `;`) is kept
@@ -55,6 +58,8 @@ const QUERY_ENTRY = /(?:^|[?&])[^\s"'<>&=#]+=/;
 const HASH_ENTRY = /#[^\s"'<>&=#]+=/;
 /** A query entry that joins a previous one: `&name=`. */
 const NEXT_QUERY_ENTRY = /&[^\s"'<>&=#]+=/;
+/** A run that opens its own query: a `?` of its own opens a query entry. */
+const OPENS_OWN_QUERY = /\?[^\s"'<>&=#]+=/;
 /** The screen entry of a query: its value runs to the next `&`, the `#` or the run's end. */
 const SCREEN_ENTRY = /(?:^|[?&])screen=([^&#\s"'<>]*)/;
 /** A screen name of the router's grammar. */
@@ -140,11 +145,28 @@ function cleanRun(run) {
 }
 
 /**
+ * Whether the run continues the query before it: it holds a joined `&name=`
+ * entry and no `?` of its own stands before that entry. A run whose own `?`
+ * opens a query of its own (`http://b.example/z?k=1&l=2`) is no continuation
+ * - it is cleaned as itself, and the search for continuations starts anew
+ * behind it.
+ *
+ * @param {string} run
+ * @returns {boolean}
+ */
+function continuesQuery(run) {
+  const joined = NEXT_QUERY_ENTRY.exec(run);
+  return joined !== null && !run.slice(0, joined.index).includes('?');
+}
+
+/**
  * One line of the text, cleaned. After a run whose query was cut, everything
- * on the line up to and including the last run that holds `&name=` is the
- * rest of the query the space took apart and goes with it; the words after
- * it stay. A single value with a space and no later `&name=` cannot be told
- * from ordinary words: it stays.
+ * on the line up to and including the last run that continues the query is
+ * the rest of the query the space took apart and goes with it; the words
+ * after it stay. A single value with a space and no later continuation
+ * cannot be told from ordinary words: it stays. A run that opens its own
+ * query is cleaned as itself, and the search for continuations starts anew
+ * behind it.
  *
  * @param {string} line
  * @returns {string}
@@ -153,28 +175,31 @@ function cleanLine(line) {
   const runs = [...line.matchAll(ADDRESS_RUN)];
   if (runs.length === 0) return line;
   const cleaned = runs.map((match) => cleanRun(match[0]));
-  // The span the rest of the query covers: from the end of the first cut run
-  // to the end of the last later run that holds `&name=`, or no span at all
-  // when no later run joins the query.
-  let dropFrom = -1;
-  let dropTo = -1;
-  for (let i = 0; i < runs.length; i += 1) {
-    if (!cleaned[i].queryCut) continue;
-    dropFrom = runs[i].index + runs[i][0].length;
-    for (let j = runs.length - 1; j > i; j -= 1) {
-      if (NEXT_QUERY_ENTRY.test(runs[j][0])) {
-        dropTo = runs[j].index + runs[j][0].length;
-        break;
+  // Per cut run, the runs its rest of the query covers: the last later run
+  // that continues it ends the span, and the words in between two
+  // continuations cannot be told from the value they split, so they go with
+  // it. A run that opens its own query ends the search instead, and its own
+  // continuations are searched behind it.
+  const dropped = runs.map(() => false);
+  for (let from = 0; from < runs.length; from += 1) {
+    if (!cleaned[from].queryCut) continue;
+    let last = -1;
+    for (let j = from + 1; j < runs.length; j += 1) {
+      if (continuesQuery(runs[j][0])) {
+        last = j;
+        continue;
       }
+      if (OPENS_OWN_QUERY.test(runs[j][0])) break;
     }
-    break;
+    for (let j = from + 1; j <= last; j += 1) dropped[j] = true;
+    from = last === -1 ? from : last;
   }
   let out = '';
   let copiedTo = 0;
   for (let i = 0; i < runs.length; i += 1) {
     const start = runs[i].index;
     const end = start + runs[i][0].length;
-    if (dropFrom !== -1 && start >= dropFrom && end <= dropTo) {
+    if (dropped[i]) {
       // The run sits in the rest of the query: it and the space before it go
       // with the value they continued.
       copiedTo = end;
