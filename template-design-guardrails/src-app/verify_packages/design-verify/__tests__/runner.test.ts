@@ -746,9 +746,9 @@ describe('config', () => {
   });
 
   // The wait that bounds the checker's console line also bounds the screen
-  // wait (runner/cli.mjs) and, through it, the wait for the shell's screen
-  // container (runner/screen.mjs caps the container grace at the wait's
-  // timeout), so the flag's usage text has to name all three.
+  // wait and, through it, the wait for the shell's screen container (the
+  // screen wait and the cap on the container grace both sit in
+  // runner/cli.mjs), so the flag's usage text has to name all three.
   it('documents every wait --sweep-timeout-ms bounds', () => {
     const line = USAGE.split('\n').find((l) => l.includes('--sweep-timeout-ms'));
     expect(line).toBeDefined();
