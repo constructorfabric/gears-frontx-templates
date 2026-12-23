@@ -3346,6 +3346,35 @@ describe('screen state', () => {
     expect(evaluate(healthy)).toMatchObject({ mounted: 'orders', busy: null, modalLayer: true });
   });
 
+  // The layer the shell opens over a screen can hold healthy content of its
+  // own - a modal with a title and a form behind a style gate that applied -
+  // and the screen under it still shows nothing: that content is the shell's
+  // dialog, never the screen's, so the read leaves the screen empty and names
+  // the layer open, and the wait holds with the layer named for its deadline.
+  it('keeps a healthy modal layer from standing in for an empty screen', () => {
+    const layer = el(
+      'div',
+      { 'data-modal-layer': '', 'data-modal-open': 'true', role: 'dialog', 'aria-modal': 'true' },
+      [
+        el('div', { 'data-mfe-style-gate': '', 'data-mfe-styles': 'applied' }, [
+          el('h2', {}, [], [textNode('New order')]),
+          el('form', {}, [el('input')]),
+        ]),
+      ],
+    );
+    const doc = screenDom({
+      hosts: [{ id: 'orders', shadow: true, gate: 'applied' }],
+      dialogs: [layer],
+    });
+    const state = evaluate(doc);
+    expect(state).toMatchObject({ mounted: null, empty: 'orders', modalLayer: true });
+    // The verdict the read gives waits with the layer named, so the wait's
+    // deadline fails the state with the layer in the message.
+    expect(
+      screenVerdict({ ...state, consoleLines: [] }, screenRequest('/?screen=orders')),
+    ).toEqual({ status: 'waiting', empty: 'orders', modalLayer: true });
+  });
+
   it('fails an app that did not start even when a dialog stands open on the body', () => {
     // The boot fallback overlay covers the whole page, so it is judged
     // before any dialog of the page: a screen whose dialog holds content is

@@ -127,6 +127,134 @@ function crashedScreenRead(): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
+// The page of a screen that shows nothing under the shell's open modal layer,
+// the way the shell writes it (MfeScreenContainer.tsx): the layer carries
+// data-modal-layer and, while it is open, role="dialog" and aria-modal="true",
+// and it holds a mounted modal with healthy content of its own - a title and a
+// form behind a style gate that applied. The expression reads that page, so
+// the wait judges what the page really holds. Elements carry boxes and
+// computed styles and a Range reads a text node's box, so the walk could read
+// the layer's content too: the read leaves it out because the layer is the
+// shell's dialog, not the screen's.
+function modalLayerScreenRead(): Record<string, unknown> {
+  type Node = {
+    tag: string;
+    attributes: Record<string, string>;
+    children: Node[];
+    childNodes: Node[];
+    parent: Node | null;
+    shadowRoot: Node | null;
+    nodeType: number;
+    rect: { width: number; height: number };
+    hasAttribute(name: string): boolean;
+    getAttribute(name: string): string | null;
+    matches(selector: string): boolean;
+    closest(selector: string): Node | null;
+    querySelectorAll(selector: string): Node[];
+    getBoundingClientRect(): { width: number; height: number };
+    getClientRects(): Array<{ width: number; height: number }>;
+  };
+  type TextNode = { nodeType: 3; textContent: string; rect: { width: number; height: number } };
+  const matchesSelector = (node: Node, selector: string): boolean => {
+    const parts = /^(?:([a-z]+))?(?:\[([a-z-]+)(?:="([a-z-]+)")?\])?$/.exec(selector);
+    if (!parts) throw new Error(`the test DOM cannot match the selector ${selector}`);
+    const [, tag, attribute, value] = parts;
+    if (tag !== undefined && node.tag !== tag) return false;
+    if (attribute !== undefined && !(attribute in node.attributes)) return false;
+    if (attribute !== undefined && value !== undefined && node.attributes[attribute] !== value) {
+      return false;
+    }
+    return true;
+  };
+  const matches = (node: Node, selector: string): boolean =>
+    selector.split(',').some((part) => matchesSelector(node, part.trim()));
+  const rect = { width: 100, height: 24 };
+  const make = (tag: string, attributes: Record<string, string> = {}, children: Node[] = []): Node => {
+    const node: Node = {
+      tag,
+      attributes,
+      children,
+      childNodes: children,
+      parent: null,
+      shadowRoot: null,
+      nodeType: 1,
+      rect,
+      hasAttribute: (name) => name in node.attributes,
+      getAttribute: (name) => (name in node.attributes ? node.attributes[name] : null),
+      matches: (selector) => matches(node, selector),
+      closest(selector) {
+        for (let at: Node | null = node; at !== null; at = at.parent) {
+          if (matches(at, selector)) return at;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const descendants: Node[] = [];
+        const walk = (at: Node) => {
+          for (const child of at.children) {
+            descendants.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return selector === '*' ? descendants : descendants.filter((at) => matches(at, selector));
+      },
+      getBoundingClientRect: () => node.rect,
+      getClientRects: () => [node.rect],
+    };
+    for (const child of children) child.parent = node;
+    return node;
+  };
+  const text = (value: string): TextNode => ({ nodeType: 3, textContent: value, rect });
+  const host = make('div', { 'data-extension-id': 'orders' });
+  host.shadowRoot = make('#shadow-root', {}, [make('style')]);
+  const gate = make('div', { 'data-mfe-style-gate': '', 'data-mfe-styles': 'applied' }, [host]);
+  const container = make('div', { 'data-mfe-screen-container': '' }, [gate]);
+  const layer = make(
+    'div',
+    { 'data-modal-layer': '', 'data-modal-open': 'true', role: 'dialog', 'aria-modal': 'true' },
+    [
+      make('div', { 'data-mfe-style-gate': '', 'data-mfe-styles': 'applied' }, [
+        make('h2', {}, [text('New order') as unknown as Node]),
+        make('form', {}, [make('input')]),
+      ]),
+    ],
+  );
+  const body = make('body', {}, [container, layer]);
+  const all: Array<Node | TextNode> = [];
+  const walk = (node: Node | TextNode) => {
+    all.push(node);
+    if ((node as Node).children) for (const child of (node as Node).children) walk(child);
+  };
+  walk(body);
+  const found = (selector: string) =>
+    selector === '*'
+      ? all
+      : all.filter((node): node is Node => (node as Node).matches?.(selector) ?? false);
+  return JSON.parse(
+    JSON.stringify(
+      vm.runInNewContext(SCREEN_STATE_EXPRESSION, {
+        document: {
+          querySelector: (selector: string) => found(selector)[0] ?? null,
+          querySelectorAll: (selector: string) => found(selector),
+          // A Range around a text node reads the box the test gave it.
+          createRange: () => {
+            let node: TextNode | null = null;
+            return {
+              selectNodeContents: (target: TextNode | null) => {
+                node = target;
+              },
+              getBoundingClientRect: () => node?.rect ?? { width: 0, height: 0 },
+            };
+          },
+        },
+        getComputedStyle: () => ({ visibility: 'visible', backgroundImage: 'none', content: undefined }),
+        location: { search: '?screen=orders' },
+      }),
+    ),
+  ) as Record<string, unknown>;
+}
+
 describe('cli main: the state loop over a scripted page', () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -463,6 +591,24 @@ describe('cli main: the state loop over a scripted page', () => {
   // content of the screen the wait was measuring.
   it('names the shell modal layer in the deadline of a screen that shows nothing under it', async () => {
     const read = { ...crashedScreenRead(), modalLayer: true } as unknown as Page;
+    const { code, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440'],
+      () => read,
+    );
+    expect(code).toBe(2);
+    const message =
+      'screen "orders" is mounted and shows nothing after 1ms; ' +
+      "the shell's modal dialog is open over it and is not the screen's content";
+    expect(states[0].environmentError).toBe(message);
+    expect(logged).toContain(`1440px - ENVIRONMENT: ${message} - page errors:`);
+  });
+
+  // The same wait over what the page really holds when the layer is open with
+  // healthy content of its own: a title and a form the shell's modal carries
+  // are no content of the empty screen under it, so the deadline still fails
+  // the state and names the layer.
+  it('names the shell modal layer in the deadline of an empty screen under an open healthy layer', async () => {
+    const read = modalLayerScreenRead() as unknown as Page;
     const { code, states, logged } = await run(
       ['--routes', '/?screen=orders', '--widths', '1440'],
       () => read,
