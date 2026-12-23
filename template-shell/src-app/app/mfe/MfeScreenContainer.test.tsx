@@ -486,8 +486,10 @@ describe('MfeScreenContainer', () => {
         links[0].dispatchEvent(new Event('error'));
       });
 
-      // One line, and one address: the sheet whose error was seen. A sheet
-      // still on its way is named only once the bound has passed on it.
+      // One line, and one address: the sheet whose error was seen. The
+      // failure is reported once and names only the sheets the watch knows
+      // then; the bound has not passed here, so the one still on its way is
+      // not named.
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledWith(
         '[MFE Bootstrap] Failed to load the styles of a screen',

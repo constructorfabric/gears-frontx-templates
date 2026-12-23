@@ -219,12 +219,15 @@ function closeTopLayerContent(root: ShadowRoot): void {
 
 export interface MfeStylesWatchOptions {
   /**
-   * Told the state once at the start and each time it changes. In the
-   * `failed` state the second argument holds the addresses of the sheets that
-   * did not arrive - the ones that failed, and, once the bound has passed, the
-   * ones still on their way - as the watch read them from the links, each
+   * Told the state once at the start and each time it changes. A `failed`
+   * state is told once, when it is first reached: the second argument then
+   * holds the addresses of the sheets the watch knew not to have arrived at
+   * that moment - the ones that failed, and the ones still on their way if
+   * the bound passed first - as the watch read them from the links, each
    * already without the query and hash that may carry a secret; a style
-   * element's failed `@import` has no address and names nothing here.
+   * element's failed `@import` has no address and names nothing here. A
+   * sheet that fails after that is not reported again on its own: the
+   * failure reaches the listener once, with the sheets known then.
    */
   readonly onState?: (state: MfeStylesState, failedSheetAddresses: string[]) => void;
   /** The bound in milliseconds; `MFE_STYLES_BOUND_MS` unless a test sets it. */
