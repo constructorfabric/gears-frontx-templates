@@ -1321,6 +1321,25 @@ describe('bootstrapMFE (host-app)', () => {
       expect(errorSpy).not.toHaveBeenCalled();
     });
 
+    it('logs nothing for a mount whose failure a left visit drops, though the mount is the latest one', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const handler = await screenMountHandler();
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      let fail: (error: Error) => void = () => {};
+      exclusiveMount.mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+      );
+      const pending = handler.handleAction(MOUNT_EXT, { subject: 'ext.orders' });
+
+      screenLoadFailure.leave();
+      fail(new Error('remote unreachable'));
+      await expect(pending).rejects.toThrow('remote unreachable');
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
     it('ignores an earlier mount that settles after a later one, whichever way each ends', async () => {
       const handler = await screenMountHandler();
       const { screenLoadFailure } = await import('./screenLoadFailure');
