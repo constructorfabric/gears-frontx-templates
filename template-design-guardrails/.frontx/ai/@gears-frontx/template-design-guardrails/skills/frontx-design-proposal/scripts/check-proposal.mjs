@@ -2783,8 +2783,15 @@ const KIT_PREFIX = new RegExp(`^${KIT_PACKAGE.replace(/[.*+?^${}()|[\]\\/]/g, '\
 const PLACEHOLDER_SOURCE = '<[a-z@][^<>\\n]*>';
 const PLACEHOLDER_GLOBAL = new RegExp(PLACEHOLDER_SOURCE, 'gi');
 const PLACEHOLDER = new RegExp(PLACEHOLDER_SOURCE, 'i');
+/**
+ * The text a placeholder is looked for in: inline code removed (it may name a
+ * placeholder on purpose), then address forms (/docs/<id>). The placeholder
+ * rule and the Kit version check both scan this, so both judge a value by the
+ * same words: a value one of them takes is no placeholder for the other.
+ */
+const withoutCodeAndAddresses = (text) => dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT);
 /** A value the placeholder rule already reports (the template's "<...>" left in the field, at any place in the value), so one finding is named, never two. */
-const isPlaceholderValue = (v) => PLACEHOLDER.test(v);
+const isPlaceholderValue = (v) => PLACEHOLDER.test(withoutCodeAndAddresses(v));
 const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
 // The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
 const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
@@ -2970,7 +2977,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
   const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
   const lineFields = fieldsOfLines(text);
-  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(PLACEHOLDER_GLOBAL) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
+  for (const m of new Set(withoutCodeAndAddresses(unquoted).match(PLACEHOLDER_GLOBAL) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`, 'Page id');
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`, 'Revision');
   // In a revision folder the record names the page beside it, which is always proposal.html.

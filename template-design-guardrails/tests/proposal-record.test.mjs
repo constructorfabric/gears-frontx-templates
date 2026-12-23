@@ -1920,6 +1920,12 @@ describe('the Kit version of the record', () => {
     ['@gears-frontx/ui-kit', 'the kit named, no version'],
     ['@gears-frontx/ui-kit latest', 'a word where the version stands'],
     ['0.7', 'two numbers, no patch'],
+    // The placeholder rule reads these with the inline code and the address
+    // form removed, so it reports none of them; the Kit version check must
+    // then see the version half the same way and name the value once.
+    ['`<version>`', 'the whole value in inline code'],
+    ['@gears-frontx/ui-kit `<version>`', 'the version in inline code'],
+    ['garbage /x/<id>', 'a placeholder an address form covers'],
   ])('names a Kit version of %s (%s) as one finding with the expected form', (value, what) => {
     const list = found(set(selected, 'Kit version', value));
     expect(list, what).toHaveLength(1);
