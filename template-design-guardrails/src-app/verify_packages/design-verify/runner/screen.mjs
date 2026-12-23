@@ -175,13 +175,15 @@ export function screenRequest(route) {
 
 /**
  * The menu-mode request: the extension id of the clicked item, from its test
- * id, or null when the item carries none.
+ * id, or null when the click found no element that carries one - and the
+ * label that was asked for, which a failure names.
  *
  * @param {string | null} extensionId
- * @returns {{mode: 'menu', extensionId: string | null}}
+ * @param {string} [label]
+ * @returns {{mode: 'menu', extensionId: string | null, label: string}}
  */
-export function menuRequest(extensionId) {
-  return { mode: 'menu', extensionId };
+export function menuRequest(extensionId, label = '') {
+  return { mode: 'menu', extensionId, label };
 }
 
 /** The screen name the page's own query names, or null. @param {string} search */
@@ -291,11 +293,15 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * A menu request whose item carries an extension id waits for the container
  * the same way: a shadow root of something else on the page - a widget behind
  * a redirect to sign-in - is not that item's screen, and the wait's timeout
- * is the failure. Only an item whose test id carries no id falls back to a
- * mounted shadow root, and only while no container was seen on this page
- * load (`wait.containerSeen`): once the shell drew its container, the page is
- * one of this shell even when the container goes again, and any shadow root
- * stops reading as the screen.
+ * is the failure. Only an item whose test id carries no id - the click found
+ * no element that carries one - falls back to a mounted shadow root, and
+ * only while no container was seen on this page load (`wait.containerSeen`):
+ * where the shell's container is, or was, the label was looked for among the
+ * shell's own menu items first, and a label none of them carries is a
+ * failure at once - whatever the page already shows is not the screen the
+ * label stands for. A page without the container keeps the fallback, unless
+ * it belongs to the shell (`shell`) and the person did not say `noShell`:
+ * then the wait holds the page to the container.
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
  *   mounted: string | null, search: string, anyShadowRoot: boolean,
@@ -304,7 +310,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   `bootFallback`: the trimmed text of that fallback when its overlay is
  *   visible (an empty text counts), else null
  * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
- *   | {mode: 'menu', extensionId: string | null}} request
+ *   | {mode: 'menu', extensionId: string | null, label?: string}} request
  * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
  *   shell?: boolean, noShell?: boolean}} [wait]
  *   `withoutContainerMs`: how long this wait has read the page without the
@@ -368,11 +374,22 @@ export function screenVerdict(read, request, wait = {}) {
     // a widget behind a redirect to sign-in - says nothing about that screen,
     // and only the wait's timeout ends it.
     if (request.extensionId !== null) return { status: 'waiting' };
-    // An item whose test id carries no id falls back to a mounted shadow
-    // root, and only while no container was seen on this page load: once the
-    // shell drew its container, the page is one of this shell even when the
-    // container goes again, and any shadow root stops reading as the screen.
-    if (wait.containerSeen === true) return { status: 'waiting' };
+    // An item whose test id carries no id clicked something outside the
+    // shell's menu. While no container was seen on this page load the page
+    // may still be a project without this shell, and the mounted shadow root
+    // is what the click opened - unless the page belongs to this shell and
+    // the person did not say --no-shell, in which case the wait holds it to
+    // the container. Once the container was seen, the label was already
+    // looked for among the shell's menu items, so it is a failure.
+    if (shell && !wait.noShell) return { status: 'waiting' };
+    if (wait.containerSeen === true) {
+      return {
+        status: 'failed',
+        message:
+          `"${request.label}" is not a menu item of the shell: ` +
+          'no menu-item- element has this label',
+      };
+    }
     return read.anyShadowRoot ? { status: 'open' } : { status: 'waiting' };
   }
   if (request.mode === 'route') {
@@ -389,7 +406,15 @@ export function screenVerdict(read, request, wait = {}) {
     return read.mounted !== null && named === request.screen ? { status: 'open' } : { status: 'waiting' };
   }
   if (request.extensionId === null) {
-    return read.mounted !== null ? { status: 'open' } : { status: 'waiting' };
+    // The container is there, so the label was looked for among the shell's
+    // own menu items and none carries it: whatever the page already shows is
+    // not the screen the label stands for.
+    return {
+      status: 'failed',
+      message:
+        `"${request.label}" is not a menu item of the shell: ` +
+        'no menu-item- element has this label',
+    };
   }
   return read.mounted === request.extensionId ? { status: 'open' } : { status: 'waiting' };
 }

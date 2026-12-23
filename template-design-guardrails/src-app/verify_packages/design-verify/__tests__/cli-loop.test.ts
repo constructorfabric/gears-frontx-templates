@@ -148,9 +148,17 @@ describe('cli main: the state loop over a scripted page', () => {
    * shows at that page load and width, `load` counting every load of an
    * address: the loop loads each page twice (before and after the theme
    * seed), so one route+theme spans two loads. The theme takes on a page
-   * only when a load happened after the seed was written.
+   * only when a load happened after the seed was written. `clickPage`, when
+   * given, is the page the menu click expression runs over (a real DOM in a
+   * `vm` context, as SCREEN_STATE_EXPRESSION is run over); without it the
+   * click sees the one default menu item, or none when `testId` is null.
    */
-  async function run(args: string[], read: (load: number, width: number) => Page, testId: string | null = 'menu-item-orders') {
+  async function run(
+    args: string[],
+    read: (load: number, width: number) => Page,
+    testId: string | null = 'menu-item-orders',
+    clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
+  ) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-'));
     dirs.push(out);
     const calls = {
@@ -200,6 +208,7 @@ describe('cli main: the state loop over a scripted page', () => {
           return { container: true, failed: null, search, anyShadowRoot: true, ...read(calls.loads, width) };
         }
         if (expression.includes("'li,button,a'")) {
+          if (clickPage) return vm.runInNewContext(expression, clickPage);
           const item = { textContent: 'Orders', querySelector: () => null, click() {}, getAttribute: () => testId };
           return vm.runInNewContext(expression, { document: { querySelectorAll: () => (testId === null ? [] : [item]) } });
         }
@@ -495,6 +504,84 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(opened.code).toBe(0);
   });
 
+  // A page for the menu click expression, run over a real DOM: elements with
+  // a label, an optional menu-item- test id, a click and a querySelector for
+  // a clickable child.
+  function clickable(text: string, itemId: string | null = null) {
+    const node = {
+      textContent: text,
+      itemId,
+      clicked: false,
+      querySelector: () => null,
+      click() {
+        node.clicked = true;
+      },
+      getAttribute: (name: string) => (name === 'data-testid' ? node.itemId : null),
+    };
+    return node;
+  }
+
+  function clickPageOf(...items: ReturnType<typeof clickable>[]) {
+    return {
+      document: {
+        querySelectorAll: (selector: string) =>
+          selector.startsWith('[data-testid')
+            ? items.filter((item) => typeof item.itemId === 'string' && item.itemId.startsWith('menu-item-'))
+            : items,
+      },
+    };
+  }
+
+  // The shell names its menu items with a menu-item- test id; a label is
+  // looked for there first, so a button the page carries before the menu
+  // with the same text never takes the click.
+  it('clicks the shell menu item although an earlier element carries the same label', async () => {
+    const extra = clickable('Profile');
+    const item = clickable('Profile', 'menu-item-profile');
+    const { code, calls } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ mounted: 'profile' }),
+      'menu-item-profile',
+      clickPageOf(extra, item),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(item.clicked).toBe(true);
+    expect(extra.clicked).toBe(false);
+  });
+
+  // A label that only an element outside the shell's menu carries clicked
+  // that element, and whatever the page already shows is not the screen the
+  // label stands for: a failure, not a measurement of the open screen.
+  it('fails a label that only an element outside the shell menu carries', async () => {
+    const extra = clickable('Profile');
+    const { code, calls, states } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ mounted: 'home' }),
+      null,
+      clickPageOf(extra),
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(extra.clicked).toBe(true);
+    expect(states[0].environmentError).toBe('"Profile" is not a menu item of the shell: no menu-item- element has this label');
+  });
+
+  // A project without this shell has no menu-item- elements and no container:
+  // the click falls back to the element the page carries, as before.
+  it('clicks a plain element with the label on a page without the shell', async () => {
+    const plain = clickable('Profile');
+    const { code, calls } = await run(
+      ['--menu', 'Profile', '--widths', '1440'],
+      () => ({ container: false, mounted: null }),
+      null,
+      clickPageOf(plain),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+    expect(plain.clicked).toBe(true);
+  });
+
   // The menu screen opened at the first width, so the page is one of this
   // shell's; at the second width the container is gone and a shadow root of
   // something else stands (the harness keeps `anyShadowRoot` true). A request
@@ -524,19 +611,20 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.shotGaps[0]).toBeGreaterThanOrEqual(70);
   });
 
-  // The menu item carries no extension id, so its request falls back to a
-  // mounted shadow root - but only while no container was seen on this page
-  // load. Once the first width opened in the container, a later width without
-  // it is a page that lost it, and the foreign shadow root must not give the
-  // missing screen a clean sweep.
-  it('fails a width that lost the container, for a menu item without an extension id', async () => {
-    const { code, calls } = await run(
+  // A clicked element whose test id carries no extension id is not one of the
+  // shell's menu items: where the container is, the label was looked for
+  // among them first, so the state fails at once instead of measuring the
+  // screen the page already shows, at every width of the run.
+  it('fails a menu item without an extension id once the container is there', async () => {
+    const { code, calls, states } = await run(
       ['--menu', 'Orders', '--widths', '1440,768'],
       (_load, width) => (width === 768 ? { container: false, mounted: null } : { mounted: 'orders' }),
       'orders',
     );
     expect(code).toBe(2);
-    expect(calls.sweeps).toEqual([1440]);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toBe('"Orders" is not a menu item of the shell: no menu-item- element has this label');
+    expect(states[1].environmentError).toBe('"Orders" is not a menu item of the shell: no menu-item- element has this label');
   });
 
   // A page reused by the next width keeps the failure mark an earlier width

@@ -2541,11 +2541,39 @@ describe('screen state', () => {
       expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null))).toEqual({ status: 'open' });
       expect(screenVerdict(bare, menuRequest(null)).status).toBe('waiting');
       // The container was seen earlier on this page load and is gone now: the
-      // page is this shell's, so any shadow root is no longer read as the
-      // screen and the wait holds the page to the container's rules.
+      // page is this shell's, so the label was already looked for among the
+      // shell's menu items, and the state fails instead of opening on any
+      // shadow root.
       expect(
-        screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null), { containerSeen: true }),
+        screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null, 'Profile'), { containerSeen: true }),
+      ).toEqual({
+        status: 'failed',
+        message: '"Profile" is not a menu item of the shell: no menu-item- element has this label',
+      });
+    });
+
+    // Where the shell's container is, the click was looked for among the
+    // shell's own menu items first: a label none of them carries clicked
+    // something else, and whatever the page already shows is not the screen
+    // the label stands for.
+    it('fails a label that no shell menu item carries once the container is there', () => {
+      const message = '"Profile" is not a menu item of the shell: no menu-item- element has this label';
+      expect(screenVerdict(read({ mounted: 'home' }), menuRequest(null, 'Profile'))).toEqual({
+        status: 'failed',
+        message,
+      });
+      expect(screenVerdict(read({}), menuRequest(null, 'Profile'))).toEqual({ status: 'failed', message });
+    });
+
+    it('keeps the shadow-root fallback for a page without the container, unless it belongs to the shell', () => {
+      const bare = read({ container: false });
+      expect(screenVerdict({ ...bare, anyShadowRoot: true }, menuRequest(null, 'Profile'))).toEqual({ status: 'open' });
+      expect(
+        screenVerdict({ ...bare, anyShadowRoot: true, shell: true }, menuRequest(null, 'Profile')),
       ).toEqual({ status: 'waiting' });
+      expect(
+        screenVerdict({ ...bare, anyShadowRoot: true, shell: true }, menuRequest(null, 'Profile'), { noShell: true }),
+      ).toEqual({ status: 'open' });
     });
 
     // A shell that has not drawn its container yet - the page still behind its
@@ -2585,9 +2613,12 @@ describe('screen state', () => {
       expect(screenVerdict(read({ mounted: 'orders' }), menuRequest('orders'))).toEqual({ status: 'open' });
       expect(screenVerdict(read({ mounted: 'other' }), menuRequest('orders')).status).toBe('waiting');
       expect(screenVerdict(read({ mounted: null }), menuRequest('orders')).status).toBe('waiting');
-      // An item whose test id carries no extension id: any shown screen counts.
-      expect(screenVerdict(read({ mounted: 'other' }), menuRequest(null))).toEqual({ status: 'open' });
-      expect(screenVerdict(read({}), menuRequest(null)).status).toBe('waiting');
+      // An item whose test id carries no extension id clicked something
+      // outside the shell's menu, and the container is there: whatever the
+      // page shows is not the screen the label stands for, so it is a
+      // failure ('fails a label that no shell menu item carries...' above),
+      // never a measurement of the mounted screen.
+      expect(screenVerdict(read({ mounted: 'other' }), menuRequest(null)).status).toBe('failed');
     });
 
     it('counts a menu-mode mark only for the clicked item or for an unknown item', () => {
@@ -2598,8 +2629,11 @@ describe('screen state', () => {
       expect(screenVerdict(unknown, menuRequest('orders')).status).toBe('failed');
       const clicked = read({ failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' }, consoleLines: [MOUNT_LINE] });
       expect(screenVerdict(clicked, menuRequest('orders')).status).toBe('failed');
-      // With no clicked id at all, only an unknown-item mark counts.
-      expect(screenVerdict(other, menuRequest(null)).status).toBe('waiting');
+      // With no clicked id at all, the mark of another screen is not this
+      // state's failure - but the container is there and no shell menu item
+      // carries the label, so the state fails for that, and the unknown-item
+      // mark still comes first.
+      expect(screenVerdict(other, menuRequest(null)).status).toBe('failed');
       expect(screenVerdict(unknown, menuRequest(null)).status).toBe('failed');
     });
 

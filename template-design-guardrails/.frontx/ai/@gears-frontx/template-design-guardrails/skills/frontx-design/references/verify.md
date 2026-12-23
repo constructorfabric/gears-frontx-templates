@@ -150,7 +150,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   user's path) or by its composed address (`--routes "/?screen=orders"`).
   Never pass the bare route value (`/orders`) or an address that names no
   registered screen: the shell leaves the content area empty and the runner
-  reports an environment failure (exit 2).
+  reports an environment failure (exit 2). A label is matched first against
+  the shell's own menu items (the `menu-item-` test ids), and only on a page
+  that carries no match there - a project without this shell - against the
+  first `li`, `button` or `a` with that text: on a page of the shell, a
+  label that names no menu item is an environment failure, never a
+  measurement of whatever screen is already open.
 - A page the app never started is never measured: when the shell's boot
   fallback overlay (the "This page could not be loaded." screen of
   `template-shell/index.html`) is on the page, the state is an environment

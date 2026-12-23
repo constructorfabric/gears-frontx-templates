@@ -89,9 +89,13 @@ async function loadAddress(session, url) {
 
 /**
  * Menu-mode activation: click the sidebar item with this label and report
- * which screen it stands for. Menu mode walks the person's path one item at a
- * time - the click is what opens the screen, so the item's extension id, read
- * from its `menu-item-` test id, is what the screen state is judged against.
+ * which screen it stands for. Menu mode walks the person's path one item at
+ * a time - the click is what opens the screen, so the item's extension id,
+ * read from its `menu-item-` test id, is what the screen state is judged
+ * against. The shell names its menu items with that test id, so the label is
+ * looked for among them first; only a page that carries no match there - a
+ * project without this shell - falls back to the first `li`, `button` or
+ * `a` with the label anywhere on it.
  *
  * @param {import('./cdp.mjs').CdpSession} session
  * @param {string} label
@@ -103,8 +107,10 @@ async function activateMenu(session, label) {
   const click = await session.evaluate(
     `(() => {
       const wanted = ${JSON.stringify(label)}.trim().toLowerCase();
-      const el = Array.from(document.querySelectorAll('li,button,a'))
+      const withLabel = (selector) => Array.from(document.querySelectorAll(selector))
         .find((e) => e.textContent.trim().toLowerCase() === wanted);
+      let el = withLabel('[data-testid^="menu-item-"]');
+      if (!el) el = withLabel('li,button,a');
       if (!el) return 'not-found';
       const target = el.querySelector('button,a') ?? el;
       target.click();
@@ -511,7 +517,7 @@ export async function main(argv = process.argv.slice(2)) {
     const states = [];
     let currentKey = '';
     /** The screen request the loaded page is judged against, kept across the widths that reuse the page. */
-    let pageRequest = menuMode ? menuRequest(null) : screenRequest(config.routes[0] ?? '/');
+    let pageRequest = menuMode ? menuRequest(null, config.menus[0] ?? '') : screenRequest(config.routes[0] ?? '/');
     /** The first console line of the loaded page's evidence window. */
     let pageFromIndex = 0;
     /** The console end of the loaded page's evidence window. */
@@ -598,7 +604,7 @@ export async function main(argv = process.argv.slice(2)) {
         pageShell = { containerSeen: false, noShell: false, shellSeen: false };
         // The address as the person gave it, read before any navigation: the
         // router rewrites the page's address once a screen opens.
-        let request = menuMode ? menuRequest(null) : screenRequest(route);
+        let request = menuMode ? menuRequest(null, route) : screenRequest(route);
         const address = menuMode ? config.url : joinUrl(config.url, route);
         await loadAddress(session, address);
         // The app restores its theme from localStorage at boot, so store it on
@@ -644,13 +650,17 @@ export async function main(argv = process.argv.slice(2)) {
           if (activation.error) {
             // The item is not there, so no click opened anything; but the
             // shell's own failure mark for an unknown screen (an empty id) is
-            // still this state's failure, not the activation's.
+            // still this state's failure, not the activation's. Only such a
+            // mark is read here: a verdict that fails for the container being
+            // there without the click having opened anything would only
+            // restate the activation error more vaguely.
             const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
             let marked;
-            if (read.error === undefined) {
+            const mark = read.value?.failed;
+            if (read.error === undefined && mark != null && (mark.extensionId ?? '') === '') {
               const verdict = screenVerdict(
                 { ...read.value, consoleLines: windowLines() },
-                menuRequest(null),
+                menuRequest(null, route),
               );
               if (verdict.status === 'failed') marked = verdict.message;
             }
@@ -659,7 +669,7 @@ export async function main(argv = process.argv.slice(2)) {
             await finishState(record, windowLines, causeLines);
             continue;
           }
-          request = menuRequest(activation.extensionId);
+          request = menuRequest(activation.extensionId, route);
         }
         const verdict = await waitForScreen(session, request, {
           consoleLines: causeLines,
