@@ -154,7 +154,8 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   // content, so a hero picture with an empty child is there, while a
   // background colour alone paints nothing the walk can read - or an element
   // whose ::before or ::after computes to text (a counter or an attr()
-  // computes to its text; none, normal and the empty strings hold none) and
+  // computes to its text; none, normal, the empty strings and white space
+  // between the quotes hold none) and
   // that is rendered, whatever box it has. A leaf is an element with no
   // element children and no text of its own. An element with children never
   // counts by its own box, only what is inside it counts, so a padded wrapper
@@ -184,9 +185,11 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
   };
   // Text a pseudo element draws ('::before', '::after'): its computed
   // content, when it holds text. The none, normal and empty computed values
-  // hold no text; a counter or an attr() computes to its text, so it counts.
-  // The element must be rendered: a box the browser gives an element it does
-  // not lay out is no drawing.
+  // hold no text, and white space between the quotes holds none either:
+  // content: " " on ::after is a common way to clear floats, and an
+  // empty wrapper with it shows nothing. A counter or an attr() computes to
+  // its text, so it counts. The element must be rendered: a box the browser
+  // gives an element it does not lay out is no drawing.
   const drawsPseudoText = (el) => {
     for (const edge of ['::before', '::after']) {
       let content;
@@ -197,7 +200,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
       }
       if (typeof content !== 'string') continue;
       if (content === '' || content === 'none' || content === 'normal') continue;
-      if (content.replace(/^["']|["']$/g, '') !== '') return true;
+      if (content.replace(/^["']|["']$/g, '').trim() !== '') return true;
     }
     return false;
   };

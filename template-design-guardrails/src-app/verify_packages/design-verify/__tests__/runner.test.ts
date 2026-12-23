@@ -3074,6 +3074,16 @@ describe('screen state', () => {
       hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [named] }],
     });
     expect(evaluate(attribute)).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    // A counter computes to its text and a url() paints the element: both
+    // count, quotes or no quotes.
+    for (const content of ['counter(items)', 'url("http://h.test/i.png")']) {
+      const drawn = el('span', {}, [], [], { width: 0, height: 0 });
+      drawn.pseudo = { '::after': content };
+      const doc = screenDom({
+        hosts: [{ id: 'orders', shadow: true, gate: 'applied', content: [drawn] }],
+      });
+      expect(evaluate(doc), content).toMatchObject({ mounted: 'orders', busy: null, empty: null });
+    }
     // The text a pseudo element draws inside a busy element is loading, the
     // same as any other item.
     const held = el('div', { 'aria-busy': 'true' }, [drawn]);
@@ -3084,8 +3094,10 @@ describe('screen state', () => {
   });
 
   it('does not open a screen whose pseudo element holds no text or is not rendered', () => {
-    // none, normal and the empty strings hold no text.
-    for (const content of ['none', 'normal', '""', "''"]) {
+    // none, normal and the empty strings hold no text. White space between
+    // the quotes is no text either: `.x::after { content: " " }` is a common
+    // way to clear floats, and an empty wrapper with it shows nothing.
+    for (const content of ['none', 'normal', '""', "''", '" "', '"\u00a0"']) {
       const empty = el('span', {}, [], [], { width: 0, height: 0 });
       empty.pseudo = { '::before': content };
       const doc = screenDom({
