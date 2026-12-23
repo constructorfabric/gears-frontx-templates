@@ -99,7 +99,13 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
  * @returns {{mode: 'route', route: string, screen: string | null, isRoot: boolean}}
  */
 export function screenRequest(route) {
-  const url = new URL(route || '/', 'http://x');
+  // Built the way the runner's joinUrl builds the address the page is
+  // loaded from: the route with at most one leading slash behind a host. A
+  // route that starts with `//` read as a host of its own in a URL
+  // constructor - `//?screen=orders` throws, `//login` reads as the root -
+  // and `--routes` is not validated, so one malformed route would abort the
+  // run before any state was recorded.
+  const url = new URL(`http://x/${route.replace(/^\//, '')}`);
   return { mode: 'route', route, screen: searchNames(url.search), isRoot: url.pathname === '/' };
 }
 

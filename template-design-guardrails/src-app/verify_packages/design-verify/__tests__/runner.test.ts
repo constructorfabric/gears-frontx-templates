@@ -2122,6 +2122,23 @@ describe('screen state', () => {
         isRoot: false,
       });
       expect(screenRequest('/?other=1')).toEqual({ mode: 'route', route: '/?other=1', screen: null, isRoot: true });
+      // A route that starts with // is a path on the app's origin, not a
+      // host: parsed as an address of its own it throws for one route and
+      // reads another as the root, and routes[0] is parsed before the loop,
+      // so one malformed --routes entry would abort the run with no report.
+      // The double slash stays in the path, so neither reads as the root.
+      expect(screenRequest('//?screen=orders')).toEqual({
+        mode: 'route',
+        route: '//?screen=orders',
+        screen: 'orders',
+        isRoot: false,
+      });
+      expect(screenRequest('//login')).toEqual({
+        mode: 'route',
+        route: '//login',
+        screen: null,
+        isRoot: false,
+      });
       // A value that only carries parameters names no screen.
       expect(screenRequest('/?screen=;tab=open').screen).toBeNull();
       // A fragment is not part of the screen name: with it in, the request
