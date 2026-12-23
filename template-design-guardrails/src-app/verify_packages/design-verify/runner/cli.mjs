@@ -144,8 +144,11 @@ async function activateMenu(session, label) {
  * @param {Parameters<typeof screenVerdict>[1]} request
  * @param {{timeoutMs: number, label?: string, pageShell?: {containerSeen: boolean, noShell: boolean},
  *   consoleLines?: () => string[]}} timing
- *   `consoleLines`: the console lines this state's evidence covers, where the
- *   failure cause is read from (runner/cli.mjs consoleWindow); the whole
+ *   `consoleLines`: the console lines the failure cause is read from; for a
+ *   state that reuses a loaded page this is every line since that page's
+ *   load (runner/cli.mjs main loop), because the screen can fail while
+ *   another width of the same page is being swept and the line then sits
+ *   outside both the load's window and this state's own lines; the whole
  *   session console when not given; `label`: the clicked menu item, for the
  *   menu timeout; `pageShell`: what the waits of this page load have seen of
  *   the shell's container, `containerSeen` once a read saw it and `noShell`
@@ -492,10 +495,12 @@ export async function main(argv = process.argv.slice(2)) {
      *
      * @param {StateRecord} record
      * @param {() => string[]} windowLines the console lines of this state's
-     *   window, read once here
+     *   window, read once here and stored on the record
+     * @param {() => string[]} causeLines the lines the printed page errors
+     *   are read from: every line since the load of this state's page
      * @returns {Promise<StateRecord>}
      */
-    const finishState = async (record, windowLines) => {
+    const finishState = async (record, windowLines, causeLines) => {
       record.consoleLines = windowLines();
       if (config.screenshots) {
         Object.assign(record, await screenshotState(session, record, config.outDir));
@@ -505,10 +510,11 @@ export async function main(argv = process.argv.slice(2)) {
       const undecided = record.needsReview?.length ?? 0;
       const waivedCount = record.waived?.length ?? 0;
       // An environment failure also prints what the page itself reported
-      // while it failed (runner/report.mjs pageErrorsSuffix): the console
-      // window is the record's own, so the lines are this state's,
-      // navigation included.
-      const evidence = pageErrorsSuffix(record);
+      // while it failed (runner/report.mjs pageErrorsSuffix): the lines are
+      // read from every line since the page's load, so a failure whose line
+      // another width's sweep printed is named too. The record's own window
+      // stays what is stored.
+      const evidence = pageErrorsSuffix({ ...record, consoleLines: causeLines() });
       // One printable pass per printed line: the page's own words may carry
       // control characters and the terminal must not obey them.
       console.log(
@@ -540,6 +546,13 @@ export async function main(argv = process.argv.slice(2)) {
       const ownFrom = session.consoleLines.length;
       const windowLines = () =>
         consoleWindow(session.consoleLines, reusesPage, pageFromIndex, pageUntilIndex, ownFrom);
+      // What the failure cause and the printed page errors are read from:
+      // every line since the load of the page this state is about, the load
+      // included. A screen that failed while another width of the same page
+      // was being swept left its line between the load's window and this
+      // state's own lines, and the state's window would name no cause.
+      const causeFrom = reusesPage ? pageFromIndex : ownFrom;
+      const causeLines = () => session.consoleLines.slice(causeFrom);
 
       if (!reusesPage) {
         // A new page load: the waits start over on what the shell has shown.
@@ -560,7 +573,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (set.error) {
           record.environmentError = `could not set theme: ${set.error}`;
           currentKey = '';
-          await finishState(record, windowLines);
+          await finishState(record, windowLines, causeLines);
           continue;
         }
         const beforeSecondLoad = session.consoleLines.length;
@@ -576,7 +589,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (failure) {
           record.environmentError = failure;
           currentKey = '';
-          await finishState(record, windowLines);
+          await finishState(record, windowLines, causeLines);
           continue;
         }
         if (!sweepLine) {
@@ -604,13 +617,13 @@ export async function main(argv = process.argv.slice(2)) {
             }
             record.environmentError = marked ?? activation.error;
             currentKey = '';
-            await finishState(record, windowLines);
+            await finishState(record, windowLines, causeLines);
             continue;
           }
           request = menuRequest(activation.extensionId);
         }
         const verdict = await waitForScreen(session, request, {
-          consoleLines: windowLines,
+          consoleLines: causeLines,
           timeoutMs: config.sweepTimeoutMs,
           label: route,
           pageShell,
@@ -618,7 +631,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (verdict.status === 'failed') {
           record.environmentError = verdict.message;
           currentKey = '';
-          await finishState(record, windowLines);
+          await finishState(record, windowLines, causeLines);
           continue;
         }
         // The page of this route and theme is loaded and shows what was
@@ -675,7 +688,7 @@ export async function main(argv = process.argv.slice(2)) {
       // one or an unreadable page is an environment failure, so a page
       // without the screen is never swept and never reported clean.
       const screen = await waitForScreen(session, pageRequest, {
-        consoleLines: windowLines,
+        consoleLines: causeLines,
         timeoutMs: config.sweepTimeoutMs,
         label: route,
         pageShell,
@@ -685,7 +698,7 @@ export async function main(argv = process.argv.slice(2)) {
         // This page failed, so the next width loads its own page again rather
         // than inherit the broken one and repeat its failure.
         currentKey = '';
-        await finishState(record, windowLines);
+        await finishState(record, windowLines, causeLines);
         continue;
       }
 
@@ -701,7 +714,7 @@ export async function main(argv = process.argv.slice(2)) {
         waivers: waivers.waivers,
         coversState,
       });
-      await finishState(record, windowLines);
+      await finishState(record, windowLines, causeLines);
     }
 
     // A theme left with no page whose screen opened was never probed: say so

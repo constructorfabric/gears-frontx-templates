@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../runner/cli.mjs';
 
-type Page = { mounted: string | null; failed?: object | null; container?: boolean };
+type Page = { mounted: string | null; failed?: object | null; container?: boolean; sweepError?: string };
 
 describe('cli main: the state loop over a scripted page', () => {
   const dirs: string[] = [];
@@ -86,6 +86,10 @@ describe('cli main: the state loop over a scripted page', () => {
         if (expression.includes('__frontxDesignDefects')) {
           calls.sweeps.push(width);
           calls.sweepAt = Date.now();
+          // The shell prints its failure line while the page is being swept,
+          // so a screen can fail after the sweep of one width and be read at
+          // the next one.
+          if (read(calls.loads, width).sweepError) this.say('error', read(calls.loads, width).sweepError as string);
           return [];
         }
         if (expression.includes('data-mfe-screen-container')) {
@@ -247,6 +251,27 @@ describe('cli main: the state loop over a scripted page', () => {
     const { code, states } = await run(['--menu', 'Orders', '--widths', '1440'], () => ({ mounted: 'home' }), null);
     expect(code).toBe(2);
     expect(states[0].environmentError).toContain('menu item "Orders" could not be clicked: not-found');
+  });
+
+  // The shell printed its failure line while the first width was being
+  // swept, so the line sits after the load's evidence window and before the
+  // second width's own lines. The second width read the failure mark, and
+  // its cause is that line: a cause read only from the state's own window
+  // falls back to the mark's fixed text and loses what the page said.
+  it('names the failure a width inherits from the sweep before it', async () => {
+    const { states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440,768'],
+      (_load, width) =>
+        width === 768
+          ? { mounted: null, failed: { extensionId: '', stage: 'bootstrap', message: 'the mark' } }
+          : { mounted: 'orders', sweepError: '[MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it' },
+    );
+    expect(states[1].environmentError).toBe('screen failed to load (bootstrap): the sweep broke it');
+    expect(logged).toContain(
+      '768px - ENVIRONMENT: screen failed to load (bootstrap): the sweep broke it' +
+        ' - page errors: error: load 1 broke | error: load 2 broke' +
+        ' | error: [MFE Bootstrap] Failed to bootstrap MFE: the sweep broke it',
+    );
   });
 
   // A socket that dies while the loop reads the page must not read as a page
