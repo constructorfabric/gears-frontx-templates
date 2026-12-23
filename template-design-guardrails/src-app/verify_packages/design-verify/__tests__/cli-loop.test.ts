@@ -28,6 +28,10 @@ type Page = {
   dieExpression?: string;
   /** What the page answers when the applied theme cannot be read. */
   themeReadError?: string;
+  /** The 0-based count of the data-theme-id read the page refuses like any command. */
+  refuseThemeReadAt?: number;
+  /** The 0-based count of the setWidth command the browser refuses. */
+  failWidthAt?: number;
   prints?: string;
 };
 
@@ -171,7 +175,7 @@ describe('cli main: the state loop over a scripted page', () => {
    */
   async function run(
     args: string[],
-    read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number }) => Page,
+    read: (load: number, width: number, at: { sweeps: number; probes: number; refused: number; reads: number; widths: number; themeReads: number }) => Page,
     testId: string | null = 'menu-item-orders',
     clickPage?: { document: { querySelectorAll: (selector: string) => unknown[] } },
     baseUrl = 'http://app/',
@@ -188,6 +192,8 @@ describe('cli main: the state loop over a scripted page', () => {
       shotGaps: [] as number[],
       probes: [] as number[],
       refused: [] as string[],
+      widths: [] as number[],
+      themeReads: 0,
       reads: 0,
       firstReadAt: 0,
       sweepAt: 0,
@@ -203,6 +209,8 @@ describe('cli main: the state loop over a scripted page', () => {
       probes: calls.probes.length,
       refused: calls.refused.length,
       reads: calls.reads,
+      widths: calls.widths.length,
+      themeReads: calls.themeReads,
     });
     class FakePage {
       onopen?: () => void;
@@ -260,6 +268,9 @@ describe('cli main: the state loop over a scripted page', () => {
       }
       send(data: string) {
         const { id, method, params } = JSON.parse(data);
+        let result: object = {};
+        let rejected: object | null = null;
+        let died = false;
         if (method === 'Page.navigate') {
           calls.navigations.push(params.url);
           if (params.url !== 'about:blank') {
@@ -269,6 +280,13 @@ describe('cli main: the state loop over a scripted page', () => {
           }
         }
         if (method === 'Emulation.setDeviceMetricsOverride') {
+          // A width command the browser refuses - the page went away while it
+          // was addressed - is a rejected call like a refused evaluate.
+          const page = read(calls.loads, width, at());
+          calls.widths.push(params.width as number);
+          if (page.failWidthAt !== undefined && calls.widths.length - 1 === page.failWidthAt) {
+            rejected = { error: { code: -32000, message: 'Inspected target navigated or closed' } };
+          }
           width = params.width;
           widthAt = Date.now();
         }
@@ -276,9 +294,6 @@ describe('cli main: the state loop over a scripted page', () => {
           calls.shots.push(width);
           calls.shotGaps.push(Date.now() - widthAt);
         }
-        let result: object = {};
-        let rejected: object | null = null;
-        let died = false;
         if (method === 'Runtime.evaluate') {
           const page = read(calls.loads, width, at());
           // A command the browser refuses - a page that navigated or closed
@@ -295,6 +310,16 @@ describe('cli main: the state loop over a scripted page', () => {
             // localStorage, say) makes the whole expression throw, and a
             // thrown expression comes back as an exception, not as a value.
             result = { exceptionDetails: { exception: { description: page.themeReadError } } };
+          } else if (String(params.expression).includes('data-theme-id')) {
+            // The run's data-theme-id reads, in order: one of them can be
+            // refused like any other command the page went away for.
+            const index = calls.themeReads++;
+            if (page.refuseThemeReadAt === index) {
+              calls.refused.push(String(params.expression).slice(0, 40));
+              rejected = { error: { code: -32000, message: 'Inspected target navigated or closed' } };
+            } else {
+              result = { result: { value: this.value(params.expression) } };
+            }
           } else {
             result = { result: { value: this.value(params.expression) } };
           }
@@ -1085,6 +1110,59 @@ describe('cli main: the state loop over a scripted page', () => {
     const probed = states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
     expect(probed).toHaveLength(1);
     expect(probed[0]).toMatchObject({ theme: 'light', probedWidth: 1440 });
+  });
+
+  // Whatever stops the probe in between - the width command, the read of the
+  // applied theme, the screen read after the probe - costs its state and
+  // gives the theme back: the next page of the theme probes it, and with no
+  // next page the report says the contrast was not measured.
+  it.each([
+    ['the width command', (_load: number, _width: number, at: { widths: number }) => ({
+      mounted: 'orders',
+      failWidthAt: at.widths === 0 ? 0 : undefined,
+    })],
+    ['the read of the applied theme', (_load: number, _width: number, at: { themeReads: number }) => ({
+      mounted: 'orders',
+      refuseThemeReadAt: at.themeReads === 0 ? 0 : undefined,
+    })],
+    // The screen read the probe block makes after the probe: the only screen
+    // reads of the first page load that come after its probe are this one
+    // and the state's own failure cause, so the count of refused reads
+    // decides. One refused read per page, so the next page is judged whole.
+    ['the screen read after the probe', (load: number, _width: number, at: { probes: number; reads: number; refused: number }) => ({
+      mounted: 'orders',
+      // The probe block reads the screen once right after its probe, before
+      // any wait of the page runs again: on the first page that is the
+      // second screen read of the run, and the state's own failure cause
+      // makes the third. Only the first page's read is refused, so the next
+      // page of the theme is judged whole.
+      failExpression: load <= 2 && at.probes === 1 && at.refused === 0 ? 'data-mfe-screen-container' : undefined,
+    })],
+  ])('gives the theme back when %s is refused', async (_what, page) => {
+    const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+    dirs.push(path.dirname(designMd));
+    fs.writeFileSync(designMd, DESIGN_MD);
+
+    // A next page of the theme probes it and measures it.
+    const withNext = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440', '--design-md', designMd],
+      page as never,
+    );
+    expect(withNext.code).toBe(2);
+    expect(withNext.states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+    const probed = withNext.states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(probed).toHaveLength(1);
+    expect(probed[0]).toMatchObject({ theme: 'light', probedWidth: 1440 });
+
+    // No next page: the report says the contrast was not measured.
+    const alone = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440', '--design-md', designMd],
+      page as never,
+    );
+    expect(alone.code).toBe(2);
+    const unprobed = alone.states.filter((s: { check?: string }) => s.check === 'design-md-contrast');
+    expect(unprobed).toHaveLength(1);
+    expect(unprobed[0].environmentError).toContain('contrast not measured');
   });
 
   // A lost connection cannot be measured around: the state it hit is stored

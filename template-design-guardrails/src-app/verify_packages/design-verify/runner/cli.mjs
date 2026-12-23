@@ -880,59 +880,53 @@ export async function main(argv = process.argv.slice(2)) {
           // the first page of that theme whose screen the wait saw open. A page
           // that never shows its screen costs its theme nothing; a page accepted
           // without the shell counts, since it is the page the project shows.
+          // Whatever stops the probe in between - the width command, the read
+          // of the applied theme, the screen read after it, or the probe
+          // command itself - leaves this page without a stored contrast
+          // state, and every way out like that gives the theme back for the
+          // next page of the theme to probe.
           if (themeTracker.shouldProbe(theme)) {
-            await session.setWidth(width);
-            await new Promise((r) => setTimeout(r, config.settleMs));
-            const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
-            let probe;
-            let probeRejected;
+            let stored = false;
             try {
-              probe = await session.evaluate(probeExpression(pairs));
-            } catch (error) {
-              if (session.closed) throw error;
-              probeRejected = error;
-            }
-            // The probe paints and reads the page for a while, so the screen is
-            // read once more after it, by the same rule the load's wait used:
-            // when the screen no longer shows, what the probe read says nothing
-            // about the theme. It is neither stored nor printed, and the theme
-            // is measured by the next page of this theme instead - this width
-            // goes on into its own wait, which names the failure. No page left
-            // to probe the theme is named in the report as one whose probe did
-            // not hold.
-            const after = await screenNow(request, causeLines);
-            if (after.status !== 'open') {
-              themeTracker.release(theme);
-            } else {
-              if (probeRejected !== undefined) {
-                // The probe command was refused, so this page measured no
-                // tokens: give the theme back for the next page of this
-                // theme to probe, the way a probe whose screen stopped
-                // showing does.
-                themeTracker.release(theme);
-                throw probeRejected;
+              await session.setWidth(width);
+              await new Promise((r) => setTimeout(r, config.settleMs));
+              const applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+              const probe = await session.evaluate(probeExpression(pairs));
+              // The probe paints and reads the page for a while, so the screen is
+              // read once more after it, by the same rule the load's wait used:
+              // when the screen no longer shows, what the probe read says nothing
+              // about the theme. It is neither stored nor printed, and the theme
+              // is measured by the next page of this theme instead - this width
+              // goes on into its own wait, which names the failure. No page left
+              // to probe the theme is named in the report as one whose probe did
+              // not hold.
+              const after = await screenNow(request, causeLines);
+              if (after.status === 'open') {
+                const contrast = contrastState({
+                  theme,
+                  width,
+                  pairs,
+                  applied,
+                  themeKey: config.themeKey,
+                  probe,
+                  spec: contrastSpec,
+                  gateFor,
+                });
+                contrast.consoleLines = windowLines();
+                states.push(contrast);
+                console.log(
+                  printable(
+                    `design-verify: DESIGN.md contrast ${theme} - ` +
+                      (contrast.environmentError
+                        ? `ENVIRONMENT: ${contrast.environmentError}`
+                        : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
+                          (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
+                  ),
+                );
+                stored = true;
               }
-              const contrast = contrastState({
-                theme,
-                width,
-                pairs,
-                applied,
-                themeKey: config.themeKey,
-                probe,
-                spec: contrastSpec,
-                gateFor,
-              });
-              contrast.consoleLines = windowLines();
-              states.push(contrast);
-              console.log(
-                printable(
-                  `design-verify: DESIGN.md contrast ${theme} - ` +
-                    (contrast.environmentError
-                      ? `ENVIRONMENT: ${contrast.environmentError}`
-                      : `${contrast.contrast.length} pair(s) measured, ${contrast.findings.length} below threshold` +
-                        (contrast.needsReview.length > 0 ? `, ${contrast.needsReview.length} needing review` : '')),
-                ),
-              );
+            } finally {
+              if (!stored) themeTracker.release(theme);
             }
           }
           // Where the load's own evidence ends: a width that reuses the page
