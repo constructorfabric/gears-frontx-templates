@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { consoleWindow, loadAddress, main, screenshotState, waitForScreen } from '../runner/cli.mjs';
+import { main, screenshotState, waitForScreen } from '../runner/cli.mjs';
 import {
   DEFAULTS,
   expandMatrix,
@@ -1590,6 +1590,20 @@ describe('CdpSession protocol handling', () => {
     expect(session.consoleLines[0]).toBe(
       'error: [MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js',
     );
+    // An uncaught error and the browser's own log entry name addresses too.
+    ws.reply({
+      method: 'Runtime.exceptionThrown',
+      params: {
+        exceptionDetails: { text: 'Uncaught', exception: { description: 'TypeError: https://cdn.test/a.js?sig=DUMMY' } },
+      },
+    });
+    ws.reply({
+      method: 'Log.entryAdded',
+      params: {
+        entry: { level: 'error', text: "WebSocket connection to 'wss://u:DUMMY@cdn.test/live?sig=DUMMY' failed" },
+      },
+    });
+    expect(session.consoleLines.slice(1).join('\n')).not.toContain('DUMMY');
     const pending = session.evaluate('1');
     const id = JSON.parse(ws.sent.at(-1) as string).id;
     ws.reply({
@@ -1608,7 +1622,9 @@ describe('CdpSession protocol handling', () => {
   });
 
   // A query may hold `)` and `'`: they end nothing, or the cut stops in the
-  // middle of the query and leaves the rest of it in the line.
+  // middle of the query and leaves the rest of it in the line. A stack frame
+  // keeps its trailing line and column, with its closing `)`, and text that
+  // names no address is not touched.
   it('cuts a query past the characters a stack line needs, and keeps its line and column', () => {
     expect(withoutAddressSecrets('error: module https://h/a.js?x=(1)&token=S did not load')).toBe(
       'error: module https://h/a.js did not load',
@@ -1616,9 +1632,6 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets("https://h/a.js?x='v'&token=S")).toBe('https://h/a.js');
     expect(withoutAddressSecrets('at f (https://h/a.js?t=S:3:4)')).toBe('at f (https://h/a.js:3:4)');
     expect(withoutAddressSecrets('at f (https://h/a.js:3:4)')).toBe('at f (https://h/a.js:3:4)');
-  });
-
-  it('keeps a trailing line and column and leaves text without an address alone', async () => {
     expect(withoutAddressSecrets('at mount (https://cdn.test/a.js?sig=DUMMY:12:34)')).toBe(
       'at mount (https://cdn.test/a.js:12:34)',
     );
@@ -1649,54 +1662,6 @@ describe('CdpSession protocol handling', () => {
     expect(withoutAddressSecrets('https://h.test/a?otp=:482913')).toBe('https://h.test/a');
     // A path that starts with @ is a path, not a login.
     expect(withoutAddressSecrets('https://h.test/@scope/a.js')).toBe('https://h.test/@scope/a.js');
-    // A stack frame keeps its position, here and behind a cut query.
-    expect(withoutAddressSecrets('at f (https://h/a.js?t=S:3:4)')).toBe('at f (https://h/a.js:3:4)');
-    expect(withoutAddressSecrets('at f (https://h/a.js:3:4)')).toBe('at f (https://h/a.js:3:4)');
-  });
-
-  // Every way the failure reaches a person reads the cleaned capture: the
-  // state line's cause, the page errors part, the summary and findings.json.
-  it('a mount failure with a signed address leaves the signature nowhere it prints or stores', async () => {
-    const { session, ws } = await connected();
-    ws.reply({
-      method: 'Runtime.consoleAPICalled',
-      params: {
-        type: 'error',
-        args: [
-          {
-            value:
-              '[MFE Bootstrap] Failed to load screen orders: TypeError: Failed to fetch dynamically imported module: https://cdn.test/a.js?sig=DUMMY',
-          },
-        ],
-      },
-    });
-    const mark = { extensionId: 'orders', stage: 'mount', message: 'the mark' };
-    const report = buildReport(
-      { baseUrl: 'u', themeKey: 'k' },
-      [
-        sweepState(
-          {
-            route: '/?screen=orders',
-            theme: 'light',
-            width: 320,
-            environmentError: `screen failed to load (mount, orders): ${failureCause(mark, session.consoleLines)}`,
-            consoleLines: session.consoleLines,
-          },
-          {
-            applied: { value: { id: 'light', attribute: 'light', stored: 'light' } },
-            themeKey: 'k',
-            sweep: { value: [] },
-            gateFor: () => 'APP-005',
-            waivers: [],
-            coversState: () => false,
-          },
-        ),
-      ],
-    );
-    const printed = summaryLines(report).join('\n');
-    expect(printed).not.toContain('DUMMY');
-    expect(printed).toContain('https://cdn.test/a.js');
-    expect(JSON.stringify(report)).not.toContain('DUMMY');
   });
 
   it('rejects in-flight commands when the socket closes or the session is closed', async () => {
@@ -2233,39 +2198,39 @@ describe('screen state', () => {
     });
 
     // A shell that has not drawn its container yet - the page still behind its
-  // start or sign-in state - must not read as a project without the shell.
-  it('waits for the container when the address names a screen, whatever the wait has clocked', () => {
-    const bare = read({ container: false });
-    expect(screenVerdict(bare, screenRequest('/?screen=orders'))).toEqual({ status: 'waiting' });
-    expect(
-      screenVerdict(bare, screenRequest('/?screen=orders'), { withoutContainerMs: 10_000 }),
-    ).toEqual({ status: 'waiting' });
-  });
-
-  it('waits for the container on an address without a screen name, then measures the page as it is', () => {
-    const bare = read({ container: false });
-    expect(screenVerdict(bare, screenRequest('/'))).toEqual({ status: 'waiting' });
-    expect(screenVerdict(bare, screenRequest('/login'))).toEqual({ status: 'waiting' });
-    // Gone without a container for the grace: a project without this shell,
-    // measured as the page is, and marked so the other widths need no wait.
-    expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 })).toEqual({
-      status: 'open',
-      noShell: true,
+    // start or sign-in state - must not read as a project without the shell.
+    it('waits for the container when the address names a screen, whatever the wait has clocked', () => {
+      const bare = read({ container: false });
+      expect(screenVerdict(bare, screenRequest('/?screen=orders'))).toEqual({ status: 'waiting' });
+      expect(
+        screenVerdict(bare, screenRequest('/?screen=orders'), { withoutContainerMs: 10_000 }),
+      ).toEqual({ status: 'waiting' });
     });
-    // The runner caps the grace at its own timeout, and passes Infinity for a
-    // page it already accepted.
-    expect(
-      screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 1_000, acceptAfterMs: 1_000 }),
-    ).toEqual({ status: 'open', noShell: true });
-    expect(
-      screenVerdict(bare, screenRequest('/'), {
-        withoutContainerMs: Number.POSITIVE_INFINITY,
-        acceptAfterMs: 5_000,
-      }),
-    ).toEqual({ status: 'open', noShell: true });
-  });
 
-  it('opens menu mode when the clicked item is the mounted screen', () => {
+    it('waits for the container on an address without a screen name, then measures the page as it is', () => {
+      const bare = read({ container: false });
+      expect(screenVerdict(bare, screenRequest('/'))).toEqual({ status: 'waiting' });
+      expect(screenVerdict(bare, screenRequest('/login'))).toEqual({ status: 'waiting' });
+      // Gone without a container for the grace: a project without this shell,
+      // measured as the page is, and marked so the other widths need no wait.
+      expect(screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 5_000 })).toEqual({
+        status: 'open',
+        noShell: true,
+      });
+      // The runner caps the grace at its own timeout, and passes Infinity for a
+      // page it already accepted.
+      expect(
+        screenVerdict(bare, screenRequest('/'), { withoutContainerMs: 1_000, acceptAfterMs: 1_000 }),
+      ).toEqual({ status: 'open', noShell: true });
+      expect(
+        screenVerdict(bare, screenRequest('/'), {
+          withoutContainerMs: Number.POSITIVE_INFINITY,
+          acceptAfterMs: 5_000,
+        }),
+      ).toEqual({ status: 'open', noShell: true });
+    });
+
+    it('opens menu mode when the clicked item is the mounted screen', () => {
       expect(screenVerdict(read({ mounted: 'orders' }), menuRequest('orders'))).toEqual({ status: 'open' });
       expect(screenVerdict(read({ mounted: 'other' }), menuRequest('orders')).status).toBe('waiting');
       expect(screenVerdict(read({ mounted: null }), menuRequest('orders')).status).toBe('waiting');
@@ -2532,52 +2497,11 @@ describe('the sweep checks a width runs on the loaded page', () => {
   });
 });
 
-describe('the console window of a state', () => {
-  // 0 and 1 the page load printed (navigation, first sweep), 2 and 3 the
-  // first width swept and failed, 4 is the second width's own line.
-  const lines = [
-    'log: navigation 0',
-    'log: [design-defects] sweep of the load',
-    'log: [design-defects] sweep of the first width',
-    'error: the first width failed',
-    'log: the second width runs',
-  ];
-
-  it('gives a width that reuses the page the load lines and its own, not the other widths\' lines', () => {
-    // 0 the window start the page load recorded, 2 the console end it
-    // recorded, 4 the first line printed while this width ran.
-    expect(consoleWindow(lines, true, 0, 2, 4)).toEqual([lines[0], lines[1], lines[4]]);
-  });
-
-  it('gives a state that loads the page everything from its own start on', () => {
-    expect(consoleWindow(lines, false, 0, 2, 2)).toEqual([lines[2], lines[3], lines[4]]);
-  });
-});
-
-// A state that fails during its page load never ran its own setWidth, so the
-// viewport still holds the previous state's width while its screenshot is
-// written under its own width's name.
+// A capture the loop asked for and could not take is reported, not thrown:
+// a missing picture is evidence the report names, never a crashed run. The
+// loop's own shooting (which state, which width) is covered by the cli-loop
+// suite over the real main().
 describe('the failure screenshot', () => {
-  it('is taken at the record\'s own width, the width set before the capture', async () => {
-    const calls: string[] = [];
-    const session = {
-      setWidth: async (width: number) => void calls.push(`width ${width}`),
-      screenshot: async () => {
-        calls.push('screenshot');
-        return 'png';
-      },
-    };
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dv-shot-'));
-    try {
-      const result = await screenshotState(session as never, { route: '/', theme: 'dark', width: 320 }, outDir);
-      expect(result).toEqual({ screenshot: shotName('/', 'dark', 320) });
-      expect(calls).toEqual(['width 320', 'screenshot']);
-      expect(fs.existsSync(path.join(outDir, shotName('/', 'dark', 320)))).toBe(true);
-    } finally {
-      fs.rmSync(outDir, { recursive: true, force: true });
-    }
-  });
-
   it('reports a width or a capture that failed instead of throwing', async () => {
     const session = {
       setWidth: async () => {
@@ -2587,53 +2511,5 @@ describe('the failure screenshot', () => {
     };
     const result = await screenshotState(session as never, { route: '/', theme: 'dark', width: 320 }, '/out');
     expect(result).toEqual({ screenshotError: 'no such target' });
-  });
-});
-
-// The load a state's page gets, once before the runner seeds the theme and
-// once after, since the app reads the theme from localStorage at boot. The
-// session is fake, so the tests read the order of the calls and which address
-// each one loads.
-describe('the load after the theme is set', () => {
-  const APP = 'http://127.0.0.1:5173';
-
-  // A session that loads the way Chrome does: a navigation to the address the
-  // page already stands at, or one that differs from it only by a fragment,
-  // is a same-document navigation and loads nothing, while Page.reload loads
-  // whatever address the page has now - the router may have rewritten it.
-  function fakeSession(pageUrl: string) {
-    const calls: string[] = [];
-    const loaded: string[] = [];
-    let url = pageUrl;
-    return {
-      calls,
-      loaded,
-      async navigate(target: string) {
-        calls.push(`navigate ${target}`);
-        if (target !== 'about:blank' && target.split('#')[0] === url.split('#')[0]) return;
-        url = target;
-        loaded.push(target);
-      },
-      async send(method: string) {
-        calls.push(method);
-        if (method === 'Page.reload') loaded.push(url);
-      },
-    };
-  }
-
-  it('opens the requested address again after the shell rewrote the page to another one', async () => {
-    // A screen package that failed to load leaves the page at "/" once the
-    // shell has dropped the screen name; whatever load comes after it must
-    // open the screen the state asked for again, or the failure mark is gone.
-    const session = fakeSession(`${APP}/`);
-    await loadAddress(session as never, `${APP}/?screen=audit`);
-    expect(session.loaded).toEqual(['about:blank', `${APP}/?screen=audit`]);
-  });
-
-  it('leaves the page through about:blank first, so a load of the address the page already has still opens it', async () => {
-    const session = fakeSession(`${APP}/?screen=audit`);
-    await loadAddress(session as never, `${APP}/?screen=audit`);
-    expect(session.calls).toEqual(['navigate about:blank', `navigate ${APP}/?screen=audit`]);
-    expect(session.loaded).toEqual(['about:blank', `${APP}/?screen=audit`]);
   });
 });

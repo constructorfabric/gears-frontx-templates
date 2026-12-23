@@ -216,28 +216,27 @@ describe('contrastState', () => {
 
 describe('contrastThemeTracker', () => {
   // The runner asks the tracker only for a page whose screen the wait saw
-  // open, so a page that never shows its screen costs its theme nothing: the
-  // next page of the theme whose screen opens is the first ask.
+  // open (a page that never shows its screen stops before the tracker), so
+  // the asks here are the pages whose screen opened: the first ask of a
+  // theme probes it, the next ones do not.
   it('probes each theme once, on the first page of it whose screen opened, whatever the widths', () => {
     const tracker = contrastThemeTracker(['light', 'dark']);
-    const sweep = [
-      { theme: 'light', width: 1440, screenOpen: true },
-      { theme: 'light', width: 768, screenOpen: true },
-      { theme: 'dark', width: 1440, screenOpen: true },
-      { theme: 'light', width: 390, screenOpen: true },
-      { theme: 'dark', width: 390, screenOpen: true },
+    const opened = [
+      { theme: 'light', width: 1440 },
+      { theme: 'light', width: 768 },
+      { theme: 'dark', width: 1440 },
+      { theme: 'light', width: 390 },
+      { theme: 'dark', width: 390 },
     ];
-    expect(sweep.filter((page) => page.screenOpen).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
+    expect(opened.map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
   });
 
   it('probes a theme on its next page whose screen opens, after pages that never showed one', () => {
+    // The first dark page never showed its screen, so the runner never asked
+    // the tracker for it; the tracker hears of the second dark page first.
     const tracker = contrastThemeTracker(['light', 'dark']);
-    const sweep = [
-      { theme: 'light', screenOpen: true },
-      { theme: 'dark', screenOpen: false },
-      { theme: 'dark', screenOpen: true },
-    ];
-    expect(sweep.filter((page) => page.screenOpen).map((page) => tracker.shouldProbe(page.theme))).toEqual([true, true]);
+    expect(tracker.shouldProbe('light')).toEqual(true);
+    expect(tracker.shouldProbe('dark')).toEqual(true);
     expect(tracker.unprobedStates()).toEqual([]);
   });
 

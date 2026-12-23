@@ -82,7 +82,7 @@ function joinUrl(base, route) {
  * @param {string} url the address as the person asked for it
  * @returns {Promise<void>}
  */
-export async function loadAddress(session, url) {
+async function loadAddress(session, url) {
   await session.navigate('about:blank');
   await session.navigate(url);
 }
@@ -254,7 +254,7 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
  * @param {number} ownFrom the first line printed while this state ran
  * @returns {string[]}
  */
-export function consoleWindow(lines, reusesPage, loadFromIndex, loadUntilIndex, ownFrom) {
+function consoleWindow(lines, reusesPage, loadFromIndex, loadUntilIndex, ownFrom) {
   return reusesPage
     ? [...lines.slice(loadFromIndex, loadUntilIndex), ...lines.slice(ownFrom)]
     : lines.slice(ownFrom);

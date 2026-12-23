@@ -68,6 +68,7 @@ describe('cli main: the state loop over a scripted page', () => {
       loads: 0,
       navigations: [] as string[],
       sweeps: [] as number[],
+      shots: [] as number[],
       probes: [] as number[],
       reads: 0,
       firstReadAt: 0,
@@ -92,6 +93,10 @@ describe('cli main: the state loop over a scripted page', () => {
         if (expression.includes('__frontxDesignDefects')) {
           calls.sweeps.push(width);
           calls.sweepAt = Date.now();
+          // The real checker prints its [design-defects] line at every run
+          // (src/designDefects.ts), so every width has lines of its own that
+          // must stay its evidence and not leak into another width's.
+          this.say('log', `[design-defects] sweep at ${width}`);
           // The shell prints its failure line while the page is being swept,
           // so a screen can fail after the sweep of one width and be read at
           // the next one.
@@ -132,7 +137,13 @@ describe('cli main: the state loop over a scripted page', () => {
           }
         }
         if (method === 'Emulation.setDeviceMetricsOverride') width = params.width;
-        const result = method === 'Runtime.evaluate' ? { result: { value: this.value(params.expression) } } : {};
+        if (method === 'Page.captureScreenshot') calls.shots.push(width);
+        const result =
+          method === 'Runtime.evaluate'
+            ? { result: { value: this.value(params.expression) } }
+            : method === 'Page.captureScreenshot'
+              ? { data: '' }
+              : {};
         queueMicrotask(() => {
           if (method === 'Page.navigate' && params.url !== 'about:blank') {
             this.say('error', `load ${calls.loads} broke`);
@@ -164,6 +175,10 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(0);
     expect(calls).toMatchObject({ loads: 2, sweeps: [1440, 768] });
     for (const state of states) expect(state.consoleLines).toContain('error: load 2 broke');
+    // The checker prints a line at every sweep; the other width's is not
+    // this state's evidence.
+    expect(states[1].consoleLines).toContain('log: [design-defects] sweep at 768');
+    expect(states[1].consoleLines).not.toContain('log: [design-defects] sweep at 1440');
   });
 
   it('does not sweep a screen that left the page at a width, and loads the page again for the next', async () => {
@@ -246,6 +261,82 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.firstReadAt > 0).toBe(true);
     expect(calls.sweepAt - calls.firstReadAt).toBeGreaterThanOrEqual(1000);
     expect(states[0].environmentError).toBeUndefined();
+  });
+
+  // The pre-sweep wait shares pageShell with the load's wait: once a read of
+  // this page load has seen the container, a page without it is a page that
+  // lost it, never a project without the shell, and must not be swept clean.
+  it('does not sweep a page that lost the container the load saw', async () => {
+    const { code, calls } = await run(['--routes', '/', '--widths', '1440'], (_load, width) =>
+      width === 1440 ? { container: false, mounted: null } : { mounted: 'home' },
+    );
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+  });
+
+  // pageShell is per page load: what the previous page showed of the shell
+  // says nothing about the next one.
+  it('starts over on what it knows of the shell at every page load', async () => {
+    const { code, calls } = await run(['--routes', '/,/help', '--widths', '1440'], (load) =>
+      load <= 2 ? { mounted: 'home' } : { container: false, mounted: null },
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440, 1440]);
+  });
+
+  // The failure cause of a state is read from its own page's lines only: a
+  // page that failed at the last width of the previous route, or only at
+  // this width, must not name what the previous page printed.
+  it.each([
+    ['during the load', [768, 1440]],
+    ['only at the width', [1440]],
+  ])('names no cause of an earlier page for a screen that fails %s', async (_when, failsAt) => {
+    // The second page loads at the last width of the first, 768, and is then
+    // set to 1440.
+    const failed = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440,768'],
+      (load, width) =>
+        load <= 2
+          ? { mounted: 'orders', prints: '[MFE Bootstrap] Failed to bootstrap MFE: another page' }
+          : { mounted: 'tasks', failed: failsAt.includes(width) ? failed : null },
+    );
+    expect(states[2].environmentError).toBe('screen failed to load (bootstrap): the mark');
+  });
+
+  // A failed path cleared the page key: the route the matrix lists again is
+  // loaded again, not skipped because a page with its key already failed.
+  it('loads a route again when a failed page stood in between', async () => {
+    const { calls, states } = await run(
+      ['--routes', '/?screen=orders,/?screen=tasks,/?screen=orders', '--widths', '1440'],
+      (load) => ({ mounted: load === 3 || load === 4 ? null : 'orders' }),
+    );
+    expect(calls.loads).toBe(6);
+    expect(states[2].environmentError).toBeUndefined();
+  });
+
+  // The shell's own failure mark for a screen that never started wins over
+  // the missing menu item: the item is gone because the shell never came up.
+  it('names the shell\'s own failure when the menu item is missing because the shell never started', async () => {
+    const failed = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+    const { states } = await run(['--menu', 'Orders', '--widths', '1440'], () => ({ mounted: null, failed }), null);
+    expect(states[0].environmentError).toBe('screen failed to load (bootstrap): the mark');
+  });
+
+  // The state line is printed through printable at the print point, and a
+  // failed load is shot at its own width: neither the page's escape codes
+  // nor the previous state's viewport may reach what a person reads.
+  it('prints no control character of the page, and shoots a failed load at its own width', async () => {
+    const { calls, states, logged } = await run(
+      ['--routes', '/?screen=orders', '--widths', '1440,768', '--screenshots'],
+      () => ({ mounted: null, prints: 'gone \u001b[2J' }),
+    );
+    expect(logged).toContain('gone \\u001b[2J');
+    expect(logged).not.toContain('\u001b');
+    expect(calls.shots).toEqual([1440, 768]);
+    expect(states.map((s: { screenshot?: string }) => s.screenshot)).toEqual([
+      'screen-orders-light-1440.png', 'screen-orders-light-768.png',
+    ]);
   });
 
   it('judges a menu click by the clicked item\'s own screen', async () => {
