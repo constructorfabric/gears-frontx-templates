@@ -219,7 +219,8 @@ Usage: node runner/cli.mjs [flags]
                             root when using "npm run verify:ui" from there -
                             then the current directory)
   --server-timeout-ms <ms>  Max wait for the app URL (default ${DEFAULTS.serverTimeoutMs})
-  --sweep-timeout-ms <ms>   Max wait for the checker's console line (default ${DEFAULTS.sweepTimeoutMs})
+  --sweep-timeout-ms <ms>   Max wait for the checker's console line, for the
+                            screen, and for the shell's container (default ${DEFAULTS.sweepTimeoutMs})
   --settle-ms <ms>          Settle delay after a resize (default ${DEFAULTS.settleMs})
   --screenshots             Capture PNGs per state (default off during the fix
                             loop: findings.json is the evidence channel; pass

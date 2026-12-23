@@ -20,6 +20,7 @@ import {
   resolveServerCwd,
   routeSlug,
   shotName,
+  USAGE,
 } from '../runner/config.mjs';
 import {
   buildReport,
@@ -742,6 +743,19 @@ describe('config', () => {
     expect(parseArgs(['--sweep-timeout-ms', '1e3']).errors[0]).toMatch(/non-negative integer/);
     expect(parseArgs(['--settle-ms', ' 700 ']).config.settleMs).toBe(700);
     expect(parseArgs(['--routes']).errors[0]).toMatch(/needs a value/);
+  });
+
+  // The wait that bounds the checker's console line also bounds the screen
+  // wait (runner/cli.mjs) and, through it, the wait for the shell's screen
+  // container (runner/screen.mjs caps the container grace at the wait's
+  // timeout), so the flag's usage text has to name all three.
+  it('documents every wait --sweep-timeout-ms bounds', () => {
+    const line = USAGE.split('\n').find((l) => l.includes('--sweep-timeout-ms'));
+    expect(line).toBeDefined();
+    // The sentence wraps over two lines in the text, so compare it unwrapped.
+    expect(USAGE.replace(/\s+/g, ' ')).toMatch(
+      /Max wait for the checker's console line, for the screen, and for the shell's container/,
+    );
   });
 
   it('expands the matrix route-outermost, width-innermost', () => {
