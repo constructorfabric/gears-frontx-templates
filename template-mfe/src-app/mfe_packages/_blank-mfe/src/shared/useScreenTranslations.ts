@@ -239,8 +239,11 @@ export function useScreenTranslations(
     language: string;
   }>(() => {
     const requested = readBridgeLanguage(bridge);
-    const dictionary = peekDictionary(languageModules, requested);
+    // Resolve before the peek: an en-only screen stores its dictionary under
+    // en, the language the request resolves to, so a mount whose host asks
+    // for another language finds it there and never shows the loading branch.
     const language = resolvedLanguage(languageModules, requested);
+    const dictionary = peekDictionary(languageModules, language);
     return dictionary
       ? { dictionary, loading: false, language }
       : { dictionary: EMPTY_DICTIONARY, loading: true, language };

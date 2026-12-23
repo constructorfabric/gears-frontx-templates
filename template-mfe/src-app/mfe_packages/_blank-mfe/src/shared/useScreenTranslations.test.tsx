@@ -297,6 +297,28 @@ describe('useScreenTranslations', () => {
     warm.unmount();
   });
 
+  it('opens an en-only screen at once on a second visit in another language', async () => {
+    // The en-only map stores its dictionary under en, the language every
+    // request resolves to: the second mount must find it there, not under the
+    // requested de, or its first render shows the loading branch again.
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const languageModules = { './i18n/en.json': enImporter };
+
+    const coldLog: boolean[] = [];
+    const cold = renderRecordingHook(languageModules, makeBridge('de'), coldLog);
+    await waitFor(() => expect(cold.result.current.loading).toBe(false));
+    cold.unmount();
+
+    const warmLog: boolean[] = [];
+    const warm = renderRecordingHook(languageModules, makeBridge('de'), warmLog);
+
+    expect(warmLog.every((loading) => loading === false)).toBe(true);
+    expect(warm.result.current.loading).toBe(false);
+    expect(warm.result.current.language).toBe('en');
+    expect(warm.result.current.t('greeting')).toBe('Hello');
+    warm.unmount();
+  });
+
   it('reloads translations when the bridge language changes', async () => {
     const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
     const frImporter = vi.fn(async () => ({ default: { greeting: 'Bonjour' } }));
