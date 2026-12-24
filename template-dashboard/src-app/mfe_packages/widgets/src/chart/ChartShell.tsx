@@ -101,7 +101,7 @@ export function ChartShell({
         </Button>
       </div>
       {view.data ? (
-        <DataView key={picked ?? 'all'} table={table} version={version} picked={picked} label={label} format={format} locale={locale} container={container} />
+        <DataView key={picked ?? 'all'} table={table} version={version} picked={picked} label={label} format={format} locale={locale} texts={texts} container={container} />
       ) : (
         <div className={`${styles.chart} ${styles.clickable}`}>{laidOut ? draw((row) => setView({ data: true, picked: row, version }), keyboard) : null}</div>
       )}

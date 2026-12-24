@@ -164,9 +164,8 @@ function ReferenceChange({ value, reference, render, valueFormat, texts, locale 
   if (valueFormat?.value_type === 'percent') {
     const points = pointsOf(value - reference, valueFormat, locale);
     if (points) {
-      const visible = texts.metric.points ?? DEFAULT_WIDGET_TEXTS.metric.points;
-      // Without its own spoken form, a host that words the points has them read as shown, never in English.
-      const said = texts.metric.pointsSpoken ?? texts.metric.points ?? DEFAULT_WIDGET_TEXTS.metric.pointsSpoken;
+      const visible = texts.metric.points;
+      const said = texts.metric.pointsSpoken;
       [shown, spoken, zero] = [visible(points.text), said(points.text), points.zero];
     }
   } else if (reference !== 0) {

@@ -294,7 +294,7 @@ describe('progress_list_card', () => {
   });
 
   it('keeps a row with a null label, and takes the wordings from the texts', () => {
-    const german: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, progress: { ...DEFAULT_WIDGET_TEXTS.progress, of: 'von' } };
+    const german: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, progress: { ...DEFAULT_WIDGET_TEXTS.progress, reached: (current, target) => `${current} von ${target}` } };
     const { container } = render(<ProgressListCard payload={{ render: {}, data: { rows: [{ label: null, current: 1, target: 2 }] } }} texts={german} />);
     expect(container.querySelectorAll('ul > li')).toHaveLength(1);
     expect(screen.getByText('1 von 2')).toBeTruthy();
@@ -375,7 +375,7 @@ describe('metric_card reference and link', () => {
   });
 
   it('takes the reference name and the difference wording from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, metric: { reference: 'Vergleich', difference: (name) => `Abstand zu ${name}` } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, metric: { ...DEFAULT_WIDGET_TEXTS.metric, reference: 'Vergleich', difference: (name) => `Abstand zu ${name}` } };
     const { container } = metric({ reference_value: 120 }, {}, texts);
     expect(screen.getByText('Vergleich 120')).toBeTruthy();
     expect(badgesIn(container)[0].textContent).toBe('Abstand zu Vergleich: -10 (-8.33%)');
@@ -471,12 +471,9 @@ describe('metric_card reference as a change', () => {
     expect(read(container)).toMatchObject({ visible: '-3,2 pp', spoken: 'Down -3,2 percentage points' });
   });
 
-  it("reads a host's own points wording as shown when it gives no spoken form, and its spoken form when it gives one", () => {
-    const points = { ...DEFAULT_WIDGET_TEXTS, metric: { reference: 'Bezug', difference: (name: string) => name, points: (n: string) => `${n} Pp.` } };
-    const shownOnly = change(0.128, 0.16, PERCENT, {}, points);
-    expect(read(shownOnly.container)).toMatchObject({ visible: '-3.2 Pp.', spoken: 'Down -3.2 Pp.' });
-    shownOnly.unmount();
-    const both = change(0.128, 0.16, PERCENT, {}, { ...points, metric: { ...points.metric, pointsSpoken: (n: string) => `${n} Prozentpunkte` } });
+  it('reads a host\'s own spoken points form when it gives one', () => {
+    const points = { ...DEFAULT_WIDGET_TEXTS, metric: { ...DEFAULT_WIDGET_TEXTS.metric, reference: 'Bezug', difference: (name: string) => name, points: (n: string) => `${n} Pp.`, pointsSpoken: (n: string) => `${n} Prozentpunkte` } };
+    const both = change(0.128, 0.16, PERCENT, {}, points);
     expect(read(both.container)).toMatchObject({ visible: '-3.2 Pp.', spoken: 'Down -3.2 Prozentpunkte' });
   });
 
@@ -648,7 +645,7 @@ describe('progress_list_card goals', () => {
   });
 
   it('takes the goal name and the outside note from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, progress: { of: 'von', goal: 'Ziel', goalOutside: 'ausserhalb' } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, progress: { reached: (current, target) => `${current} von ${target}`, goal: 'Ziel', goalOutside: 'ausserhalb' } };
     render(<ProgressListCard payload={{ render: {}, data: { rows: [{ label: 'Docs', current: 30, target: 50, goal: 60 }] } }} texts={texts} />);
     expect(bar('Docs').getAttribute('aria-valuetext')).toBe('30 von 50, Ziel: 60, ausserhalb');
   });
@@ -883,7 +880,7 @@ describe('radial_progress', () => {
   });
 
   it('takes its name and every wording from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, radial: { name: 'Fortschritt', of: 'von', goal: 'Ziel', overTarget: 'über dem Ziel', goalOutside: 'ausserhalb' } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, radial: { name: 'Fortschritt', reached: (current, target) => `${current} von ${target}`, goal: 'Ziel', overTarget: 'über dem Ziel', goalOutside: 'ausserhalb' } };
     draw({ current: 60, target: 40, goal: 50 }, {}, texts);
     expect(screen.getByRole('progressbar', { name: 'Fortschritt' }).getAttribute('aria-valuetext')).toBe('150%, 60 von 40, über dem Ziel, Ziel: 50, ausserhalb');
   });

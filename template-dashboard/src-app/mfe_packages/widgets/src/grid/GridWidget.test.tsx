@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
-import { changeSorting } from './useAriaSort';
 import { GridWidget } from './GridWidget';
 
 const RENDER: GridRender = {
@@ -73,8 +72,8 @@ describe('GridWidget', () => {
     render(<GridWidget payload={{ render: { columns: [{ key: 'n', title: 'N' }] }, data: { rows: [['b'], ['a']] } }} />);
     await screen.findByText('b');
     // The button's name is the exported sentence, the one the grid receives as its messages.
-    const button = screen.getByRole('button', { name: changeSorting('N') });
-    expect(button.getAttribute('aria-label')).toBe(changeSorting('N'));
+    const button = screen.getByRole('button', { name: DEFAULT_WIDGET_TEXTS.grid.changeSorting('N') });
+    expect(button.getAttribute('aria-label')).toBe(DEFAULT_WIDGET_TEXTS.grid.changeSorting('N'));
     await user.click(button);
     const header = button.closest('th');
     expect(header).toBeTruthy();
@@ -595,7 +594,7 @@ describe('GridWidget', () => {
     });
 
     it('writes the counts for the host language and takes its words from the texts', async () => {
-      const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, searchPartial: 'Gezeigte Zeilen durchsuchen', partial: ({ shown, total }: { shown: string; total: string }) => `${shown} von ${total} Zeilen` } };
+      const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, searchPartial: 'Gezeigte Zeilen durchsuchen', partial: ({ shown, total }: { shown: string; total: string; shownCount: number; totalCount: number }) => `${shown} von ${total} Zeilen` } };
       render(<GridWidget payload={partial(1200, true)} locale="de" texts={texts} />);
       expect(await screen.findByText('3 von 1.200 Zeilen')).toBeTruthy();
       expect(screen.getByRole('searchbox', { name: 'Gezeigte Zeilen durchsuchen' })).toBeTruthy();
@@ -605,16 +604,6 @@ describe('GridWidget', () => {
       render(<GridWidget payload={{ render: RENDER, data: { rows: [], total_rows: 1200 } }} />);
       expect(screen.getByText('No data to show')).toBeTruthy();
       expect(screen.queryByText(/^Loaded/)).toBeNull();
-    });
-
-    it('takes the English note and box name when the texts carry neither, or a blank box name', async () => {
-      const { searchPartial: _name, partial: _note, ...grid } = DEFAULT_WIDGET_TEXTS.grid;
-      const { unmount } = render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid }} />);
-      expect(await screen.findByText(NOTE)).toBeTruthy();
-      expect(screen.getByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
-      unmount();
-      render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid: { ...grid, searchPartial: ' ' } }} />);
-      expect(await screen.findByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
     });
 
     it('fails the cell, naming no data, when total_rows is below the rows delivered', () => {
