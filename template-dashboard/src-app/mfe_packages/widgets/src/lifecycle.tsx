@@ -15,9 +15,12 @@ import {
   type MarkPick,
   type OverlayContainerValue,
   type RenderWidgetPayload,
+  type WidgetTexts,
+  type WidgetTextsByLanguage,
 } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown } from './states';
+import { resolveTexts } from './texts';
 import styles from './widgets.module.css';
 
 /*
@@ -33,6 +36,12 @@ import styles from './widgets.module.css';
 export interface WidgetContext {
   /** The host language. */
   locale: string;
+  /**
+   * The words the widget draws or speaks, in the language `locale` names: the product's table for the nearest tag
+   * it has, then the product's own `en` words, then the built-in English, key by key. A custom widget with words of
+   * its own resolves them from its own table with `textsOf` instead.
+   */
+  texts: WidgetTexts;
   /**
    * The element kit overlays (Dialog, Tooltip, Select, Popover, DropdownMenu)
    * open in, carrying the kit theme scope and the language. Without a host
@@ -85,7 +94,7 @@ class Store<T> {
  * Contains a widget that throws while drawing: its area shows the widget's own cannot-be-shown state and the
  * cell frame stays (widget contract FEATURE, widget-author obligations). A new payload draws again.
  */
-class DrawingBoundary extends Component<{ payload: unknown; children: ReactNode }, { failed: string | null; payload?: unknown }> {
+class DrawingBoundary extends Component<{ payload: unknown; texts: WidgetTexts; children: ReactNode }, { failed: string | null; payload?: unknown }> {
   state: { failed: string | null; payload?: unknown } = { failed: null };
   // The text is taken once, safely: any thrown value, undefined or one whose toString throws, still shows the state.
   static getDerivedStateFromError(failed: unknown) {
@@ -101,7 +110,7 @@ class DrawingBoundary extends Component<{ payload: unknown; children: ReactNode 
     return props.payload === state.payload ? null : { failed: null, payload: props.payload };
   }
   render() {
-    if (this.state.failed !== null) return <WidgetCannotBeShown texts={DEFAULT_WIDGET_TEXTS} problem={`drawing failed: ${this.state.failed}`} />;
+    if (this.state.failed !== null) return <WidgetCannotBeShown texts={this.props.texts} problem={`drawing failed: ${this.state.failed}`} />;
     return this.props.children;
   }
 }
@@ -154,6 +163,7 @@ function WidgetHost({
   payload,
   theme,
   language,
+  widgetTexts,
   overlayContainer,
   styled,
   render,
@@ -164,6 +174,7 @@ function WidgetHost({
   payload: Store<RenderWidgetPayload | undefined>;
   theme: Store<string | undefined>;
   language: Store<string | undefined>;
+  widgetTexts: Store<WidgetTextsByLanguage>;
   overlayContainer: Store<HTMLElement | null>;
   styled: Element | ShadowRoot;
   render: WidgetRenderer;
@@ -175,6 +186,9 @@ function WidgetHost({
   const current = useSyncExternalStore(payload.subscribe, payload.get);
   const scope = kitScopeOf(useSyncExternalStore(theme.subscribe, theme.get));
   const locale = intlLocaleOf(useSyncExternalStore(language.subscribe, language.get));
+  // The words follow the language and the product's table: a new one of either resolves a new object (the same
+  // language and table resolve the same one) and draws the same payload again, with no request and no new payload.
+  const texts = resolveTexts(locale, useSyncExternalStore(widgetTexts.subscribe, widgetTexts.get), DEFAULT_WIDGET_TEXTS);
   const overlayRoot = useOverlayRoot(useSyncExternalStore(overlayContainer.subscribe, overlayContainer.get), styled);
   const [overlays, setOverlays] = useState<HTMLElement | null>(null);
   // Kit overlays open in this layer, in the theme scope and the language. Each overlay gets it as an explicit
@@ -210,8 +224,8 @@ function WidgetHost({
   return (
     <div data-theme={scope} lang={locale} className={styles.widgetRoot}>
       {current ? (
-        <DrawingBoundary payload={current}>
-          <Drawn render={render} payload={current} context={{ locale, container: overlays, pickMark }} />
+        <DrawingBoundary payload={current} texts={texts}>
+          <Drawn render={render} payload={current} context={{ locale, texts, container: overlays, pickMark }} />
         </DrawingBoundary>
       ) : null}
       {overlayRoot ? createPortal(layer, overlayRoot) : layer}
@@ -224,6 +238,9 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   const payload = new Store<RenderWidgetPayload | undefined>(undefined);
   const theme = new Store<string | undefined>(undefined);
   const language = new Store<string | undefined>(undefined);
+  // The product's words by language tag, beside the stores for the theme and the language. Empty until a table is
+  // published into it, so every widget speaks the built-in English.
+  const widgetTexts = new Store<WidgetTextsByLanguage>({});
   const overlayContainer = new Store<HTMLElement | null>(null);
   // The generated extension id the runtime hands at mount, or undefined when the mount carries none: a `pick_mark`
   // payload names it as the sender.
@@ -274,7 +291,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       mounted = token;
       root = createRoot(container);
       root.render(
-        <WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} live={() => mounted === token} />,
+        <WidgetHost payload={payload} theme={theme} language={language} widgetTexts={widgetTexts} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} live={() => mounted === token} />,
       );
     },
     unmount() {

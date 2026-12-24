@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MetricCard } from './cards/MetricCard';
 import type { WidgetRenderer } from './lifecycle';
 import { ACTIVITY_FEED_SAMPLE, PROGRESS_LIST_CARD_SAMPLE, RANKED_LIST_CARD_SAMPLE } from './samples';
-import type { WidgetTexts } from './states';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
 
 /*
  * The host-set empty text: every data widget bundle, drawn through its own renderer, shows the payload's
@@ -52,7 +52,7 @@ describe('the host-set empty text', () => {
 
   it.each(dataWidgetBundles)('of %s shows the payload empty_text in place of its own text, its own text without one or with one of nothing visible', (bundle) => {
     const draw = drawOf(bundle);
-    const context = { locale: 'en', container: null };
+    const context = { locale: 'en', texts: DEFAULT_WIDGET_TEXTS, container: null };
     const first = render(<>{draw({ ...EMPTY[bundle], empty_text: TEXT } as never, context)}</>);
     expect(screen.getByText(TEXT)).toBeTruthy();
     expect(screen.queryByText('No data to show')).toBeNull();
@@ -179,7 +179,7 @@ describe('a null metric with null_value dash', () => {
 
     it.each(dataWidgetBundles)('of %s is as wide as its cell', (bundle) => {
       const draw = drawOf(bundle);
-      const context = { locale: 'en', container: null };
+      const context = { locale: 'en', texts: DEFAULT_WIDGET_TEXTS, container: null };
       const { container } = render(<>{draw({ ...EMPTY[bundle] } as never, context)}</>);
       // The empty box itself, not the widget root: a treemap with no value above 0 keeps its data view, so its empty
       // state stands inside the chart the shell draws rather than at the root of the widget.
