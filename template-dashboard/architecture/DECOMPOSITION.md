@@ -194,7 +194,7 @@ Each feature is delivered as a single phase; no sub-decomposition is needed at t
   - The abstract `data_widget` (required `data`, `data_type` trait); an abstract data_widget between the base and every data-taking type.
   - The abstract widget-data base.
   - The `render_widget` action type; the widget renders one action, including its own empty state.
-  - The `widgets` domain instance and its extension type; the domain's theme and language shared properties are FrontX's, referenced by id.
+  - The `widgets` domain instance and its extension type; the domain's theme and language shared properties are FrontX's, referenced by id, and its overlay container and widget texts shared properties are the template's own.
   - The manifest of each widget bundle, one per widget type.
   - The id rules: the generated-extension id rule, the stamped-data id rule, and the UUIDv5 namespace constant they share.
   - The entry declaration (a plain FrontX `entry_mf` instance: `requiredProperties`, `actions`, `domainActions`; the bundle's manifest binds the entry through its `exposes` record).

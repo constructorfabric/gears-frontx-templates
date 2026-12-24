@@ -45,7 +45,7 @@ FrontX isolates every widget instance: each evaluates its own copy of its code (
 * A theme switch must restyle every chart without a request and without code that rebuilds a theme.
 * The library must cover cartesian charts (bar, line, area, scatter, with a secondary axis and stacking) and pie charts.
 * Download and evaluation cost must be understood under per-instance isolation.
-* Charts must meet the accessibility requirement (`cpt-frontx-dashboard-fr-accessibility`): an accessible name (the widget's own default is English, gears-frontx-templates#105), a text alternative of the delivered values, and colour never the only signal.
+* Charts must meet the accessibility requirement (`cpt-frontx-dashboard-fr-accessibility`): an accessible name (the widget's own default, from the product's widget texts when it gives words for the language), a text alternative of the delivered values, and colour never the only signal.
 
 ## Considered Options
 
@@ -65,7 +65,7 @@ Chosen option: "The ui-kit chart component on Recharts", because it is the chart
 
 **Size and cost.** Recharts and ui-kit are listed in the manifest's `shared` array, so each is a shared dependency. Under the counting rule of the DESIGN, the budget measures transferred gzipped bytes on a cold load of the reference dashboard. Each widget entry counts only its own code against the per-widget figure. Shared dependencies are counted once, in an uncapped page total: their source text is fetched once only when every template widget publishes the same `contentHash` for it (FrontX ADR-0034), with realm-wide reach (FrontX ADR-0035). That reuse does not lower the evaluation cost: each chart instance evaluates its own copy (FrontX ADR-0011), and that cost counts against the initial-render budget. The figures of the DESIGN are provisional and confirmed by measurement.
 
-**Accessibility.** Each chart has an accessible name (the cell's title, which the root sends in the payload; without one, the widget's own English default "Chart", gears-frontx-templates#105) and a text alternative of the delivered values, rendered as visually hidden text next to the chart. Every series is named in the tooltip and, unless the author hides the legend with `legend_position` `none`, in the legend; every slice is named with its value in the tooltip and the legend; the text alternative names them all in any case. So colour is never the only signal (`cpt-frontx-dashboard-fr-accessibility`). The widget catalog states these rules per chart type.
+**Accessibility.** Each chart has an accessible name (the cell's title, which the root sends in the payload; without one, the widget's own default name "Chart", from the product's widget texts when it gives words for the language, with the built-in English behind them) and a text alternative of the delivered values, rendered as visually hidden text next to the chart. Every series is named in the tooltip and, unless the author hides the legend with `legend_position` `none`, in the legend; every slice is named with its value in the tooltip and the legend; the text alternative names them all in any case. So colour is never the only signal (`cpt-frontx-dashboard-fr-accessibility`). The widget catalog states these rules per chart type.
 
 ### Consequences
 
