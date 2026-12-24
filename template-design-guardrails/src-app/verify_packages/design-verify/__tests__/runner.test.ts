@@ -1359,7 +1359,12 @@ describe('sweepState', () => {
 // with a token in it included. The shown form of a selector carries the mark a
 // route's label carries (`mark` below) in place of what was cut.
 describe('shownSelector', () => {
-  const mark = (cut: string) => ` [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
+  /** The mark of the removed pieces: the byte 0xff, which no UTF-8 text holds, parts them. */
+  const mark = (...pieces: string[]) => {
+    const hash = createHash('sha256');
+    pieces.forEach((piece, i) => (i === 0 ? hash : hash.update(Buffer.from([0xff]))).update(piece));
+    return ` [${hash.digest('hex').slice(0, 8)}]`;
+  };
   /** selector, its shown form. */
   const CUTS: Array<[string, string]> = [
     ['a[href="/reset?token=MADEUP"]', `a[href="/reset${mark('?token=MADEUP')}"]`],
@@ -1389,12 +1394,14 @@ describe('shownSelector', () => {
     ),
     ['a[href="https:/MADEUP@h/"]', `a[href="https:/h/${mark('MADEUP@')}"]`],
     ['a[href="https:/:MADEUP@h/"]', `a[href="https:/h/${mark(':MADEUP@')}"]`],
+    // An `@` in the path behind it is no part of the login.
+    ['a[href="https:/u:MADEUP@h/@name"]', `a[href="https:/h/@name${mark('u:MADEUP@')}"]`],
     // axe writes the end of an address with `$=`, its scheme and `//` gone.
     ['a[href$="u:MADEUP@host"]', `a[href$="host${mark('u:MADEUP@')}"]`],
     ['a[href$="MADEUP@host/"]', `a[href$="host/${mark('MADEUP@')}"]`],
     ['[data-href$="u:MADEUP@h/"]', `[data-href$="h/${mark('u:MADEUP@')}"]`],
     ['img[src$="u:MADEUP@w@host/x"]', `img[src$="host/x${mark('u:MADEUP@w@')}"]`],
-    ['a[href$="u:MADEUP@host#main"]', `a[href$="host${mark('u:MADEUP@#main')}"]`],
+    ['a[href$="u:MADEUP@host#main"]', `a[href$="host${mark('u:MADEUP@', '#main')}"]`],
     ['a[href$="@MADEUP@host"]', `a[href$="host${mark('@MADEUP@')}"]`],
     ['a[href$="u:MADEUP@2x.example/"]', `a[href$="2x.example/${mark('u:MADEUP@')}"]`],
     ['a[href$="MADEUP@2x.png/"]', `a[href$="2x.png/${mark('MADEUP@')}"]`],
@@ -1411,10 +1418,14 @@ describe('shownSelector', () => {
     ['a[href="u:pw@host#main"]', `a[href="u:pw@host${mark('#main')}"]`],
     ['a[href="mailto:me@h.co?subject=MADEUP"]', `a[href="mailto:me@h.co${mark('?subject=MADEUP')}"]`],
     ['img[src="logo@2x.png?token=MADEUP"]', `img[src="logo@2x.png${mark('?token=MADEUP')}"]`],
+    // In a scheme `new URL()` does not know a `\` is part of the login, and the
+    // tab between the slashes is dropped.
+    ['[data-url="foo:/\\9 /u:MADE\\\\UP@h/"]', `[data-url="foo:/\\9 /h/${mark('u:MADE\\UP@')}"]`],
+    ['[data-url="foo:/\\9 /u@MADE\\\\UP@h/"]', `[data-url="foo:/\\9 /h/${mark('u@MADE\\UP@')}"]`],
     // One value makes one mark, of the login and the query together.
-    ['a[href="https://u:MADEUP@h/x?t=MADEUP"]', `a[href="https://h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
-    ['a[href="https:/u:MADEUP@h/x?t=MADEUP"]', `a[href="https:/h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
-    ['a[href="https://u@/x:MADEUP@y/"]', `a[href="https:///y/${mark('u@x:MADEUP@')}"]`],
+    ['a[href="https://u:MADEUP@h/x?t=MADEUP"]', `a[href="https://h/x${mark('u:MADEUP@', '?t=MADEUP')}"]`],
+    ['a[href="https:/u:MADEUP@h/x?t=MADEUP"]', `a[href="https:/h/x${mark('u:MADEUP@', '?t=MADEUP')}"]`],
+    ['a[href="https://u@/x:MADEUP@y/"]', `a[href="https:///y/${mark('u@', 'x:MADEUP@')}"]`],
     // Everything outside the value stays byte for byte.
     ['a[href="/x?t=MADEUP"] > span', `a[href="/x${mark('?t=MADEUP')}"] > span`],
     ['a[href="/x?t=MADEUP" i]:nth-child(2)', `a[href="/x${mark('?t=MADEUP')}" i]:nth-child(2)`],
@@ -1498,9 +1509,20 @@ describe('shownSelector', () => {
       ['a[href="https://u:1@h/"]', 'a[href="https://u:2@h/"]'],
       ['a[href$="u:1@h/"]', 'a[href$="u:2@h/"]'],
       ['a[href="/x?t=1', 'a[href="/x?t=1"]'],
+      // Two removed pieces, and one that reads like the two in a row.
+      ['button[data-x="//a@h //b@h"]', 'button[data-x="//a@b@h //h"]'],
+      // Whatever character stands between them in the one.
+      ...['\\0 ', '\\a ', '\\1f ', ' ', ',', '\u00ff', '\ufffd', '\\10ffff '].map((character) => [
+        'a[href="//a@h//b@h/"]',
+        `a[href="//a@${character}b@h//h/"]`,
+      ]),
     ]) {
       expect(shownSelector(one)).not.toBe(shownSelector(other));
     }
+  });
+
+  it('keeps the mark of a value that lost one piece', () => {
+    expect(shownSelector('form[action="/f?token=x"]')).toBe('form[action="/f [23af5e1e]"]');
   });
 
   // React rolls its ids between two runs; the finding stays the same one.
@@ -1514,6 +1536,8 @@ describe('shownSelector', () => {
       ['a[href="/_r_1_?t=1"]', 'a[href="/_r_2_?t=1"]'],
       ['a[href$="#_r_1_"]', 'a[href$="#_r_2_"]'],
       ['a[href="/x _r_1_', 'a[href="/x _r_2_'],
+      // The id starts a piece of its own, behind one that ends in a letter.
+      ['[title="/x?a\\a _r_1_=2&b=3"]', '[title="/x?a\\a _r_2_=2&b=3"]'],
     ]) {
       expect(key(before)).toBe(key(after));
     }
@@ -1539,6 +1563,7 @@ describe('shownSelector', () => {
       `[href="${'//a@/'.repeat(n)}"]`,
       `[href="https:${'/'.repeat(n)}u:p@h/"]`,
       `[href="https:/${'\\9 '.repeat(n)}u@h/"]`,
+      `[data-url="foo:/${'\\9 '.repeat(n)}/u:p\\\\w@h/"]`,
       `[href$="${'@2'.repeat(n)}"]`,
       `[href$="a@${'2'.repeat(n)}"]`,
       `[title="${'?'.repeat(n)}"]`,

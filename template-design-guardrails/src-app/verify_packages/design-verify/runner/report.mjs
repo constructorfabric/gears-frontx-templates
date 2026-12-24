@@ -340,8 +340,8 @@ const ADDRESS_ATTRIBUTE = /href|src|url|uri|^(?:action|formaction|poster|cite|da
  * selector would name it. A bare `#` has nothing behind it to hide.
  */
 const IN_PAGE_NAME = /^#[\p{L}\p{N}_.:-]*$/u;
-/** The login of an address `new URL()` reads one in: up to the last `@` before the path, whatever slashes stand before it. */
-const READ_LOGIN = /^([\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*)([^\\/]*@)/i;
+/** What can stand before the login of an address: its scheme and any slashes. */
+const BEFORE_LOGIN = /^[\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*/i;
 /**
  * The end of an address whose `@` ends no login: a mail address, a name that
  * starts with its `@` (`@scope/x`), or a picture for a dense screen
@@ -349,6 +349,9 @@ const READ_LOGIN = /^([\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*)([^\\/]*@
  */
 const NO_LOGIN_END =
   /^(?:mailto:|@[^@/]*(?:\/|$)|[^/]*@\d+(?:\.\d+)?x\.(?:apng|avif|bmp|gif|ico|jpe?g|jxl|png|svg|webp)(?: \[[0-9a-f]{8}\])*$)/i;
+
+/** Parts the removed pieces in a digest: a piece can hold any character, but no text in UTF-8 holds this byte. */
+const PIECE_SEPARATOR = Buffer.from([0xff]);
 
 /** The text of a quoted value; axe writes `"`, `\` and control characters escaped. @param {string} value */
 const unescaped = (value) =>
@@ -359,6 +362,40 @@ const unescaped = (value) =>
 /** The text as axe writes it into a quoted value. @param {string} text */
 const escaped = (text) =>
   text.replace(/["\\]/g, '\\$&').replace(/[^ -~\u0080-\uffff]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `);
+
+/**
+ * Whether `new URL()` reads a login in the address. A base makes one without a
+ * scheme readable (`///user:password@h/`).
+ *
+ * @param {string} address
+ */
+function hasReadLogin(address) {
+  const base = URL.canParse(address) ? undefined : 'http://h/';
+  if (!URL.canParse(address, base)) return false;
+  const { username, password } = new URL(address, base);
+  return username !== '' || password !== '';
+}
+
+/**
+ * The address without the login `new URL()` reads in it, whatever slashes stand
+ * before it: up to the last `@` before the path. Where a `\` ends no host (a
+ * scheme `new URL()` does not know) a login can still be read behind that cut;
+ * then everything up to the last `@` of the address goes instead.
+ *
+ * @param {string} address
+ * @param {string[]} removed receives the login that was removed
+ * @returns {string}
+ */
+function withoutReadLogin(address, removed) {
+  if (!hasReadLogin(address)) return address;
+  const [start] = BEFORE_LOGIN.exec(address) ?? [''];
+  const rest = address.slice(start.length);
+  const [host] = rest.split(/[\\/]/, 1);
+  let end = host.lastIndexOf('@') + 1;
+  if (hasReadLogin(start + rest.slice(end))) end = rest.lastIndexOf('@') + 1;
+  removed.push(rest.slice(0, end));
+  return start + rest.slice(end);
+}
 
 /**
  * The value of an address attribute without its logins and without everything
@@ -376,18 +413,10 @@ const escaped = (text) =>
 function cutAddress(value, isEnd, removed) {
   if (IN_PAGE_NAME.test(value)) return value;
   const [head] = value.split(/[?#]/, 1);
-  let kept = isEnd && !NO_LOGIN_END.test(head) ? withoutLogins(`//${head}`, removed).slice(2) : withoutLogins(head, removed);
-  // A base makes an address without a scheme readable (`///user:password@h/`).
-  const base = URL.canParse(kept) ? undefined : 'http://h/';
-  const url = URL.canParse(kept, base) ? new URL(kept, base) : undefined;
-  if (url?.username || url?.password) {
-    kept = kept.replace(READ_LOGIN, (_, start, login) => {
-      removed.push(login);
-      return start;
-    });
-  }
+  const kept = isEnd && !NO_LOGIN_END.test(head) ? withoutLogins(`//${head}`, removed).slice(2) : withoutLogins(head, removed);
+  const shown = withoutReadLogin(kept, removed);
   removed.push(value.slice(head.length));
-  return kept;
+  return shown;
 }
 
 /**
@@ -405,9 +434,14 @@ function shownValue(name, value, closed) {
   if (!closed) removed.push(value);
   else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), name.endsWith('$'), removed);
   else kept = cutAddresses(unescaped(value), '', removed);
-  const cut = removed.join('');
-  if (cut === '') return value;
-  return escaped(kept) + cutMark(cut.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER)) + (closed ? '' : '"');
+  const pieces = removed.filter((piece) => piece !== '');
+  if (pieces.length === 0) return value;
+  // Piece by piece: an id is told by the character before it, which is not the end of another piece.
+  const digested = pieces.flatMap((piece) => [
+    PIECE_SEPARATOR,
+    Buffer.from(piece.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER)),
+  ]);
+  return escaped(kept) + cutMark(Buffer.concat(digested.slice(1))) + (closed ? '' : '"');
 }
 
 /**

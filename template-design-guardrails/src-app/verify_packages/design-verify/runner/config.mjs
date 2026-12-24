@@ -331,11 +331,12 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
 /** A screen name of the router's grammar. */
 const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
 /**
- * The mark of a cut: the first 8 hex digits of the SHA-256 of the exact text
- * the cut took away. It holds no value, but a short guessable value can be
- * confirmed against it.
+ * The mark of a cut: the first 8 hex digits of the SHA-256 of the text the cut
+ * took away. A route gives the exact text; a selector gives it with its
+ * generated ids replaced and its pieces parted (runner/report.mjs). The mark
+ * holds no value, but a short guessable value can be confirmed against it.
  *
- * @param {string} cut
+ * @param {string | Uint8Array} cut
  * @returns {string}
  */
 export const cutMark = (cut) => ` [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
