@@ -7,6 +7,8 @@ import { useEffect, useRef } from 'react';
 
 import { formatValue } from './format';
 import { createWidgetLifecycle } from './lifecycle';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
+import { textsOf } from './texts';
 
 // The vitest config processes CSS modules only, so the kit's theme.css reaches the widget as an empty
 // string here (a built widget bundle inlines the real file). The fixture keeps the :root input the
@@ -604,6 +606,76 @@ describe('kit overlays with a host overlay container', () => {
     await send({ render: {} });
     expect(popupOf(shadow)).toBeTruthy();
     expect(outside.childElementCount).toBe(0);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+});
+
+describe('the texts the lifecycle hands the widget', () => {
+  /** A widget with words of its own by language, as a custom widget resolves them, and a count of its mounts. */
+  function OwnWords({ locale }: { locale: string }) {
+    useEffect(() => void (mounts += 1), []);
+    const own = textsOf(locale, { de: { empty: 'Keine Daten vorhanden' } }, DEFAULT_WIDGET_TEXTS);
+    return <output>{own.empty}</output>;
+  }
+  let mounts = 0;
+
+  it('draws the same payload again in the new language when the language changes after the mount, with no new render_widget and no remount', async () => {
+    mounts = 0;
+    const draws: { payload: unknown; locale: string; texts: WidgetTexts }[] = [];
+    const lifecycle = createWidgetLifecycle((payload, { locale, texts }) => {
+      draws.push({ payload, locale, texts });
+      return <OwnWords locale={locale} />;
+    });
+    const { shadow } = mountPoint();
+    const { child, send, change } = bridge({ [LANGUAGE_PROPERTY_ID]: 'en' });
+    await act(async () => lifecycle.mount(shadow, child));
+    await send({ render: {} });
+    expect(shadow.querySelector('output')?.textContent).toBe('No data to show');
+    expect(mounts).toBe(1);
+    const drawn = draws.length;
+    await change(LANGUAGE_PROPERTY_ID, 'de-CH');
+    expect(shadow.querySelector('output')?.textContent).toBe('Keine Daten vorhanden');
+    expect(shadow.querySelector('[lang]')?.getAttribute('lang')).toBe('de-CH');
+    expect(draws.length).toBe(drawn + 1);
+    // The same payload is drawn again: no request and no new render_widget stands behind the new words.
+    expect(draws.at(-1)!.payload).toBe(draws[0].payload);
+    // The widget is not remounted either, so what a widget keeps (sort, page) stays.
+    expect(mounts).toBe(1);
+    await change(LANGUAGE_PROPERTY_ID, 'en');
+    expect(shadow.querySelector('output')?.textContent).toBe('No data to show');
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('keeps the identity of the texts over a redraw that changes neither the language nor the table', async () => {
+    mounts = 0;
+    const texts: WidgetTexts[] = [];
+    const lifecycle = createWidgetLifecycle((_payload, { texts: words }) => {
+      texts.push(words);
+      return <OwnWords locale="en" />;
+    });
+    const { shadow } = mountPoint();
+    const { child, send, change } = bridge({ [THEME_PROPERTY_ID]: 'light', [LANGUAGE_PROPERTY_ID]: 'en' });
+    await act(async () => lifecycle.mount(shadow, child));
+    await send({ render: {} });
+    await change(THEME_PROPERTY_ID, 'dark');
+    expect(texts.length).toBe(2);
+    expect(texts[1]).toBe(texts[0]);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('gives the widget English for a language no table names', async () => {
+    const seen: WidgetTexts[] = [];
+    const lifecycle = createWidgetLifecycle((_payload, { texts }) => {
+      seen.push(texts);
+      return <output>{texts.empty}</output>;
+    });
+    const { shadow } = mountPoint();
+    const { child, send } = bridge({ [LANGUAGE_PROPERTY_ID]: 'pt_BR' });
+    await act(async () => lifecycle.mount(shadow, child));
+    await send({ render: {} });
+    expect(seen.at(-1)!.empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+    expect(shadow.querySelector('output')?.textContent).toBe('No data to show');
+    expect(shadow.querySelector('[lang]')?.getAttribute('lang')).toBe('en');
     await act(async () => lifecycle.unmount(shadow));
   });
 });

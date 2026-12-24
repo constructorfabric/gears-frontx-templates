@@ -1,0 +1,282 @@
+import { describe, expect, it } from 'vitest';
+
+import { DEFAULT_WIDGET_TEXTS, type WidgetTextsPart } from './states';
+import { chainOf, resolveTexts, textsOf } from './texts';
+
+/*
+ * The word resolver: which table a language reads, in which order, and what falls through. Every row of the
+ * language table in the contract's section on reading the language is a case below.
+ */
+
+/** A table whose every entry names itself, so the winner is read off the word. */
+const named = (...tags: string[]) => Object.fromEntries(tags.map((tag) => [tag, { empty: tag }]));
+
+describe('the language a table is read by', () => {
+  it.each([
+    ['de-CH', 'de-CH'],
+    ['de-ch', 'de-CH'],
+    ['zh-Hant-TW', 'zh-Hant-TW'],
+    ['zh-TW', 'zh-TW'],
+    ['zh-HK', 'zh-HK'],
+    ['zh-CN', 'zh-CN'],
+    ['pt-BR', 'pt-BR'],
+    ['iw', 'he'],
+    ['tlh', 'tlh'],
+  ])('%s reads the table of %s first', (locale, tag) => {
+    expect(resolveTexts(locale, named(tag, 'en'), DEFAULT_WIDGET_TEXTS).empty).toBe(tag);
+  });
+
+  it.each([
+    ['de-CH', ['de-CH', 'de-Latn', 'de']],
+    ['zh-Hant-TW', ['zh-Hant-TW', 'zh-Hant']],
+    ['zh-TW', ['zh-TW', 'zh-Hant']],
+    ['zh-HK', ['zh-HK', 'zh-Hant']],
+    ['zh-CN', ['zh-CN', 'zh-Hans', 'zh']],
+    ['pt-BR', ['pt-BR', 'pt-Latn', 'pt']],
+    ['en', ['en', 'en-Latn']],
+  ])('%s falls through %s', (locale, chain) => {
+    expect(chainOf(locale)).toEqual(chain);
+  });
+
+  it('falls from de-CH over its script form to de', () => {
+    expect(resolveTexts('de-CH', named('de'), DEFAULT_WIDGET_TEXTS).empty).toBe('de');
+    expect(resolveTexts('de-CH', named('de-Latn'), DEFAULT_WIDGET_TEXTS).empty).toBe('de-Latn');
+  });
+
+  it.each([
+    ['zh-Hant-TW', 'zh-Hant'],
+    ['zh-TW', 'zh-Hant'],
+    ['zh-HK', 'zh-Hant'],
+  ])('%s falls to its script %s', (locale, tag) => {
+    expect(resolveTexts(locale, named(tag), DEFAULT_WIDGET_TEXTS).empty).toBe(tag);
+  });
+
+  it.each([
+    ['zh-Hant-TW'],
+    ['zh-TW'],
+    ['zh-HK'],
+  ])('%s never falls to the bare language: a language in a script that is not its usual one does not read zh', (locale) => {
+    expect(resolveTexts(locale, named('zh'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+  });
+
+  it('falls from zh-CN over its script form to zh', () => {
+    expect(resolveTexts('zh-CN', named('zh'), DEFAULT_WIDGET_TEXTS).empty).toBe('zh');
+    expect(resolveTexts('zh-CN', named('zh-Hans'), DEFAULT_WIDGET_TEXTS).empty).toBe('zh-Hans');
+  });
+
+  it('falls from pt-BR over its script form to pt', () => {
+    expect(resolveTexts('pt-BR', named('pt'), DEFAULT_WIDGET_TEXTS).empty).toBe('pt');
+    expect(resolveTexts('pt-BR', named('pt-Latn'), DEFAULT_WIDGET_TEXTS).empty).toBe('pt-Latn');
+  });
+
+  it.each([
+    ['pt_BR'],
+    ['not a tag'],
+    ['x-klingon'],
+    [''],
+  ])('%s is no language tag and reads English', (locale) => {
+    expect(resolveTexts(locale, named('pt-BR', 'de'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+  });
+
+  it('reads a language Intl has no data for, and English when no table has it', () => {
+    expect(resolveTexts('german', named('german'), DEFAULT_WIDGET_TEXTS).empty).toBe('german');
+    expect(resolveTexts('german', named('de'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+    expect(resolveTexts('tlh', named('tlh'), DEFAULT_WIDGET_TEXTS).empty).toBe('tlh');
+  });
+
+  it('reads a script that is not the usual one without falling to the bare language', () => {
+    expect(resolveTexts('sr-Latn', named('sr-Latn', 'sr'), DEFAULT_WIDGET_TEXTS).empty).toBe('sr-Latn');
+    expect(resolveTexts('sr-Latn', named('sr'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+    expect(resolveTexts('sr', named('sr'), DEFAULT_WIDGET_TEXTS).empty).toBe('sr');
+  });
+});
+
+describe('the order of the tables, key by key', () => {
+  const german: WidgetTextsPart = { empty: 'Leer', cannotBeShown: 'Kaputt' };
+
+  it('takes each key from the nearest table that gives it', () => {
+    const texts = resolveTexts('de-CH', { 'de-CH': german, de: { empty: 'Deutschland' } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('Leer');
+    expect(texts.cannotBeShown).toBe('Kaputt');
+    expect(texts.showData).toBe(DEFAULT_WIDGET_TEXTS.showData);
+  });
+
+  it('falls back to a wider tag of the same table for the keys it misses', () => {
+    const texts = resolveTexts('de-CH', { 'de-CH': { empty: 'Leer' }, de: german }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('Leer');
+    expect(texts.cannotBeShown).toBe('Kaputt');
+  });
+
+  it('takes a key the language has not from the product en words before the built-in English', () => {
+    const texts = resolveTexts('de', { de: { empty: 'Leer' }, en: { cannotBeShown: 'Broken here' } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('Leer');
+    expect(texts.cannotBeShown).toBe('Broken here');
+    expect(texts.showData).toBe(DEFAULT_WIDGET_TEXTS.showData);
+  });
+
+  it('reads the product en words for English, and the built-in only behind them', () => {
+    const texts = resolveTexts('en', { en: { empty: 'Nothing here' } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('Nothing here');
+    expect(texts.cannotBeShown).toBe(DEFAULT_WIDGET_TEXTS.cannotBeShown);
+  });
+
+  it('takes an unknown key of a product table nowhere: only the built-in keys are read', () => {
+    const texts = resolveTexts('de', { de: { noSuchKey: 'x' } as never }, DEFAULT_WIDGET_TEXTS);
+    expect(Object.keys(texts).sort()).toEqual(Object.keys(DEFAULT_WIDGET_TEXTS).sort());
+  });
+});
+
+describe('a word that does not serve', () => {
+  it.each([
+    ['a number', 42],
+    ['null', null],
+    ['an array', ['Leer']],
+    ['an object', {}],
+    ['a blank', '   '],
+    ['an empty one', ''],
+  ] as const)('gives %s nowhere and falls through', (_name, word) => {
+    expect(resolveTexts('de', { de: { empty: word as never }, en: { empty: 'Englisch' } }, DEFAULT_WIDGET_TEXTS).empty).toBe('Englisch');
+    expect(resolveTexts('de', { de: { empty: word as never } }, DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+  });
+
+  it('gives a string where a function is wanted nowhere, and keeps the built-in wording', () => {
+    const texts = resolveTexts('de', { de: { dataOf: 'Daten von' as never } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+  });
+
+  it('lets a long word through: no limit on the length of a text', () => {
+    const long = 'x'.repeat(400);
+    expect(resolveTexts('de', { de: { empty: long } }, DEFAULT_WIDGET_TEXTS).empty).toBe(long);
+    expect(resolveTexts('de', { de: { dataOf: () => long } }, DEFAULT_WIDGET_TEXTS).dataOf('Laeufe')).toBe(long);
+  });
+
+  it('falls to the next table when a function throws, for that call alone', () => {
+    const boom = () => {
+      throw new Error('no');
+    };
+    const texts = resolveTexts('de', { de: { dataOf: boom }, en: { dataOf: (title: string) => `Data of ${title}` } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    const only = resolveTexts('de', { de: { dataOf: boom } }, DEFAULT_WIDGET_TEXTS);
+    expect(only.dataOf('Laeufe')).toBe('Data of Laeufe');
+    expect(only.empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+  });
+
+  it('falls to the next table when a function answers with no string or an empty one', () => {
+    const texts = resolveTexts('de', { de: { dataOf: () => undefined as never }, en: { dataOf: (title: string) => `Data of ${title}` } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    for (const nothing of ['', '   ', 42, null]) {
+      const perCall = resolveTexts('fr', { de: { dataOf: () => nothing as never } }, DEFAULT_WIDGET_TEXTS);
+      expect(perCall.dataOf('Laeufe')).toBe(`Data of Laeufe`);
+    }
+  });
+
+  it('keeps a function that answers well', () => {
+    const texts = resolveTexts('de', { de: { dataOf: (title: string) => `Daten von ${title}` } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Daten von Laeufe');
+  });
+});
+
+describe('the rule for metric.points', () => {
+  const points = (value: string) => `${value} PP`;
+
+  it('gives points for both when one table names points and no pointsSpoken', () => {
+    const texts = resolveTexts('de', { de: { metric: { points } } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.metric.points('2')).toBe('2 PP');
+    expect(texts.metric.pointsSpoken('2')).toBe('2 PP');
+  });
+
+  it('keeps a pointsSpoken the same table gives', () => {
+    const texts = resolveTexts('de', { de: { metric: { points, pointsSpoken: (value: string) => `${value} Prozentpunkte` } } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.metric.points('2')).toBe('2 PP');
+    expect(texts.metric.pointsSpoken('2')).toBe('2 Prozentpunkte');
+  });
+
+  it('applies the rule per table before the merge: de names points only, en names pointsSpoken', () => {
+    const texts = resolveTexts('de', { de: { metric: { points } }, en: { metric: { pointsSpoken: (value: string) => `${value} percentage points` } } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.metric.points('2')).toBe('2 PP');
+    expect(texts.metric.pointsSpoken('2')).toBe('2 PP');
+  });
+
+  it('mixes keys across tables: de gives points, the built-in English still speaks its own form', () => {
+    const texts = resolveTexts('de', { de: { metric: { points } } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.metric.pointsSpoken('2')).toBe('2 PP');
+    expect(texts.metric.reference).toBe(DEFAULT_WIDGET_TEXTS.metric.reference);
+  });
+
+  it('does not apply the rule when the points word itself does not serve', () => {
+    const texts = resolveTexts('de', { de: { metric: { points: '   ' as never } } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.metric.points('2')).toBe('2 pp');
+    expect(texts.metric.pointsSpoken('2')).toBe('2 percentage points');
+  });
+});
+
+describe('two keys that come to one tag', () => {
+  it('lets the first count', () => {
+    const texts = resolveTexts('pt-BR', { 'pt-br': { empty: 'primeira' }, 'pt-BR': { empty: 'segunda' } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('primeira');
+  });
+
+  it('skips a key that is no tag', () => {
+    const texts = resolveTexts('de', { de: { empty: 'Leer' }, pt_BR: { empty: 'x' }, 'not a tag': { empty: 'y' } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.empty).toBe('Leer');
+  });
+
+  it('reads keys of the table the way it reads the language, so pt-br works', () => {
+    expect(resolveTexts('pt-BR', { 'pt-br': { empty: 'primeira' } }, DEFAULT_WIDGET_TEXTS).empty).toBe('primeira');
+    expect(resolveTexts('pt_BR', { 'pt-br': { empty: 'primeira' } }, DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+  });
+});
+
+describe('the identity of the resolved texts', () => {
+  const table = { de: { empty: 'Leer' } };
+
+  it('gives the same object for the same language and table, so a memo on it holds', () => {
+    const first = resolveTexts('de', table, DEFAULT_WIDGET_TEXTS);
+    const second = resolveTexts('de', table, DEFAULT_WIDGET_TEXTS);
+    expect(second).toBe(first);
+  });
+
+  it('gives a new object for a new language or a new table', () => {
+    const first = resolveTexts('de', table, DEFAULT_WIDGET_TEXTS);
+    expect(resolveTexts('fr', table, DEFAULT_WIDGET_TEXTS)).not.toBe(first);
+    expect(resolveTexts('de', { ...table }, DEFAULT_WIDGET_TEXTS)).not.toBe(first);
+  });
+
+  it('gives the same object with no table at all', () => {
+    expect(resolveTexts('de', undefined, DEFAULT_WIDGET_TEXTS)).toBe(resolveTexts('de', undefined, DEFAULT_WIDGET_TEXTS));
+  });
+
+  it('keeps tables apart that carry the same words', () => {
+    const other = { de: { empty: 'Leer' } };
+    expect(resolveTexts('de', other, DEFAULT_WIDGET_TEXTS)).not.toBe(resolveTexts('de', table, DEFAULT_WIDGET_TEXTS));
+  });
+});
+
+describe('textsOf, the own words of a custom widget', () => {
+  it('reads its own table by the nearest tag, and its own English behind it', () => {
+    const english = { breach: 'Breached' };
+    expect(textsOf('de-CH', { de: { breach: 'Verletzt' } }, english).breach).toBe('Verletzt');
+    expect(textsOf('de', { 'de-CH': { breach: 'Verletzt CH' } }, english).breach).toBe('Breached');
+    expect(textsOf('en', { de: { breach: 'Verletzt' } }, english).breach).toBe('Breached');
+    expect(textsOf('pt_BR', { de: { breach: 'Verletzt' } }, english).breach).toBe('Breached');
+  });
+
+  it('carries every key the author gives, and nothing of the built-in table', () => {
+    const own = textsOf('de', { de: { breach: 'Verletzt', of: (share: string) => `${share} von` } }, { breach: 'Breached', of: (share: string) => `${share} of` });
+    expect(own.breach).toBe('Verletzt');
+    expect(own.of('2')).toBe('2 von');
+    expect(Object.keys(own).sort()).toEqual(['breach', 'of']);
+  });
+
+  it('falls through a wrong kind, a blank and a throwing function to its own English', () => {
+    const own = textsOf('de', { de: { breach: 42 as never, of: () => '' } }, { breach: 'Breached', of: (share: string) => `${share} of` });
+    expect(own.breach).toBe('Breached');
+    expect(own.of('2')).toBe('2 of');
+  });
+
+  it('gives the same object for the same language and table', () => {
+    const table = { de: { breach: 'Verletzt' } };
+    const english = { breach: 'Breached' };
+    expect(textsOf('de', table, english)).toBe(textsOf('de', table, english));
+  });
+});

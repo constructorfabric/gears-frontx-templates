@@ -260,6 +260,129 @@ export function intlLocaleOf(locale: string | undefined): string {
   }
 }
 
+/*
+ * The words a widget draws or speaks, in the language the widget's `locale` names. The words land in
+ * `WidgetContext.texts`: the resolver takes them from the product's table for the nearest language tag it has
+ * (`de-CH`, then its script form, then `de`), then from the product's own `en` words, then from this built-in
+ * English, one key at a time, so a table with one word changes one word.
+ */
+export interface WidgetTexts {
+  empty: string;
+  cannotBeShown: string;
+  showData: string;
+  showChart: string;
+  dataOf: (title: string) => string;
+  /** The accessible names of the grid's row colour meanings. */
+  rowMeaning: Record<'success' | 'warning' | 'error' | 'info', string>;
+  /** The accessible name of a chart or a grid when the cell gives none. */
+  chart: string;
+  table: string;
+  /**
+   * The column headings of a chart's text alternative and data view where the configuration names none: the series
+   * of a scatter point, the x and y of a point when the axis has no label, and the label and value of a pie slice.
+   */
+  columns: Record<'series' | 'x' | 'y' | 'label' | 'value' | 'size', string>;
+  /** The accessible names of the metric_card trend icon: an increase, a decrease, no change. */
+  trend: Record<'up' | 'down' | 'flat', string>;
+  /** The default headings of a ranked_list_card's two value columns, when the render names neither. */
+  ranked: { value: string; secondary: string };
+  /**
+   * A progress_list_card bar: the phrase between its current and target value, built from both as written (a
+   * language may put the word anywhere between them, or inflect it), the name of a goal when the render gives
+   * none, and the note on a goal outside the bar, whose mark stands at the bar's nearer end.
+   */
+  progress: { reached: (current: string, target: string) => string; goal: string; goalOutside: string };
+  /**
+   * A radial_progress ring: its accessible name, the phrase between its current and target value, built from both
+   * as written, the name of a goal when the render gives none, the note on a current value above the target, and
+   * the note on a goal outside the ring, whose tick stands at the ring's nearer end.
+   */
+  radial: { name: string; reached: (current: string, target: string) => string; goal: string; overTarget: string; goalOutside: string };
+  /**
+   * A metric_card reference: its name when the render gives none, and the accessible name of its difference. With
+   * `reference_display` `change`, a change of a percent value in percentage points: `points` as shown (the number
+   * comes formatted and signed), and `pointsSpoken` as a screen reader says it. A table that gives `points` and no
+   * `pointsSpoken` gives its `points` for both, so the two never mix languages.
+   */
+  metric: {
+    reference: string;
+    difference: (reference: string) => string;
+    points: (points: string) => string;
+    pointsSpoken: (points: string) => string;
+  };
+  /** The pie_chart total, in the text alternative when the render gives no centre caption. */
+  pie: { total: string };
+  /**
+   * A funnel_chart: the heading of the conversion column in its text alternative and data view, and the phrase
+   * after a stage's conversion in its tooltip, built from the conversion as written.
+   */
+  funnel: { conversion: string; ofPrevious: (share: string) => string };
+  /** A radar_chart: the heading of the axis column in its text alternative and data view. */
+  radar: { axis: string };
+  /**
+   * A treemap_chart: the headings of the group column and (with show_share) the share column in its text alternative
+   * and data view, the name of the group the items without one go under, the phrase after a tile's share in its
+   * tooltip, built from the share as written, and the note on the items below 0 the treemap draws no tile for. The
+   * note takes the raw count and the count as written, so the wording picks its plural form by the raw count.
+   */
+  treemap: { group: string; share: string; other: string; ofTotal: (share: string) => string; belowZero: (count: number, shown: string) => string };
+  /**
+   * A waterfall_chart: the headings of the change and running total columns in its text alternative and data view,
+   * and the names of its three bar tones in its legend, an increase, a decrease and a total.
+   */
+  waterfall: { change: string; running: string; increase: string; decrease: string; total: string };
+  /**
+   * An activity_feed: the accessible name of its list when the cell gives none, the Show more button that reveals the
+   * next page of items, and the name of each shared tone an item's mark stands for, which the row writes in text so the
+   * tone never rides on colour alone. A toned markdown_card reads the same tone names before its body.
+   */
+  feed: { name: string; showMore: string; tone: Record<'neutral' | 'success' | 'warning' | 'danger' | 'info', string> };
+  /** The accessible note of a link that opens in a new tab. */
+  link: { newTab: string };
+  /**
+   * The grid: the name of its search box, and its name when the rows are only part of the full result; the text
+   * shown when a search keeps no row; the note that the rows are only part of the full result, with the row count
+   * shown and the full one as written and both again as raw numbers, so the wording picks its plural form by the
+   * raw ones; and the text alternative of a sparkline cell, which names its first, last, lowest and highest values.
+   * Every formatted number comes already written in the widget's language. The last five keys are the words of the
+   * kit's DataGrid the two grids hand over as their `messages`: the name of every sortable header button, the two
+   * names of the row toggle of a data view, and the two lines of a failed load.
+   */
+  grid: {
+    search: string;
+    searchPartial: string;
+    noMatch: string;
+    partial: (rows: { shown: string; total: string; shownCount: number; totalCount: number }) => string;
+    sparkline: (values: { first: string; last: string; min: string; max: string }) => string;
+    changeSorting: (column: string) => string;
+    expandRow: string;
+    collapseRow: string;
+    loadError: string;
+    loadErrorBody: string;
+  };
+  /**
+   * The words of the kit's pager: its accessible name alone and with the grid's name, the name of the page size
+   * picker, the spoken name of a page button, and the position line with and without the row count, which take the
+   * raw numbers so the wording picks its plural form. There are no keys for the previous and next buttons: the
+   * visible "Previous" and "Next" of the kit's pager cannot be replaced, and their spoken names must hold the
+   * visible ones, so both stay the kit's English.
+   */
+  pager: {
+    name: string;
+    nameFor: (grid: string) => string;
+    pageSize: string;
+    goTo: (page: number) => string;
+    position: (page: number, pages: number, rows: number) => string;
+    positionShort: (page: number, pages: number) => string;
+  };
+}
+
+/** What a product gives: any part of it. A word left out falls through to the next table, key by key. */
+export type WidgetTextsPart = { [K in keyof WidgetTexts]?: WidgetTexts[K] extends string | ((...args: never[]) => string) ? WidgetTexts[K] : Partial<WidgetTexts[K]> };
+
+/** The product's words by language tag. The keys are read as the language is, so `pt-br` and `pt-BR` are one tag. */
+export type WidgetTextsByLanguage = Readonly<Record<string, WidgetTextsPart>>;
+
 /** The served GTS file: the types and the instances (manifests, entries, dashboards) the root registers at runtime. */
 export interface ServedFile {
   types: Record<string, unknown>[];
