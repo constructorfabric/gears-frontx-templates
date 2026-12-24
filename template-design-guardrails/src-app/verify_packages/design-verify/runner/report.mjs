@@ -332,8 +332,11 @@ export function normalizeGeneratedIds(target) {
 const ATTRIBUTE_VALUE = /\\.|(\[((?:[^\\"=[\]]|\\.)+)=")((?:[^"\\]|\\.|\\$)*)("?)/gs;
 /** The attributes that hold an address, by a part of the name or by the whole of it. */
 const ADDRESS_ATTRIBUTE = /href|src|url|uri|^(?:action|formaction|poster|cite|data)$/i;
-/** An in-page link: axe writes one as `[href$="#main"]`, and nothing else in the selector would name it. */
-const IN_PAGE_NAME = /^#[\p{L}\p{N}_.:-]+$/u;
+/**
+ * An in-page link: axe writes one as `[href$="#main"]`, and nothing else in the
+ * selector would name it. A bare `#` has nothing behind it to hide.
+ */
+const IN_PAGE_NAME = /^#[\p{L}\p{N}_.:-]*$/u;
 /** The login of an address `new URL()` reads one in: up to the last `@` before the path, whatever slashes stand before it. */
 const READ_LOGIN = /^([\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*)([^\\/]*@)/i;
 

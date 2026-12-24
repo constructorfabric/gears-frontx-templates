@@ -1334,6 +1334,8 @@ describe('shownSelector', () => {
     ['a[href$="reset#MADEUP"]', `a[href$="reset${mark('#MADEUP')}"]`],
     ['a[href$="#access_token=MADEUP"]', `a[href$="${mark('#access_token=MADEUP')}"]`],
     ['a[href="#/invite/MADEUP"]', `a[href="${mark('#/invite/MADEUP')}"]`],
+    ['a[href="/x?"]', `a[href="/x${mark('?')}"]`],
+    ['a[href="/x#"]', `a[href="/x${mark('#')}"]`],
     ['a[href="reset? MADEUP"]', `a[href="reset${mark('? MADEUP')}"]`],
     ['a[href="reset?MADEUP\\a MADEUP"]', `a[href="reset${mark('?MADEUP\nMADEUP')}"]`],
     ...['src', 'xlink\\:href', 'HREF', 'data-uri', 'action', 'formaction', 'poster', 'cite', 'data'].map(
@@ -1381,6 +1383,9 @@ describe('shownSelector', () => {
     '.w-\\[10px\\] > [data-token="abc"]',
     'a\\[href\\=\\"x\\?y\\"\\]',
     'a[href="/orders"]',
+    // A link with no address in it: nothing stands behind the `#`.
+    'a[href="#"]',
+    'a[href$="#"]',
     'a[href$="#main"]',
     'a[href="#part-2.1:b_c"]',
     'a[href="#größe"]',
