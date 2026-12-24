@@ -11,7 +11,7 @@ import {
 } from '@gears-frontx/ui-kit';
 
 import { sortRows } from '../grid/gridModel';
-import { useAriaSort } from '../grid/useAriaSort';
+import { GRID_MESSAGES, changeSorting, useAriaSort } from '../grid/useAriaSort';
 import { useDataVersion } from '../grid/useDataVersion';
 import styles from '../widgets.module.css';
 
@@ -166,10 +166,11 @@ export function DataView({
   const sortedLabel = sortedIndex >= 0 ? headings[sortedIndex] : undefined;
   // An x label may equal a series name: count the same-labelled columns before the sorted one.
   const occurrence = headings.slice(0, Math.max(sortedIndex, 0)).filter((title) => title === sortedLabel).length;
-  useAriaSort(root, sortedLabel, order?.direction, occurrence);
+  // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
+  useAriaSort(root, sortedLabel === undefined ? undefined : changeSorting(sortedLabel), order?.direction, occurrence);
   return (
     <div ref={setRoot} className={styles.grid} style={{ '--data-grid-table-min-inline-size': `${stable.columns.length * COLUMN_FLOOR + OPEN_BUTTON_WIDTH}px` } as CSSProperties}>
-      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
+      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} messages={GRID_MESSAGES} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
         <DataGridOrderPlugin />
         <DataGridTableTreePlugin<Item> expandable={isDataRow} />
         {pickedId > 0 ? <OpenPicked id={pickedId} onShown={showPicked} /> : null}

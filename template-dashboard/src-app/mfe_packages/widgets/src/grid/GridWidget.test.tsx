@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import { DEFAULT_WIDGET_TEXTS } from '../states';
+import { changeSorting } from './useAriaSort';
 import { GridWidget } from './GridWidget';
 
 const RENDER: GridRender = {
@@ -65,6 +66,19 @@ describe('GridWidget', () => {
     await vi.waitFor(() => expect(firstCells()).toEqual(['Success: Gamma', 'Error: Alpha']));
     expect(nameHeader().getAttribute('aria-sort')).toBe('none');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('names each sort button by the sentence it gives the grid and marks the sorted header', async () => {
+    const user = userEvent.setup();
+    render(<GridWidget payload={{ render: { columns: [{ key: 'n', title: 'N' }] }, data: { rows: [['b'], ['a']] } }} />);
+    await screen.findByText('b');
+    // The button's name is the exported sentence, the one the grid receives as its messages.
+    const button = screen.getByRole('button', { name: changeSorting('N') });
+    expect(button.getAttribute('aria-label')).toBe(changeSorting('N'));
+    await user.click(button);
+    const header = button.closest('th');
+    expect(header).toBeTruthy();
+    await vi.waitFor(() => expect(header!.getAttribute('aria-sort')).toBe('descending'));
   });
 
   it('marks every sortable header with aria-sort none before any sort, also for a column without a title', async () => {

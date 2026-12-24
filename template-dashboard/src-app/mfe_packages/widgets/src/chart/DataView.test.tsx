@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { changeSorting } from '../grid/useAriaSort';
 import { DataView } from './DataView';
 
 const TABLE = { columns: ['day', 'Orders', 'Target'], rows: [['Mon', 12, 10], ['Tue', 7, 10], ['Wed', null, 10]] };
@@ -92,6 +93,21 @@ describe('DataView', () => {
     await within(region).findByText('a');
     await user.click(within(region).getAllByRole('button', { name: /sorting of 'Orders'/ })[1]);
     await vi.waitFor(() => expect(within(region).getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
+  });
+
+  it('names each sort button by the sentence it gives the grid and marks the sorted header', async () => {
+    const user = userEvent.setup();
+    render(<DataView table={{ columns: ['day', 'v'], rows: [['Mon', 2], ['Tue', 1]] }} label="Data of Orders" format={format} locale="en" />);
+    const region = await screen.findByRole('region', { name: 'Data of Orders' });
+    await within(region).findByText('Mon');
+    // The button's name is the exported sentence, the one the grid receives as its messages.
+    const button = within(region).getByRole('button', { name: changeSorting('day') });
+    expect(button.getAttribute('aria-label')).toBe(changeSorting('day'));
+    await user.click(button);
+    const header = button.closest('th');
+    expect(header).toBeTruthy();
+    await vi.waitFor(() => expect(header!.getAttribute('aria-sort')).toBe('descending'));
+    expect(within(region).getAllByRole('columnheader').map((cell) => cell.getAttribute('aria-sort'))).toEqual(['descending', 'none']);
   });
 
   it('marks the sorted header with aria-sort', async () => {
