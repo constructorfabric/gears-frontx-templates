@@ -210,10 +210,21 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   and stays, and so does a bare list whose later entries have no `=`
   (`token=x&flag`). The navigation uses every address as given, and the
   cause of a failed screen is found in the lines as the page printed them.
-  Two things are stored and printed whole: the selector of a finding
-  (`target`), an address in the page's markup included
-  (`form[action="/f?token=..."]`), since it is the finding's identity, and
-  the value of a sweep that returns something other than a list.
+  The value of a sweep that returns something other than a list is stored and
+  printed whole.
+- The selector of a finding (`target`) can quote an attribute of the page.
+  Each quoted value in it loses the logins of its addresses and what follows
+  the address, and a value that lost anything ends in the mark a route's label
+  uses (`form[action="/f?token=x"]` is `form[action="/f [23af5e1e]"]`), so two
+  elements that differ only there stay two findings. An address attribute (a
+  name with `href`, `src`, `url` or `uri` in it, or `action`, `formaction`,
+  `poster`, `cite`, `data`) is cut from its first `?` or `#`; any other
+  attribute is cut like text from outside. A selector whose quote never closes
+  shows nothing behind that quote but the mark. A `--baseline` is read the
+  same way, so a report with whole selectors still compares. Three things
+  stay: a whole value that is `#` and a plain name (`a[href$="#main"]`), even
+  where the page's address had more before it; ids, classes and attribute
+  names; and a value with no address in it (`[data-token="abc"]`).
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
