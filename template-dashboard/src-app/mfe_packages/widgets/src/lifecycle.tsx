@@ -25,6 +25,9 @@ import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown } from './states';
 import { resolveTexts } from './texts';
 import styles from './widgets.module.css';
 
+// A custom bundle imports `createWidgetLifecycle` from this entry; the package root would bring every catalog widget.
+export { textsOf } from './texts';
+
 /*
  * The MFE lifecycle every catalog widget entry shares (widget contract
  * FEATURE, "Entry declaration" and "Widget-author obligations"): it mounts the

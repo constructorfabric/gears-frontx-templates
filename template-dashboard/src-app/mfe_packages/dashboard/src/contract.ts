@@ -285,6 +285,19 @@ export function intlLocaleOf(locale: string | undefined): string {
   }
 }
 
+/**
+ * A language tag as Intl reads it, or undefined for anything else (`pt_BR`, an empty string, a key of a words
+ * table that is no tag): the resolver reads both the language and the table keys through it, so a key answers
+ * the language it is asked for by, or it is skipped.
+ */
+export function languageTagOf(key: string): string | undefined {
+  try {
+    return Intl.getCanonicalLocales(key)[0];
+  } catch {
+    return undefined;
+  }
+}
+
 /*
  * The words a widget draws or speaks, in the language the widget's `locale` names. The words land in
  * `WidgetContext.texts`: the resolver takes them from the product's table for the nearest language tag it has
@@ -447,8 +460,12 @@ export const WIDGET_TEXT_KINDS = {
   pager: { name: 'string', nameFor: 'function', pageSize: 'string', goTo: 'function', position: 'function', positionShort: 'function' },
 } as const satisfies KindOf<WidgetTexts>;
 
-/** The part of one key a product may give: a word or a function whole, a group key by key, at every depth. */
-type PartOf<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: PartOf<T[K]> };
+/**
+ * The part of one key a product may give: a word or a function whole, a group key by key, at every depth. The
+ * resolver reads a custom widget's own words by it too, so a table's entry and a part of the catalog's words are
+ * typed the same way in both packages.
+ */
+export type PartOf<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: PartOf<T[K]> };
 
 /** What a product gives: any part of it, at every depth (one tone of `feed.tone` alone, for one). A word left out falls through to the next table, key by key. */
 export type WidgetTextsPart = { [K in keyof WidgetTexts]?: PartOf<WidgetTexts[K]> };

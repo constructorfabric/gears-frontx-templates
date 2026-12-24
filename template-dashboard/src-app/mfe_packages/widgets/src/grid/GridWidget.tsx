@@ -340,10 +340,12 @@ export function GridWidget({
   const orderedAt = order?.[0] ? indexOfColumnId(order[0].column) : -1;
   const sortedAt = orderedAt < render.columns.length ? orderedAt : -1;
   const sortedHeading = sortedAt >= 0 ? headingOf(render.columns[sortedAt]) : undefined;
-  // Two columns may share a title: count the same-titled sortable columns before the sorted one.
-  const occurrence = render.columns.slice(0, Math.max(sortedAt, 0)).filter((column) => isSortable(column) && headingOf(column) === sortedHeading).length;
   // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
-  useAriaSort(root, sortedHeading === undefined ? undefined : texts.grid.changeSorting(sortedHeading), order?.[0]?.direction, occurrence);
+  const sortedName = sortedHeading === undefined ? undefined : texts.grid.changeSorting(sortedHeading);
+  // Two columns may share the sentence their sort buttons are named by, though their titles differ: the header is
+  // found by the sentence, so the sortable columns before the sorted one count by the sentence they get.
+  const occurrence = render.columns.slice(0, Math.max(sortedAt, 0)).filter((column) => isSortable(column) && texts.grid.changeSorting(headingOf(column)) === sortedName).length;
+  useAriaSort(root, sortedName, order?.[0]?.direction, occurrence);
   // The kit's words, from the same texts: their identity holds while the texts object does.
   const messages = useGridMessages(texts);
 

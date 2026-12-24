@@ -9,6 +9,7 @@ import {
   WIDGET_TEXTS_PROPERTY_ID,
   WIDGET_TEXT_KINDS,
   WIDGETS_DOMAIN_ID,
+  languageTagOf,
   type CellFailureKind,
   type Dashboard,
   type DashboardFailureKind,
@@ -76,15 +77,6 @@ class WidgetTextsHolder implements WidgetTextsValue {
 
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
-
-/** A language tag as Intl reads it, or undefined for anything else (`pt_BR`, an empty string). */
-const languageTagOf = (key: string): string | undefined => {
-  try {
-    return Intl.getCanonicalLocales(key)[0];
-  } catch {
-    return undefined;
-  }
-};
 
 /**
  * Checks one publication of widget texts against `WIDGET_TEXT_KINDS` and returns the table the widgets get: one

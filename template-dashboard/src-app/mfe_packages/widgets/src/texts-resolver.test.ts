@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_WIDGET_TEXTS, type WidgetTextsPart } from './states';
-import { chainOf, resolveTexts, textsOf } from './texts';
+import { resolveTexts, textsOf } from './texts';
 
 /*
  * The word resolver: which table a language reads, in which order, and what falls through. Every row of the
- * language table in the contract's section on reading the language is a case below.
+ * language table in the contract's section on reading the language is a case below. The languages are tested
+ * through the words `resolveTexts` gives, never through the chain it builds.
  */
 
 /** A table whose every entry names itself, so the winner is read off the word. */
@@ -28,14 +29,19 @@ describe('the language a table is read by', () => {
 
   it.each([
     ['de-CH', ['de-CH', 'de-Latn', 'de']],
-    ['zh-Hant-TW', ['zh-Hant-TW', 'zh-Hant']],
+    ['zh-Hant-TW', ['zh-Hant-TW', 'zh-Hant', 'zh-TW']],
     ['zh-TW', ['zh-TW', 'zh-Hant']],
     ['zh-HK', ['zh-HK', 'zh-Hant']],
     ['zh-CN', ['zh-CN', 'zh-Hans', 'zh']],
     ['pt-BR', ['pt-BR', 'pt-Latn', 'pt']],
     ['en', ['en', 'en-Latn']],
-  ])('%s falls through %s', (locale, chain) => {
-    expect(chainOf(locale)).toEqual(chain);
+    ['tlh-US', ['tlh-US', 'tlh']],
+    ['de-Latn-CH', ['de-Latn-CH', 'de-Latn', 'de-CH', 'de']],
+  ])('%s tries the tags of its chain %s in this order', (locale, chain) => {
+    // The first tag of the chain the table carries wins, so every tail of the chain names the tag tried next.
+    for (const at of chain.keys()) {
+      expect(resolveTexts(locale, named(...chain.slice(at)), DEFAULT_WIDGET_TEXTS).empty).toBe(chain[at]);
+    }
   });
 
   it('falls from de-CH over its script form to de', () => {
@@ -82,6 +88,23 @@ describe('the language a table is read by', () => {
     expect(resolveTexts('german', named('german'), DEFAULT_WIDGET_TEXTS).empty).toBe('german');
     expect(resolveTexts('german', named('de'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
     expect(resolveTexts('tlh', named('tlh'), DEFAULT_WIDGET_TEXTS).empty).toBe('tlh');
+  });
+
+  it('reads a language Intl has no script data for by its bare language, and one in a named script not at all', () => {
+    // Intl has no script data for tlh, so an unknown script and no script count as the same: tlh-US falls to tlh.
+    // tlh-Latn names a script, and tlh has none, so tlh-Latn does not fall to tlh.
+    expect(resolveTexts('tlh-US', named('tlh'), DEFAULT_WIDGET_TEXTS).empty).toBe('tlh');
+    expect(resolveTexts('tlh-Latn', named('tlh'), DEFAULT_WIDGET_TEXTS).empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+    expect(resolveTexts('tlh-Latn', named('tlh-Latn'), DEFAULT_WIDGET_TEXTS).empty).toBe('tlh-Latn');
+  });
+
+  it.each([
+    ['zh-Hant-TW', 'zh-TW'],
+    ['zh-Hans-CN', 'zh-CN'],
+    ['de-Latn-CH', 'de-CH'],
+  ])('%s finds the table of %s, the tag with the script cut out', (locale, tag) => {
+    // A language that names its usual script reads the table of the tag without it, under the same check of the script.
+    expect(resolveTexts(locale, named(tag), DEFAULT_WIDGET_TEXTS).empty).toBe(tag);
   });
 
   it('reads a script that is not the usual one without falling to the bare language', () => {
@@ -272,6 +295,29 @@ describe('textsOf, the own words of a custom widget', () => {
     const own = textsOf('de', { de: { breach: 42 as never, of: () => '' } }, { breach: 'Breached', of: (share: string) => `${share} of` });
     expect(own.breach).toBe('Breached');
     expect(own.of('2')).toBe('2 of');
+  });
+
+  it('keeps a group named metric of its own as its author wrote it: the rule for metric.points belongs to the catalog alone', () => {
+    const english = { metric: { points: (value: string) => `${value} pts`, pointsSpoken: (value: string) => `${value} points` } };
+    const own = textsOf('de', { de: { metric: { points: (value: string) => `${value} P` } } }, english);
+    expect(own.metric.points('2')).toBe('2 P');
+    expect(own.metric.pointsSpoken('2')).toBe('2 points');
+  });
+
+  it('infers its words from the English words alone, not from the table', () => {
+    const english = { breach: 'Breached', of: (share: string) => `${share} of` };
+    // Two languages whose entries carry different keys of the English words both type-check.
+    const own = textsOf('de', { de: { breach: 'Verletzt' }, fr: { of: (share: string) => `${share} de` } }, english);
+    // The result has every key of the English words.
+    const every: typeof english = own;
+    expect(every.breach).toBe('Verletzt');
+    // Only the language's own chain is read: fr carries no breach, and for de the fr entry is not tried at all.
+    expect(every.of('2')).toBe('2 of');
+    // A key the English words do not have is refused, in a table and on the result.
+    // @ts-expect-error a table key the English words do not have
+    textsOf('de', { de: { breach: 'Verletzt', other: 'x' } }, english);
+    // @ts-expect-error a result key the English words do not have
+    own.other;
   });
 
   it('gives the same object for the same language and table', () => {
