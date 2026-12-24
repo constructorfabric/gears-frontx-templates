@@ -1526,8 +1526,12 @@ describe('cli main: the state loop over a scripted page', () => {
         ['//u:MADEUP@h/x', 'http://app//h/x'],
         ['//u:MADE UP@h/x', 'http://app//h/x'],
         ['//u:MADE UP@h/x?token=KEY', 'http://app//h/x[cut]'],
+        // `new URL()` drops the segment, and the route still holds it.
+        ['//u:MADEUP@h/../x', 'http://app//x'],
+        ['//u:MADEUP@x/%2e%2e', 'http://app//'],
         // Nothing to cut: the address stays as it was given.
         ['/a b/u@h', 'http://app/a b/u@h'],
+        ['/a/../x', 'http://app/a/../x'],
       ]) {
         // The page stays blank, so it names no cause of its own.
         const blank: Page = { mounted: null, container: false, refuseNavigation };
@@ -1536,7 +1540,7 @@ describe('cli main: the state loop over a scripted page', () => {
         const { code, calls, states, logged, raw } = await running;
         expect(code).toBe(2);
         expect(calls.navigations).toContain(`http://app/${route.slice(1)}`);
-        const given = refuseNavigation !== 'uncommitted' && shown.includes(' ')
+        const given = refuseNavigation !== 'uncommitted' && shown === `http://app${route}`
           ? message(shown).replace(` or ${shown} now`, ` or ${new URL(shown).href} now`)
           : message(shown);
         expect(states[0].environmentError).toContain(given);
@@ -1546,6 +1550,18 @@ describe('cli main: the state loop over a scripted page', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    ['http://app//u:MADEUP@h/../x', 'http://app//x'],
+    ['http://app//u:MADEUP@x/%2e%2e', 'http://app//'],
+    ['http://app/a/../x', 'http://app/a/../x'],
+  ])('prints and stores --url %s without a login in a segment the browser drops', async (url, shown) => {
+    const { code, report, logged, raw } = await run(['--widths', '1440'], () => ({ mounted: 'orders' }), 'menu-item-orders', undefined, url);
+    expect(code).toBe(0);
+    expect(report.baseUrl).toBe(shown);
+    expect(logged).toContain(`waiting for ${shown} (max`);
+    expect(logged + raw).not.toMatch(/\bu:|MADEUP/);
   });
 
   it('stores a plain --url as it was given', async () => {

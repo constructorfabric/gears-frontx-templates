@@ -287,6 +287,20 @@ describe('cli main: inputs checked before any browser work', () => {
     expect(result.errors).not.toContain('MADEUP');
   });
 
+  // `new URL()` drops the segment that looks like a login, so its own form of
+  // the address has nothing to cut while the given text still holds it.
+  it.each([
+    ['http://app//u:MADEUP@h/../x', 'http://app//x'],
+    ['http://app//u:MADEUP@x/%2e%2e', 'http://app//'],
+    ['http://app/\\u:MADEUP@h/../x', 'http://app//x'],
+    ['http://app/\t/u:MADEUP@h/../x', 'http://app//x'],
+    ['http://app/a/../x', 'http://app/a/../x'],
+  ])('shows the unknown flag --url=%s without a login in a dropped segment', async (address, shown) => {
+    const result = await runCli({}, [`--url=${address}`]);
+    expect(`${result.errors}\n`).toContain(`design-verify: unknown flag: --url=${shown}\n`);
+    expect(result.logged + result.errors).not.toMatch(/\bu:|MADEUP/);
+  });
+
   // The name of the command --start-server runs, and the server's own output
   // lines the runner prints on a failed start, can carry a secret of the
   // person's inputs or of the app's addresses: both are cut.
