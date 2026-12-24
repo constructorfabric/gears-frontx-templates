@@ -188,13 +188,22 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   with `http://` or `https://` (`localhost:5173`) stops the run with exit 2,
   its value not printed. A `//user:password@` inside the path of an address is
   cut like a login, in a route's label and in the error of a failed navigation.
-  A route is known by its label: the path without a login,
+  A login behind three or more slashes stays (`///user:password@host/x` in a
+  route, in text from outside, in the path of an address), except where
+  `new URL()` reads it as the login of the whole address: in `--url`,
+  `--cdp-url` and an address attribute of a selector
+  (`https:///user:password@host/x`). A route is known by its label: the path
+  without a login,
   `?screen=<name>` when the query names a screen, and ` [xxxxxxxx]` when
   anything was cut (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`).
   The mark is the first 8 hex digits of the SHA256 hash of the exact text that
   was cut, so two routes that differ only there keep two labels, whatever the
   order of `--routes`. It holds no value, but a short guessable value can be
-  confirmed against it. A `--menu` name is no route and stays as it is.
+  confirmed against it. A route written with a backslash
+  (`/\user:password@host/x`) shows its login look in its label. Two routes
+  whose logins are split differently between the same hosts (`//a@h//b@h` and
+  `//a@b@h//h`) share one label. A `--menu` name is no route and stays as it
+  is.
   `findings.json` says `"routeForm": "label"`. A `--baseline` without that
   field holds its routes as they were given and they are labelled once, when
   it is read; a menu run keeps the names of an old report that shares one with
