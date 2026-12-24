@@ -330,6 +330,15 @@ export function resolveServerCwd(config, env = process.env, cwd = process.cwd())
 
 /** A screen name of the router's grammar. */
 const SCREEN_NAME = /^[a-z][a-z0-9-]*$/;
+/**
+ * The mark of a cut: the first 8 hex digits of the SHA-256 of the exact text
+ * the cut took away. It holds no value, but a short guessable value can be
+ * confirmed against it.
+ *
+ * @param {string} cut
+ * @returns {string}
+ */
+export const cutMark = (cut) => ` [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
 /** The end of a route that reads like the mark a cut label carries. */
 const ENDS_LIKE_A_MARK = / \[[0-9a-f]{8}\]$/;
 
@@ -337,15 +346,11 @@ const ENDS_LIKE_A_MARK = / \[[0-9a-f]{8}\]$/;
  * The label a route is printed, stored and compared under. It is built once,
  * from the route's own structure: the path without a login, then
  * `?screen=<name>` when the query's `screen` entry (the first one, up to its
- * `;`, as the router reads it) is a screen name, then ` [xxxxxxxx]` when
- * anything was cut.
- *
- * The mark is the first 8 hex digits of the SHA-256 of the exact text the
- * cut took away, login included, so two routes that differ only in what a
- * label may not show keep two labels. It holds no value, but a short
- * guessable value can be confirmed against it. A route that itself ends in
- * the shape of a mark carries one too, so it never equals another route's
- * label. A label is no route: it is not given to this function again.
+ * `;`, as the router reads it) is a screen name, then the mark (cutMark) when
+ * anything was cut, login included, so two routes that differ only in what a
+ * label may not show keep two labels. A route that itself ends in the shape
+ * of a mark carries one too, so it never equals another route's label. A
+ * label is no route: it is not given to this function again.
  *
  * @param {string} route the route as it was given
  * @returns {string}
@@ -359,8 +364,7 @@ export function routeLabel(route) {
   const logins = [];
   const label = withoutLogins(head, logins) + (SCREEN_NAME.test(name) ? `?screen=${name}` : '');
   if (label === route && !ENDS_LIKE_A_MARK.test(route)) return label;
-  const cut = logins.join('') + rest;
-  return `${label} [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
+  return label + cutMark(logins.join('') + rest);
 }
 
 /**

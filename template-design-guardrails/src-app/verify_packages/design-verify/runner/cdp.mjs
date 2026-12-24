@@ -117,20 +117,35 @@ function queryStart(line) {
 }
 
 /**
+ * The one cut of outside text: each line without the logins of its addresses
+ * and without everything from the start of its first query or fragment.
+ *
+ * @param {string} text
+ * @param {string} mark what stands where a query or a fragment was
+ * @param {string[]} [removed] receives each piece that was removed
+ * @returns {string}
+ */
+export function cutAddresses(text, mark, removed) {
+  return text
+    .split('\n')
+    .map((line) => {
+      const start = queryStart(line);
+      const kept = (start === -1 ? line : line.slice(0, start)).replace(ADDRESS_RUN, (run) => withoutLogins(run, removed));
+      if (start === -1) return kept;
+      removed?.push(line.slice(start));
+      return kept + mark;
+    })
+    .join('\n');
+}
+
+/**
  * Text from outside the runner as it may be printed or stored (see above).
  *
  * @param {string} text
  * @returns {string}
  */
 export function withoutAddressSecrets(text) {
-  return text
-    .split('\n')
-    .map((line) => {
-      const start = queryStart(line);
-      const kept = start === -1 ? line : line.slice(0, start);
-      return kept.replace(ADDRESS_RUN, (run) => withoutLogins(run)) + (start === -1 ? '' : CUT);
-    })
-    .join('\n');
+  return cutAddresses(text, CUT);
 }
 
 /**
