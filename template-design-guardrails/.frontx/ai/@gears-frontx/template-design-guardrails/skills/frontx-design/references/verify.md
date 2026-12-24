@@ -188,22 +188,24 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   with `http://` or `https://` (`localhost:5173`) stops the run with exit 2,
   its value not printed. A `//user:password@` inside the path of an address is
   cut like a login, in a route's label and in the error of a failed navigation.
-  A login behind three or more slashes stays (`///user:password@host/x` in a
-  route, in text from outside, in the path of an address), except where
-  `new URL()` reads it as the login of the whole address: in `--url`,
-  `--cdp-url` and an address attribute of a selector
-  (`https:///user:password@host/x`). A route is known by its label: the path
-  without a login,
-  `?screen=<name>` when the query names a screen, and ` [xxxxxxxx]` when
-  anything was cut (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`).
-  The mark is the first 8 hex digits of the SHA256 hash of the exact text that
-  was cut, so two routes that differ only there keep two labels, whatever the
-  order of `--routes`. It holds no value, but a short guessable value can be
-  confirmed against it. A route written with a backslash
-  (`/\user:password@host/x`) shows its login look in its label. Two routes
-  whose logins are split differently between the same hosts (`//a@h//b@h` and
-  `//a@b@h//h`) share one label. A `--menu` name is no route and stays as it
-  is.
+  A login behind an odd run of three or more slashes (`///`, `/////`) stays
+  (`///user:password@host/x` in a route, in text from outside, in the path of
+  an address), except where `new URL()` reads it as the login of the whole
+  address: in `--url`, `--cdp-url` and an address attribute of a selector
+  (`https:///user:password@host/x`). Behind two, four or six slashes it is cut.
+  A route is known by its label: the path without a login, `?screen=<name>`
+  when the query names a screen, and ` [xxxxxxxx]` when anything was cut
+  (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`). The mark is the
+  first 8 hex digits of the SHA256 hash of the exact text that was cut, so two
+  routes that differ only there keep two labels, whatever the order of
+  `--routes`. It holds no value, but a short guessable value can be confirmed
+  against it. A route written with a backslash (`/\user:password@host/x`), or
+  with a dot segment that, once resolved, puts the login behind a `//`
+  (`//./user:password@host/x`, `//x/../user:password@host/y`), shows the login
+  in its label; the error of a failed navigation cuts it. Text from outside
+  keeps `https://./user:password@host/x` as well. Two routes whose logins are
+  split differently between the same hosts (`//a@h//b@h` and `//a@b@h//h`)
+  share one label. A `--menu` name is no route and stays as it is.
   `findings.json` says `"routeForm": "label"`. A `--baseline` without that
   field holds its routes as they were given and they are labelled once, when
   it is read; a menu run keeps the names of an old report that shares one with
@@ -223,29 +225,33 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   printed whole. The error of the runner's own sweep call (`sweep threw: ...`)
   is cut like any text from outside, not as a selector, so
   `a[href="reset?abc"]` quoted in it stays. Of the server's last output only
-  the end is kept, and a `[design-defects]` line cut at its start has lost its
-  tag and is cut like any text from outside. The text of a boot fallback is
-  stored and printed as the page shows it, an address in it included.
+  the end is kept. A `[design-defects]` line cut at its start may have lost its
+  tag, and only then is it cut like any text from outside, its selector
+  included. The text of a boot fallback is stored and printed as the page shows
+  it, an address in it included.
 - The selector of a finding (`target`) can quote an attribute of the page.
   Each quoted value in it loses the logins of its addresses and what follows
-  the address, and a value that lost anything ends in the mark a route's label
-  uses (`form[action="/f?token=x"]` is `form[action="/f [23af5e1e]"]`), so two
-  elements that differ only there stay two findings. An address attribute (a
+  the address, and a value that lost anything ends in a mark like the one of a
+  route's label (`form[action="/f?token=x"]` is
+  `form[action="/f [23af5e1e]"]`). This mark is not of the exact text: it is of
+  the cut text with its generated ids replaced and its pieces kept apart. Two
+  elements whose cut text still differs then stay two findings, but the same
+  login cut at another place between the same hosts gives the same mark
+  (`[data-x="//a@h //h"]` and `[data-x="//h //a@h"]`). An address attribute (a
   name with `href`, `src`, `url` or `uri` in it, or `action`, `formaction`,
   `poster`, `cite`, `data`) is cut from its first `?` or `#`; any other
-  attribute is cut like text from outside. `$=` in such an attribute holds
-  only the end of an address, without its `//`, so there what stands before
-  the last `@` ahead of the first `/` goes as a login, the start of an
-  ordinary name included (`a[href$="me@h.co"]` shows `h.co` and the mark), but
-  not in a `mailto:` address, a name that starts with its `@` and a picture
-  for a dense screen (`logo@2x.png`). From `https://TOKEN:x@h/` the selector
-  keeps only `TOKEN/`, in which nothing tells the login from a path, so it
-  stays. A selector whose quote never closes shows nothing behind that quote
-  but the mark. A `--baseline` is read the
-  same way, so a report with whole selectors still compares. The page's own
-  `[design-defects]` lines are shown the same way wherever the runner stores or
-  prints them, and are then cut like any text from outside. Three things
-  stay: a whole value that is a bare `#` or `#` and a plain name
+  attribute is cut like text from outside. `$=` in such an attribute holds only
+  the end of an address, without its `//`, so there what stands before the last
+  `@` ahead of the first `/` goes as a login, the start of an ordinary name
+  included (`a[href$="me@h.co"]` shows `h.co` and the mark), but not in a
+  `mailto:` address, a name that starts with its `@` and a picture for a dense
+  screen (`logo@2x.png`). From `https://TOKEN:x@h/` the selector keeps only
+  `TOKEN/`, in which nothing tells the login from a path, so it stays. A
+  selector whose quote never closes shows nothing behind that quote but the
+  mark. A `--baseline` is read the same way, so a report with whole selectors
+  still compares. The page's own `[design-defects]` lines are shown the same way
+  wherever the runner stores or prints them, and are then cut like any text from
+  outside. Three things stay: a whole value that is a bare `#` or `#` and a plain name
   (`a[href="#"]`, `a[href$="#main"]`), even where the page's address had more
   before it; ids, classes and attribute names; and a value with no address in
   it (`[data-token="abc"]`).
