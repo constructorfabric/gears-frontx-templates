@@ -221,10 +221,13 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   `poster`, `cite`, `data`) is cut from its first `?` or `#`; any other
   attribute is cut like text from outside. A selector whose quote never closes
   shows nothing behind that quote but the mark. A `--baseline` is read the
-  same way, so a report with whole selectors still compares. Three things
-  stay: a whole value that is `#` and a plain name (`a[href$="#main"]`), even
-  where the page's address had more before it; ids, classes and attribute
-  names; and a value with no address in it (`[data-token="abc"]`).
+  same way, so a report with whole selectors still compares. The page's own
+  `[design-defects]` lines are shown the same way wherever the runner stores or
+  prints them, and are then cut like any text from outside. Three things
+  stay: a whole value that is a bare `#` or `#` and a plain name
+  (`a[href="#"]`, `a[href$="#main"]`), even where the page's address had more
+  before it; ids, classes and attribute names; and a value with no address in
+  it (`[data-token="abc"]`).
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
