@@ -22,11 +22,12 @@ Review verdict: <blocked, revise, unverified or pass, per `references/review.md`
 
 ## Checked
 
-Each line names the gate id, the outcome and the evidence.
+Each gate line names the gate id, the outcome and the evidence; a SHOULD deviation names the rule and the reason.
 
 - <GATE-ID> pass: <what was observed, where, at which width and theme>
 - <GATE-ID> open: <finding and proposed correction>
 - <GATE-ID> waived: <the reason quoted from the screen's `design-waivers.json` entry (the one record of every waiver, checked or review-only); only for gates whose waiver is with-reason>
+- SHOULD deviation: <rule, file and section>: <reason>; only if no `with-reason` gate covers the deviation; repeated in the commit message.
 
 ## Not checked
 

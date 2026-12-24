@@ -15,11 +15,17 @@
  * is not made `inert`: it stays focusable, so focus set during mount
  * survives the reveal, and the watch takes the pointer away instead. What
  * that costs the visitor, the package contract writes down in plain words.
+ *
+ * When the screen gate fails, the element that wraps the error card carries
+ * the page mark of a failed screen (`data-frontx-screen-load-*`, stage
+ * `styles`): a check run outside the page reads it from the settled
+ * document. It goes when a late stylesheet opens the screen, with the card.
  */
 
 import { useCallback, useState, type ComponentType, type ReactNode } from 'react';
 import { useShellWord } from '@/app/i18n/useShellWord';
 import type { LoadFailedProps } from './loadFailedText';
+import { SCREEN_LOAD_STAGE_MESSAGE } from './screenLoadStage';
 import { watchMfeStyles, type MfeStylesState } from './mfeStyleWatch';
 import { reloadPage } from './pageReload';
 import styles from './MfeStyleGate.module.css';
@@ -44,10 +50,23 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
   // A ref callback, not an effect: the watch starts in the commit that puts
   // the gate into the document, before a fragment can be mounted into the
   // slot inside it, and its cleanup stops the watch with the gate closed.
+  // The watch reports a state change once, so the console line below runs
+  // once per failure: the screen gate logs the cause and the sheet addresses
+  // the watch holds (already without their query and hash, which may carry a
+  // secret), nothing when it knows none. The modal gate logs none: a modal's
+  // styles are decoration, the shell's own screen failure is the cause to
+  // log.
   const gateRef = useCallback((gate: HTMLDivElement | null) => {
     if (gate === null) return undefined;
-    return watchMfeStyles(gate, { onState: setState });
-  }, []);
+    return watchMfeStyles(gate, {
+      onState: (next, failedSheetAddresses) => {
+        setState(next);
+        if (next === 'failed' && variant === 'screen') {
+          console.error('[MFE Bootstrap] Failed to load the styles of a screen', ...failedSheetAddresses);
+        }
+      },
+    });
+  }, [variant]);
 
   const frameClassName = [
     styles.frame,
@@ -57,10 +76,27 @@ export function MfeStyleGate({ children, LoadFailed, variant }: MfeStyleGateProp
     .filter(Boolean)
     .join(' ');
 
+  // The page mark of a failed screen, on the element that wraps the error
+  // card, for the screen gate only (the modal gate writes none): a check run
+  // outside the page reads it from the settled document. The stage is fixed,
+  // no extension id is known here - the check reads it from the mounted host
+  // of this frame's gate - and the text carries no cause - an error
+  // may hold an address with a secret or application data, so it never goes
+  // into the page. The wrapper exists only while the state is failed, so the
+  // mark goes when a late stylesheet opens the screen.
+  const failedMark =
+    variant === 'screen' && state === 'failed'
+      ? {
+          'data-frontx-screen-load-failed': '',
+          'data-frontx-screen-load-stage': 'styles' as const,
+          'data-frontx-screen-load-message': SCREEN_LOAD_STAGE_MESSAGE.styles,
+        }
+      : undefined;
+
   return (
     <div className={frameClassName}>
       {state === 'failed' ? (
-        <div className={styles.failed}>
+        <div className={styles.failed} {...failedMark}>
           <LoadFailed onRetry={reloadPage} reason="styles" />
         </div>
       ) : null}

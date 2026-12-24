@@ -1,7 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge } from '@gears-frontx/react/mfe';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useLayoutEffect, useRef } from 'react';
 import { useScreenTranslations } from './useScreenTranslations';
+import { useHostDirection } from './useHostDirection';
 import { FRONTX_SHARED_PROPERTY_LANGUAGE } from '../shellContract';
 
 function screenTranslationsTestBridge(
@@ -48,7 +50,7 @@ function languageProperty(value: string | undefined): LanguageProperty {
 }
 
 describe('useScreenTranslations', () => {
-  it('falls back to English when the requested language file is missing', async () => {
+  it('serves English without a warning when an en-only screen is asked for another language', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const englishImporter = vi.fn(async () => ({
       default: {
@@ -69,11 +71,58 @@ describe('useScreenTranslations', () => {
       expect(result.current.loading).toBe(false);
     });
 
+    // Shipping only en is the normal state for a new screen: the fallback is
+    // the designed behaviour, so it warns nothing. A failed import still
+    // prints its error, which a different case covers.
+    expect(warnSpy).not.toHaveBeenCalled();
     expect(englishImporter).toHaveBeenCalledTimes(1);
     expect(result.current.t('title')).toBe('Home');
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('No translation module found');
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('fr');
+  });
+
+  it('warns once per missing language when a screen ships more than one', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const germanImporter = vi.fn(async () => ({ default: { title: 'Startseite' } }));
+    // Two files: the screen has made a language choice, so a request for a
+    // language it does not carry is worth reporting.
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/de.json': germanImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('fr')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('es'));
+    });
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    // A repeat request for a language already reported must not warn again.
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('fr'));
+    });
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+
+    // One warning per missing language, however many requests repeat it.
+    const fallbackWarnings = warnSpy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((message) => message.includes('No translation module found'));
+    expect(fallbackWarnings).toHaveLength(2);
+    expect(fallbackWarnings[0]).toContain('fr');
+    expect(fallbackWarnings[1]).toContain('es');
+    // The German file is untouched by requests for languages the screen does
+    // not carry, and English is imported once for both fallbacks.
+    expect(germanImporter).not.toHaveBeenCalled();
+    expect(englishImporter).toHaveBeenCalledTimes(1);
   });
 
   it('returns the translation key when a key is missing', async () => {
@@ -100,6 +149,166 @@ describe('useScreenTranslations', () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0]?.[0]).toContain('Missing translation key');
     expect(warnSpy.mock.calls[0]?.[0]).toContain('missing_key');
+  });
+
+  it('reports the language the request resolves to before a dictionary is on screen', async () => {
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const languageModules = { './i18n/en.json': englishImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('fr')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    // No dictionary is on screen yet and French has no file, so the language
+    // on screen is the one the request resolves to: en.
+    expect(result.current.language).toBe('en');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('title')).toBe('Home');
+  });
+
+  it('reports the requested language while its own dictionary loads', async () => {
+    const arabicImporter = vi.fn(async () => ({ default: { title: 'الرئيسية' } }));
+    const languageModules = { './i18n/ar.json': arabicImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    // Arabic has a file of its own, so the request resolves to it even while
+    // the cold first frame is up.
+    expect(result.current.language).toBe('ar');
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('reports English when the cold load of the requested language fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const arabicImporter = vi.fn(async () => {
+      throw new Error('chunk load failed');
+    });
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/ar.json': arabicImporter,
+    };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    // Nothing was ever shown: the language on screen is the fallback, so the
+    // direction does not turn for words that never came.
+    expect(result.current.language).toBe('en');
+    expect(arabicImporter).toHaveBeenCalledTimes(1);
+    expect(englishImporter).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalled();
+    expect(result.current.t('title')).toBe('title');
+  });
+
+  it('keeps the language still shown while a switch loads and lands it with the dictionary', async () => {
+    let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const arabicImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((resolve) => {
+          resolveArabic = resolve;
+        })
+    );
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('en')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+    const languageModules = {
+      './i18n/en.json': englishImporter,
+      './i18n/ar.json': arabicImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+
+    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
+    expect(result.current.language).toBe('en');
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('ar'));
+    });
+
+    // The Arabic import is still in flight: the English words and their
+    // language stay on screen.
+    expect(result.current.language).toBe('en');
+    expect(result.current.t('title')).toBe('Home');
+
+    await act(async () => {
+      resolveArabic({ default: { title: 'الرئيسية' } });
+    });
+
+    await waitFor(() => expect(result.current.t('title')).toBe('الرئيسية'));
+    // The language arrives in the same state update as the dictionary: no
+    // render shows Arabic words with a non-Arabic language or the reverse.
+    expect(result.current.language).toBe('ar');
+  });
+
+  it('reports the language on screen on a cache hit', async () => {
+    const arabicImporter = vi.fn(async () => ({ default: { title: 'الرئيسية' } }));
+    const languageModules = { './i18n/ar.json': arabicImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('ar')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const cold = renderHook(() => useScreenTranslations(languageModules, bridge));
+    await waitFor(() => expect(cold.result.current.loading).toBe(false));
+    cold.unmount();
+
+    const warm = renderHook(() => useScreenTranslations(languageModules, bridge));
+
+    expect(warm.result.current.loading).toBe(false);
+    expect(warm.result.current.language).toBe('ar');
+    expect(warm.result.current.t('title')).toBe('الرئيسية');
+    warm.unmount();
+  });
+
+  it('opens an en-only screen at once on a second visit in another language', async () => {
+    // The en-only map stores its dictionary under en, the language every
+    // request resolves to: the second mount must find it there, not under the
+    // requested de, or its first render shows the loading branch again.
+    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
+    const languageModules = { './i18n/en.json': englishImporter };
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('de')),
+      subscribeToProperty: vi.fn(() => vi.fn()),
+    });
+
+    const coldLog: boolean[] = [];
+    const cold = renderRecordingHook(languageModules, bridge, coldLog);
+    await waitFor(() => expect(cold.result.current.loading).toBe(false));
+    cold.unmount();
+
+    const warmLog: boolean[] = [];
+    const warm = renderRecordingHook(languageModules, bridge, warmLog);
+
+    expect(warmLog.every((loading) => loading === false)).toBe(true);
+    expect(warm.result.current.loading).toBe(false);
+    expect(warm.result.current.language).toBe('en');
+    expect(warm.result.current.t('title')).toBe('Home');
+    warm.unmount();
   });
 
   it('reloads translations when the bridge language changes', async () => {
@@ -356,41 +565,6 @@ describe('useScreenTranslations', () => {
     expect(result.current.t('title')).toBe('title');
   });
 
-  it('shares one en import across unsupported languages', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
-    const languageModules = { './i18n/en.json': englishImporter };
-    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
-    const bridge = screenTranslationsTestBridge({
-      getProperty: vi.fn(() => languageProperty('fr')),
-      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
-        subscriptionCallback = callback;
-        return vi.fn();
-      }),
-    });
-
-    const { result } = renderHook(() => useScreenTranslations(languageModules, bridge));
-    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
-
-    // A second language with no module of its own joins the same en entry:
-    // one import, one fresh warning for the new language, nothing more.
-    await act(async () => {
-      subscriptionCallback?.(languageProperty('es'));
-    });
-    await waitFor(() => expect(result.current.t('title')).toBe('Home'));
-
-    expect(englishImporter).toHaveBeenCalledTimes(1);
-    // Only the fallback warnings matter here; the missing-key warnings the
-    // probe renders are dropped by the filter, and one warning per unsupported
-    // language is the whole budget.
-    const fallbackWarnings = warnSpy.mock.calls
-      .map((call) => String(call[0]))
-      .filter((message) => message.includes('No translation module found'));
-    expect(fallbackWarnings).toHaveLength(2);
-    expect(fallbackWarnings[0]).toContain('fr');
-    expect(fallbackWarnings[1]).toContain('es');
-  });
-
   /*
    * An unsupported language aliases no cache entry: it resolves to the en
    * entry on each request. The en import fails here, so every key the
@@ -439,6 +613,7 @@ describe('useScreenTranslations', () => {
    * later import for some language actually lands.
    */
   it('keeps the words on screen when a language switch fails to load', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     let rejectGerman: (error: Error) => void = () => {};
     const englishImporter = vi.fn(async () => ({ default: { title: 'Home' } }));
     const germanImporter = vi.fn(
@@ -479,5 +654,130 @@ describe('useScreenTranslations', () => {
     expect(result.current.loading).toBe(false);
     expect(renderLog.length).toBeGreaterThan(0);
     expect(renderLog.every((loading) => loading === false)).toBe(true);
+    // The failure path ran: the German import was made and its rejection was
+    // reported, and the language already on screen stays reported.
+    expect(germanImporter).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load translations for de'),
+      expect.any(Error),
+    );
+    expect(result.current.language).toBe('en');
+  });
+});
+
+/*
+ * The direction cases run the two hooks together the way a screen wires them:
+ * the direction hook takes the language the translations hook reports. Each
+ * commit logs the words and the host direction its layout phase saw, and the
+ * probe's own layout effect runs after the direction hook's, so a logged
+ * direction is the one that commit paints.
+ */
+const commitLog: Array<{ word: string; dir: string }> = [];
+
+function DirectionScreenProbe({
+  languageModules,
+  bridge,
+}: {
+  languageModules: Parameters<typeof useScreenTranslations>[0];
+  bridge: ChildMfeBridge;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { t, language } = useScreenTranslations(languageModules, bridge);
+  useHostDirection(containerRef, language);
+  useLayoutEffect(() => {
+    const rootNode = containerRef.current?.getRootNode();
+    const dir = rootNode && 'host' in rootNode ? (rootNode.host as HTMLElement).dir : '';
+    commitLog.push({ word: t('greeting'), dir });
+  });
+  return <div ref={containerRef}>{t('greeting')}</div>;
+}
+
+const shadowHosts: HTMLElement[] = [];
+
+function shadowMountNode() {
+  const host = document.createElement('div');
+  const shadowRoot = host.attachShadow({ mode: 'open' });
+  const mountNode = document.createElement('div');
+  shadowRoot.appendChild(mountNode);
+  document.body.appendChild(host);
+  shadowHosts.push(host);
+  return { host, mountNode };
+}
+
+afterEach(() => {
+  commitLog.length = 0;
+  for (const host of shadowHosts.splice(0)) {
+    host.remove();
+  }
+});
+
+describe('a screen whose direction follows the language on screen', () => {
+  it('stays ltr when an en-only screen is asked for arabic', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const languageModules = {
+      './i18n/en.json': async () => ({ default: { greeting: 'Hello' } }),
+    };
+    const { host, mountNode } = shadowMountNode();
+
+    render(<DirectionScreenProbe languageModules={languageModules} bridge={screenTranslationsTestBridge({ getProperty: vi.fn(() => languageProperty('ar')) })} />, {
+      container: mountNode,
+    });
+
+    await waitFor(() => expect(commitLog[commitLog.length - 1]?.word).toBe('Hello'));
+
+    expect(host.dir).toBe('ltr');
+  });
+
+  it('turns rtl when the arabic dictionary is on screen, on the commit that brings the words', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let resolveArabic: (module: { default: Record<string, string> }) => void = () => {};
+    const enImporter = vi.fn(async () => ({ default: { greeting: 'Hello' } }));
+    const arImporter = vi.fn(
+      () =>
+        new Promise<{ default: Record<string, string> }>((resolve) => {
+          resolveArabic = resolve;
+        })
+    );
+    const languageModules = {
+      './i18n/en.json': enImporter,
+      './i18n/ar.json': arImporter,
+    };
+    let subscriptionCallback: ((property: LanguageProperty) => void) | undefined;
+    const bridge = screenTranslationsTestBridge({
+      getProperty: vi.fn(() => languageProperty('en')),
+      subscribeToProperty: vi.fn((_propertyName: string, callback: (property: LanguageProperty) => void) => {
+        subscriptionCallback = callback;
+        return vi.fn();
+      }),
+    });
+    const { host, mountNode } = shadowMountNode();
+
+    render(<DirectionScreenProbe languageModules={languageModules} bridge={bridge} />, {
+      container: mountNode,
+    });
+    await waitFor(() => expect(commitLog[commitLog.length - 1]?.word).toBe('Hello'));
+    expect(host.dir).toBe('ltr');
+    commitLog.length = 0;
+
+    await act(async () => {
+      subscriptionCallback?.(languageProperty('ar'));
+    });
+
+    // The Arabic import is still in flight: the English words stay, and with
+    // them the left-to-right direction.
+    expect(host.dir).toBe('ltr');
+
+    await act(async () => {
+      resolveArabic({ default: { greeting: 'Marhaba' } });
+    });
+
+    await waitFor(() => expect(host.dir).toBe('rtl'));
+
+    // The commit that brought the Arabic words is the one that brought rtl,
+    // and no commit painted English words with the Arabic direction.
+    const arabicCommit = commitLog.find((entry) => entry.word === 'Marhaba');
+    expect(arabicCommit).toBeDefined();
+    expect(arabicCommit?.dir).toBe('rtl');
+    expect(commitLog.some((entry) => entry.word === 'Hello' && entry.dir === 'rtl')).toBe(false);
   });
 });

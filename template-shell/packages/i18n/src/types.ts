@@ -239,6 +239,8 @@ export interface I18nRegistry {
   /**
    * Set current language and load translations.
    * Updates HTML lang and dir attributes.
+   * The language and the direction of the document change at once, the text
+   * when the dictionary has loaded.
    *
    * @param language - Language to set
    */

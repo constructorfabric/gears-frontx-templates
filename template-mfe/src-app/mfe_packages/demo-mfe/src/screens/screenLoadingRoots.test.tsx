@@ -64,7 +64,9 @@ const screens: Array<[string, React.FC<{ bridge: ChildMfeBridge }>]> = [
 
 describe('demo-mfe screen loading roots', () => {
   it.each(screens)('%s keeps the cold loading frame as tall as the screen slot', (_name, Screen) => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+    // The fixture asks for `en` and every screen here ships an `en`
+    // dictionary, so the real hook would report `en` on this cold frame.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
     apiRegistryMock.getService.mockReturnValue({
       getCurrentUser: { type: 'getCurrentUser' },
       updateProfile: { type: 'updateProfile' },

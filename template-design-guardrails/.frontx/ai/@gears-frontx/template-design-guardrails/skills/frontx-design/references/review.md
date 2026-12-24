@@ -5,7 +5,11 @@ language. The review is advisory: its verdict never marks a build failed or
 acts as a release gate. Asked to block a merge, point to the gate in
 `references/verify.md` ("Gate a build"), which fails a build on static or
 rendered findings, and still return the findings for a person to act on. The review
-changes no files, CI included, unless the request asks for it.
+changes no files, CI included, unless the request asks for it. For a
+deviation from a `with-reason` gate the person accepts, the review writes
+nothing either: it returns the proposed entry for `design-waivers.json`
+(gate, screen and reason, in the form `references/verify.md` gives), and the
+one who builds the change writes it into the file.
 
 ## Fresh context
 
@@ -86,8 +90,10 @@ Then one or two sentences on why, and:
   `never` finding stays open until fixed; a `with-reason` finding is waived
   only by its screen's live entry in `design-waivers.json`, the one record of
   waivers for every gate, review-only gates included (`references/verify.md`,
-  "Waivers"), the reason quoted; a deviation the person accepts in review
-  goes into that file; `finish` findings come last;
+  "Waivers"), the reason quoted; a deviation the person accepts in review is
+  returned as the proposed entry for `design-waivers.json` (gate, screen and
+  reason), and the one who builds the change writes it into the file;
+  `finish` findings come last;
 - the score per rubric category;
 - the widths and states exercised that came back clean;
 - the items still unverified, for `references/verify.md` to observe.

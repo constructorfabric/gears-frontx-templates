@@ -12,11 +12,10 @@ vi.mock('../../shared/useScreenTranslations', () => ({
 }));
 
 import { HomeScreen } from './HomeScreen';
-import { FRONTX_SHARED_PROPERTY_LANGUAGE, FRONTX_SHARED_PROPERTY_THEME } from '../../shellContract';
+import { FRONTX_SHARED_PROPERTY_THEME } from '../../shellContract';
 
 // Neutral fixture values - test-controlled, not tied to any template placeholder.
 const TEST_THEME = 'smoke-theme';
-const TEST_LANGUAGE = 'en';
 const TEST_DOMAIN_ID = 'smoke-domain';
 const TEST_INSTANCE_ID = 'smoke-instance';
 
@@ -30,7 +29,12 @@ const TRANSLATIONS: Record<string, string> = {
 const translationsMockValue = {
   t: (key: string) => TRANSLATIONS[key] ?? key,
   loading: false,
+  language: 'en',
 };
+
+// The screen takes the direction language from the translations hook, so a
+// case that needs another language on screen swaps the whole mock value.
+const translationsWithLanguage = (language: string) => ({ ...translationsMockValue, language });
 
 describe('HomeScreen', () => {
   beforeEach(() => {
@@ -47,7 +51,6 @@ describe('HomeScreen', () => {
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
       },
     });
 
@@ -62,14 +65,13 @@ describe('HomeScreen', () => {
   });
 
   it('announces a busy region instead of content before translations are ready', () => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
 
     const { bridge } = createMfeBridgeFixture({
       extDomainId: TEST_DOMAIN_ID,
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
       },
     });
 
@@ -96,14 +98,13 @@ describe('HomeScreen', () => {
   it.each([['HomeScreen', HomeScreen] as const])(
     '%s keeps the cold loading frame as tall as the screen slot',
     (_name, Screen) => {
-      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
 
       const { bridge } = createMfeBridgeFixture({
         extDomainId: TEST_DOMAIN_ID,
         extensionId: TEST_INSTANCE_ID,
         initialProperties: {
           [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-          [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
         },
       });
 
@@ -125,7 +126,6 @@ describe('HomeScreen', () => {
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
       },
     });
 
@@ -158,7 +158,6 @@ describe('HomeScreen', () => {
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: 'light',
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'en',
       },
     });
     const second = createMfeBridgeFixture({
@@ -166,7 +165,6 @@ describe('HomeScreen', () => {
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: 'dark',
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'ar',
       },
     });
     const host = document.createElement('div');
@@ -175,16 +173,17 @@ describe('HomeScreen', () => {
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
 
+    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('en'));
     const { rerender } = render(<HomeScreen bridge={first.bridge} />, {
       container: mountNode,
     });
 
-    // The screen root carries the theme scope the first bridge handed over,
-    // and the language subtag drives the host direction.
+    // The screen root carries the theme scope the first bridge handed over.
     expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
     expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('light');
     expect(host.dir).toBe('ltr');
 
+    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('ar'));
     rerender(<HomeScreen bridge={second.bridge} />);
 
     // The new bridge's current values are re-read during render - its
@@ -192,13 +191,13 @@ describe('HomeScreen', () => {
     expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('dark');
     expect(host.dir).toBe('rtl');
 
-    // The old bridge's subscriptions were torn down and re-registered on the
-    // new instance.
-    expect(first.unsubscriptions).toHaveLength(2);
+    // The old bridge's subscription was torn down and re-registered on the
+    // new instance; the screen holds no language subscription of its own.
+    expect(first.unsubscriptions).toHaveLength(1);
     for (const { unsubscribe } of first.unsubscriptions) {
       expect(unsubscribe).toHaveBeenCalledTimes(1);
     }
-    expect(second.subscribeToProperty).toHaveBeenCalledTimes(2);
+    expect(second.subscribeToProperty).toHaveBeenCalledTimes(1);
 
     host.remove();
   });
@@ -209,7 +208,6 @@ describe('HomeScreen', () => {
       extensionId: TEST_INSTANCE_ID,
       initialProperties: {
         [FRONTX_SHARED_PROPERTY_THEME]: 'light',
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: TEST_LANGUAGE,
       },
     });
     const host = document.createElement('div');
@@ -218,7 +216,8 @@ describe('HomeScreen', () => {
     shadowRoot.appendChild(mountNode);
     document.body.appendChild(host);
 
-    const { unmount } = render(<HomeScreen bridge={bridgeFixture.bridge} />, {
+    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('en'));
+    const { rerender, unmount } = render(<HomeScreen bridge={bridgeFixture.bridge} />, {
       container: mountNode,
     });
 
@@ -227,86 +226,28 @@ describe('HomeScreen', () => {
 
     act(() => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_THEME, 'dark');
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
 
     expect(mountNode.firstElementChild?.getAttribute('data-theme')).toBe('dark');
+
+    // The direction follows the language the translations hook reports, so a
+    // change of language is a new hook value, not a bridge property here.
+    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('ar'));
+    rerender(<HomeScreen bridge={bridgeFixture.bridge} />);
+
     expect(host.dir).toBe('rtl');
 
-    act(() => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'en');
-    });
+    useScreenTranslationsMock.mockReturnValue(translationsWithLanguage('en'));
+    rerender(<HomeScreen bridge={bridgeFixture.bridge} />);
 
     expect(host.dir).toBe('ltr');
 
     unmount();
 
-    expect(bridgeFixture.unsubscriptions).toHaveLength(2);
+    expect(bridgeFixture.unsubscriptions).toHaveLength(1);
     for (const { unsubscribe } of bridgeFixture.unsubscriptions) {
       expect(unsubscribe).toHaveBeenCalledTimes(1);
     }
-
-    host.remove();
-  });
-
-  it('sets the host direction from the primary subtag of a region-tagged language', () => {
-    const bridgeFixture = createMfeBridgeFixture({
-      extDomainId: TEST_DOMAIN_ID,
-      extensionId: TEST_INSTANCE_ID,
-      initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: 'ar-EG',
-      },
-    });
-    const host = document.createElement('div');
-    const shadowRoot = host.attachShadow({ mode: 'open' });
-    const mountNode = document.createElement('div');
-    shadowRoot.appendChild(mountNode);
-    document.body.appendChild(host);
-
-    render(<HomeScreen bridge={bridgeFixture.bridge} />, { container: mountNode });
-
-    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
-    expect(host.dir).toBe('rtl');
-
-    act(() => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'zh-TW');
-    });
-
-    expect(host.dir).toBe('ltr');
-
-    host.remove();
-  });
-
-  it('keeps the fallback language when the host sends a non-string one', () => {
-    const bridgeFixture = createMfeBridgeFixture({
-      extDomainId: TEST_DOMAIN_ID,
-      extensionId: TEST_INSTANCE_ID,
-      initialProperties: {
-        [FRONTX_SHARED_PROPERTY_THEME]: TEST_THEME,
-        [FRONTX_SHARED_PROPERTY_LANGUAGE]: { code: 'ar' },
-      },
-    });
-    const host = document.createElement('div');
-    const shadowRoot = host.attachShadow({ mode: 'open' });
-    const mountNode = document.createElement('div');
-    shadowRoot.appendChild(mountNode);
-    document.body.appendChild(host);
-
-    render(<HomeScreen bridge={bridgeFixture.bridge} />, { container: mountNode });
-
-    expect(mountNode.firstElementChild?.getAttribute('data-testid')).toBe('screen-root');
-    expect(host.dir).toBe('ltr');
-
-    act(() => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
-    });
-    expect(host.dir).toBe('rtl');
-
-    act(() => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 42);
-    });
-    expect(host.dir).toBe('ltr');
 
     host.remove();
   });

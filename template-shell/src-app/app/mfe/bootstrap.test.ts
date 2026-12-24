@@ -1289,6 +1289,57 @@ describe('bootstrapMFE (host-app)', () => {
       expect(screenLoadFailure.current()).toEqual({ extensionId: 'ext.orders', history });
     });
 
+    it('logs the cause of a mount whose failure it reports', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const handler = await screenMountHandler();
+      const failure = new Error('remote unreachable');
+      exclusiveMount.mockRejectedValueOnce(failure);
+
+      await expect(handler.handleAction(MOUNT_EXT, { subject: 'ext.orders' })).rejects.toThrow(
+        'remote unreachable',
+      );
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith('[MFE Bootstrap] Failed to load screen ext.orders:', failure);
+    });
+
+    it('logs nothing for a mount whose failure a newer one replaced', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const handler = await screenMountHandler();
+      let failEarlier: (error: Error) => void = () => {};
+      exclusiveMount.mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => {
+          failEarlier = reject;
+        }),
+      );
+      const earlier = handler.handleAction(MOUNT_EXT, { subject: 'ext.slow' });
+      await handler.handleAction(MOUNT_EXT, { subject: 'ext.fast' });
+
+      failEarlier(new Error('remote unreachable'));
+      await expect(earlier).rejects.toThrow('remote unreachable');
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('logs nothing for a mount whose failure a left visit drops, though the mount is the latest one', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const handler = await screenMountHandler();
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      let fail: (error: Error) => void = () => {};
+      exclusiveMount.mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+      );
+      const pending = handler.handleAction(MOUNT_EXT, { subject: 'ext.orders' });
+
+      screenLoadFailure.leave();
+      fail(new Error('remote unreachable'));
+      await expect(pending).rejects.toThrow('remote unreachable');
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
     it('ignores an earlier mount that settles after a later one, whichever way each ends', async () => {
       const handler = await screenMountHandler();
       const { screenLoadFailure } = await import('./screenLoadFailure');

@@ -24,8 +24,16 @@
  * Usage in screen component:
  * ```tsx
  * const languageModules = import.meta.glob('./i18n/*.json');
- * const { t, loading } = useScreenTranslations(languageModules, bridge);
+ * const { t, loading, language } = useScreenTranslations(languageModules, bridge);
+ * useHostDirection(containerRef, language);
  * ```
+ *
+ * The returned `language` is the language of the dictionary on screen: before
+ * a dictionary is shown it is the language the request resolves to (the
+ * requested one when the screen ships a file for it, else en), a switch or a
+ * failed import keeps the language still shown until a dictionary for another
+ * language actually lands, and a cold load that fails reports en, for nothing
+ * was ever shown.
  *
  * `_blank-mfe` carries a copy of this module at the same path, for the same
  * reason its copy of `kitThemeScope` exists: an MFE package never imports from
@@ -53,6 +61,16 @@ const EMPTY_DICTIONARY: Record<string, string> = {};
 
 function moduleKeyFor(language: string): string {
   return `./i18n/${language}.json`;
+}
+
+/**
+ * The language a request resolves to: the requested one when the map carries
+ * a module file for it, else the fallback. This is the language on screen
+ * while nothing better is shown: a screen that ships only en resolves every
+ * language to en.
+ */
+function resolvedLanguage(languageModules: LanguageModuleMap, language: string): string {
+  return languageModules[moduleKeyFor(language)] ? language : FALLBACK_LANGUAGE;
 }
 
 /**
@@ -152,16 +170,22 @@ function requestDictionary(
     // No entry is stored under the unsupported language: each request for it
     // resolves to the en entry afresh, so an en failure is evicted under en
     // alone and no key keeps serving a dead entry.
-    let warned = warnedUnsupportedLanguages.get(languageModules);
-    if (!warned) {
-      warned = new Set();
-      warnedUnsupportedLanguages.set(languageModules, warned);
-    }
-    if (!warned.has(language)) {
-      warned.add(language);
-      console.warn(
-        `[useScreenTranslations] No translation module found for language: ${language}, falling back to en`
-      );
+    // A screen that ships only en has made no language choice: every request
+    // resolves to en by design, so the missing files are the normal state and
+    // warn nothing. A screen that carries more than one file has chosen its
+    // languages, and a request for one it does not carry is worth one warning.
+    if (Object.keys(languageModules).length > 1) {
+      let warned = warnedUnsupportedLanguages.get(languageModules);
+      if (!warned) {
+        warned = new Set();
+        warnedUnsupportedLanguages.set(languageModules, warned);
+      }
+      if (!warned.has(language)) {
+        warned.add(language);
+        console.warn(
+          `[useScreenTranslations] No translation module found for language: ${language}, falling back to en`
+        );
+      }
     }
     return requestDictionary(languageModules, FALLBACK_LANGUAGE);
   }
@@ -191,6 +215,14 @@ function requestDictionary(
 interface UseScreenTranslationsReturn {
   t: (key: string) => string;
   loading: boolean;
+  /**
+   * The language of the dictionary on screen. Before a dictionary is shown
+   * it is the language the FIRST request resolves to, also when the host
+   * switches meanwhile: a switch starts a new load and the value moves only
+   * when a dictionary lands. A switch that is still loading, and a failed
+   * import, keep the language still shown.
+   */
+  language: string;
 }
 
 /**
@@ -199,7 +231,8 @@ interface UseScreenTranslationsReturn {
  * @param languageModules - Language module map from `import.meta.glob('./i18n/*.json')`,
  *   held at module level in the screen so every mount shares one cache entry
  * @param bridge - ChildMfeBridge instance
- * @returns Object with `t(key)` function and `loading` state
+ * @returns Object with `t(key)` and `loading`, and `language`, the language of
+ *   the dictionary on screen
  */
 export function useScreenTranslations(
   languageModules: LanguageModuleMap,
@@ -209,13 +242,23 @@ export function useScreenTranslations(
    * The initial state only reads the cache: a language already loaded puts its
    * dictionary straight into state, so the first committed frame carries real
    * text with `loading` false. A miss leaves the loading frame up; the import
-   * for it starts from the effect below.
+   * for it starts from the effect below. Either way the language on screen
+   * starts as the one the request resolves to.
    */
-  const [state, setState] = useState<{ dictionary: Record<string, string>; loading: boolean }>(() => {
-    const dictionary = peekDictionary(languageModules, readBridgeLanguage(bridge));
+  const [state, setState] = useState<{
+    dictionary: Record<string, string>;
+    loading: boolean;
+    language: string;
+  }>(() => {
+    const requested = readBridgeLanguage(bridge);
+    // Resolve before the peek: an en-only screen stores its dictionary under
+    // en, the language the request resolves to, so a mount whose host asks
+    // for another language finds it there and never shows the loading branch.
+    const language = resolvedLanguage(languageModules, requested);
+    const dictionary = peekDictionary(languageModules, language);
     return dictionary
-      ? { dictionary, loading: false }
-      : { dictionary: EMPTY_DICTIONARY, loading: true };
+      ? { dictionary, loading: false, language }
+      : { dictionary: EMPTY_DICTIONARY, loading: true, language };
   });
 
   const latestRequestRef = useRef<TranslationRequest | null>(null);
@@ -239,19 +282,33 @@ export function useScreenTranslations(
         // The import failed and nothing better exists to show: a switch
         // keeps the dictionary already on screen, a cold mount ends with
         // the empty one it started with. Either way the load ends instead
-        // of hanging on `loading`.
+        // of hanging on `loading`. A cold failure never showed a dictionary,
+        // so it reports the fallback: the language whose import failed is
+        // not on screen, and the direction must not turn for words that
+        // never came.
         setState((prev) =>
-          prev.loading ? { dictionary: prev.dictionary, loading: false } : prev
+          prev.loading
+            ? {
+                dictionary: prev.dictionary,
+                loading: false,
+                // `loading` is true only in the initial state, and that state
+                // holds the empty dictionary, so a cold failure reports the
+                // fallback language.
+                language: FALLBACK_LANGUAGE,
+              }
+            : prev
         );
         return;
       }
       // The dictionary the cache holds may already be the one in state, on a
       // mount whose first render read exactly this entry; serving it again
-      // would cost a commit for identical state.
+      // would cost a commit for identical state. The language on screen goes
+      // out with the words, in the same state update.
+      const language = resolvedLanguage(request.modules, request.language);
       setState((prev) =>
-        prev.dictionary === dictionary && !prev.loading
+        prev.dictionary === dictionary && !prev.loading && prev.language === language
           ? prev
-          : { dictionary, loading: false }
+          : { dictionary, loading: false, language }
       );
     },
     []
@@ -271,7 +328,11 @@ export function useScreenTranslations(
         // No module for this language and no en fallback either: nothing is in
         // flight that could end this load, so end it here with an empty
         // dictionary instead of leaving `loading` stuck on true.
-        setState({ dictionary: EMPTY_DICTIONARY, loading: false });
+        setState({
+          dictionary: EMPTY_DICTIONARY,
+          loading: false,
+          language: resolvedLanguage(languageModules, language),
+        });
         return;
       }
       if (entry.dictionary) {
@@ -347,5 +408,5 @@ export function useScreenTranslations(
     [state.dictionary]
   );
 
-  return { t, loading: state.loading };
+  return { t, loading: state.loading, language: state.language };
 }

@@ -202,7 +202,7 @@ describe('MfeScreenContainer', () => {
       bootstrap.reject(new Error('boom'));
     });
 
-    expect(errorSpy).toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith('[MFE Bootstrap] Failed to bootstrap MFE:', expect.any(Error));
     expect(screen.queryByTestId(SCREEN_SLOT_TEST_ID)).toBeNull();
     const alert = screen.getByRole('alert');
     expect(within(alert).getByRole('heading', { level: 2 }).textContent).toBe('This screen could not be loaded');
@@ -342,7 +342,9 @@ describe('MfeScreenContainer', () => {
         links[0].dispatchEvent(new Event('error'));
       });
 
-      expect(gateOf(slot)?.hasAttribute('data-mfe-styles')).toBe(false);
+      // The gate reads `failed`, not merely without `applied`: the failure is
+      // in the DOM at once, before React's state lands.
+      expect(gateOf(slot)?.getAttribute('data-mfe-styles')).toBe('failed');
       // The frame carries the failed class, the class whose rule takes the
       // gate out of layout; that layout is measured in the browser e2e case.
       expect(gateOf(slot)?.parentElement?.className).toContain(gateStyles.frameFailed);
@@ -355,6 +357,182 @@ describe('MfeScreenContainer', () => {
 
       fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
       expect(mockReloadPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks the failed card of a screen gate, and the mark goes when a late stylesheet opens the screen', async () => {
+      vi.useFakeTimers();
+      try {
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        render(<MfeScreenContainer />);
+        await settleBootstrap();
+        const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+        let links: HTMLLinkElement[] = [];
+        await act(async () => {
+          links = mountFragment(slot, ['/assets/slow.css?token=secret#frag']);
+        });
+        // The bound passes without the sheet: the gate fails.
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+
+        const wrapper = screen.getByRole('alert').parentElement as HTMLElement;
+        expect(wrapper.getAttribute('data-frontx-screen-load-failed')).toBe('');
+        expect(wrapper.getAttribute('data-frontx-screen-load-stage')).toBe('styles');
+        expect(wrapper.getAttribute('data-frontx-screen-load-message')).toBe(
+          "the screen's stylesheets did not load",
+        );
+        // The sheet's address may hold a secret: the mark and the card, the
+        // two things the shell writes on the page, name the failure without
+        // the address it came from. `outerHTML` is no check here: it holds no
+        // shadow tree, where the address lives.
+        for (const name of wrapper
+          .getAttributeNames()
+          .filter((attributeName) => attributeName.startsWith('data-frontx-screen-load-'))) {
+          expect(wrapper.getAttribute(name)).not.toContain('token=secret');
+        }
+        const card = screen.getByRole('alert');
+        expect(card.textContent).not.toContain('token=secret');
+        for (const name of card.getAttributeNames()) {
+          expect(card.getAttribute(name)).not.toContain('token=secret');
+        }
+
+        // A stylesheet that still loads later opens the screen: the card and
+        // its mark go with the failure.
+        await act(async () => {
+          fireLoad(links[0]);
+        });
+
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(document.querySelector('[data-frontx-screen-load-stage]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('logs the cause of a failed screen gate once, with the sheet addresses without their query and hash', async () => {
+      vi.useFakeTimers();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { MfeScreenContainer } = await import('./MfeScreenContainer');
+        render(<MfeScreenContainer />);
+        await settleBootstrap();
+        const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+        await act(async () => {
+          mountFragment(slot, ['/assets/missing.css?token=secret#frag']);
+        });
+        // The bound passes without the sheet: the gate fails, and the bound
+        // names the sheet that never arrived.
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const [cause, ...addresses] = errorSpy.mock.calls[0];
+        expect(cause).toBe('[MFE Bootstrap] Failed to load the styles of a screen');
+        expect(addresses).toHaveLength(1);
+        expect(String(addresses[0])).toContain('/assets/missing.css');
+        // The address may hold a secret: the log names the sheet without its
+        // query and hash.
+        expect(String(addresses[0])).not.toContain('token=secret');
+        expect(String(addresses[0])).not.toContain('frag');
+
+        // The failure stands: no second line while nothing changes.
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('logs a failed screen gate without addresses when the watch knows none', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+
+      // A style element whose import failed: the watch knows that an import
+      // did not arrive, and no address of it.
+      let style: HTMLStyleElement;
+      await act(async () => {
+        const host = document.createElement('div');
+        const root = host.attachShadow({ mode: 'open' });
+        style = document.createElement('style');
+        style.textContent = '@import url("/assets/x.css");';
+        root.appendChild(style);
+        slot.appendChild(host);
+      });
+      await act(async () => {
+        style!.dispatchEvent(new Event('error'));
+      });
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith('[MFE Bootstrap] Failed to load the styles of a screen');
+    });
+
+    it('names only the sheet that failed while another is still on its way', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      const slot = screen.getByTestId(SCREEN_SLOT_TEST_ID);
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(slot, ['/assets/missing.css', '/assets/slow.css']);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+
+      // One line, and one address: the sheet whose error was seen. The
+      // failure is reported once and names only the sheets the watch knows
+      // then; the bound has not passed here, so the one still on its way is
+      // not named.
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        '[MFE Bootstrap] Failed to load the styles of a screen',
+        expect.stringMatching(/\/assets\/missing\.css$/),
+      );
+    });
+
+    it('the modal gate logs nothing and writes no page mark when its stylesheets fail', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const MODAL_ID =
+        'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.example.modals.terms.v1';
+      app.mfeRegistry = {
+        getExtensionsForDomain: (domainId: string) =>
+          domainId === POPUP_DOMAIN_ID
+            ? [{ id: MODAL_ID, presentation: { label: 'Terms of use', size: 'medium', cancelable: false } }]
+            : [],
+        executeActionsChain: vi.fn(),
+      } as never;
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { modalState } = await import('./modalDomain');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      const popupSlot = screen.getByTestId(POPUP_SLOT_TEST_ID);
+      let links: HTMLLinkElement[] = [];
+      await act(async () => {
+        links = mountFragment(popupSlot, ['/assets/missing.css']);
+        modalState.set(MODAL_ID);
+      });
+      await act(async () => {
+        links[0].dispatchEvent(new Event('error'));
+      });
+      const wrapper = within(screen.getByRole('dialog')).getByRole('alert').parentElement as HTMLElement;
+
+      // A modal's styles are decoration: the gate fails into the error card
+      // without a console line, and the page mark of a failed screen stays
+      // the screen gate's alone.
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(wrapper.hasAttribute('data-frontx-screen-load-failed')).toBe(false);
+      expect(wrapper.hasAttribute('data-frontx-screen-load-stage')).toBe(false);
+      expect(wrapper.hasAttribute('data-frontx-screen-load-message')).toBe(false);
     });
 
     it('keeps a mounted modal hidden while its stylesheets travel, and the panel still takes focus', async () => {
@@ -505,6 +683,97 @@ describe('MfeScreenContainer', () => {
       const errorButton = screen.getByRole('button', { name: 'custom error state' });
       expect(errorButton.parentElement?.className).toBe(styles.errorState);
       expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('the page mark of a failed screen', () => {
+    /** The three attributes of one element, read the way a check outside the page reads them. */
+    function markOf(element: Element | null): { failed: string | null; stage: string | null; message: string | null } {
+      return {
+        failed: element?.getAttribute('data-frontx-screen-load-failed') ?? null,
+        stage: element?.getAttribute('data-frontx-screen-load-stage') ?? null,
+        message: element?.getAttribute('data-frontx-screen-load-message') ?? null,
+      };
+    }
+
+    const containerMark = () => markOf(document.querySelector('[data-mfe-screen-container]'));
+    const emptyMark = { failed: null, stage: null, message: null };
+
+    it('marks the container from the moment a mount failure is reported, before the release check answers', async () => {
+      // The check never answers: the card waits for it, the mark does not.
+      mockCheckRelease.mockImplementation(() => new Promise<'unchanged' | 'reloading' | 'new-version'>(() => {}));
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      await act(async () => {});
+
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(containerMark()).toEqual({
+        failed: 'ext.orders',
+        stage: 'mount',
+        message: 'the screen could not be loaded',
+      });
+    });
+
+    it('clears the mark when Retry is pressed', async () => {
+      const executeActionsChain = vi.fn();
+      app.mfeRegistry = { getExtensionsForDomain: () => [], executeActionsChain } as never;
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      await act(async () => {});
+      expect(containerMark().stage).toBe('mount');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await act(async () => {});
+
+      expect(executeActionsChain).toHaveBeenCalledTimes(1);
+      expect(containerMark()).toEqual(emptyMark);
+    });
+
+    it('leaves no attribute after leaving the failed screen for another', async () => {
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      render(<MfeScreenContainer />);
+      await settleBootstrap();
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      await act(async () => {});
+      expect(containerMark().stage).toBe('mount');
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+
+      expect(containerMark()).toEqual(emptyMark);
+    });
+
+    it('marks a failed bootstrap with an empty id, and the error text stays out of the page', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { MfeScreenContainer } = await import('./MfeScreenContainer');
+      render(<MfeScreenContainer />);
+      await act(async () => {
+        bootstrap.reject(new Error('boot file at https://host.example/boot.json?token=secret unreachable'));
+      });
+
+      expect(containerMark()).toEqual({
+        failed: '',
+        stage: 'bootstrap',
+        message: 'the shell could not start its screens',
+      });
+      // A failed bootstrap wins over a mount failure: its mark and its card
+      // stay up whatever the screen domain reports afterwards.
+      const { screenLoadFailure } = await import('./screenLoadFailure');
+      act(() => screenLoadFailure.report('ext.orders', 'push'));
+      expect(containerMark().stage).toBe('bootstrap');
+      // The error may name an address with a secret: nothing of it reaches the
+      // document, only the fixed text of the stage.
+      expect(document.documentElement.outerHTML).not.toContain('token=secret');
+      expect(document.documentElement.outerHTML).not.toContain('unreachable');
     });
   });
 

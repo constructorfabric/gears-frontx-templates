@@ -30,6 +30,7 @@ import {
   findPageScrollers,
   findTouchingSectionPairs,
   installDesignDefectCheck,
+  GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_CHECKER,
   isClippedText,
   isControlSurfaceDefect,
   isFilledAccentControl,
@@ -47,6 +48,7 @@ import {
   spacingProbeSpec,
 } from '../src/designDefects';
 import type { DesignDefectFinding, LayoutRole, Rgba, SectionSurface } from '../src/designDefects';
+import { GENERATED_ID_PATTERN as GENERATED_ID_PATTERN_REPORT, normalizeGeneratedIds } from '../runner/report.mjs';
 
 // axe-core's run is stubbed per test: the sweep-failure test below (K-002)
 // makes it reject to assert the rejection is caught, not left as an
@@ -765,6 +767,64 @@ describe('collectHeadingSkipFindings', () => {
     expect(findings[0]).toMatchObject({ id: 'skipped-heading', detail: 'heading level jumps h1 → h3', target: 'h3#first-h3' });
     expect(findings[1]).toMatchObject({ id: 'skipped-heading', detail: 'heading level jumps h1 → h3', target: 'h3#second-h3' });
     expect(findings[0].target).not.toBe(findings[1].target);
+  });
+
+  // An id React generated for useId is different on every run and names
+  // nothing about the element, so it must not stand in the target a person
+  // reads and the baseline diff compares.
+  it('leaves an id React generated out of the target, whatever form it takes', () => {
+    for (const id of ['_r_1i_', ':r3:', 'base-ui-_r_1i_', '\\:r3\\:']) {
+      const h3 = document.createElement('h3');
+      h3.id = id;
+      const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+      expect(findings[0].target).toBe('h3');
+    }
+  });
+
+  it('keeps an id that only carries a generated token in its middle', () => {
+    // `user_r_12_row` is a name a person chose: the generated token never
+    // follows a letter, so the id keeps its place in the target.
+    const h3 = document.createElement('h3');
+    h3.id = 'user_r_12_row';
+    const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+    expect(findings[0].target).toBe('h3#user_r_12_row');
+  });
+});
+
+// The checker leaves a generated id out of its targets; the report layer
+// normalizes what is left of them in the baseline diff. The page bundle this
+// file compiles into cannot import the runner's module, so the definition
+// lives twice, and this test is what keeps the two copies one definition.
+describe('the generated-id pattern, one definition held in two files', () => {
+  it('the checker and the report layer carry the same pattern', () => {
+    expect(GENERATED_ID_PATTERN_CHECKER.source).toBe(GENERATED_ID_PATTERN_REPORT.source);
+    expect(GENERATED_ID_PATTERN_CHECKER.flags).toBe(GENERATED_ID_PATTERN_REPORT.flags);
+    // And it matches what React generates, in the forms both layers name.
+    for (const id of ['_r_1i_', ':r3:', '\\:r3\\:', 'base-ui-_r_1i_']) {
+      expect(GENERATED_ID_PATTERN_CHECKER.test(id)).toBe(true);
+    }
+    expect(GENERATED_ID_PATTERN_CHECKER.test('checkout')).toBe(false);
+    // A name a person chose that only carries a generated token in its
+    // middle keeps its name: the token never follows a letter or digit.
+    expect(GENERATED_ID_PATTERN_CHECKER.test('user_r_12_row')).toBe(false);
+    // `:root:` is the generated colon form itself - `:r` + `oot` + `:`, and
+    // `oot` is a body React's base-32 counter can spell - so no rule that
+    // still accepts `:r1:` can tell it apart. It stays a match, on purpose.
+    expect(GENERATED_ID_PATTERN_CHECKER.test(':root:')).toBe(true);
+  });
+
+  // The checker writes the bare element for an id the generated token
+  // appears in anywhere; the report layer normalizes an older report's
+  // target, and the two must land on the same string or one run's finding
+  // reads as new and resolved against the other.
+  it('the report layer drops the whole #id part the checker leaves out', () => {
+    for (const id of ['_r_1i_', ':r3:', 'base-ui-_r_1i_', 'radix-:r1:', ':root:', 'user_r_12_row', 'checkout']) {
+      const h3 = document.createElement('h3');
+      h3.id = id;
+      const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+      expect(findings).toHaveLength(1);
+      expect(normalizeGeneratedIds(`h3#${id}`)).toBe(findings[0].target);
+    }
   });
 });
 

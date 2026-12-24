@@ -990,7 +990,7 @@ describe('the publication of a record and a mark, and a record folder the check 
       ['Route', NONE, half('Route')],
       ['Blocks', NONE, half('Blocks')],
       ['Menu place', '', 'field "Menu place" is empty; write "none" when there is nothing'],
-      ['States to build', 'none', '"States to build" cannot be "none" once selected: the build of the chosen page needs it'],
+      ['States to build', 'none', '"States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)'],
     ]) {
       writeFileSync(choice(page, 'r1'), set(selected, label, value));
       expect(run(page).lines, `${label}: ${value}`).toEqual([`r1/CHOICE.md: [choice] ${finding}`, 'state: record-findings', '1 finding(s)']);
@@ -1907,5 +1907,186 @@ describe('after a choice: no offer or decline mark, the latest skipped.md or the
     const sentence = /Reason takes exactly one of these values, the closed list the check holds: ([^.]*)\./.exec(marks)[1];
     expect([...sentence.matchAll(/`"([^"`]+)"`/g)].map((m) => m[1])).toEqual(check.SKIP_REASONS);
     expect(marks.match(/closed list the check holds/g)).toHaveLength(1);
+  });
+});
+
+describe('the Kit version of the record', () => {
+  // The record of the worked example's r2, selected: the state a build hand-off is read in.
+  const selected = recordIn(2, 'selected');
+  const found = (text) => check.checkChoice(text, { options: null }).filter((f) => f.includes('Kit version'));
+
+  it.each([
+    ['banana', 'no version at all'],
+    ['@gears-frontx/ui-kit', 'the kit named, no version'],
+    ['@gears-frontx/ui-kit latest', 'a word where the version stands'],
+    ['0.7', 'two numbers, no patch'],
+    // The placeholder rule reads these with the inline code and the address
+    // form removed, so it reports none of them; the Kit version check must
+    // then see the version half the same way and name the value once.
+    ['`<version>`', 'the whole value in inline code'],
+    ['@gears-frontx/ui-kit `<version>`', 'the version in inline code'],
+    ['garbage /x/<id>', 'a placeholder an address form covers'],
+  ])('names a Kit version of %s (%s) as one finding with the expected form', (value, what) => {
+    const list = found(set(selected, 'Kit version', value));
+    expect(list, what).toHaveLength(1);
+    expect(list[0], what).toContain('"Kit version" is not "@gears-frontx/ui-kit <version>" or a bare "<version>"');
+  });
+
+  it('takes the kit named and a bare version clean, a prerelease included', () => {
+    for (const value of ['@gears-frontx/ui-kit 0.7.1', '0.7.1', '@gears-frontx/ui-kit 1.0.0-alpha.2', '1.0.0-alpha.2']) {
+      expect(found(set(selected, 'Kit version', value)), value).toEqual([]);
+    }
+  });
+
+  it('reports a placeholder value once, by the placeholder rule alone', () => {
+    for (const value of [
+      '<@gears-frontx/ui-kit version from node_modules/@gears-frontx/ui-kit/package.json>',
+      '<@gears-frontx/ui-kit version from its package.json>',
+      // The form the finding message itself suggests: a value that holds a placeholder
+      // but is not entirely one is still the placeholder rule's finding alone.
+      '@gears-frontx/ui-kit <version>',
+    ]) {
+      const list = check.checkChoice(set(selected, 'Kit version', value), { options: null });
+      expect(list.filter((f) => f.includes('placeholder')), value).toHaveLength(1);
+      expect(found(set(selected, 'Kit version', value)), value).toEqual([]);
+    }
+  });
+});
+
+describe('the Kit version of the bundled example records', () => {
+  // template-shell/package.json pins the kit the examples were drawn with: every bundled record names that pin, so
+  // a kit update that moves the pin cannot leave a record behind.
+  const pin = JSON.parse(readText(path.join(here, '../../template-shell/package.json'))).dependencies['@gears-frontx/ui-kit'];
+  const records = readdirSync(path.join(skill, 'assets/proposals')).flatMap((page) => {
+    const dir = path.join(skill, 'assets/proposals', page);
+    return ['CHOICE.selected.md', ...readdirSync(dir).filter((n) => /^r\d+$/.test(n)).map((n) => `${n}/CHOICE.md`)]
+      .filter((n) => existsSync(path.join(dir, n)))
+      .map((n) => [`${page}/${n}`, readText(path.join(dir, n))]);
+  });
+  const kitFindings = (text) => check.checkChoice(text, { options: null }).filter((f) => f.includes('Kit version'));
+
+  it('holds the six records the skill ships', () => {
+    expect(records.map(([name]) => name).sort()).toEqual([
+      'account-settings/r1/CHOICE.md',
+      'docs-redesign/r1/CHOICE.md',
+      'invite-teammate/r1/CHOICE.md',
+      'team-tasks/CHOICE.selected.md',
+      'team-tasks/r1/CHOICE.md',
+      'team-tasks/r2/CHOICE.md',
+    ]);
+  });
+
+  it('names the pinned version in every one of them, in the form the check takes', () => {
+    for (const [name, text] of records) {
+      const value = /^- Kit version: (.*)$/m.exec(text)?.[1];
+      expect(value, name).toBe(`@gears-frontx/ui-kit ${pin}`);
+      expect(kitFindings(text), name).toEqual([]);
+    }
+  });
+});
+
+describe('the States to build and Data fields of a selected record against the page', () => {
+  const copyOf = () => {
+    const page = path.join(fresh('handoff'), '.frontx/proposals/team-tasks');
+    cpSync(example, page, { recursive: true });
+    rmSync(path.join(page, 'CHOICE.selected.md'));
+    return page;
+  };
+  // The States or Data section of the r2 page goes, its entry in the position cue with it, so the page stays a page.
+  const withoutSection = (page, id) => {
+    const file = path.join(page, 'r2/proposal.html');
+    writeFileSync(file, readText(file)
+      .replace(new RegExp(`\\n<section class="sec" id="${id}">[\\s\\S]*?\\n</section>`), '')
+      .replace(`<li><a href="#${id}">`, '<li data-gone>'));
+  };
+  const select = (page) => writeFileSync(choice(page, 'r2'), donor);
+  const recordFindings = (page) => run(page).lines.filter((l) => l.startsWith('r2/CHOICE.md: [choice]'));
+  const NONE_REASON = 'none: the page has no loading, empty or error state';
+
+  it('holds a filled States to build against the page: with no States section on it the list comes from nowhere', () => {
+    const page = copyOf();
+    select(page);
+    expect(recordFindings(page)).toEqual([]);
+    withoutSection(page, 'states');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field']);
+  });
+
+  it('asks for the reason on a bare none, and takes "none: <reason>" when the page has no States section', () => {
+    const page = copyOf();
+    withoutSection(page, 'states');
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', 'none'));
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "States to build" is "none"; when the page has no States section write "none: <reason>", why it has none']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', NONE_REASON));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
+  it('holds "none", with or without a reason, against a page that has a States section', () => {
+    const page = copyOf();
+    select(page);
+    const finding = 'r2/CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)';
+    for (const value of ['none', NONE_REASON]) {
+      writeFileSync(choice(page, 'r2'), set(donor, 'States to build', value));
+      expect(recordFindings(page), value).toEqual([finding]);
+    }
+  });
+
+  it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
+    const page = copyOf();
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', NONE_REASON));
+    rmSync(path.join(page, 'r2', 'proposal.html'));
+    // The revision folder alone: no page beside the record, so the field has
+    // nothing to be held against and "none" cannot be, whatever reason says.
+    expect(run(path.join(page, 'r2')).lines).toEqual([
+      'proposal.html: [record] missing',
+      'CHOICE.md: [choice] "States to build" cannot be "none" once selected: the build of the chosen page needs it',
+      '2 finding(s)',
+    ]);
+  });
+
+  it('holds Data fields against the page the same way: no Data section, no fields the list could come from', () => {
+    const page = copyOf();
+    select(page);
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', 'none'));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
+  // An answer that only starts with "none" names fields ("None of these exist today: title, owner; ..."), so it is
+  // a filled list, never "none": held against the page both ways, and "none: <reason>" stays the none it is.
+  it('holds a Data fields answer that only starts with none as the fields it names, not as none', () => {
+    const page = copyOf();
+    const value = 'None of these exist today: title, owner; needs a new data request, to be agreed';
+    select(page);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+    expect(recordFindings(page)).toEqual([]);
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', 'none: the page shows no data'));
+    expect(recordFindings(page)).toEqual([]);
+  });
+
+  // A none is the word at the start that no other word follows: the text ends, or white space and then punctuation.
+  // "None of these exist today: ..." stays the filled list it names.
+  it('takes a none answer with punctuation as none', () => {
+    const page = copyOf();
+    withoutSection(page, 'data');
+    select(page);
+    for (const value of ['None.', 'none (static page)', 'none - static page']) {
+      writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+      expect(recordFindings(page), value).toEqual([]);
+    }
+    const value = 'None of these exist today: title, owner';
+    writeFileSync(choice(page, 'r2'), set(donor, 'Data fields', value));
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+  });
+
+  it('keeps the rules of a record not selected yet: an awaiting record is clean without both sections', () => {
+    const page = copyOf();
+    withoutSection(page, 'states');
+    withoutSection(page, 'data');
+    expect(recordFindings(page)).toEqual([]);
   });
 });

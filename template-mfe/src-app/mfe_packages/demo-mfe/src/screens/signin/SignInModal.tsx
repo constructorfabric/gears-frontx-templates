@@ -3,7 +3,6 @@ import type { ChildMfeBridge } from '@gears-frontx/react/mfe';
 import { useSharedProperty } from '@gears-frontx/react/mfe';
 import type { AuthLoginInput, AuthRuntime } from '@gears-frontx/react';
 import {
-  FRONTX_SHARED_PROPERTY_LANGUAGE,
   FRONTX_SHARED_PROPERTY_THEME,
 } from '../../shellContract';
 import { Button, Input, Label } from '@gears-frontx/ui-kit';
@@ -68,11 +67,12 @@ const languageModules = import.meta.glob('./i18n/*.json') as Record<
 export const SignInModal: React.FC<SignInModalProps> = ({ bridge, auth }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: 'default' });
-  const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
-  useHostDirection(containerRef, language);
 
   // Load translations using the shared hook
-  const { t, loading } = useScreenTranslations(languageModules, bridge);
+  const { t, loading, language } = useScreenTranslations(languageModules, bridge);
+  // The direction follows the language of the dictionary on screen, which the
+  // translations hook reports, not the language the host asked for.
+  useHostDirection(containerRef, language);
 
   /*
    * The placeholder is for the first load only, while no dictionary has

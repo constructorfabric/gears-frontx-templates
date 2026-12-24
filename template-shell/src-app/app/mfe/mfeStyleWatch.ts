@@ -13,7 +13,9 @@
  *
  * - The gate is hidden by CSS unless it carries `data-mfe-styles="applied"`
  *   (`MfeStyleGate.module.css`). Only `check()` below writes that mark, so a
- *   path this module does not foresee leaves the slot hidden, never bare.
+ *   path this module does not foresee leaves the slot hidden, never bare; in
+ *   the failed state the mark reads `failed`, so a check outside the page can
+ *   date a failure mark on the page to this gate's own failure.
  * - The mark is written only after a positive reading of the slot as it is at
  *   that moment: at least one fragment host (an element inside the gate with
  *   an open shadow root) is there, and in every host's shadow root every
@@ -90,9 +92,23 @@ export type MfeStylesState =
   /** A stylesheet failed, or is still on its way after the bound. */
   | 'failed';
 
-/** The attribute the gate carries while it is open, and its one value. */
+/**
+ * The attribute the gate carries, with one of two values: `applied` while the
+ * slot is shown, `failed` while its stylesheets failed (MFE_STYLES_FAILED
+ * below).
+ */
 export const MFE_STYLES_ATTRIBUTE = 'data-mfe-styles';
 export const MFE_STYLES_APPLIED = 'applied';
+
+/**
+ * The value the gate carries while the slot's stylesheets have failed. The
+ * closed gate is hidden by the absence of `applied` either way, but the value
+ * dates a failure mark on the page (MfeStyleGate.tsx) to a gate whose
+ * stylesheets really failed: the watch writes this attribute in the DOM at
+ * once, and React takes the mark out a render later, so between two screens
+ * an old mark can stand next to the new host.
+ */
+export const MFE_STYLES_FAILED = 'failed';
 
 /**
  * The attribute the watch puts on every fragment host it discovers while the
@@ -135,6 +151,35 @@ const CLOSED_GATE_SHEET_CSS = [
 
 /** How long a fragment's stylesheets may stay on their way before the slot shows the error card. */
 export const MFE_STYLES_BOUND_MS = 10_000;
+
+/**
+ * The address of a sheet for the console: without its query and hash, which a
+ * sheet server may hold a token in, and without its login, which may hold a
+ * secret too. The login ends at the last `@` before the path, where an address
+ * parser ends it, so a password with a raw `@` leaves nothing behind.
+ */
+function sheetAddress(address: string): string {
+  const cut = address.search(/[?#]/);
+  const kept = cut === -1 ? address : address.slice(0, cut);
+  return kept.replace(/^(\w+:\/\/)[^/]*@/, '$1');
+}
+
+/**
+ * One sheet that did not arrive, as a failed reading records it: a link's,
+ * with its address cut of the query and hash, or an import of a style element
+ * or of an adopted sheet, which has no address and is named by kind.
+ */
+type MissingSheet = { address: string } | { label: string };
+
+/** The line's name of one sheet that did not arrive, with its outcome. */
+function describeMissingSheet(sheet: MissingSheet, outcome: string): string {
+  return 'address' in sheet ? `${sheet.address} ${outcome}` : `${sheet.label} ${outcome}`;
+}
+
+/** The addresses of the sheets that did not arrive: an import has none. */
+function sheetAddresses(sheets: readonly MissingSheet[]): string[] {
+  return sheets.flatMap((sheet) => ('address' in sheet ? [sheet.address] : []));
+}
 
 /**
  * Whether `element` carries the pseudo-class state named: a pseudo-class the
@@ -189,8 +234,18 @@ function closeTopLayerContent(root: ShadowRoot): void {
 }
 
 export interface MfeStylesWatchOptions {
-  /** Told the state once at the start and each time it changes. */
-  readonly onState?: (state: MfeStylesState) => void;
+  /**
+   * Told the state once at the start and each time it changes. A `failed`
+   * state is told once, when it is first reached: the second argument then
+   * holds the addresses of the sheets the watch knew not to have arrived at
+   * that moment - the ones that failed, and the ones still on their way if
+   * the bound passed first - as the watch read them from the links, each
+   * already without the query and hash that may carry a secret; a style
+   * element's failed `@import` has no address and names nothing here. A
+   * sheet that fails after that is not reported again on its own: the
+   * failure reaches the listener once, with the sheets known then.
+   */
+  readonly onState?: (state: MfeStylesState, failedSheetAddresses: string[]) => void;
   /** The bound in milliseconds; `MFE_STYLES_BOUND_MS` unless a test sets it. */
   readonly boundMs?: number;
 }
@@ -543,9 +598,11 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
 
     let pending = false;
     let failed = false;
-    // What did not arrive, for the console line a failure writes.
-    const failedSources: string[] = [];
-    const pendingSources: string[] = [];
+    // What did not arrive, for the console line a failure writes and for the
+    // failure report: one list per reading, a link entered with its address,
+    // an import named for having none. The report takes the addresses only.
+    const failedSheets: MissingSheet[] = [];
+    const pendingSheets: MissingSheet[] = [];
     for (const host of hosts) {
       const root = host.shadowRoot;
       if (root === null) continue;
@@ -565,10 +622,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         const reading = readLink(link);
         if (reading === 'failed') {
           failed = true;
-          failedSources.push(link.href);
+          failedSheets.push({ address: sheetAddress(link.href) });
         } else if (reading === 'pending') {
           pending = true;
-          pendingSources.push(link.href);
+          pendingSheets.push({ address: sheetAddress(link.href) });
         }
       }
       // Style elements: the ones the framework clones from the host
@@ -580,10 +637,10 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         const reading = readStyle(style);
         if (reading === 'failed') {
           failed = true;
-          failedSources.push('an @import of a style element');
+          failedSheets.push({ label: 'an @import of a style element' });
         } else if (reading === 'pending') {
           pending = true;
-          pendingSources.push('an @import of a style element');
+          pendingSheets.push({ label: 'an @import of a style element' });
         }
       }
       // Sheets adopted by the shadow root, where the browser has them.
@@ -591,7 +648,7 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
         for (const sheet of root.adoptedStyleSheets) {
           if (!sheetComplete(sheet)) {
             pending = true;
-            pendingSources.push('an @import of an adopted sheet');
+            pendingSheets.push({ label: 'an @import of an adopted sheet' });
           }
         }
       }
@@ -614,11 +671,20 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     else state = 'applied';
 
     // The DOM first, in this same task: what React does with the state below
-    // may reach the screen a frame later.
-    const open = state === 'applied';
-    if (open !== (gate.getAttribute(MFE_STYLES_ATTRIBUTE) === MFE_STYLES_APPLIED)) {
-      if (open) gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_APPLIED);
-      else gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
+    // may reach the screen a frame later. The failed state is written as its
+    // own value for the same reason: a check outside the page must be able to
+    // date a failure mark on the page (MfeStyleGate.tsx) to a gate whose
+    // stylesheets really failed, not to a mark React has not taken out yet.
+    if (state === 'applied') {
+      if (gate.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_APPLIED) {
+        gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_APPLIED);
+      }
+    } else if (state === 'failed') {
+      if (gate.getAttribute(MFE_STYLES_ATTRIBUTE) !== MFE_STYLES_FAILED) {
+        gate.setAttribute(MFE_STYLES_ATTRIBUTE, MFE_STYLES_FAILED);
+      }
+    } else if (gate.hasAttribute(MFE_STYLES_ATTRIBUTE)) {
+      gate.removeAttribute(MFE_STYLES_ATTRIBUTE);
     }
 
     // The pointer suppression and the protection sheet follow the mark in the
@@ -629,9 +695,9 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
     // both at this reading: it may live on elsewhere, and a sheet left in it
     // would keep it hidden there.
     for (const host of guardedHosts) {
-      if (open || !hosts.includes(host)) releaseHost(host);
+      if (state === 'applied' || !hosts.includes(host)) releaseHost(host);
     }
-    if (!open) {
+    if (state !== 'applied') {
       for (const host of hosts) {
         if (!host.hasAttribute(MFE_GATE_HOST_ATTRIBUTE)) host.setAttribute(MFE_GATE_HOST_ATTRIBUTE, '');
         if (host.shadowRoot !== null) insertOwnedSheet(host.shadowRoot);
@@ -658,14 +724,22 @@ export function watchMfeStyles(gate: HTMLElement, options: MfeStylesWatchOptions
       if (state === 'failed') {
         // One line per failure, naming what did not arrive: the card says
         // only that the styles could not be loaded. The cause (a network
-        // error, a 404, a blocking policy) is the browser's to report.
+        // error, a 404, a blocking policy) is the browser's to report, and a
+        // link address is named without its query and hash.
         const missing = [
-          ...failedSources.map((source) => `${source} (failed)`),
-          ...(boundPassed ? pendingSources.map((source) => `${source} (not loaded after ${boundMs} ms)`) : []),
+          ...failedSheets.map((sheet) => describeMissingSheet(sheet, '(failed)')),
+          ...(boundPassed
+            ? pendingSheets.map((sheet) => describeMissingSheet(sheet, `(not loaded after ${boundMs} ms)`))
+            : []),
         ];
         console.warn(`[mfeStyleWatch] a fragment stays hidden: its stylesheets did not load: ${missing.join(', ')}`);
       }
-      options.onState?.(state);
+      options.onState?.(
+        state,
+        state === 'failed'
+          ? sheetAddresses([...failedSheets, ...(boundPassed ? pendingSheets : [])])
+          : [],
+      );
     }
   }
 

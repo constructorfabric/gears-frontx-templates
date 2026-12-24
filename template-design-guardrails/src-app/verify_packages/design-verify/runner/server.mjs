@@ -5,6 +5,7 @@
  * every wait here has a deadline and a named failure.
  */
 import { spawn } from 'node:child_process';
+import { errorText, shownAddress } from './cdp.mjs';
 
 /**
  * Poll `url` until it answers any HTTP status, or the deadline passes, or
@@ -26,14 +27,14 @@ export async function waitForUrl(url, options = {}) {
       await fetchImpl(url, { signal: AbortSignal.timeout(Math.min(intervalMs * 2, 5_000)) });
       return;
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      lastError = errorText(error, url);
     }
     const ended = options.ended?.();
     if (ended !== undefined) {
-      throw new Error(`the server command ${ended} before ${url} answered (${lastError})`);
+      throw new Error(`the server command ${ended} before ${shownAddress(url)} answered (${lastError})`);
     }
     if (Date.now() >= deadline) {
-      throw new Error(`app URL never became reachable within ${timeoutMs}ms: ${url} (${lastError})`);
+      throw new Error(`app URL never became reachable within ${timeoutMs}ms: ${shownAddress(url)} (${lastError})`);
     }
     await new Promise((r) => setTimeout(r, intervalMs));
   }

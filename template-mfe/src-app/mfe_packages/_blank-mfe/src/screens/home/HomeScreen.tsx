@@ -7,7 +7,7 @@ import { useHostDirection } from '../../shared/useHostDirection';
 import { kitThemeScopeFor } from '../../shared/kitThemeScope';
 import { DEFAULT_THEME_ID } from '../../shared/readBridgeProperty';
 import styles from './HomeScreen.module.css';
-import { FRONTX_SHARED_PROPERTY_THEME, FRONTX_SHARED_PROPERTY_LANGUAGE } from '../../shellContract';
+import { FRONTX_SHARED_PROPERTY_THEME } from '../../shellContract';
 
 // Stable reference for translation modules (hoisted to module level to prevent re-render loops)
 const languageModules = import.meta.glob('./i18n/*.json') as Record<
@@ -30,7 +30,7 @@ interface HomeScreenProps {
  * - Shadow DOM isolation
  * - Bridge communication with the host
  * - Theme property subscription
- * - Language property subscription
+ * - Language on screen through the translations hook
  * - MFE-local i18n with dynamic translation loading
  * - A component from @gears-frontx/ui-kit, styled from its design tokens
  *
@@ -40,11 +40,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sharedTheme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: DEFAULT_THEME_ID });
   const theme = typeof sharedTheme === 'string' ? sharedTheme : DEFAULT_THEME_ID;
-  const sharedLanguage = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
-  const language = typeof sharedLanguage === 'string' ? sharedLanguage : 'en';
-  useHostDirection(containerRef, language);
 
-  const { t, loading } = useScreenTranslations(languageModules, bridge);
+  const { t, loading, language } = useScreenTranslations(languageModules, bridge);
+  // The direction follows the language of the dictionary on screen, which the
+  // translations hook reports, not the language the host asked for: a screen
+  // that ships no file for the requested language still shows English words.
+  useHostDirection(containerRef, language);
 
   const kitThemeScope = kitThemeScopeFor(theme);
 

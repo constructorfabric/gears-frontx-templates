@@ -47,12 +47,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ bridge }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: 'default' });
   const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
-  useHostDirection(containerRef, language);
 
   const service = apiRegistry.getService(AccountsApiService);
 
   // Load translations using the shared hook
-  const { t, loading: translationsLoading } = useScreenTranslations(languageModules, bridge);
+  const { t, loading: translationsLoading, language: languageOnScreen } = useScreenTranslations(languageModules, bridge);
+  // The direction follows the language of the dictionary on screen, which the
+  // translations hook reports, not the language the host asked for.
+  useHostDirection(containerRef, languageOnScreen);
 
   // TanStack Query — declarative fetch with automatic AbortSignal threading
   const { data, isLoading, isError, error, refetch } = useApiQuery(

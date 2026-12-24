@@ -31,6 +31,7 @@ import {
   Input,
   Label,
 } from '@gears-frontx/ui-kit';
+import { shownSelector } from '../runner/report.mjs';
 
 expect.extend(axeMatchers);
 
@@ -96,5 +97,39 @@ describe('ui-kit composed accessibility', () => {
 
     const results = await axe(container);
     expect(results.violations.map((v) => v.id)).toContain('label');
+  });
+});
+
+// axe writes the end of a link's address into its selector, without the scheme
+// and the `//`. How it does so is its own business, so it writes them here.
+describe('a login in the address of a link axe reports', () => {
+  it('is not in the selector a finding is shown with', async () => {
+    const links = [
+      'href="https://u:MADEUP@host"',
+      'href="https://MADEUP@host/"',
+      'href="https:/u:MADEUP@h/"',
+      'href="//u:MADEUP@w@host"',
+      'href="https://u:MADEUP@host#main"',
+      // Two links with one `href`, so the other attribute tells them apart.
+      'href="/orders" data-href="https:/u:MADEUP@one/"',
+      'href="/orders" data-href="https:/MADEUP@two/"',
+      'href="mailto:me@h.co"',
+    ];
+
+    const results = await axe(`<main>${links.map((link) => `<a ${link}></a>`).join('')}</main>`);
+    const selectors = results.violations.filter((v) => v.id === 'link-name').flatMap((v) => v.nodes.flatMap((node) => node.target.map(String)));
+    expect(selectors).toEqual([
+      'a[href$="u:MADEUP@host"]',
+      'a[href$="MADEUP@host/"]',
+      'a[href$="u:MADEUP@h/"]',
+      'a[href$="u:MADEUP@w@host"]',
+      'a[href$="u:MADEUP@host#main"]',
+      'a[data-href$="u:MADEUP@one/"]',
+      'a[data-href$="MADEUP@two/"]',
+      'a[href$="mailto:me@h.co"]',
+    ]);
+    const shown = selectors.map((selector) => shownSelector(selector));
+    expect(shown.join('\n')).not.toMatch(/MADEUP|u:/);
+    expect(shown.at(-1)).toBe('a[href$="mailto:me@h.co"]');
   });
 });

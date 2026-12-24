@@ -80,7 +80,9 @@ async function setupHelloWorldScreen() {
 
 describe('HelloWorldScreen', () => {
   beforeEach(() => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    // The fixture asks for `pl`, the screen ships a `pl` dictionary, so the
+    // real hook would report `pl` as the language on screen.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'pl' });
   });
 
   afterEach(() => {
@@ -110,12 +112,16 @@ describe('HelloWorldScreen', () => {
     });
   });
 
-  it('updates the language value and host direction', async () => {
+  it('turns the host direction with the dictionary on screen', async () => {
     const { host, bridgeFixture } = await setupHelloWorldScreen();
 
     expect(host.dir).toBe(TextDirection.LeftToRight);
 
     await act(async () => {
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
     });
 
@@ -123,6 +129,27 @@ describe('HelloWorldScreen', () => {
       expect(host.getAttribute('dir')).toBe(TextDirection.RightToLeft);
       expect(screen.getByText('ar')).toBeTruthy();
     });
+  });
+
+  it('keeps the host direction left-to-right while the dictionary on screen stays English', async () => {
+    const { host, bridgeFixture } = await setupHelloWorldScreen();
+
+    expect(host.dir).toBe(TextDirection.LeftToRight);
+
+    await act(async () => {
+      // The host has asked for `ar` but the import for it is still in flight:
+      // the hook keeps reporting the dictionary already on screen, and the
+      // direction holds until that dictionary is actually replaced.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'en' });
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
+    });
+
+    await waitFor(() => {
+      // The shown language value follows the host request even while the
+      // dictionary on screen is still the English one.
+      expect(screen.getByText('ar')).toBeTruthy();
+    });
+    expect(host.getAttribute('dir')).toBe(TextDirection.LeftToRight);
   });
 
   it('dispatches the theme navigation action', async () => {

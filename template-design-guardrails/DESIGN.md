@@ -276,11 +276,11 @@ components:
 
 # FrontX design guardrails
 
-Template version: `0.1.0-alpha.13`\
+Template version: `0.1.0-alpha.15`\
 UI base: `@gears-frontx/ui-kit`  
 Scope: interface generation and advisory design review
 
-The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme (a product theme carries no colour value, besides the shell's `--left-menu*` tokens, kept as mappings and mixes of kit tokens, "Do" below), and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
+The YAML front matter above names the kit's design tokens (`colors`, `typography`, `rounded`, `spacing`, `motion`, `controls`, `elevation`), each as the `var(--name)` of a custom property the kit theme declares, and the kit components that use them, written as references such as `{colors.primary}`. It holds names only: the values live in the installed kit theme (a product theme carries no colour value, besides the shell's `--left-menu*` tokens, kept as mappings and mixes of kit tokens, "Do" below), and one `var()` covers both light and dark. Its `version` is the kit version the names were taken from; the check fails when the installed kit is another version. After a kit upgrade, run `node .frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/scripts/check-design-md.mjs` from the project root, add or drop the names it reports and set `version` to the new kit version. The file is written by hand: `scripts/check-design-md.mjs` compares its token names and kit version with the installed kit; there is no generator, because the choice of components and the rules are decisions, not data of the kit. The template's own repository runs that check in CI, and a project that installs the template runs the command above itself, or adds the same command to its own CI. How to read and review it: `.frontx/ai/@gears-frontx/template-design-guardrails/skills/frontx-design/references/design-md.md`.
 
 ## The design skill
 
@@ -294,7 +294,7 @@ A new page a person has not seen yet can first be shown as a drawn proposal with
 
 Before building a screen, inspect the installed FrontX templates and the existing application, and read the UI kit's installed `llms.txt` and component docs; where they and this file differ, `sourcePrecedence` in `rules/design-contract.json` is the order. The screen request selects content and behavior; it does not authorize a new visual system.
 
-Rules marked **MUST** are required. **SHOULD** rules may be changed only when the implementation records why (in the component's source comment or the change's PR description). **MAY** rules are optional. Each gate in `rules/quality-gates.json` also states whether it can be waived: `never`, `with-reason`, or `finish`.
+Rules marked **MUST** are required. **SHOULD** deviations need a recorded reason: an entry in the project's `design-waivers.json` when a `with-reason` gate covers the deviation; otherwise a line in the closing handoff (`templates/handoff.md`), repeated in the message of the commit that makes the change. That line never waives a gate. **MAY** rules are optional. Each gate in `rules/quality-gates.json` also states whether it can be waived: `never`, `with-reason`, or `finish`.
 
 ## Required qualities
 

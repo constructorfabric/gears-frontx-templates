@@ -18,8 +18,10 @@
  *
  * A screen that fails to load or mount (`screenLoadFailure`, reported by the
  * screen domain's mount handler) and a failed bootstrap (the boot file
- * unreachable) show the `LoadFailed` error state instead of an empty page. A
- * failed screen's card waits for the release check below to answer (no card
+ * unreachable) show the `LoadFailed` error state instead of an empty page. The
+ * container also carries the page mark of the failure on its own element
+ * (`screenLoadMark` below): a check run outside the page reads it from the
+ * settled document. A failed screen's card waits for the release check below to answer (no card
  * renders while it is out); a failed bootstrap is not a release check and its
  * card shows at once. Its
  * Retry mounts the failed screen again with the failed action's own history
@@ -55,6 +57,7 @@ import { markModalSlotAttached, markModalSlotDetached } from './modalSlotAttache
 import { useShellWord } from '@/app/i18n/useShellWord';
 import { useLoadFailedText, useNewVersionText, type LoadFailedProps } from './loadFailedText';
 import { screenLoadFailure, useScreenLoadFailure, type ScreenLoadFailure } from './screenLoadFailure';
+import { SCREEN_LOAD_STAGE_MESSAGE } from './screenLoadStage';
 import {
   cancelReleaseCheck,
   checkReleaseAfterLoadFailure,
@@ -148,6 +151,39 @@ export interface MfeScreenContainerProps {
    * and not the plain one below.
    */
   NewVersion?: ComponentType<{ onReload: () => void }>;
+}
+
+/**
+ * The attributes a check run outside the page reads to learn that a screen
+ * could not be shown, and why as far as the shell says on the page: which
+ * stage failed (`data-frontx-screen-load-stage`), the fixed text of that
+ * stage (`data-frontx-screen-load-message`) and the extension id when the
+ * failure names one (`data-frontx-screen-load-failed`, empty when it does
+ * not). They carry no error text: an error may hold an address with a secret
+ * or application data, so it goes to the console only. A mount failure marks
+ * the container from the moment it is reported, before the release check
+ * answers (the check delays the card, not the mark), and the mark goes when
+ * the failure is cleared (a Retry, a newer mount, a history step). A failed
+ * bootstrap marks it too, with an empty id; it wins over a mount failure,
+ * whose card it also replaces.
+ */
+function screenLoadMark(
+  bootstrapFailed: boolean,
+  loadFailure: ScreenLoadFailure | undefined,
+): Record<string, string> | undefined {
+  if (bootstrapFailed) {
+    return {
+      'data-frontx-screen-load-failed': '',
+      'data-frontx-screen-load-stage': 'bootstrap',
+      'data-frontx-screen-load-message': SCREEN_LOAD_STAGE_MESSAGE.bootstrap,
+    };
+  }
+  if (!loadFailure) return undefined;
+  return {
+    'data-frontx-screen-load-failed': loadFailure.extensionId,
+    'data-frontx-screen-load-stage': 'mount',
+    'data-frontx-screen-load-message': SCREEN_LOAD_STAGE_MESSAGE.mount,
+  };
 }
 
 /**
@@ -615,7 +651,7 @@ export function MfeScreenContainer({
 
   return (
     <>
-      <div className={styles.container} data-mfe-screen-container>
+      <div className={styles.container} data-mfe-screen-container {...screenLoadMark(bootstrapFailed, loadFailure)}>
         {retryFailed && cardAnswered && !reloadingForThisFailure ? (
           <div className={styles.errorState}>
             {newVersionForThisFailure ? (

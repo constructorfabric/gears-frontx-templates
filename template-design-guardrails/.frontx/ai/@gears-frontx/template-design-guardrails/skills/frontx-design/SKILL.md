@@ -80,7 +80,7 @@ A request that spans rows runs them in this order: place, theme, build, verify, 
 
 Outside this directory:
 - `DESIGN.md` at the project root - kit token names in its front matter (the kit version is its `version`) and the human summary.
-- `src-app/verify_packages/design-verify/` - the runtime design-defect checker the shell loads in dev, its headless runner `npm run verify:ui` and the static check `npm run verify:static` (both `--workspace=@gears-frontx/design-verify`).
+- `src-app/verify_packages/design-verify/` - the runtime design-defect checker the shell loads in dev, its headless runner `npm run verify:ui` and the static check `npm run verify:static` (both `--workspace=@gears-frontx/design-verify`); the runner's flags (`--menu`, `--routes`, `--no-shell`, `--start-server`, `--design-md` and the rest) and its exit codes are described in [references/verify.md](references/verify.md).
 - `design-waivers.json` at the project root, when the project has one - the per-screen waivers both checks honour.
 
 ## Every task ends with

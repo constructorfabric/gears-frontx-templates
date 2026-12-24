@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { withoutAddressSecrets } from './cdp.mjs';
 
 /** Common executable locations, tried after $CHROME_PATH. */
 export const CHROME_CANDIDATES = Object.freeze([
@@ -174,7 +175,7 @@ export function launchChrome(execPath, options = {}) {
     let stderr = '';
     const timer = setTimeout(() => {
       stop();
-      reject(new Error(`Chrome did not announce a DevTools endpoint within ${timeoutMs}ms:\n${stderr}`));
+      reject(new Error(`Chrome did not announce a DevTools endpoint within ${timeoutMs}ms:\n${withoutAddressSecrets(stderr)}`));
     }, timeoutMs);
     child.stderr.on('data', (chunk) => {
       stderr += String(chunk);
@@ -192,7 +193,7 @@ export function launchChrome(execPath, options = {}) {
     child.on('exit', (code) => {
       clearTimeout(timer);
       stop();
-      reject(new Error(`Chrome exited before announcing DevTools (code ${code}):\n${stderr}`));
+      reject(new Error(`Chrome exited before announcing DevTools (code ${code}):\n${withoutAddressSecrets(stderr)}`));
     });
   });
 }

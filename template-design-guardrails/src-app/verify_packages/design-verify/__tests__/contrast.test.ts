@@ -11,6 +11,7 @@ import {
   contrastPairs,
   contrastRatio,
   contrastState,
+  contrastThemeTracker,
   ContrastInputError,
   probeExpression,
   relativeLuminance,
@@ -210,6 +211,95 @@ describe('contrastState', () => {
     expect(unread.environmentError).toBe(
       'contrast not measured: could not read the applied theme (requested "dark"): SecurityError: localStorage',
     );
+  });
+});
+
+describe('contrastThemeTracker', () => {
+  // The runner asks the tracker only for a page whose screen the wait saw
+  // open (a page that never shows its screen stops before the tracker), so
+  // the asks here are the pages whose screen opened: the first ask of a
+  // theme probes it, the next ones do not.
+  it('probes each theme once, on the first page of it whose screen opened, whatever the widths', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    const opened = [
+      { theme: 'light', width: 1440 },
+      { theme: 'light', width: 768 },
+      { theme: 'dark', width: 1440 },
+      { theme: 'light', width: 390 },
+      { theme: 'dark', width: 390 },
+    ];
+    expect(opened.map((page) => tracker.shouldProbe(page.theme))).toEqual([true, false, true, false, false]);
+  });
+
+  it('probes a theme on its next page whose screen opens, after pages that never showed one', () => {
+    // The first dark page never showed its screen, so the runner never asked
+    // the tracker for it; the tracker hears of the second dark page first.
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    expect(tracker.shouldProbe('light')).toEqual(true);
+    expect(tracker.shouldProbe('dark')).toEqual(true);
+    expect(tracker.unprobedStates()).toEqual([]);
+  });
+
+  // Every path that leaves a theme unprobed - a page that never showed its
+  // screen, a theme seed that failed - has pages behind it, so the message
+  // says what is actually missing: a page of this theme showing its screen.
+  it('gives a theme with no page whose screen opened exactly one state with the true message, in theme order', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    expect(tracker.shouldProbe('dark')).toBe(true);
+    expect(tracker.unprobedStates()).toEqual([
+      {
+        check: 'design-md-contrast',
+        route: 'DESIGN.md',
+        theme: 'light',
+        environmentError: 'contrast not measured: no page of this theme showed its screen',
+      },
+    ]);
+  });
+
+  it('probes and reports nothing without pairs', () => {
+    const tracker = contrastThemeTracker([]);
+    expect(tracker.shouldProbe('light')).toBe(false);
+    expect(tracker.unprobedStates()).toEqual([]);
+  });
+
+  // A page whose screen stopped showing while the probe ran measured nothing:
+  // the theme is given back for the next page of that theme to probe, and a
+  // theme with no page left is named as one whose probe did not hold, not as
+  // one that was never probed.
+  it('gives a released theme back for its next page, and names it when none is left', () => {
+    const tracker = contrastThemeTracker(['light', 'dark']);
+    expect(tracker.shouldProbe('light')).toBe(true);
+    tracker.release('light');
+    expect(tracker.shouldProbe('light')).toBe(true);
+    tracker.release('light');
+    expect(tracker.shouldProbe('dark')).toBe(true);
+    tracker.release('dark');
+    expect(tracker.unprobedStates()).toEqual([
+      {
+        check: 'design-md-contrast',
+        route: 'DESIGN.md',
+        theme: 'light',
+        environmentError:
+          'contrast not measured: the page probed for this theme did not stay open while it was probed',
+      },
+      {
+        check: 'design-md-contrast',
+        route: 'DESIGN.md',
+        theme: 'dark',
+        environmentError:
+          'contrast not measured: the page probed for this theme did not stay open while it was probed',
+      },
+    ]);
+    // A theme that was never probed keeps its own message.
+    const fresh = contrastThemeTracker(['light']);
+    expect(fresh.unprobedStates()).toEqual([
+      {
+        check: 'design-md-contrast',
+        route: 'DESIGN.md',
+        theme: 'light',
+        environmentError: 'contrast not measured: no page of this theme showed its screen',
+      },
+    ]);
   });
 });
 

@@ -57,6 +57,9 @@ type SetupOptions = {
 async function setupSettingsScreen({ initialLanguage = 'en' }: SetupOptions = {}) {
   const { SettingsScreen } = await import('./SettingsScreen');
   const executeActionsChain = vi.fn().mockReturnValue(undefined);
+  // The screen ships `en` and `de`, so the real hook reports the requested
+  // language as the one on screen from the first frame.
+  useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: initialLanguage });
   const bridgeFixture = createMfeBridgeFixture({
     extDomainId: 'demo-domain',
     extensionId: 'settings-screen',
@@ -91,7 +94,9 @@ async function setupSettingsScreen({ initialLanguage = 'en' }: SetupOptions = {}
  * the first load's skeletons do not have.
  */
 async function renderDuringFirstLoad() {
-  useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+  // The fixture asks for `en` and the screen ships an `en` dictionary, so the
+  // real hook would report `en` even while this first dictionary is loading.
+  useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
   const { SettingsScreen } = await import('./SettingsScreen');
   const bridgeFixture = createMfeBridgeFixture({
     extDomainId: 'demo-domain',
@@ -105,9 +110,10 @@ async function renderDuringFirstLoad() {
   mockShadowHost(HTMLDivElement);
   const { rerender, unmount } = render(<SettingsScreen bridge={bridgeFixture.bridge} />);
 
-  // Re-renders the same mounted screen with the hook reporting `loading`.
+  // Re-renders the same mounted screen with the hook reporting `loading`. The
+  // language on screen is the one the first load put there, so it stays `en`.
   const renderWithLoading = (loading: boolean) => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading });
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading, language: 'en' });
     rerender(<SettingsScreen bridge={bridgeFixture.bridge} />);
   };
 
@@ -115,8 +121,23 @@ async function renderDuringFirstLoad() {
 }
 
 describe('SettingsScreen', () => {
+  it('takes the host direction from the dictionary on screen, not from the request', async () => {
+    const { host, bridgeFixture } = await setupSettingsScreen();
+
+    await act(async () => {
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'de');
+    });
+    expect(host.dir).toBe(TextDirection.RightToLeft);
+  });
+
   beforeEach(() => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    // The screen ships `en`, so the real hook reports `en` for the default
+    // fixture; the setup helper re-mocks the language it opens on.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'en' });
   });
 
   afterEach(() => {
@@ -245,7 +266,9 @@ describe('SettingsScreen', () => {
     // is still loading. That is a later load, not the first one: the group
     // stays in the document and keeps the focus instead of giving way to
     // skeletons.
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
+    // A later load keeps the dictionary already on screen, so the hook still
+    // reports `en` while the `de` import is in flight.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'en' });
     await act(async () => {
       bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'de');
     });

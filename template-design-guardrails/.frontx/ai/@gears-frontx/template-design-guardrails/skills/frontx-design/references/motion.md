@@ -23,6 +23,11 @@ name and sets no values; never write a token's value as a literal (MOT-002).
 | Enter, exit and move | `--ease-standard` |
 | Continuous progress or time | `linear` |
 
+The shell's themes also declare `--transition-fast`, `--transition-base`,
+`--transition-slow`, `--transition-slower` and `--transition-easing`. They
+belong to the shell's own chrome and are not for screens: a screen uses the
+kit tokens in the table.
+
 A transition that needs a step the kit lacks (a separate enter or exit
 curve, a long layout transition) uses the nearest kit token and records a
 kit gap; it never adds a local duration or `cubic-bezier()`.

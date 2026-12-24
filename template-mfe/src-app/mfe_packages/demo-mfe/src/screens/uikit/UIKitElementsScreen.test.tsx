@@ -120,7 +120,9 @@ async function setupUIKitElementsScreen() {
 describe('UIKitElementsScreen bridge wiring smoke', () => {
   beforeEach(() => {
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    // The fixture asks for `de`, the screen ships a `de` dictionary, so the
+    // real hook would report `de` as the language on screen.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'de' });
   });
 
   afterEach(() => {
@@ -183,8 +185,9 @@ describe('UIKitElementsScreen bridge wiring smoke', () => {
   // once over an empty query holds no targets and reports nothing for the whole
   // session, leaving the menu's active highlight permanently dark.
   it('observes the element nodes that mount after the translations resolve', async () => {
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true });
-
+    // While the first dictionary is still loading the hook already reports
+    // the language the request resolves to, and the fixture asks for `de`.
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: true, language: 'de' });
     const { UIKitElementsScreen } = await import('./UIKitElementsScreen');
     const bridgeFixture = createMfeBridgeFixture({
       extDomainId: 'uikit-domain',
@@ -198,7 +201,7 @@ describe('UIKitElementsScreen bridge wiring smoke', () => {
 
     expect(observeSpy).not.toHaveBeenCalled();
 
-    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false });
+    useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'de' });
     rerender(<UIKitElementsScreen bridge={bridgeFixture.bridge} />);
 
     await screen.findByRole('heading', { level: 1 });
@@ -209,18 +212,22 @@ describe('UIKitElementsScreen bridge wiring smoke', () => {
     });
   });
 
-  it('updates the language value and host direction', async () => {
+  it('turns the host direction with the dictionary on screen', async () => {
     const { host, bridgeFixture } = await setupUIKitElementsScreen();
 
     expect(host.dir).toBe('ltr');
 
     await act(async () => {
-      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'ar');
+      // The dictionary for the requested language lands as one state change:
+      // the hook reports the language on screen, and the direction follows it
+      // rather than the request alone.
+      useScreenTranslationsMock.mockReturnValue({ t: (key: string) => key, loading: false, language: 'ar' });
+      bridgeFixture.setProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, 'fr');
     });
 
     await waitFor(() => {
       expect(host.getAttribute('dir')).toBe('rtl');
-      expect(screen.getByText('ar')).toBeTruthy();
+      expect(screen.getByText('fr')).toBeTruthy();
     });
   });
 

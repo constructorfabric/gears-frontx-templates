@@ -1659,7 +1659,7 @@ export function checkPage(html, { survey = null, folder = null, html: htmlText =
   checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english, folder, add });
   checkViews({ how, screens, optionNodes, add });
   const { guarantees } = checkParts({ root, main, sectionById, drawings, screens, how, add });
-  const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0 };
+  const parts = { guarantees, flow: sectionById.has('flow'), storyboard: find(main, (n) => n.tag === 'ol' && hasClass(n, 'story')).length > 0, cue: find(main, (n) => n.tag === 'nav' && hasClass(n, 'cue')).length > 0, states: sectionById.has('states'), data: sectionById.has('data') };
   // What CHOICE.md is compared against, read from the parts checked above: each option's name (its h3 "A. Table"
   // without the letter), the recommended letter (.opt-link.recommended), the open questions (li#q-N in #questions) and
   // the questions the answer block offers ready answers for (fieldset.ans-q data-q="N").
@@ -2773,6 +2773,25 @@ const SELECTION_FIELDS = ["Person's words", 'Chosen', 'Answers', 'Requested chan
 const NONE_YET = 'none yet';
 /** The Request line of templates/CHOICE.md as the template writes it, the one quoted value that is a placeholder. */
 const TEMPLATE_REQUEST = '"<the request in the person\'s own words>"';
+/** The kit the record names in Kit version, and the version a release of it carries (0.7.1, 1.0.0-alpha.2). */
+const KIT_PACKAGE = '@gears-frontx/ui-kit';
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+// The version half of a "Kit version" value: everything after the package name and one space.
+const KIT_PREFIX = new RegExp(`^${KIT_PACKAGE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\s+(.*)$`);
+// One `<...>` placeholder as the template leaves it. The placeholder rule and the Kit version check
+// share this one pattern, so a value holding a placeholder is reported once, by the rule alone.
+const PLACEHOLDER_SOURCE = '<[a-z@][^<>\\n]*>';
+const PLACEHOLDER_GLOBAL = new RegExp(PLACEHOLDER_SOURCE, 'gi');
+const PLACEHOLDER = new RegExp(PLACEHOLDER_SOURCE, 'i');
+/**
+ * The text a placeholder is looked for in: inline code removed (it may name a
+ * placeholder on purpose), then address forms (/docs/<id>). The placeholder
+ * rule and the Kit version check both scan this, so both judge a value by the
+ * same words: a value one of them takes is no placeholder for the other.
+ */
+const withoutCodeAndAddresses = (text) => dropAddresses(text.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT);
+/** A value the placeholder rule already reports (the template's "<...>" left in the field, at any place in the value), so one finding is named, never two. */
+const isPlaceholderValue = (v) => PLACEHOLDER.test(withoutCodeAndAddresses(v));
 const STATUSES = ['awaiting selection', 'selected', 'declined', 'replaced'];
 // The fields a choice fills and a feedback round leaves "none yet": Selected on and the build hand-off.
 const LATE_FIELDS = SELECTION_FIELDS.slice(SELECTION_FIELDS.indexOf('Selected on'));
@@ -2828,6 +2847,14 @@ const FIELD_RULES = [
   [['Route', 'Regions', 'Blocks', 'States to build'], 'none yet', 'built', 'none yet', 'none yet', 'built', 'none yet'],
   [['Menu place', 'Data fields', 'Kit gaps'], 'none yet', 'filled', 'none yet', 'none yet', 'filled', 'none yet'],
 ];
+
+/**
+ * The "none" answer of a record field (references/record.md, "Record the answer"): the word alone, with a reason in
+ * the documented "none: <reason>" form, or a short tag after the word ("None.", "none (static page)", "none - static
+ * page"). The word is a none when no other word follows it: the text ends, or white space and then punctuation. A
+ * sentence that only starts with the word ("None of these exist today: ...") names fields or states, and is no none.
+ */
+const isNoneAnswer = (value) => /^none(?:$|[^\p{L}\p{N}_\s]|\s+[^\p{L}\p{N}_\s])/iu.test(value.trim());
 
 /**
  * How many "- <label>:" lines a record or a mark holds. The check reads the first; a label on more than one line is a
@@ -2958,11 +2985,19 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   // The person's quoted words are theirs ("Show <Admin> settings.", "<Admin>"), so only the template's own placeholder counts.
   const unquoted = text.replace(/^(- (?:Request|Person's words): )(".*")[ \t]*$/gm, (m, head, quote) => (quote === TEMPLATE_REQUEST ? m : `${head}""`));
   const lineFields = fieldsOfLines(text);
-  for (const m of new Set(dropAddresses(unquoted.replace(/`[^`\n]*`/g, ''), ADDRESS_FORM_TEXT).match(/<[a-z@][^<>\n]*>/gi) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
+  for (const m of new Set(withoutCodeAndAddresses(unquoted).match(PLACEHOLDER_GLOBAL) ?? [])) add(`placeholder ${clip(m)} left`, ...lineFields.filter(([line]) => line.includes(m)).map(([, label]) => label));
   if (pageId && fields.has('Page id') && fields.get('Page id') !== pageId) add(`Page id ${snippet(fields.get('Page id'))} is not the folder's ${snippet(pageId)}`, 'Page id');
   if (revision && fields.has('Revision') && fields.get('Revision') !== revision) add(`Revision ${snippet(fields.get('Revision'))} is not the folder's ${snippet(revision)}`, 'Revision');
   // In a revision folder the record names the page beside it, which is always proposal.html.
   if (revision && fields.has('Proposal') && fields.get('Proposal') !== 'proposal.html') add(`Proposal ${snippet(fields.get('Proposal'))} is not "proposal.html", the page of this revision folder`, 'Proposal');
+  // The kit the page was drawn with (references/record.md, "Fill CHOICE.md before showing"): the package and its
+  // version, or the version alone. A value the placeholder rule reports and an empty or missing field are findings
+  // of their own, so neither is named here twice.
+  const kit = fields.get('Kit version');
+  if (kit && !isPlaceholderValue(kit)) {
+    const version = KIT_PREFIX.exec(kit)?.[1] ?? kit;
+    if (!SEMVER.test(version)) add(`"Kit version" is not "${KIT_PACKAGE} <version>" or a bare "<version>", a full semantic version (0.7.1, 1.0.0-alpha.2): ${snippet(kit)}`, 'Kit version');
+  }
   // The revision number is a BigInt of the digits, never a Number: the predecessor it names is read
   // exactly, so a suffix past 2**53 - 1 still replaces the revision one below it.
   const revNo = /^r(\d+)$/.exec(fields.get('Revision') ?? '')?.[1];
@@ -3059,11 +3094,36 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
   const state = recordState(fields);
   if (state === 'mixed') add(mixedFinding(fields));
   if (RECORD_STATES.includes(state)) {
+    // States to build says where the states come from: the page's States section when it has one, "none: <reason>"
+    // when it has none (references/record.md, "Record the answer"). The check reads the section's presence from the
+    // page (parts.states) and holds the field against it; it cannot prove the list complete, the person who reviews
+    // the page does. Without the page the field is only held to the filled-and-never-"none" form.
+    const statesFinding = (value, when) => {
+      const none = /^none\b/i.test(value);
+      if (parts?.states === true) {
+        if (none) add(`"States to build" is "none" ${when}, but the page has a States section; list every state it draws (a state the data cannot produce stays out)`, 'States to build');
+      } else if (parts?.states === false) {
+        if (!none) add('"States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field', 'States to build');
+        else if (!/^none\s*:\s*\S/i.test(value)) add('"States to build" is "none"; when the page has no States section write "none: <reason>", why it has none', 'States to build');
+      } else if (none) {
+        add(`"States to build" cannot be "none" ${when}: the build of the chosen page needs it`, 'States to build');
+      }
+    };
     for (const [labels, ...kinds] of FIELD_RULES) {
       const kind = kinds[RECORD_STATES.indexOf(state)];
       for (const label of labels) {
         const value = fields.get(label);
-        if (value === undefined || value === '' || REQUIREMENTS[kind].fits(value)) continue;
+        if (value === undefined || value === '') continue;
+        if (kind === 'built' && label === 'States to build') { statesFinding(value, STATE_WORDS[state]); continue; }
+        // Data fields names the page's data (references/record.md, "Record the answer"): a page whose Data section
+        // is gone has no fields the list could come from, and a page whose Data section is there names data the
+        // record must name; "none" stays the answer of a page that shows no data, alone or with the reason form
+        // (isNoneAnswer), never a sentence that only starts with the word.
+        if (kind === 'filled' && label === 'Data fields') {
+          if (parts?.data === false && !isNoneAnswer(value)) add('"Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field', 'Data fields');
+          else if (parts?.data === true && isNoneAnswer(value)) add(`"Data fields" is "none" ${STATE_WORDS[state]}, but the page has a Data section; name every field it lists`, 'Data fields');
+        }
+        if (REQUIREMENTS[kind].fits(value)) continue;
         add(REQUIREMENTS[kind].say(label, value, STATE_WORDS[state]), label);
       }
     }
