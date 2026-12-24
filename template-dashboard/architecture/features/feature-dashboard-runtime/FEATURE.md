@@ -40,7 +40,7 @@ description: "Feature: the dashboard runtime — hosting-agnostic mounting, the 
   - [Variables from the host](#variables-from-the-host)
   - [Cell frame and larger-view overlay](#cell-frame-and-larger-view-overlay)
   - [Placeholder](#placeholder)
-  - [Theme and language publishing](#theme-and-language-publishing)
+  - [Theme, language and widget texts publishing](#theme-language-and-widget-texts-publishing)
   - [Owner state machine and load lifecycle](#owner-state-machine-and-load-lifecycle)
   - [Refresh and dispose](#refresh-and-dispose)
   - [Initial render](#initial-render)
@@ -200,13 +200,13 @@ The product writes no data code; the runtime runs each widget's binding against 
 
 **Success Scenarios**:
 - The host switches the theme; every widget and the larger view restyle without a reload or a re-run binding.
-- The host changes the language; the root's own text and every widget follow it without a reload or a re-run binding.
+- The host changes the language; the root's own text and every widget follow it without a reload or a re-run binding, the words of a widget included.
 
 **Steps**:
 1. [ ] - `p1` - The host updates the theme (or language) shared property. - `inst-dr-theme-host`
 2. [ ] - `p1` - The root maps the host theme id to a UI-kit scope for its own chrome (cell frame, loaders, overlay, close button) and, for a language change, localizes its own text. - `inst-dr-theme-map`
 3. [ ] - `p1` - The root republishes the value on `widgets` (`cpt-frontx-dashboard-algo-dashboard-runtime-publish-theme`). - `inst-dr-theme-repub`
-4. [ ] - `p1` - Each widget selects the new kit scope (theme) or follows the new language; chart colours follow the kit scope through its custom properties, with nothing rebuilt. - `inst-dr-theme-widgets`
+4. [ ] - `p1` - Each widget selects the new kit scope (theme) or follows the new language, drawing again in the words of the product's widget texts for it (the widget contract FEATURE, shared properties); chart colours follow the kit scope through its custom properties, with nothing rebuilt. - `inst-dr-theme-widgets`
 5. [ ] - `p1` - **RETURN** — no binding re-runs, nothing remounts. - `inst-dr-theme-return`
 
 ### Leave a dashboard
@@ -281,7 +281,7 @@ The product writes no data code; the runtime runs each widget's binding against 
 
 **Steps**:
 1. [ ] - `p1` - Obtain the registry. The root builds its own registry, synchronously when it is created, over its own isolated type store; the product passes no registry, and the registry survives an unmount of the root's host. One root owns one registry (`cpt-frontx-dashboard-constraint-one-root-per-registry`), so several roots on one page each have their own. The registry loads widget entries with the FrontX MF handler (`MfeHandlerMF` of `@gears-frontx/mfes`), from allowed bundle origins only: the page's own origin unless the product lists more. - `inst-dr-domain-registry`
-2. [ ] - `p1` - Register the `widgets` domain with `sharedProperties` theme, language and overlay container, `actions` [`mount_ext`, `unmount_ext`, `pick_mark`], `extensionsActions` [`render_widget`], `extensionsTypeId` the `widgets` extension type, `defaultActionTimeout` 30000 ms, `lifecycleStages` [] and `extensionsLifecycleStages` [], no `route`. - `inst-dr-domain-declare`
+2. [ ] - `p1` - Register the `widgets` domain with `sharedProperties` theme, language, overlay container and widget texts, `actions` [`mount_ext`, `unmount_ext`, `pick_mark`], `extensionsActions` [`render_widget`], `extensionsTypeId` the `widgets` extension type, `defaultActionTimeout` 30000 ms, `lifecycleStages` [] and `extensionsLifecycleStages` [], no `route`. - `inst-dr-domain-declare`
 3. [ ] - `p1` - **IF** the registry throws while the root builds the domain, the root has a failed start. Every root builds its own registry, so no other root can hold the `widgets` domain there first; what remains is a domain the registry cannot accept, such as one whose listed action has no handler (ADR-0007). - `inst-dr-domain-reject`
    1. [ ] - `p1` - The root logs the reason and shows the dashboard-level cannot-be-shown state (`cpt-frontx-dashboard-algo-dashboard-runtime-show-placeholder`); no dashboard loads, and every later mount or load of that root shows the same placeholder. Every other root is unaffected. **RETURN** a dashboard-level failure. - `inst-dr-domain-reject-show`
 4. [ ] - `p1` - Attach the domain's root element through the FrontX mounter. - `inst-dr-domain-attach`
@@ -403,17 +403,18 @@ The triggers, by level:
 
 - [ ] `p2` - **ID**: `cpt-frontx-dashboard-algo-dashboard-runtime-publish-theme`
 
-**Input**: the host theme id and the host language, on every mount of the root and on every change while the root is mounted.
+**Input**: the host theme id and the host language, on every mount of the root and on every change while the root is mounted; the product's widget texts, once when the root is made with the `widgetTexts` option and on every `publishWidgetTexts()` call.
 
-**Output**: both values published unchanged on the `widgets` domain, and the root's own chrome in the matching UI-kit scope and language.
+**Output**: both values published unchanged on the `widgets` domain, the root's own chrome in the matching UI-kit scope and language, and the product's widget texts on the domain when the product gives a table.
 
 **Steps**:
 1. [ ] - `p2` - Read both values: in an MFE, through the bridge's `getProperty`; in a single-page application, from the application. On a mount, read the current values; on a change, take the new value from the subscription. - `inst-dr-publish-read`
 2. [ ] - `p2` - Map the host theme id to the light or dark scope of `@gears-frontx/ui-kit` for the root's own chrome: the cell frame, the loaders, the overlay, and the close button. - `inst-dr-publish-map`
 3. [ ] - `p2` - Localize the root's own text for the host language. - `inst-dr-publish-localize`
 4. [ ] - `p2` - Try to publish each of the two values on the `widgets` domain separately and unchanged, only when it differs from the one last published successfully for its shared property. When the write of a value is rejected, its property keeps the previous value, and the other value is still published. - `inst-dr-publish-update`
-5. [ ] - `p2` - On every mount, the attempts to publish both values end before any extension mounts or mounts again, because every widget entry requires the two properties; FrontX does not replay property updates when a bridge is activated again, so a change made while the root was unmounted reaches the domain through these attempts. - `inst-dr-publish-before-mount`
-6. [ ] - `p2` - **RETURN**. A change sends no action, no loader shows again, and nothing is remounted. - `inst-dr-publish-return`
+5. [ ] - `p2` - Apart from the mounts: publish the product's widget texts when the root is made with the `widgetTexts` option, and again on every `publishWidgetTexts()` call, in place of the table before. The whole table goes at once, checked key by key, with one console line per wrong key and that key left out. - `inst-dr-publish-texts`
+6. [ ] - `p2` - On every mount, the attempts to publish both values end before any extension mounts or mounts again, because every widget entry requires the two properties; FrontX does not replay property updates when a bridge is activated again, so a change made while the root was unmounted reaches the domain through these attempts. - `inst-dr-publish-before-mount`
+7. [ ] - `p2` - **RETURN**. A change sends no action, no loader shows again, and nothing is remounted. - `inst-dr-publish-return`
 
 ## 4. States (CDSL)
 
@@ -463,7 +464,7 @@ Recovery from a dashboard-level failure: mounting the root again with the same d
 
 A loader shows at mount only for the own and shared forms, and while a cell waits for a busy extension id whatever form its binding has. A failed shared request moves every dependent cell to `cannot-be-shown`, and the developer log names the request; the other cells are unaffected.
 
-The widget owns the empty state, and the root has no `empty` state. When a widget's data is valid and empty by its data type's rule (`cpt-frontx-dashboard-feature-widget-catalog`), the widget shows its own English "No data to show" (gears-frontx-templates#105); for the root, that cell is `shown`.
+The widget owns the empty state, and the root has no `empty` state. When a widget's data is valid and empty by its data type's rule (`cpt-frontx-dashboard-feature-widget-catalog`), the widget shows its own "No data to show" in the words of the product's widget texts, with the built-in English behind them; for the root, that cell is `shown`.
 
 The widget's handler resolves as soon as it accepts the payload, before drawing. A widget that fails while drawing shows the cannot-be-shown state itself, in its cell (a widget obligation). Known limit, accepted: a widget that crashes without showing anything leaves its cell blank, and the root cannot see it.
 
@@ -547,11 +548,11 @@ The root **MUST** show the cannot-be-shown state (the placeholder) on every fail
 
 **Implements**: `cpt-frontx-dashboard-algo-dashboard-runtime-show-placeholder`, `cpt-frontx-dashboard-fr-states`.
 
-### Theme and language publishing
+### Theme, language and widget texts publishing
 
 - [ ] `p2` - **ID**: `cpt-frontx-dashboard-dod-dashboard-runtime-theme`
 
-The root **MUST** publish the host theme id and host language unchanged as the shared properties of the `widgets` domain, map the host theme id to a UI-kit scope for its own chrome (cell frame, loaders, overlay, close button), and localize its own text. On every mount, the root reads the current values and tries to publish each one separately, only when it differs from the one last published successfully for its property; when a write is rejected, the property keeps its previous value. These attempts end before any extension mounts. In an MFE, it reads through the bridge's `getProperty`; in a single-page application, from the application.
+The root **MUST** publish the host theme id and host language unchanged as the shared properties of the `widgets` domain, map the host theme id to a UI-kit scope for its own chrome (cell frame, loaders, overlay, close button), and localize its own text. On every mount, the root reads the current values and tries to publish each one separately, only when it differs from the one last published successfully for its property; when a write is rejected, the property keeps its previous value. These attempts end before any extension mounts. In an MFE, it reads through the bridge's `getProperty`; in a single-page application, from the application. The root **MUST** also publish the product's widget texts on the domain when it is made with the `widgetTexts` option, the whole table at once, checked key by key with one console line per wrong key and that key left out; a `publishWidgetTexts()` call publishes a table in place of the one before, and every widget resolves its words from the new table with no request and no new payload. On a root without a table nothing is published, and every widget speaks the words it ships.
 
 **Implements**: `cpt-frontx-dashboard-algo-dashboard-runtime-publish-theme`, `cpt-frontx-dashboard-fr-theme`.
 
@@ -627,6 +628,7 @@ The root and widgets **MUST NOT** persist any state: no browser storage and no s
 - [ ] An open larger view closes (its extension unmounts) when the viewer leaves the dashboard or another dashboard loads.
 - [ ] A theme switch restyles every widget and the root's own chrome without a reload or a re-run binding.
 - [ ] A language change updates the root's own text and every widget without a reload or a re-run binding.
+- [ ] Given a root with `widgetTexts`, a widget of the host language draws and speaks the product's words, and after a language change or a `publishWidgetTexts()` call the same widget draws the words of the new language or table, with no data request sent again and no new `render_widget` payload; `{}` as the table takes the replacements away, and every widget speaks the built-in English again.
 - [ ] Leaving the dashboard unmounts every extension, including any open larger view; a late result for an unmounted extension is dropped and registers nothing.
 - [ ] A shared request is sent once even when several widgets refer to it.
 - [ ] An unknown `source` fails only its cell before anything runs.
