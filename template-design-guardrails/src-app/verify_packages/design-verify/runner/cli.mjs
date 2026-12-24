@@ -45,6 +45,7 @@ import {
   measuredScreens,
   pageErrorsSuffix,
   printable,
+  shownLine,
   summaryLines,
   sweepState,
   withShownTargets,
@@ -534,16 +535,20 @@ export async function main(argv = process.argv.slice(2)) {
     }
     console.log(`design-verify: waiting for ${shownUrl} (max ${config.serverTimeoutMs}ms)`);
     // The server's own words say why it never answered (a port in use, a
-    // failed build); a healthy start never prints them.
+    // failed build); a healthy start never prints them. A dev server can pass
+    // the page's console on among its own lines, so each is shown as a line
+    // of the page is.
+    const serverOutput = () =>
+      (server.output() || '(no output)').split('\n').map((line) => shownLine(line)).join('\n');
     const printServerOutput = async () => {
       if (server.ended() === undefined) {
         console.error(
-          `design-verify: the server command is still running and is stopped now; its last output:\n${withoutAddressSecrets(server.output() || '(no output)')}`,
+          `design-verify: the server command is still running and is stopped now; its last output:\n${serverOutput()}`,
         );
         return;
       }
       await server.settled();
-      console.error(`design-verify: the server command's last output:\n${withoutAddressSecrets(server.output() || '(no output)')}`);
+      console.error(`design-verify: the server command's last output:\n${serverOutput()}`);
     };
     try {
       await waitForUrl(config.url, { timeoutMs: config.serverTimeoutMs, ended: server?.ended });
@@ -625,7 +630,7 @@ export async function main(argv = process.argv.slice(2)) {
      * @returns {Promise<StateRecord>}
      */
     const finishState = async (record, windowLines, causeLines) => {
-      record.consoleLines = windowLines().map(withoutAddressSecrets);
+      record.consoleLines = windowLines().map((line) => shownLine(line));
       if (config.screenshots) {
         Object.assign(record, await screenshotState(session, record, config.outDir, config.settleMs));
       }
@@ -820,7 +825,7 @@ export async function main(argv = process.argv.slice(2)) {
             .slice(beforeSecondLoad)
             .find((line) => VERIFY_PKG_FAILURE.test(line));
           if (failure) {
-            record.environmentError = withoutAddressSecrets(failure);
+            record.environmentError = shownLine(failure);
             currentKey = '';
             await noteAppliedTheme(record);
             await finishState(record, windowLines, causeLines);
@@ -922,7 +927,7 @@ export async function main(argv = process.argv.slice(2)) {
                   spec: contrastSpec,
                   gateFor,
                 });
-                contrast.consoleLines = windowLines().map(withoutAddressSecrets);
+                contrast.consoleLines = windowLines().map((line) => shownLine(line));
                 states.push(contrast);
                 console.log(
                   printable(
@@ -1104,8 +1109,8 @@ export async function main(argv = process.argv.slice(2)) {
  *
  * `route` is the state's label (runner/config.mjs routeLabel), so a login or
  * a token in `--routes` reaches no printed line, no findings.json and no
- * screenshot name; `consoleLines` are stored cut (runner/cdp.mjs
- * withoutAddressSecrets).
+ * screenshot name; `consoleLines` are stored cut (runner/report.mjs
+ * shownLine).
  */
 
 if (isEntryPoint(import.meta.url)) {

@@ -33,6 +33,7 @@
  */
 
 import { withoutAddressSecrets } from './cdp.mjs';
+import { shownLine } from './report.mjs';
 
 /** The attribute naming the screen container the shell renders. */
 export const SCREEN_CONTAINER_ATTRIBUTE = 'data-mfe-screen-container';
@@ -406,12 +407,12 @@ const FAILURE_CONSOLE_PREFIX = {
  * lines carry no screen id and the latest one is this mark's own - an older
  * screen's line is never read as the cause. With no line left, the mark's
  * own message. The mark never carries the error, so the console is the only
- * place the cause lives.
+ * place the cause lives. It is found in the line as the page printed it, and
+ * is cut only then, by what that line is (runner/report.mjs shownLine).
  *
  * @param {{extensionId: string, stage: string, message: string}} mark
- * @param {string[]} consoleLines the console lines of this page load, raw: the
- *   caller cuts the cause it prints (runner/cdp.mjs withoutAddressSecrets)
- * @returns {string}
+ * @param {string[]} consoleLines the console lines of this page load, raw
+ * @returns {string} the cause as it may be printed
  */
 export function failureCause(mark, consoleLines) {
   const prefix = FAILURE_CONSOLE_PREFIX[mark.stage] ?? '';
@@ -433,13 +434,13 @@ export function failureCause(mark, consoleLines) {
       cause = rest;
     }
     cause = cause.trim().split('\n')[0].trim();
-    if (cause) return cause;
+    if (cause) return shownLine(line, cause);
     // A styles line names no screen, so the latest one is this mark's own:
     // an older line of the stage is another screen's sheet and says nothing
     // about this mark.
     if (mark.stage === 'styles') break;
   }
-  return mark.message ?? '';
+  return withoutAddressSecrets(mark.message ?? '');
 }
 
 /**
@@ -536,7 +537,7 @@ export function screenVerdict(read, request, wait = {}) {
       const known = id ? `, ${id}` : '';
       return {
         status: 'failed',
-        message: `screen failed to load (${mark.stage}${known}): ${withoutAddressSecrets(failureCause(mark, read.consoleLines ?? []))}`,
+        message: `screen failed to load (${mark.stage}${known}): ${failureCause(mark, read.consoleLines ?? [])}`,
       };
     }
   }

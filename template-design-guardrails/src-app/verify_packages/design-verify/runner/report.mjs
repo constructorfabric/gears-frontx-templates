@@ -328,8 +328,11 @@ export function normalizeGeneratedIds(target) {
     .replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
 }
 
-/** An attribute selector up to its opening quote, its value, and the quote that closes it; or an escape outside one. */
-const ATTRIBUTE_VALUE = /\\.|(\[((?:[^\\"=[\]]|\\.)+)=")((?:[^"\\]|\\.|\\$)*)("?)/gs;
+/**
+ * An attribute selector up to its opening quote, or an escape outside one. What
+ * follows the quote is read ahead: the value and the quote that closes it.
+ */
+const ATTRIBUTE_VALUE = /\\.|\[((?:[^\\"=[\]]|\\.)+)="(?=((?:[^"\\]|\\.|\\$)*)("?))/gs;
 /** The attributes that hold an address, by a part of the name or by the whole of it. */
 const ADDRESS_ATTRIBUTE = /href|src|url|uri|^(?:action|formaction|poster|cite|data)$/i;
 /**
@@ -377,6 +380,49 @@ function cutAddress(value, removed) {
 }
 
 /**
+ * One quoted value of an attribute selector in its shown form. A value whose
+ * quote never closes is all mark, and is closed here.
+ *
+ * @param {string} name the attribute with the operator before its `=`
+ * @param {string} value as it stands between the quotes
+ * @param {boolean} closed
+ * @returns {string}
+ */
+function shownValue(name, value, closed) {
+  const removed = [];
+  let kept = '';
+  if (!closed) removed.push(value);
+  else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), removed);
+  else kept = cutAddresses(unescaped(value), '', removed);
+  const cut = removed.join('');
+  if (cut === '') return value;
+  return escaped(kept) + cutMark(cut.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER)) + (closed ? '' : '"');
+}
+
+/**
+ * The text with the quoted values of its attribute selectors in their shown
+ * form, and the rest of it as it stands. In a selector a value holds no
+ * selector of its own. With `everyOpening` an opening inside a value opens one
+ * too: its quote is the one that closes the value around it, so the values
+ * never overlap and one pass reads them all.
+ *
+ * @param {string} text
+ * @param {boolean} everyOpening
+ * @returns {string}
+ */
+function withShownValues(text, everyOpening) {
+  let shown = '';
+  let from = 0;
+  for (const { 0: opening, 1: name, 2: value, 3: end, index } of text.matchAll(ATTRIBUTE_VALUE)) {
+    if (name === undefined || (index < from && !everyOpening)) continue;
+    const start = index + opening.length;
+    shown += text.slice(from, start) + shownValue(name, value, end !== '');
+    from = start + value.length;
+  }
+  return shown + text.slice(from);
+}
+
+/**
  * The form a finding's selector is printed, stored and compared in. axe writes
  * the short attributes of an element into its selector, so a quoted value can
  * hold an address of the page with a login or a token in it. Such a value
@@ -393,19 +439,32 @@ function cutAddress(value, removed) {
  * @param {string} selector
  * @returns {string}
  */
-export function shownSelector(selector) {
-  return selector.replace(ATTRIBUTE_VALUE, (whole, start, name, value, end) => {
-    if (start === undefined) return whole;
-    const removed = [];
-    let kept = '';
-    if (end === '') removed.push(value);
-    else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), removed);
-    else kept = cutAddresses(unescaped(value), '', removed);
-    const cut = removed.join('');
-    if (cut === '') return whole;
-    return `${start}${escaped(kept)}${cutMark(cut.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER))}"`;
-  });
-}
+export const shownSelector = (selector) => withShownValues(selector, false);
+
+/** What the page's checker starts each of its console lines with (src/designDefects.ts). */
+const CHECKER_TAG = '[design-defects]';
+
+/**
+ * A console line of the page, or a piece of one, as it may be printed or
+ * stored. A line of the page's checker ends in the selector of a finding
+ * (`[design-defects] <id>: <detail> \u2014 <target>`), whose values take their
+ * shown form before the line is cut as any text from outside; every other line
+ * is only cut.
+ *
+ * Where the selector starts cannot be told: the detail and an attribute of the
+ * page can both hold the separator, and an open quote in the detail would pair
+ * with the first one of the selector. So nothing is split off. Whatever stands
+ * before it, a value of the selector stands between its `[name="` and the next
+ * quote, and each such stretch of the line is taken for a value, one that
+ * starts inside another included. What one reading of the line would show and
+ * another would cut is cut.
+ *
+ * @param {string} line the line as the page printed it: it says whose it is
+ * @param {string} [piece] the piece of it to show, the whole line by default
+ * @returns {string}
+ */
+export const shownLine = (line, piece = line) =>
+  withoutAddressSecrets(line.includes(CHECKER_TAG) ? withShownValues(piece, true) : piece);
 
 /**
  * Identity of a finding across runs: the render state plus rule id plus
@@ -567,7 +626,7 @@ const EVIDENCE_LINE_COUNT = 3;
 /**
  * The uncaught exceptions and console errors of one state's console window,
  * in the order the page printed them, at most 3 lines and 300 characters
- * each, cut as text from outside (runner/cdp.mjs withoutAddressSecrets). The
+ * each, in the form lines of the page are shown in (shownLine). The
  * last ones are kept: a width that reuses its page carries the load's errors
  * in its window too, and the error that just happened at this state is the
  * one an environment failure is about. The lines are printed through
@@ -583,7 +642,7 @@ export function errorEvidence(consoleLines) {
   return consoleLines
     .filter((line) => ERROR_LINE.test(line))
     .slice(-EVIDENCE_LINE_COUNT)
-    .map((line) => withoutAddressSecrets(line).slice(0, EVIDENCE_LINE_MAX));
+    .map((line) => shownLine(line).slice(0, EVIDENCE_LINE_MAX));
 }
 
 /**

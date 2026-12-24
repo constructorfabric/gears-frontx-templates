@@ -35,6 +35,7 @@ import {
   normalizeGeneratedIds,
   pageErrorsSuffix,
   printable,
+  shownLine,
   shownSelector,
   splitSweep,
   summaryLines,
@@ -300,6 +301,27 @@ describe('cli main: inputs checked before any browser work', () => {
     expect(result.logged).toContain('starting dev server: node -e');
     expect(result.errors).toMatch(/last output:\nlistening on/);
     for (const place of [result.logged, result.errors]) expect(place).not.toContain('MADEUP');
+  });
+
+  // A dev server can print the page's console among its own lines. The
+  // checker's lines are shown there as in the report, and no other line is.
+  it('prints no token of a checker line the server passed on', async () => {
+    const lines = [
+      '[console.warn] [design-defects] axe/link-name: d \u2014 a[href="reset?MADEUP"]',
+      'served a[href="page?plain"]',
+    ];
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-cli-'));
+    dirs.push(root);
+    const file = path.join(root, 'lines.txt');
+    fs.writeFileSync(file, `${lines.join('\n')}\n`);
+    const result = await runCli({}, [
+      '--url', `http://127.0.0.1:${await freePort()}/`,
+      '--server-timeout-ms', '2000',
+      '--start-server', `cat "${file}"`,
+    ]);
+    expect(result.code).toBe(2);
+    expect(result.errors).toMatch(/last output:\n\[console\.warn\] .* a\[href="reset \[[0-9a-f]{8}\]"\]\nserved a\[href="page\?plain"\]/);
+    expect(result.logged + result.errors).not.toContain('MADEUP');
   });
 
   // Whatever already answers --url is not the server --start-server was asked
@@ -1392,6 +1414,8 @@ describe('shownSelector', () => {
     'a[href="mailto:a@b.example"]',
     'a[href="https://h/@name"]',
     '[title="why? yes"]',
+    // A value that ends like the start of an attribute selector starts none.
+    '[title="a[href="] > p#a?b',
     '[title="item #12"]',
     '[aria-label="a @ b"]',
     '[title="say \\"why? yes\\" \\\\ \\a x"]',
@@ -1522,6 +1546,105 @@ describe('shownSelector', () => {
     expect(shown.states[1]).toBe(contrast);
     expect(withShownTargets(shown)).toEqual(shown);
     expect(withShownTargets({ states: 1 })).toEqual({ states: 1 });
+  });
+});
+
+// The page's checker prints each finding with its selector, and a line of the
+// page can leave the runner. Its detail can hold anything, the separator and an
+// open quote included, so no place in the line says where the selector starts.
+describe('shownLine', () => {
+  const mark = (cut: string) => ` [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
+  const SECRETS: Array<[selector: string, shown: string]> = [
+    ['a[href="reset?MADEUP"]', `a[href="reset${mark('?MADEUP')}"]`],
+    ['a[href$="reset#MADEUP"]', `a[href$="reset${mark('#MADEUP')}"]`],
+    ['a[href="https:/u:MADEUP@h/"]', `a[href="https:/h/${mark('u:MADEUP@')}"]`],
+    // The rule for outside text would take the rest of the line with this one.
+    ['a[href="/reset?token=MADEUP"]', `a[href="/reset${mark('?token=MADEUP')}"]`],
+  ];
+  /** What stands before the selector. */
+  const HEADS = [
+    'warning: [design-defects] axe/link-name: Links must have text (impact: serious, 1 node(s)) \u2014 ',
+    'warning: [design-defects] needs review axe-incomplete/color-contrast: axe could not decide this: a gradient \u2014 ',
+    // No type before it.
+    '[design-defects] axe/link-name: d \u2014 ',
+    // The browser's own log, and a line of the page that quotes the checker's.
+    'log.warning: [design-defects] axe/link-name: d \u2014 ',
+    'error: [MFE Bootstrap] Failed to load screen orders: [design-defects] axe/link-name: d \u2014 ',
+    // The detail holds the separator, an open quote, the start of an attribute selector.
+    'warning: [design-defects] x: 4px from the edge \u2014 a card has padding \u2014 ',
+    'warning: [design-defects] x: a 5" gap \u2014 ',
+    'warning: [design-defects] x: say "no \u2014 ',
+    'warning: [design-defects] x: [x="y \u2014 ',
+    'warning: [design-defects] x: [x="y \u2014 z \u2014 ',
+    'warning: [design-defects] x: [x="y\\ \u2014 ',
+    'warning: [design-defects] x: [x= \u2014 ',
+    'warning: [design-defects] x: [ \u2014 ',
+    // An attribute before it holds the separator, or the start of another one.
+    'warning: [design-defects] x: d \u2014 [title="a \u2014 b"] > ',
+    'warning: [design-defects] x: d \u2014 [title="a \u2014 [b="] > ',
+    'warning: [design-defects] x: [x="y \u2014 [title="a \u2014 b"] > ',
+    // No separator at all.
+    'error: [design-defects] sweep failed: Error: no match for ',
+  ];
+
+  it.each(HEADS)('shows the selector behind %s as the finding shows it', (head) => {
+    for (const [selector, shown] of SECRETS) {
+      for (const tail of ['', ' > b', '[title="t"]', '[title="a \u2014 b"]']) {
+        expect(shownLine(head + selector + tail)).toBe(head + shown + tail);
+      }
+    }
+  });
+
+  // Read from the `[x="`, the first value runs to the quote that opens the
+  // link's; read from the separator, the link's value is one of its own. Both
+  // lose what they hold.
+  it('cuts what either reading of a line calls a value', () => {
+    const head = 'warning: [design-defects] x: ';
+    expect(shownLine(`${head}[src="y?ONE \u2014 a[href="z?TWO"]`)).toBe(
+      `${head}[src="y${mark('?ONE \u2014 a[href=')}"z${mark('?TWO')}"]`,
+    );
+    // A quote that never closes hides everything behind it.
+    expect(shownLine(`${head}[x="y \u2014 p#MADEUP`)).toBe(`${head}[x="${mark('y \u2014 p#MADEUP')}"`);
+  });
+
+  it('cuts the rest of the line as text from outside', () => {
+    expect(shownLine('warning: [design-defects] x: GET /a?t=MADEUP \u2014 a[href="/x"]')).toBe(
+      'warning: [design-defects] x: GET /a[cut]',
+    );
+    expect(shownLine('warning: [design-defects] x: //u:MADEUP@h/ \u2014 a[href="#"]')).toBe(
+      'warning: [design-defects] x: //h/ \u2014 a[href="#"]',
+    );
+  });
+
+  it('leaves every other line to the rule for outside text alone', () => {
+    for (const line of [
+      ...SECRETS.map(([selector]) => `warning: axe/link-name: d \u2014 ${selector}`),
+      'error: GET /a?t=MADEUP failed',
+      'log: plain words',
+      '',
+    ]) {
+      expect(shownLine(line)).toBe(withoutAddressSecrets(line));
+    }
+  });
+
+  // A failure's cause is a piece of the line it was found in, and the piece
+  // alone does not say whose line it was.
+  it('shows a piece of a line by what the whole line is', () => {
+    for (const [selector, shown] of SECRETS) {
+      expect(shownLine(`error: [design-defects] sweep failed: ${selector}`, selector)).toBe(shown);
+      expect(shownLine(`error: ${selector}`, selector)).toBe(withoutAddressSecrets(selector));
+    }
+  });
+
+  it('reads a long line in linear time', () => {
+    const n = 100_000;
+    const started = performance.now();
+    for (const piece of [' \u2014 ', '"', '[a="', '[a="b"]', '[a=" \u2014 ', '["', '\\[a=\\"', '[a="?" \u2014 ']) {
+      shownLine(`warning: [design-defects] x: ${piece.repeat(n)}`);
+      shownLine(`warning: [design-defects] x: [href="${piece.repeat(n)}`);
+    }
+    // A pass that starts over at each separator or quote needs minutes here.
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });
 
@@ -3651,6 +3774,7 @@ describe('screen state', () => {
       expect(failureCause({ extensionId: 'orders', stage: 'styles', message: 'the mark text' }, [
         `error: ${STYLES_PREFIX}`,
       ])).toBe('the mark text');
+      expect(failureCause({ extensionId: 'orders', stage: 'styles', message: 'no /a?t=MADEUP' }, [])).toBe('no /a[cut]');
     });
 
     it('reads the mount cause only from the line that names the mark extension id', () => {

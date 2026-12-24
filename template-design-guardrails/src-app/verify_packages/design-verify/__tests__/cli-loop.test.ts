@@ -362,6 +362,13 @@ describe('cli main: the state loop over a scripted page', () => {
       say(type: string, value: string) {
         this.onmessage?.({ data: JSON.stringify({ method: 'Runtime.consoleAPICalled', params: { type, args: [{ value }] } }) });
       }
+      /** One line for each finding, as the real checker prints it (src/designDefects.ts runDesignDefectCheck). */
+      sayFindings(findings: unknown[]) {
+        for (const { id, detail, target, kind } of findings as Array<Record<string, string | undefined>>) {
+          const review = kind === 'needs-review' ? 'needs review ' : '';
+          this.say('warning', `[design-defects] ${review}${id}: ${detail}${target ? ` \u2014 ${target}` : ''}`);
+        }
+      }
       value(expression: string): unknown {
         const page = read(calls.loads, width, at());
         if (expression.includes('__frontxDesignDefects')) {
@@ -376,7 +383,9 @@ describe('cli main: the state loop over a scripted page', () => {
           // the next one.
           const swept = read(calls.loads, width, at());
           if (swept.sweepError) this.say('error', swept.sweepError);
-          return swept.sweepFindings ?? SWEEP;
+          const findings = swept.sweepFindings ?? SWEEP;
+          this.sayFindings(findings);
+          return findings;
         }
         if (expression.includes('data-mfe-screen-container')) {
           calls.reads += 1;
@@ -487,6 +496,8 @@ describe('cli main: the state loop over a scripted page', () => {
             this.say('error', `load ${calls.loads} broke`);
             const page = read(calls.loads, 0, at());
             for (const line of [page.prints ?? []].flat()) this.say('error', line);
+            // The checker sweeps once on its own after the app settles.
+            this.sayFindings(page.sweepFindings ?? SWEEP);
             this.say('log', '[design-defects] clean');
           }
           if (refusal === 'reply' || refusal === 'error') {
@@ -1096,7 +1107,8 @@ describe('cli main: the state loop over a scripted page', () => {
     // The findings the sweep answered are not stored, and the report counts
     // none.
     expect(states[0].findings).toBeUndefined();
-    expect(JSON.stringify(states)).not.toContain('overlay-overlap');
+    // The line the page printed about them is its console's, and stays there.
+    expect(JSON.stringify(states.map((s: object) => ({ ...s, consoleLines: [] })))).not.toContain('overlay-overlap');
     expect(logged).toContain('1440px - ENVIRONMENT: screen failed to load (bootstrap): the sweep broke it');
     expect(calls.sweeps).toEqual([1440]);
     // The page failed, so the next width loads it again.
@@ -1862,6 +1874,68 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(crossed.logged).toContain('UNVERIFIED /?screen=orders light 1440px');
     expect(crossed.logged).toMatch(/\(route \/x \[[0-9a-f]{8}\]\): not applicable to this run \(needs route mode/);
     expect(given(crossed)).not.toMatch(/MADE|q=/);
+  });
+
+  // The checker prints a finding's selector in a console line of the page, and
+  // the runner stores and prints lines of the page in more places than one.
+  describe('a token in the selector of a line the checker prints', () => {
+    const SELECTORS = ['a[href="reset?MADEUP"]', 'a[href$="reset#MADEUP"]', 'a[href="https:/u:MADEUP@h/"]'];
+    const findings = [
+      ...SELECTORS.map((target) => ({ id: 'axe/link-name', detail: 'a \u2014 b, a 5" gap', target })),
+      ...SELECTORS.map((target) => ({ id: 'axe-incomplete/color-contrast', detail: '[x="y', target, kind: 'needs-review' })),
+    ];
+    const args = ['--routes', '/?screen=orders', '--widths', '1440'];
+    const checkerLines = (state: { consoleLines: string[] }) =>
+      state.consoleLines.filter((line) => /^warning: \[design-defects\] .* a\[href\$?="[^"?#@]* \[[0-9a-f]{8}\]"\]$/.test(line));
+
+    it('reaches neither the measured state nor the contrast state', async () => {
+      const designMd = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'design-verify-loop-design-')), 'DESIGN.md');
+      dirs.push(path.dirname(designMd));
+      fs.writeFileSync(designMd, DESIGN_MD);
+      const result = await run([...args, '--design-md', designMd], () => ({ mounted: 'orders', sweepFindings: findings }));
+      const [contrast, state] = result.states;
+      expect(contrast.check).toBe('design-md-contrast');
+      // Both loads print their lines, and the sweep prints its own.
+      expect(checkerLines(contrast)).toHaveLength(12);
+      expect(checkerLines(state)).toHaveLength(18);
+      expect(state.consoleLines.join('\n')).toContain(state.needsReview[0].target);
+      expect(given(result)).not.toContain('MADEUP');
+    });
+
+    it('reaches neither a failed state nor its printed page errors', async () => {
+      const result = await run(args, () => ({
+        mounted: null,
+        sweepFindings: findings,
+        prints: SELECTORS.map((selector) => `[design-defects] sweep failed: ${selector}`),
+      }));
+      expect(result.states[0].environmentError).toBeDefined();
+      expect(checkerLines(result.states[0])).toHaveLength(12);
+      expect(result.logged).toMatch(/page errors: error: \[design-defects\] sweep failed: a\[href="reset \[[0-9a-f]{8}\]"\] \| /);
+      expect(given(result)).not.toContain('MADEUP');
+    });
+
+    it.each(SELECTORS)('reaches no cause of a failed screen: %s', async (selector) => {
+      for (const prints of [
+        `[MFE Bootstrap] Failed to load screen orders: [design-defects] x: d \u2014 ${selector}`,
+        `[design-defects] sweep failed: [MFE Bootstrap] Failed to load screen orders: ${selector}`,
+      ]) {
+        const result = await run(args, () => ({
+          mounted: null, failed: { extensionId: 'orders', stage: 'mount', message: 'the mark' }, prints,
+        }));
+        expect(result.states[0].environmentError).toMatch(
+          /^screen failed to load \(mount, orders\): .*a\[href\$?="[^"?#@]* \[[0-9a-f]{8}\]"\]$/,
+        );
+        expect(given(result)).not.toContain('MADEUP');
+      }
+    });
+
+    it('reaches no failure of the checker package', async () => {
+      const result = await run(args, () => ({
+        mounted: 'orders', prints: `[verify-packages] x failed to load: [design-defects] ${SELECTORS[0]}`,
+      }));
+      expect(result.states[0].environmentError).toMatch(/failed to load: \[design-defects\] a\[href="reset \[[0-9a-f]{8}\]"\]$/);
+      expect(given(result)).not.toContain('MADEUP');
+    });
   });
 
   // An address of the page's markup stands in a finding's selector. Whatever
