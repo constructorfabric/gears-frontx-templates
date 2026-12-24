@@ -6,6 +6,8 @@ import {
   OVERLAY_CONTAINER_PROPERTY_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
+  WIDGET_TEXTS_PROPERTY_ID,
+  WIDGET_TEXT_KINDS,
   WIDGETS_DOMAIN_ID,
   type CellFailureKind,
   type Dashboard,
@@ -14,6 +16,8 @@ import {
   type MarkPick,
   type OverlayContainerValue,
   type WidgetInstance,
+  type WidgetTextsByLanguage,
+  type WidgetTextsValue,
 } from '../contract';
 import { CellFailure, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
 import { RequestFailure, withTimeout, type DashboardHost } from './host';
@@ -54,8 +58,85 @@ class OverlayContainer implements OverlayContainerValue {
   }
 }
 
+/**
+ * The value the root publishes for the product's widget texts. The table sits in a private field, for the same
+ * reason the overlay container's element does: the type store walks and copies the own fields of every value it
+ * is given, and the table carries the product's functions, which a walk would reach and a copy would break.
+ * The domain hands this same object to each widget, which reads its `table`.
+ */
+class WidgetTextsHolder implements WidgetTextsValue {
+  readonly #table: WidgetTextsByLanguage;
+  constructor(table: WidgetTextsByLanguage) {
+    this.#table = table;
+  }
+  get table(): WidgetTextsByLanguage {
+    return this.#table;
+  }
+}
+
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
+
+/** A language tag as Intl reads it, or undefined for anything else (`pt_BR`, an empty string). */
+const languageTagOf = (key: string): string | undefined => {
+  try {
+    return Intl.getCanonicalLocales(key)[0];
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Checks one publication of widget texts against `WIDGET_TEXT_KINDS` and returns the table the widgets get: one
+ * console line per wrong key, and that key is left out, so it falls through to the next table, key by key. The
+ * wrong things: a language key that is no tag, a second key for one tag, a language or a group that is no table
+ * of words, an unknown word key, a value that is no string where a string is wanted or no function where a
+ * function is wanted, and an empty string. No limit on the length of a text. The product's value is never
+ * printed, only its keys and the kinds the kinds table names.
+ */
+function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage {
+  const wrong = (detail: string) => console.error(`[dashboard] ${escapeControls(`the widget text ${detail}`)}`);
+  const wordOf = (key: string, path: string, given: unknown, kind: 'string' | 'function'): unknown => {
+    if (typeof given !== kind) wrong(`${key}${path} is not a ${kind}`);
+    else if (kind === 'string' && (given as string).trim() === '') wrong(`${key}${path} is empty`);
+    else return given;
+    return undefined;
+  };
+  const groupOf = (key: string, path: string, given: unknown, kinds: Record<string, unknown>): Record<string, unknown> | undefined => {
+    if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+      wrong(`${key}${path} is not a table of words`);
+      return undefined;
+    }
+    const words = given as Record<string, unknown>;
+    for (const name of Object.keys(words)) if (!Object.hasOwn(kinds, name)) wrong(`${key}${path}.${name} is not a word of a widget`);
+    const kept: Record<string, unknown> = {};
+    for (const [name, kind] of Object.entries(kinds)) {
+      if (!Object.hasOwn(words, name)) continue;
+      const at = `${path}.${name}`;
+      const word = typeof kind === 'object' && kind !== null ? groupOf(key, at, words[name], kind as Record<string, unknown>) : wordOf(key, at, words[name], kind as 'string' | 'function');
+      if (word !== undefined) kept[name] = word;
+    }
+    return kept;
+  };
+  const clean: Record<string, Record<string, unknown>> = {};
+  const seen = new Map<string, string>();
+  for (const [key, words] of Object.entries(table)) {
+    const tag = languageTagOf(key);
+    if (tag === undefined) {
+      wrong(`${key} is not a language tag`);
+      continue;
+    }
+    const first = seen.get(tag);
+    if (first !== undefined) {
+      wrong(`${key} is a second key for the language of ${first}`);
+      continue;
+    }
+    seen.set(tag, key);
+    const kept = groupOf(key, '', words, WIDGET_TEXT_KINDS);
+    if (kept) clean[key] = kept;
+  }
+  return clean;
+}
 
 /**
  * Runs `run` with a signal that aborts when `signal` or `stop` aborts. Either abort rejects at once, `stop` with
@@ -139,6 +220,13 @@ export interface DashboardRootOptions {
    * `@gears-frontx/frontx-dashboard-widgets/testing`).
    */
   entries?: WidgetEntries;
+  /**
+   * The product's words for the widgets, by language tag, published once at the start. A publication (this option
+   * or `publishWidgetTexts`) replaces the whole table: `{}` takes the replacements away, and every widget resolves
+   * its words from the new table key by key. Without the option nothing is published, and every widget speaks the
+   * built-in English.
+   */
+  widgetTexts?: WidgetTextsByLanguage;
 }
 
 const MOUNT_TIMEOUT_MS = 30_000;
@@ -240,7 +328,7 @@ export class DashboardRoot {
   /** The end of each wait of a cell (to be placed, or for a busy extension id): `dispose` ends them all. */
   private readonly waits = new Set<() => void>();
 
-  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin] }: DashboardRootOptions) {
+  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], widgetTexts }: DashboardRootOptions) {
     // Every request of the root goes through this host, so `dispose` ends them all.
     const disposal = this.disposal.signal;
     this.host = {
@@ -275,6 +363,8 @@ export class DashboardRoot {
     } catch (error) {
       console.error(`[dashboard] the registry rejected the widgets domain: ${firstLineOf(error, CANNOT_SHOW)}`);
     }
+    // With the option the table goes out at once; on a failed start (no registry) the publish does nothing.
+    if (widgetTexts !== undefined) this.publishWidgetTexts(widgetTexts);
   }
 
   /** Attaches the element under which the domain places the widget containers before a cell takes them. */
@@ -401,7 +491,7 @@ export class DashboardRoot {
    * A load or refresh in flight then resolves `{ ok: false }` with no console line, and a cell that was running shows
    * nothing more and leaves no widget behind.
    * After it, `load` and `refresh` resolve `{ ok: false }` with one console line, a cell run shows cannot-be-shown,
-   * `publish`, `publishOverlayContainer`, `withdrawOverlayContainer` and `attach` do nothing, and `subscribe` adds nothing. A second call returns
+   * `publish`, `publishWidgetTexts`, `publishOverlayContainer`, `withdrawOverlayContainer` and `attach` do nothing, and `subscribe` adds nothing. A second call returns
    * the first call's promise. A new root made after it works on its own.
    */
   dispose(): Promise<void> {
@@ -503,6 +593,22 @@ export class DashboardRoot {
       this.published[name] = value;
     } catch (error) {
       console.error(`[dashboard] ${escapeControls(`the ${name} cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
+    }
+  }
+
+  /**
+   * Publishes the product's whole table of widget texts, in place of the one before: every widget resolves its
+   * words from the new table, so the same payload is drawn again with new words, with no request and no new
+   * `render_widget`. `{}` takes the replacements away. One console line per wrong key of the table
+   * (`checkedWidgetTexts`), and that key falls through. On a root without a registry (a failed start) or a
+   * disposed root it does nothing.
+   */
+  publishWidgetTexts(table: WidgetTextsByLanguage): void {
+    if (!this.registry || this.disposed) return;
+    try {
+      this.registry.updateSharedProperty(WIDGET_TEXTS_PROPERTY_ID, new WidgetTextsHolder(checkedWidgetTexts(table)));
+    } catch (error) {
+      console.error(`[dashboard] ${escapeControls(`the widget texts cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
     }
   }
 

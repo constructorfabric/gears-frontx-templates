@@ -241,6 +241,31 @@ export interface OverlayContainerValue {
   readonly element: HTMLElement;
 }
 
+/**
+ * The product's words for the widgets, by language tag, shared on the `widgets` domain like the theme and the
+ * language: the `widgetTexts` option and `publishWidgetTexts()` of {@link DashboardRoot} publish it, and every
+ * widget resolves its words from the table it carries. The property is common to the root, so the widgets of
+ * every view of the root read the same table. No widget entry requires it: an entry that does not know the
+ * property mounts as before, on the built-in English.
+ *
+ * The value is a {@link WidgetTextsValue} that holds the table, never the table itself. The type store reads
+ * every value it is given: it walks the own enumerable fields of each nested object for references, copies them
+ * and compares the copy with the value before (see the overlay container above); a table of words carries the
+ * product's functions, which a walk would reach and a copy would break. The holder keeps the table in a private
+ * field, which the store neither walks nor copies; the domain hands each widget the holder the root published.
+ *
+ * The value schema is open (a table of words is not JSON), so nothing in the type store checks what a widget
+ * receives. A widget reads the value's `table` and treats anything else (a bare table, an object whose `table`
+ * throws or holds something else) as no words. A product's own widget bundle gets the value as `unknown` and
+ * reads that shape: the holder's class is the root's own, so `instanceof` of it does not hold across bundles.
+ */
+export const WIDGET_TEXTS_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.dashboard.mfe.widget_texts.v1~';
+
+/** The value of the widget texts property: a holder of the product's table (see above). */
+export interface WidgetTextsValue {
+  readonly table: WidgetTextsByLanguage;
+}
+
 /** Host theme ids whose palette is dark; any other id maps to the kit's light scope. */
 export const DARK_THEMES = new Set(['dark', 'dracula', 'dracula-large']);
 
@@ -377,8 +402,56 @@ export interface WidgetTexts {
   };
 }
 
-/** What a product gives: any part of it. A word left out falls through to the next table, key by key. */
-export type WidgetTextsPart = { [K in keyof WidgetTexts]?: WidgetTexts[K] extends string | ((...args: never[]) => string) ? WidgetTexts[K] : Partial<WidgetTexts[K]> };
+/**
+ * The kind of every word of {@link WidgetTexts}, key by key and at every depth: `string` where a string is
+ * wanted, `function` where a function is wanted, and a group of the same where the key holds a group. The root
+ * checks a publication of widget texts against it, one console line per wrong key; the dashboard package does not
+ * import the widgets package, so the kinds stand here, beside the interface they mirror. The literal is checked
+ * against the interface both ways: a key added to or taken from `WidgetTexts` alone fails the type check.
+ */
+type KindOf<T> = T extends string ? 'string' : T extends (...args: never[]) => string ? 'function' : { [K in keyof T]: KindOf<T[K]> };
+export const WIDGET_TEXT_KINDS = {
+  empty: 'string',
+  cannotBeShown: 'string',
+  showData: 'string',
+  showChart: 'string',
+  dataOf: 'function',
+  rowMeaning: { success: 'string', warning: 'string', error: 'string', info: 'string' },
+  chart: 'string',
+  table: 'string',
+  columns: { series: 'string', x: 'string', y: 'string', label: 'string', value: 'string', size: 'string' },
+  trend: { up: 'string', down: 'string', flat: 'string' },
+  ranked: { value: 'string', secondary: 'string' },
+  progress: { reached: 'function', goal: 'string', goalOutside: 'string' },
+  radial: { name: 'string', reached: 'function', goal: 'string', overTarget: 'string', goalOutside: 'string' },
+  metric: { reference: 'string', difference: 'function', points: 'function', pointsSpoken: 'function' },
+  pie: { total: 'string' },
+  funnel: { conversion: 'string', ofPrevious: 'function' },
+  radar: { axis: 'string' },
+  treemap: { group: 'string', share: 'string', other: 'string', ofTotal: 'function', belowZero: 'function' },
+  waterfall: { change: 'string', running: 'string', increase: 'string', decrease: 'string', total: 'string' },
+  feed: { name: 'string', showMore: 'string', tone: { neutral: 'string', success: 'string', warning: 'string', danger: 'string', info: 'string' } },
+  link: { newTab: 'string' },
+  grid: {
+    search: 'string',
+    searchPartial: 'string',
+    noMatch: 'string',
+    partial: 'function',
+    sparkline: 'function',
+    changeSorting: 'function',
+    expandRow: 'string',
+    collapseRow: 'string',
+    loadError: 'string',
+    loadErrorBody: 'string',
+  },
+  pager: { name: 'string', nameFor: 'function', pageSize: 'string', goTo: 'function', position: 'function', positionShort: 'function' },
+} as const satisfies KindOf<WidgetTexts>;
+
+/** The part of one key a product may give: a word or a function whole, a group key by key, at every depth. */
+type PartOf<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: PartOf<T[K]> };
+
+/** What a product gives: any part of it, at every depth (one tone of `feed.tone` alone, for one). A word left out falls through to the next table, key by key. */
+export type WidgetTextsPart = { [K in keyof WidgetTexts]?: PartOf<WidgetTexts[K]> };
 
 /** The product's words by language tag. The keys are read as the language is, so `pt-br` and `pt-BR` are one tag. */
 export type WidgetTextsByLanguage = Readonly<Record<string, WidgetTextsPart>>;
