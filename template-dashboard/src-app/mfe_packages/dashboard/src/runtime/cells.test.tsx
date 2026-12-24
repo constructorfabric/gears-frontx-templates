@@ -1,8 +1,10 @@
 /*
  * The races of one extension id between cells: a cell that takes the id of one
  * that left during its registration, a release or a dispose that runs during a
- * cell's wait, and the deadline of the wait. Fake time throughout; the served
- * file is the demo one, the widget under test the catalog metric card.
+ * cell's wait, the deadline of the wait, a second cell of an id whose unmount
+ * began while the first mounted or whose unmount fails, and a second cell of an
+ * id whose widget stays mounted. Fake time throughout; the served file is the
+ * demo one, the widget under test the catalog metric card.
  */
 import { ActionHandler, type ChildMfeBridge, type MfeEntryLifecycle } from '@gears-frontx/mfes';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
@@ -23,7 +25,8 @@ const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** How one mount and its unmount run: a number of ms, or `never` for one that never settles. */
 type Ends = number | 'never';
-type Plan = { mount: Ends; unmount: Ends };
+/** A plan may reject its unmount once its time passed (`unmountFails`), as a widget whose unmount fails does. */
+type Plan = { mount: Ends; unmount: Ends; unmountFails?: boolean };
 const runOf = (ends: Ends) => (ends === 'never' ? new Promise<void>(() => undefined) : later(ends));
 
 describe('a cell waits until the registry finished what the root began for its extension', () => {
@@ -46,6 +49,7 @@ describe('a cell waits until the registry finished what the root began for its e
       },
       async unmount() {
         await runOf(plan.unmount);
+        if (plan.unmountFails) throw new Error('the widget failed');
         output?.remove();
       },
     } as MfeEntryLifecycle;
@@ -311,5 +315,127 @@ describe('a cell waits until the registry finished what the root began for its e
       steps += 1;
     }
     expect(steps).toBe(1);
+  });
+
+  it('draws the second cell of an id whose first cell left while its widget mounted, at every moment of the switch', async () => {
+    // One mount of 100 ms and one unmount of 50 ms for every widget of the test: the first cell's
+    // unmount waits for its mount, so the `mounted` event of that mount settles before the unmount
+    // begins, and the second cell starts while that unmount runs.
+    plans = [{ mount: 100, unmount: 50 }];
+    const lost: string[] = [];
+    for (const leaveAt of [0, 1, 100])
+      for (const startAt of [101, 120, 149]) {
+        const widget = widgetOf();
+        const first = start(widget, 'one');
+        // The leave runs from a timer of its own, so at 100 ms it runs before the mount's own timer
+        // and the `mounted` event of that mount settles after the leave, as the race under test needs.
+        setTimeout(first.leave, leaveAt);
+        let second: Cell | undefined;
+        setTimeout(() => void (second = start(widget, 'two')), startAt);
+        // The registration is microtask work: it completes before any timer fires, so the leave at
+        // 0 ms still reaches an id whose mount is in flight.
+        for (let step = 0; step < 50; step += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (!second!.drawn() || second!.failures.length)
+          lost.push(`left at ${leaveAt}, second at ${startAt}: ${second!.states.join(',')} / ${second!.failures.map((one) => `${one.kind}: ${one.message}`).join('; ')}`);
+      }
+    expect(lost).toEqual([]);
+  });
+
+  it('draws both a cell that starts during a failing unmount and one that starts after the unmount failed', async () => {
+    // The widget's binding is static, so a cell is `shown` from its start and its wait shows as no
+    // container of its own; the unmount of the first cell runs 50 ms and rejects then.
+    plans = [{ mount: 100, unmount: 50, unmountFails: true }];
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first.drawn()).toBe(true);
+    first.leave();
+    for (let step = 0; step < 50; step += 1) await Promise.resolve();
+    // The unmount is in flight; a mount of the id that starts while it runs waits for it at the
+    // registry, and its own `mount_ext` fails with the unmount, so the cell stays without a
+    // container until a mount of the id settles again.
+    const during = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(during.container).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
+    const after = start(widget, 'three');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(after.drawn()).toBe(true);
+    expect(after.failures).toEqual([]);
+    expect(during.drawn()).toBe(true);
+    expect(during.failures).toEqual([]);
+  });
+
+  it('draws a cell that starts after the unmount of a first that left during its mount failed', async () => {
+    // The leave runs from a timer while the widget mounts, so the unmount begins when that mount
+    // ends: it runs from 100 to 150 ms and fails then. A cell that starts at 200 ms mounts the id
+    // again and draws. The draw is the part that counts: when the domain does not report the
+    // unmount as it begins, the root takes the mount the first cell got as still good and shows
+    // this cell at once with an empty widget instead.
+    plans = [{ mount: 100, unmount: 50, unmountFails: true }];
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    setTimeout(first.leave, 0);
+    let second: Cell | undefined;
+    setTimeout(() => void (second = start(widget, 'two')), 200);
+    // The registration is microtask work: it completes before any timer fires, so the leave at
+    // 0 ms still reaches an id whose mount is in flight.
+    for (let step = 0; step < 50; step += 1) await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(second!.drawn()).toBe(true);
+    expect(second!.failures).toEqual([]);
+  });
+
+  it('ends the wait of a cell that started while the failing unmount of its id ran at its own 30 s deadline', async () => {
+    // A mount that arrives while an unmount of the same id runs waits for that unmount, and the
+    // failing unmount fails it before the domain's own handler runs, so no `mounted` event and no
+    // failure reach the cell: 30 s after it asked for its mount it shows cannot-be-shown with one
+    // failure of the mount. A cell that comes after an ordinary leave, whose widget mounted and
+    // drew before the leave, ends the same way.
+    plans = [{ mount: 100, unmount: 50, unmountFails: true }];
+    const leftDuring = widgetOf();
+    const first = start(leftDuring, 'one');
+    setTimeout(first.leave, 0);
+    let during: Cell | undefined;
+    setTimeout(() => void (during = start(leftDuring, 'two')), 120);
+    for (let step = 0; step < 50; step += 1) await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(30_500);
+    expect(during!.drawn()).toBe(false);
+    expect(during!.states.at(-1)).toBe('cannot-be-shown');
+    expect(during!.failures).toHaveLength(1);
+    expect(during!.failures[0]!.kind).toBe('mount');
+    expect(during!.failures[0]!.message).toContain('mount_ext did not finish within 30000 ms');
+    // The same end after an ordinary leave: this widget's first cell drew, left at 130 ms of its
+    // own time, after its mount, and its unmount failed at 180 ms, under the cell that started at
+    // 140 ms.
+    const drew = widgetOf();
+    const drewFirst = start(drew, 'one');
+    await vi.advanceTimersByTimeAsync(110);
+    expect(drewFirst.drawn()).toBe(true);
+    setTimeout(drewFirst.leave, 20);
+    let after: Cell | undefined;
+    setTimeout(() => void (after = start(drew, 'two')), 30);
+    for (let step = 0; step < 50; step += 1) await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(30_500);
+    expect(after!.drawn()).toBe(false);
+    expect(after!.states.at(-1)).toBe('cannot-be-shown');
+    expect(after!.failures).toHaveLength(1);
+    expect(after!.failures[0]!.kind).toBe('mount');
+    expect(after!.failures[0]!.message).toContain('mount_ext did not finish within 30000 ms');
+  });
+
+  it('takes the mount of a second cell of an id whose widget stays mounted as ended at once, with no second mount', async () => {
+    plans = [{ mount: 100, unmount: 0 }];
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(first.drawn()).toBe(true);
+    const second = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(second.drawn()).toBe(true);
+    expect(second.failures).toEqual([]);
+    // The domain emits `mounted` only after a mount of its own ran, so one mount is one event.
+    expect(started).toBe(1);
   });
 });

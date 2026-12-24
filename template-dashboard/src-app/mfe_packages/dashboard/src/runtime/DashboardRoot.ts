@@ -178,10 +178,10 @@ export class DashboardRoot {
   private readonly containers = new Map<string, HTMLElement>();
   private readonly mountWaiters = new Map<string, Set<(error?: unknown) => void>>();
   /**
-   * The extension ids whose latest mount in this root ended in a mount: the domain settles the `mount_ext` of an
-   * extension it has mounted already with no second `mounted` event, so a cell that names one of these takes its
-   * mount as ended at once (unless the extension's unmount is still in flight, when a fresh mount runs and the
-   * cell waits for its event like any first mount).
+   * The extension ids whose latest mount in this root ended in a mount and whose unmount has not begun. The domain
+   * settles the `mount_ext` of an extension it has mounted already with no second `mounted` event, so a cell that
+   * names one of these takes its mount as ended at once. The domain reports an unmount as it begins, and the id
+   * leaves the set then; a cell that names it later waits for its own `mounted` event like any first mount.
    */
   private readonly mountedExtensions = new Set<string>();
   /** What `dispose` waits on for each mount in flight: the registry unmounts only an extension whose mount ended. */
@@ -258,6 +258,11 @@ export class DashboardRoot {
           if (!error) this.mountedExtensions.add(id);
           for (const waiter of [...(this.mountWaiters.get(id) ?? [])]) waiter(error ?? undefined);
           for (const end of [...(this.mountEnds.get(id) ?? [])]) end();
+        },
+        unmounting: (id) => {
+          // The unmount of the id has begun: the mount the domain settled for it counts no longer, so
+          // a cell that names the id waits for its own `mounted` event like any first mount.
+          this.mountedExtensions.delete(id);
         },
         unmounted: (id) => {
           this.mountedExtensions.delete(id);
@@ -951,8 +956,8 @@ export class DashboardRoot {
       registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
       // The domain settles the `mount_ext` of an extension it has mounted already with no second `mounted` event
       // (another cell of this root mounted it, and extension ids do not depend on the dashboard), so this cell takes
-      // its mount as ended at once; while the extension's unmount is still in flight, the fresh mount runs and the
-      // cell waits for its event like any first mount.
+      // its mount as ended at once. An id whose unmount has begun is out of `mountedExtensions`: its cell waits for
+      // its own `mounted` event like any first mount.
       if (this.mountedExtensions.has(id) && !this.leaving.has(id)) for (const waiter of [...waiters]) waiter();
       // The binding runs while the widget mounts; the root sends nothing before both have finished.
       latest = start(current);
