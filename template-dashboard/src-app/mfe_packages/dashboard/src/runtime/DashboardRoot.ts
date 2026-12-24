@@ -18,7 +18,7 @@ import {
 import { CellFailure, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
 import { RequestFailure, withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
-import { baseTypeChanged, CANNOT_SHOW, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, partTypeChanged, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type TypeSources } from './register';
+import { baseTypeChanged, CANNOT_SHOW, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type Serving, type TypeSources } from './register';
 import { createWidgetsRegistry, WidgetEntryHandler, type WidgetEntries } from './registry';
 
 /*
@@ -218,6 +218,8 @@ export class DashboardRoot {
   private readonly unregistering = new Map<string, Promise<void>>();
   /** The first source of each type the served file brought, kept over every read of the file. */
   private readonly sources: TypeSources = new Map();
+  /** What the last good read of the served file serves: the manifests and entries with their canonical content, and the dashboards. */
+  private serving: Serving = { dashboards: new Map(), instances: new Map() };
   /** Aborted by `dispose`: every request of the root in flight fails with it. */
   private readonly disposal = new AbortController();
   private disposing?: Promise<void>;
@@ -295,11 +297,12 @@ export class DashboardRoot {
    * widget whose type changed) loads its own copy of the code, even when another cell already loaded that type. A
    * dashboard missing from the new file shows its cannot-be-shown state, as on a first load.
    *
-   * On any failure (the file request, the base file the type store rejects, a base type defined otherwise than the
-   * type store holds it, or a type of a widget part defined otherwise than the store holds it from that same part,
-   * which only a new root can take) the root keeps the definitions it read before, every shown dashboard stays as
-   * drawn, one console line names the problem, and the outcome carries it. Any other widget part left out (one whose
-   * type another source brought first, as on a first load) is left out and does not fail the refresh.
+   * A refresh fails when the file request fails, the base file is rejected by the type store, a base type is defined
+   * otherwise than the type store holds it, or the dry run of the answer refuses it. The dry run refuses when a part
+   * left out for a type held from an earlier read would take a definition or a view the root serves with it; only a
+   * new root can take that. On a failure the root keeps the definitions it read before, every shown dashboard stays
+   * as drawn, one console line names the problem, and the outcome carries it. A widget part left out for any other
+   * reason does not fail the refresh, as it does not fail a first load.
    *
    * The last call wins: a call made while another runs aborts the other's file request, and every earlier call
    * resolves with the outcome of the latest one. After `dispose` it resolves `{ ok: false }` and reads nothing; a call
@@ -343,17 +346,26 @@ export class DashboardRoot {
       const trialBundle = registerBundle(trial);
       const changed = baseTypeChanged(this.types, trial, base);
       if (changed) return this.refreshFailed(`the served file: ${changed}`);
-      // A widget part whose own type changed would be left out, and the cells it served would fail.
-      const partChanged = partTypeChanged(this.types, answer, this.sources);
-      if (partChanged) return this.refreshFailed(partChanged);
       const tried = registerServedFile(trial, base, trialBundle);
       if (!tried.ok) return this.refreshFailed(tried.problem);
+      // The dry run: the whole answer on that store, after every type the root holds from served files is copied in,
+      // so a part that would be left out for one of them, and would take a definition or a view the root serves with
+      // it, refuses the refresh. The run writes into the map of sources, so it gets a copy and judges by the keys the
+      // copy has here: the types held before the refresh. A throw here fails the refresh, as one in the registration
+      // on the root's store below does.
+      for (const id of this.sources.keys()) {
+        const schema = this.types.getSchema(id) as Record<string, unknown> | undefined;
+        if (schema) trial.registerSchema(schema);
+      }
+      const dry = registerServedFile(trial, answer, trialBundle, new Map(this.sources), this.serving);
+      if (!dry.ok) return this.refreshFailed(dry.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
     } catch (error) {
       return this.refreshFailed(`the served file cannot be registered: ${firstLinesOf(error, 2, CANNOT_SHOW)}`);
     }
     if (!file.ok) return this.refreshFailed(file.problem);
     this.file = Promise.resolve(file);
+    this.serving = file;
     this.loads.clear();
     this.refreshed += 1;
     // A listener that throws is written as one line; the others are still told, and the outcome stays.
@@ -419,6 +431,7 @@ export class DashboardRoot {
     this.pickHandlers.clear();
     this.mountedExtensions.clear();
     this.sources.clear();
+    this.serving = { dashboards: new Map(), instances: new Map() };
   }
 
   /** Publishes the host theme id and language on the `widgets` domain; a change restyles every widget and re-runs nothing. */
@@ -550,7 +563,12 @@ export class DashboardRoot {
    */
   private readFile(): Promise<FileOutcome> {
     const pending: Promise<FileOutcome> = withTimeout((signal) => this.host.loadFile(signal)).then(
-      (file) => (this.file === pending ? registerServedFile(this.types, file, this.bundleIds, this.sources) : this.newerFile()),
+      (answer) => {
+        if (this.file !== pending) return this.newerFile();
+        const file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
+        if (file.ok) this.serving = file;
+        return file;
+      },
       (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${firstLinesOf(error, 2, CANNOT_SHOW)}` } as const) : this.newerFile()),
     );
     return pending;
