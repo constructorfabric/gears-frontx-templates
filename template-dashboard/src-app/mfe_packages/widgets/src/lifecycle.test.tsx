@@ -246,8 +246,8 @@ describe('the property subscriptions', () => {
     await act(async () => lifecycle.mount(shadow, child));
     expect(stopped).not.toHaveBeenCalled();
     await act(async () => lifecycle.mount(document.createElement('div').attachShadow({ mode: 'open' }), child));
-    // The theme, the language and the overlay container.
-    expect(stopped).toHaveBeenCalledTimes(3);
+    // The theme, the language, the overlay container and the widget texts.
+    expect(stopped).toHaveBeenCalledTimes(4);
   });
 
   it('draws again in the new theme scope and language when they change after mount', async () => {

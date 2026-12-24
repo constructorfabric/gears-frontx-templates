@@ -11,12 +11,14 @@ import {
   PICK_MARK_ACTION_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
+  WIDGET_TEXTS_PROPERTY_ID,
   WIDGETS_DOMAIN_ID,
   type MarkPick,
   type OverlayContainerValue,
   type RenderWidgetPayload,
   type WidgetTexts,
   type WidgetTextsByLanguage,
+  type WidgetTextsValue,
 } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown } from './states';
@@ -137,6 +139,21 @@ const elementOf = (value: unknown, own: Document): HTMLElement | null => {
 };
 
 /**
+ * The product's words as the shared property carries them: the `table` of the holder the root publishes
+ * (`WidgetTextsValue` in the contract), or none for anything else (a bare table, a holder whose `table` throws or
+ * holds something else). The shape is read, not the holder's class: the root's class is not this bundle's.
+ */
+const tableOf = (value: unknown): WidgetTextsByLanguage => {
+  // Every read is inside the try: a proxy can throw on the field or on the check of its kind.
+  try {
+    const table = typeof value === 'object' && value !== null ? (value as Partial<WidgetTextsValue>).table : undefined;
+    return typeof table === 'object' && table !== null ? (table as WidgetTextsByLanguage) : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
  * A shadow root inside the host's overlay container for this widget's overlays, or null without a container. It
  * holds copies of the stylesheets of the widget's own shadow root (the kit tokens, the kit component CSS and the
  * widget CSS the bundle brings), so an overlay drawn there is styled as inside the widget, and the page's styles stay
@@ -238,8 +255,8 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   const payload = new Store<RenderWidgetPayload | undefined>(undefined);
   const theme = new Store<string | undefined>(undefined);
   const language = new Store<string | undefined>(undefined);
-  // The product's words by language tag, beside the stores for the theme and the language. Empty until a table is
-  // published into it, so every widget speaks the built-in English.
+  // The product's words by language tag, beside the stores for the theme and the language. Empty until the shared
+  // property gives the holder of a table, so every widget speaks the built-in English before that.
   const widgetTexts = new Store<WidgetTextsByLanguage>({});
   const overlayContainer = new Store<HTMLElement | null>(null);
   // The generated extension id the runtime hands at mount, or undefined when the mount carries none: a `pick_mark`
@@ -269,6 +286,8 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       theme.set(bridge.getProperty(THEME_PROPERTY_ID)?.value as string | undefined);
       language.set(bridge.getProperty(LANGUAGE_PROPERTY_ID)?.value as string | undefined);
       overlayContainer.set(elementOf(bridge.getProperty(OVERLAY_CONTAINER_PROPERTY_ID)?.value, container.ownerDocument));
+      // The product's words, when the domain shares the property: an older root gives none, and the built-in English stands.
+      widgetTexts.set(tableOf(bridge.getProperty(WIDGET_TEXTS_PROPERTY_ID)?.value));
       // A mount after a failed one comes with no unmount between them: drop the earlier subscriptions and React root first.
       // The earlier mount's token goes before its root, so a pick its widget makes in an effect cleanup sends nothing.
       mounted = undefined;
@@ -279,6 +298,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         bridge.subscribeToProperty(THEME_PROPERTY_ID, (property) => theme.set(property.value as string)),
         bridge.subscribeToProperty(LANGUAGE_PROPERTY_ID, (property) => language.set(property.value as string)),
         bridge.subscribeToProperty(OVERLAY_CONTAINER_PROPERTY_ID, (property) => overlayContainer.set(elementOf(property.value, container.ownerDocument))),
+        bridge.subscribeToProperty(WIDGET_TEXTS_PROPERTY_ID, (property) => widgetTexts.set(tableOf(property.value))),
       ];
       // `:scope` matches nothing on a shadow root, so the root's own children are looked at instead.
       if (!Array.from(container.children).some((child) => child.matches('style[data-kit-tokens]'))) {

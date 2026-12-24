@@ -9,7 +9,8 @@ import { intlLocaleOf, type WidgetTexts, type WidgetTextsByLanguage } from '@gea
  */
 
 type Table = Readonly<Record<string, unknown>>;
-type Words<T> = { [K in keyof T]?: T[K] extends string | ((...args: never[]) => string) ? T[K] : Partial<T[K]> };
+/** What one key of a table may hold: a word or a function whole, a group key by key, at every depth. */
+type Words<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: Words<T[K]> };
 
 const canonicalOf = (tag: string): string | undefined => {
   try {
@@ -118,8 +119,8 @@ function cached<T extends object>(locale: string, table: object | undefined, eng
   return built;
 }
 
-function resolve<T extends object>(locale: string, table: Readonly<Record<string, Words<T>>> | undefined, english: T): T {
-  const words = byTag(table as Table | undefined);
+function resolve<T extends object>(locale: string, table: Table | undefined, english: T): T {
+  const words = byTag(table);
   const chain = chainOf(intlLocaleOf(locale));
   const layers = [...chain.map((tag) => words.get(tag)), words.get('en')].filter((one) => one !== undefined);
   return merge(layers, english as Table) as T;
@@ -131,7 +132,7 @@ function resolve<T extends object>(locale: string, table: Readonly<Record<string
  * a table drawn anew each render gets a new object with it.
  */
 export function resolveTexts(locale: string, table: WidgetTextsByLanguage | undefined, english: WidgetTexts): WidgetTexts {
-  return cached(locale, table, english, () => resolve(locale, table, english));
+  return cached(locale, table, english, () => resolve(locale, table as Table | undefined, english));
 }
 
 /**
@@ -140,5 +141,5 @@ export function resolveTexts(locale: string, table: WidgetTextsByLanguage | unde
  * `{ breach: 'Verletzt' }`.
  */
 export function textsOf<T extends object>(locale: string, table: Readonly<Record<string, Words<T>>> | undefined, english: T): T {
-  return cached(locale, table, english, () => resolve(locale, table, english));
+  return cached(locale, table, english, () => resolve(locale, table as Table | undefined, english));
 }
