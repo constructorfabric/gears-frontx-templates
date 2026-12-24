@@ -1375,6 +1375,28 @@ describe('shownSelector', () => {
     ),
     ['a[href="https:/MADEUP@h/"]', `a[href="https:/h/${mark('MADEUP@')}"]`],
     ['a[href="https:/:MADEUP@h/"]', `a[href="https:/h/${mark(':MADEUP@')}"]`],
+    // axe writes the end of an address with `$=`, its scheme and `//` gone.
+    ['a[href$="u:MADEUP@host"]', `a[href$="host${mark('u:MADEUP@')}"]`],
+    ['a[href$="MADEUP@host/"]', `a[href$="host/${mark('MADEUP@')}"]`],
+    ['[data-href$="u:MADEUP@h/"]', `[data-href$="h/${mark('u:MADEUP@')}"]`],
+    ['img[src$="u:MADEUP@w@host/x"]', `img[src$="host/x${mark('u:MADEUP@w@')}"]`],
+    ['a[href$="u:MADEUP@host#main"]', `a[href$="host${mark('u:MADEUP@#main')}"]`],
+    ['a[href$="@MADEUP@host"]', `a[href$="host${mark('@MADEUP@')}"]`],
+    ['a[href$="u:MADEUP@2x.example/"]', `a[href$="2x.example/${mark('u:MADEUP@')}"]`],
+    ['a[href$="MADEUP@2x.png/"]', `a[href$="2x.png/${mark('MADEUP@')}"]`],
+    ['img[src$="u:MADEUP@h/logo@2x.png"]', `img[src$="h/logo@2x.png${mark('u:MADEUP@')}"]`],
+    // The price: the end of an ordinary path can look the same.
+    ['a[href$="me@h.co"]', `a[href$="h.co${mark('me@')}"]`],
+    // An `@` that ends no login stays, and the query goes as ever.
+    ['a[href$="mailto:me@h.co?subject=MADEUP"]', `a[href$="mailto:me@h.co${mark('?subject=MADEUP')}"]`],
+    ['a[href$="@scope?MADEUP"]', `a[href$="@scope${mark('?MADEUP')}"]`],
+    ['img[src$="logo@2x.png?token=MADEUP"]', `img[src$="logo@2x.png${mark('?token=MADEUP')}"]`],
+    ['img[src$="logo@2x.png#MADEUP"]', `img[src$="logo@2x.png${mark('#MADEUP')}"]`],
+    ['img[src$="logo@2x.png [1234abcd]#MADEUP"]', `img[src$="logo@2x.png [1234abcd]${mark('#MADEUP')}"]`],
+    // With `=` the value is a whole address, in which a login needs its start.
+    ['a[href="u:pw@host#main"]', `a[href="u:pw@host${mark('#main')}"]`],
+    ['a[href="mailto:me@h.co?subject=MADEUP"]', `a[href="mailto:me@h.co${mark('?subject=MADEUP')}"]`],
+    ['img[src="logo@2x.png?token=MADEUP"]', `img[src="logo@2x.png${mark('?token=MADEUP')}"]`],
     // One value makes one mark, of the login and the query together.
     ['a[href="https://u:MADEUP@h/x?t=MADEUP"]', `a[href="https://h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
     ['a[href="https:/u:MADEUP@h/x?t=MADEUP"]', `a[href="https:/h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
@@ -1413,6 +1435,13 @@ describe('shownSelector', () => {
     'a[href="#größe"]',
     'a[href="mailto:a@b.example"]',
     'a[href="https://h/@name"]',
+    // Only the end of an address (`$=`) is read for a login without its `//`.
+    ...['u:pw@host', 'TOKEN@host/', 'u:pw@h/', 'u:p@w@host/x', 'me@h.co', 'u:pw@2x.example/'].map((value) => `a[href="${value}"]`),
+    '[title$="u:pw@host"]',
+    // An `@` that ends no login.
+    ...['mailto:me@h.co', 'MailTo:me@h.co', '@scope', '@scope/ui', 'logo@2x.png', 'logo@1.5x.webp', 'LOGO@3X.JPG'].flatMap(
+      (value) => [`a[href$="${value}"]`, `a[href="${value}"]`],
+    ),
     '[title="why? yes"]',
     // A value that ends like the start of an attribute selector starts none.
     '[title="a[href="] > p#a?b',
@@ -1440,10 +1469,10 @@ describe('shownSelector', () => {
     }
     // Every short value of the characters the rules turn on, in an address
     // attribute, in another one, and with its quote left open.
-    const pieces = ['/', '//', '?', '#', '&', 'a=', '@', 'https:', ' ', '\\\\', '\\"', '\\a '];
+    const pieces = ['/', '//', '?', '#', '&', 'a=', '@', 'https:', ' ', '\\\\', '\\"', '\\a ', 'mailto:', '@2x.png'];
     const values = pieces.flatMap((a) => pieces.flatMap((b) => pieces.flatMap((c) => pieces.map((d) => `${a}${b}u${c}h${d}`))));
     const unstable = values
-      .flatMap((value) => [`a[href="${value}"]`, `a[title="${value}"]`, `a[title="${value}`])
+      .flatMap((value) => [`a[href="${value}"]`, `a[href$="${value}"]`, `a[title="${value}"]`, `a[title="${value}`])
       .filter((selector) => shownSelector(shownSelector(selector)) !== shownSelector(selector));
     expect(unstable).toEqual([]);
   });
@@ -1453,6 +1482,7 @@ describe('shownSelector', () => {
       ['a[href="/x?t=1"] > span', 'a[href="/x?t=1"] > b'],
       ['a[href="/x?t=1"]', 'a[href="/x?t=2"]'],
       ['a[href="https://u:1@h/"]', 'a[href="https://u:2@h/"]'],
+      ['a[href$="u:1@h/"]', 'a[href$="u:2@h/"]'],
       ['a[href="/x?t=1', 'a[href="/x?t=1"]'],
     ]) {
       expect(shownSelector(one)).not.toBe(shownSelector(other));
@@ -1495,6 +1525,8 @@ describe('shownSelector', () => {
       `[href="${'//a@/'.repeat(n)}"]`,
       `[href="https:${'/'.repeat(n)}u:p@h/"]`,
       `[href="https:/${'\\9 '.repeat(n)}u@h/"]`,
+      `[href$="${'@2'.repeat(n)}"]`,
+      `[href$="a@${'2'.repeat(n)}"]`,
       `[title="${'?'.repeat(n)}"]`,
       `[title="${'//a@/ '.repeat(n)}"]`,
     ]) {
@@ -1558,6 +1590,7 @@ describe('shownLine', () => {
     ['a[href="reset?MADEUP"]', `a[href="reset${mark('?MADEUP')}"]`],
     ['a[href$="reset#MADEUP"]', `a[href$="reset${mark('#MADEUP')}"]`],
     ['a[href="https:/u:MADEUP@h/"]', `a[href="https:/h/${mark('u:MADEUP@')}"]`],
+    ['a[href$="u:MADEUP@host"]', `a[href$="host${mark('u:MADEUP@')}"]`],
     // The rule for outside text would take the rest of the line with this one.
     ['a[href="/reset?token=MADEUP"]', `a[href="/reset${mark('?token=MADEUP')}"]`],
   ];

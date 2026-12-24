@@ -219,8 +219,15 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   elements that differ only there stay two findings. An address attribute (a
   name with `href`, `src`, `url` or `uri` in it, or `action`, `formaction`,
   `poster`, `cite`, `data`) is cut from its first `?` or `#`; any other
-  attribute is cut like text from outside. A selector whose quote never closes
-  shows nothing behind that quote but the mark. A `--baseline` is read the
+  attribute is cut like text from outside. `$=` in such an attribute holds
+  only the end of an address, without its `//`, so there what stands before
+  the last `@` ahead of the first `/` goes as a login, the start of an
+  ordinary name included (`a[href$="me@h.co"]` shows `h.co` and the mark), but
+  not in a `mailto:` address, a name that starts with its `@` and a picture
+  for a dense screen (`logo@2x.png`). From `https://TOKEN:x@h/` the selector
+  keeps only `TOKEN/`, in which nothing tells the login from a path, so it
+  stays. A selector whose quote never closes shows nothing behind that quote
+  but the mark. A `--baseline` is read the
   same way, so a report with whole selectors still compares. The page's own
   `[design-defects]` lines are shown the same way wherever the runner stores or
   prints them, and are then cut like any text from outside. Three things

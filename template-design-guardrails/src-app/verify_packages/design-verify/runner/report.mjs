@@ -342,6 +342,13 @@ const ADDRESS_ATTRIBUTE = /href|src|url|uri|^(?:action|formaction|poster|cite|da
 const IN_PAGE_NAME = /^#[\p{L}\p{N}_.:-]*$/u;
 /** The login of an address `new URL()` reads one in: up to the last `@` before the path, whatever slashes stand before it. */
 const READ_LOGIN = /^([\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*)([^\\/]*@)/i;
+/**
+ * The end of an address whose `@` ends no login: a mail address, a name that
+ * starts with its `@` (`@scope/x`), or a picture for a dense screen
+ * (`logo@2x.png`), which a mark may follow already.
+ */
+const NO_LOGIN_END =
+  /^(?:mailto:|@[^@/]*(?:\/|$)|[^/]*@\d+(?:\.\d+)?x\.(?:apng|avif|bmp|gif|ico|jpe?g|jxl|png|svg|webp)(?: \[[0-9a-f]{8}\])*$)/i;
 
 /** The text of a quoted value; axe writes `"`, `\` and control characters escaped. @param {string} value */
 const unescaped = (value) =>
@@ -356,16 +363,20 @@ const escaped = (text) =>
 /**
  * The value of an address attribute without its logins and without everything
  * from its first `?` or `#`: the whole value is an address, so its look does
- * not have to say so.
+ * not have to say so. axe writes the end of an address without its scheme and
+ * its `//`, so such an end is read as if the `//` stood before it. The last part
+ * of an ordinary path with an `@` in it (`me@h.co`) looks the same and loses
+ * what stands before the `@`.
  *
  * @param {string} value
+ * @param {boolean} isEnd whether the value is the end of an address (`$=`)
  * @param {string[]} removed receives each piece that was removed
  * @returns {string}
  */
-function cutAddress(value, removed) {
+function cutAddress(value, isEnd, removed) {
   if (IN_PAGE_NAME.test(value)) return value;
   const [head] = value.split(/[?#]/, 1);
-  let kept = withoutLogins(head, removed);
+  let kept = isEnd && !NO_LOGIN_END.test(head) ? withoutLogins(`//${head}`, removed).slice(2) : withoutLogins(head, removed);
   // A base makes an address without a scheme readable (`///user:password@h/`).
   const base = URL.canParse(kept) ? undefined : 'http://h/';
   const url = URL.canParse(kept, base) ? new URL(kept, base) : undefined;
@@ -392,7 +403,7 @@ function shownValue(name, value, closed) {
   const removed = [];
   let kept = '';
   if (!closed) removed.push(value);
-  else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), removed);
+  else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), name.endsWith('$'), removed);
   else kept = cutAddresses(unescaped(value), '', removed);
   const cut = removed.join('');
   if (cut === '') return value;

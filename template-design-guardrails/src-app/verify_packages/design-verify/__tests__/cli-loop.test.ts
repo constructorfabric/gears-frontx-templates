@@ -1879,7 +1879,7 @@ describe('cli main: the state loop over a scripted page', () => {
   // The checker prints a finding's selector in a console line of the page, and
   // the runner stores and prints lines of the page in more places than one.
   describe('a token in the selector of a line the checker prints', () => {
-    const SELECTORS = ['a[href="reset?MADEUP"]', 'a[href$="reset#MADEUP"]', 'a[href="https:/u:MADEUP@h/"]'];
+    const SELECTORS = ['a[href="reset?MADEUP"]', 'a[href$="reset#MADEUP"]', 'a[href="https:/u:MADEUP@h/"]', 'a[href$="u:MADEUP@host"]'];
     const findings = [
       ...SELECTORS.map((target) => ({ id: 'axe/link-name', detail: 'a \u2014 b, a 5" gap', target })),
       ...SELECTORS.map((target) => ({ id: 'axe-incomplete/color-contrast', detail: '[x="y', target, kind: 'needs-review' })),
@@ -1896,8 +1896,8 @@ describe('cli main: the state loop over a scripted page', () => {
       const [contrast, state] = result.states;
       expect(contrast.check).toBe('design-md-contrast');
       // Both loads print their lines, and the sweep prints its own.
-      expect(checkerLines(contrast)).toHaveLength(12);
-      expect(checkerLines(state)).toHaveLength(18);
+      expect(checkerLines(contrast)).toHaveLength(16);
+      expect(checkerLines(state)).toHaveLength(24);
       expect(state.consoleLines.join('\n')).toContain(state.needsReview[0].target);
       expect(given(result)).not.toContain('MADEUP');
     });
@@ -1909,8 +1909,8 @@ describe('cli main: the state loop over a scripted page', () => {
         prints: SELECTORS.map((selector) => `[design-defects] sweep failed: ${selector}`),
       }));
       expect(result.states[0].environmentError).toBeDefined();
-      expect(checkerLines(result.states[0])).toHaveLength(12);
-      expect(result.logged).toMatch(/page errors: error: \[design-defects\] sweep failed: a\[href="reset \[[0-9a-f]{8}\]"\] \| /);
+      expect(checkerLines(result.states[0])).toHaveLength(16);
+      expect(result.logged).toMatch(/page errors: error: \[design-defects\] sweep failed: a\[href\$="reset \[[0-9a-f]{8}\]"\] \| /);
       expect(given(result)).not.toContain('MADEUP');
     });
 
