@@ -77,7 +77,7 @@ export function RadialProgress({
   const goalAt = goal && percentInRange(goal.share);
   const goalOutside = goal !== null && isOutsideRange(goal.share);
   const goalText = goal ? `${render.goal_label ?? texts.radial.goal}: ${formatValue(goal.value, value_format, locale)}${goalOutside ? `, ${texts.radial.goalOutside}` : ''}` : '';
-  const valueText = [percent, `${value} ${texts.radial.of} ${formatValue(target, value_format, locale)}`, over ? texts.radial.overTarget : '', goalText].filter(Boolean).join(', ');
+  const valueText = [percent, texts.radial.reached(value, formatValue(target, value_format, locale)), over ? texts.radial.overTarget : '', goalText].filter(Boolean).join(', ');
 
   const display = render.display ?? 'percent';
   const main = display === 'value' ? value : percent || value;

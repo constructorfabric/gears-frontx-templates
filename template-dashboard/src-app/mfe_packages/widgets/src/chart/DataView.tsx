@@ -11,8 +11,10 @@ import {
 } from '@gears-frontx/ui-kit';
 
 import { sortRows } from '../grid/gridModel';
-import { GRID_MESSAGES, changeSorting, useAriaSort } from '../grid/useAriaSort';
+import { useGridMessages } from '../grid/gridMessages';
+import { useAriaSort } from '../grid/useAriaSort';
 import { useDataVersion } from '../grid/useDataVersion';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import styles from '../widgets.module.css';
 
 type Value = string | number | null;
@@ -86,6 +88,7 @@ export function DataView({
   label,
   format,
   locale,
+  texts = DEFAULT_WIDGET_TEXTS,
   container,
 }: {
   table: ValuesTable;
@@ -97,6 +100,7 @@ export function DataView({
   /** Formats a value of the column at this index, in the delivered row at this index. */
   format: (value: Value, column: number, row: number) => string;
   locale: string;
+  texts?: WidgetTexts;
   container?: HTMLElement | ShadowRoot | null;
 }) {
   const name = `data-view-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -167,10 +171,12 @@ export function DataView({
   // An x label may equal a series name: count the same-labelled columns before the sorted one.
   const occurrence = headings.slice(0, Math.max(sortedIndex, 0)).filter((title) => title === sortedLabel).length;
   // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
-  useAriaSort(root, sortedLabel === undefined ? undefined : changeSorting(sortedLabel), order?.direction, occurrence);
+  useAriaSort(root, sortedLabel === undefined ? undefined : texts.grid.changeSorting(sortedLabel), order?.direction, occurrence);
+  // The kit's words, from the same texts: their identity holds while the texts object does.
+  const messages = useGridMessages(texts);
   return (
     <div ref={setRoot} className={styles.grid} style={{ '--data-grid-table-min-inline-size': `${stable.columns.length * COLUMN_FLOOR + OPEN_BUTTON_WIDTH}px` } as CSSProperties}>
-      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} messages={GRID_MESSAGES} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
+      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} messages={messages} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
         <DataGridOrderPlugin />
         <DataGridTableTreePlugin<Item> expandable={isDataRow} />
         {pickedId > 0 ? <OpenPicked id={pickedId} onShown={showPicked} /> : null}

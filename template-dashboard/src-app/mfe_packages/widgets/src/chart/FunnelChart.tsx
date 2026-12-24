@@ -160,7 +160,7 @@ export function FunnelChart({
               const labelLeast = Math.min(widthOf(stage.label, TEXT_PX), LABEL_MIN_EM * TEXT_PX + PART_GAP);
               const shownConversion = labelLeast + widthOf(shownValue, TEXT_PX) + widthOf(conversion, TEXT_PX) - PART_GAP <= room ? conversion : '';
               const share = stage.value === null ? null : percentInRange((stage.value || 0) / largest);
-              const tooltip = [`${stage.label}: ${valueOf(stage.value)}`, conversion && conversion !== HYPHEN ? `${conversion} ${texts.funnel.ofPrevious}` : ''].filter(Boolean).join(', ');
+              const tooltip = [`${stage.label}: ${valueOf(stage.value)}`, conversion && conversion !== HYPHEN ? texts.funnel.ofPrevious(conversion) : ''].filter(Boolean).join(', ');
               const stageClassName = [textAt === 'beside' ? styles.funnelBeside : '', onPick ? styles.funnelPick : ''].filter(Boolean).join(' ');
               // Spans, not divs: a pickable stage is a button, and a button holds phrasing content only. The
               // `.funnelLine` and `.funnelTrack` rules give both their display, so the box is the same one.

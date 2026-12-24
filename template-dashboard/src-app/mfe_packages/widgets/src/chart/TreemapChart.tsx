@@ -252,13 +252,7 @@ export function TreemapChart({
   // The items below 0 draw no tile, as a 0 and a null do not, and the widget notes them under the treemap.
   const belowZero = items.filter((item) => item.value !== null && item.value < 0).length;
   const countText = formatValue(belowZero, undefined, locale);
-  // A host whose texts object predates the note callbacks has neither, so the default object's own English note stands in.
-  const noteText =
-    belowZero === 0
-      ? null
-      : belowZero === 1
-        ? (texts.treemap.belowZeroOne ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroOne)(countText)
-        : (texts.treemap.belowZeroMany ?? DEFAULT_WIDGET_TEXTS.treemap.belowZeroMany)(countText);
+  const noteText = belowZero === 0 ? null : texts.treemap.belowZero(belowZero, countText);
   const note = noteText !== null ? (
     <Text typography="meta" tone="muted" render={<p />}>
       {noteText}
@@ -341,7 +335,7 @@ export function TreemapChart({
   // The name of a tile, in its tooltip and to assistive technology: its label, its value, its group and its share,
   // whatever the tile shows of them.
   const nameOf = (tile: Tile) =>
-    [`${tile.label}: ${valueOf(tile.value)}`, ...(tile.group ? [tile.group] : []), ...(showShare ? [`${shareTextOf(tile.value)} ${texts.treemap.ofTotal}`] : [])].join(', ');
+    [`${tile.label}: ${valueOf(tile.value)}`, ...(tile.group ? [tile.group] : []), ...(showShare ? [texts.treemap.ofTotal(shareTextOf(tile.value))] : [])].join(', ');
   const valueTextOf = (tile: Tile) => (showShare ? `${valueOf(tile.value)} ${shareTextOf(tile.value)}` : valueOf(tile.value));
 
   // The text a tile shows (`auto`): the label, cut where the tile is narrower than it, and the value under it where the
@@ -382,7 +376,7 @@ export function TreemapChart({
   const hasRoom = (tileBox: TileBox) => tileBox.width > 0 && tileBox.height > 0;
   // The name of a group, in its header's title and to assistive technology: its name, its total and its share.
   const groupNameOf = (group: Group) =>
-    [group.totalText === null ? group.name : `${group.name}: ${group.totalText}`, ...(showShare ? [`${groupShareOf(group)} ${texts.treemap.ofTotal}`] : [])].join(', ');
+    [group.totalText === null ? group.name : `${group.name}: ${group.totalText}`, ...(showShare ? [texts.treemap.ofTotal(groupShareOf(group))] : [])].join(', ');
 
   // The tiles in the order they are drawn, which the roving set follows: flat in delivered order, or group by
   // group. Only the tiles with room are drawn, so only they are in the set; the group faces and headers stay out
