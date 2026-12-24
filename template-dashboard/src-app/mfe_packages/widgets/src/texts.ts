@@ -1,4 +1,4 @@
-import { intlLocaleOf, type WidgetTexts, type WidgetTextsByLanguage } from '@gears-frontx/frontx-dashboard-root/contract';
+import { intlLocaleOf, languageTagOf, type PartOf, type WidgetTexts, type WidgetTextsByLanguage } from '@gears-frontx/frontx-dashboard-root/contract';
 
 /*
  * The word resolver: one whole `WidgetTexts` object per language and table, so a memo on a widget's words holds
@@ -9,16 +9,6 @@ import { intlLocaleOf, type WidgetTexts, type WidgetTextsByLanguage } from '@gea
  */
 
 type Table = Readonly<Record<string, unknown>>;
-/** What one key of a table may hold: a word or a function whole, a group key by key, at every depth. */
-type Words<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: Words<T[K]> };
-
-const canonicalOf = (tag: string): string | undefined => {
-  try {
-    return Intl.getCanonicalLocales(tag)[0];
-  } catch {
-    return undefined;
-  }
-};
 
 /** The script a tag means, written or likely: `zh-TW` is Hant, `de-CH` is Latn; undefined for a tag Intl has no data for. */
 const scriptOf = (tag: string): string | undefined => {
@@ -30,16 +20,20 @@ const scriptOf = (tag: string): string | undefined => {
 };
 
 /**
- * The tags to try for one language, nearest first: the tag, then each tag cut from its end, with the tag's likely
- * script between the cuts and the bare language when no cut names that script. A language read in a script that is
- * not its usual one does not fall to the bare language: `zh-TW` tries `zh-Hant` and never `zh`.
+ * The tags to try for one language, nearest first: the tag, then each tag cut from its end, then the tag with its
+ * script cut out (`zh-Hant-TW` also tries `zh-TW`), then the tag's likely script when no cut names that script,
+ * and the bare language when no cut names it. A language read in a script that is not its usual one does not fall
+ * to the bare language: `zh-TW` tries `zh-Hant` and never `zh`. A language Intl has no script data for compares
+ * with its cuts as unknown, so `tlh-US` falls to `tlh`, while `tlh-Latn` names a script and does not.
  */
 export function chainOf(tag: string): string[] {
   const parts = tag.replace(/-[a-z0-9]-.*$/i, '').split('-');
   const script = scriptOf(tag);
   const cuts = parts.map((_, at) => parts.slice(0, parts.length - at).join('-'));
+  // The last part may be a region (two letters or three digits): the tag without its script tries that region.
+  const region = parts.length > 1 && /^[a-z]{2}$|^[0-9]{3}$/i.test(parts[parts.length - 1]) ? `${parts[0]}-${parts[parts.length - 1]}` : undefined;
   const likely = script !== undefined && !cuts.some((one) => one.split('-')[1] === script) ? [`${parts[0]}-${script}`] : [];
-  return [...new Set([tag, ...cuts.slice(0, -1), ...likely, parts[0]])].filter((one) => one === tag || (script !== undefined && scriptOf(one) === script));
+  return [...new Set([tag, ...cuts.slice(0, -1), ...(region ? [region] : []), ...likely, parts[0]])].filter((one) => one === tag || scriptOf(one) === script);
 }
 
 const isGroup = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,7 +46,7 @@ function byTag(table: Table | undefined): Map<string, unknown> {
   const found = new Map<string, unknown>();
   if (table === undefined) return found;
   for (const [key, words] of Object.entries(table)) {
-    const tag = canonicalOf(key);
+    const tag = languageTagOf(key);
     if (tag !== undefined && !found.has(tag)) found.set(tag, words);
   }
   return found;
@@ -86,10 +80,24 @@ function merge(layers: readonly unknown[], fallback: Table): Table {
         // Farthest first, so a function that answers with nothing falls to the next table for that call, not straight to the built-in.
         return [key, given.reduceRight((below: unknown, one) => wordOf(one, below) ?? below, base)];
       }
-      // One rule before the tables are merged: `metric.points` without `pointsSpoken` in one table gives its
-      // `points` for both, so the shown and the spoken form of a change never mix languages.
-      const ruled = key === 'metric' ? given.map((group) => (isGroup(group) && Object.hasOwn(group, 'points') && !Object.hasOwn(group, 'pointsSpoken') ? { ...group, pointsSpoken: group.points } : group)) : given;
-      return [key, merge(ruled, base)];
+      return [key, merge(given, base)];
+    }),
+  );
+}
+
+/**
+ * One rule on the catalog's words, before the merge: `metric.points` without `pointsSpoken` in one table gives its
+ * `points` for both, so the shown and the spoken form of a change never mix languages. It belongs to the catalog's
+ * words alone, so a custom widget's own group named `metric` keeps the words its author gave it.
+ */
+function ruledCatalog(table: WidgetTextsByLanguage | undefined): Table | undefined {
+  if (table === undefined) return undefined;
+  return Object.fromEntries(
+    Object.entries(table).map(([tag, words]) => {
+      if (!isGroup(words)) return [tag, words];
+      const metric = words.metric;
+      if (!isGroup(metric) || !Object.hasOwn(metric, 'points') || Object.hasOwn(metric, 'pointsSpoken')) return [tag, words];
+      return [tag, { ...words, metric: { ...metric, pointsSpoken: metric.points } }];
     }),
   );
 }
@@ -132,14 +140,15 @@ function resolve<T extends object>(locale: string, table: Table | undefined, eng
  * a table drawn anew each render gets a new object with it.
  */
 export function resolveTexts(locale: string, table: WidgetTextsByLanguage | undefined, english: WidgetTexts): WidgetTexts {
-  return cached(locale, table, english, () => resolve(locale, table as Table | undefined, english));
+  return cached(locale, table, english, () => resolve(locale, ruledCatalog(table), english));
 }
 
 /**
  * The own words of a custom widget: the same resolver over the words its author ships by language, with the
  * author's English behind them. `textsOf('de-CH', { de: { breach: 'Verletzt' } }, { breach: 'Breached' })` gives
- * `{ breach: 'Verletzt' }`.
+ * `{ breach: 'Verletzt' }`. `T` is inferred from the English words alone, so a table may carry any part of them,
+ * key by key, and no key the English words do not have.
  */
-export function textsOf<T extends object>(locale: string, table: Readonly<Record<string, Words<T>>> | undefined, english: T): T {
+export function textsOf<T extends object>(locale: string, table: Readonly<Record<string, PartOf<NoInfer<T>>>> | undefined, english: T): T {
   return cached(locale, table, english, () => resolve(locale, table as Table | undefined, english));
 }

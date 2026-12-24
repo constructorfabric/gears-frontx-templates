@@ -95,6 +95,25 @@ describe('DataView', () => {
     await vi.waitFor(() => expect(within(region).getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
   });
 
+  it.each([
+    ['one sentence for every column', () => 'Sortierung ändern', 'Sortierung ändern'],
+    ['one sentence per case of the heading', (column: string) => `Sortierung ändern: ${column.toLowerCase()}`, 'Sortierung ändern: total'],
+  ] as const)('counts the earlier columns by the sentence, when changeSorting gives %s', async (_name, changeSorting, sentence) => {
+    // A product's `changeSorting` may name two different headings with one sentence: the header is found by the
+    // sentence, so the earlier columns count by the sentence they get, not by the heading.
+    const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting } };
+    const { container } = render(
+      <DataView table={{ columns: ['Total', 'TOTAL'], rows: [[11, 21], [13, 22]] }} label="Data of Orders" format={format} locale="en" texts={texts} />,
+    );
+    await within(container).findByText('11');
+    const buttons = within(container).getAllByRole('button', { name: sentence });
+    expect(buttons).toHaveLength(2);
+    await userEvent.setup().click(buttons[1]);
+    await vi.waitFor(() =>
+      expect(within(container).getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']),
+    );
+  });
+
   it('names each sort button by the sentence it gives the grid and marks the sorted header', async () => {
     const user = userEvent.setup();
     render(<DataView table={{ columns: ['day', 'v'], rows: [['Mon', 2], ['Tue', 1]] }} label="Data of Orders" format={format} locale="en" />);
