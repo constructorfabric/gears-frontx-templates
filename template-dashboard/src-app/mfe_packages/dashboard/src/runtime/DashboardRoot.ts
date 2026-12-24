@@ -212,10 +212,16 @@ export class DashboardRoot {
   private readonly published: { theme?: string; language?: string; overlays?: HTMLElement | null } = {};
   /** The element each holder (a `Dashboard` view, or the root for a host's own call) holds for the widgets' overlays, the latest publication last. */
   private readonly overlayHolders = new Map<object, HTMLElement>();
-  /** The release still running for a dashboard id. */
-  private readonly releasing = new Map<string, Promise<void>>();
-  /** The running release that lists each extension id, until it ends: a cell of that id waits for it. */
-  private readonly unregistering = new Map<string, Promise<void>>();
+  /**
+   * What the root has begun at the registry for each extension id, until all of it ended: the registration of a cell
+   * that is taking the id (which carries the taking back of a cell that left meanwhile), and the unregister of a
+   * release or a prune. Each writer adds its work to what is there, so the promise of an entry resolves when all of
+   * it ended, and the entry goes then; an older end never removes a newer entry. A cell that is about to take the id
+   * waits for the entry, so it never mounts an extension the root is still taking back or unregistering; an id with
+   * no entry waits for nothing. An entry of work that never ends stays, so each wait on it carries a deadline of its
+   * own and holds no other id back.
+   */
+  private readonly busy = new Map<string, Promise<void>>();
   /** The first source of each type the served file brought, kept over every read of the file. */
   private readonly sources: TypeSources = new Map();
   /** What the last good read of the served file serves: the manifests and entries with their canonical content, and the dashboards. */
@@ -231,8 +237,8 @@ export class DashboardRoot {
   private refreshes = 0;
   /** The last outcome given for each dashboard id, with a key of its content: a load of the same content gives it again. */
   private readonly given = new Map<string, { key: string; outcome: LoadOutcome }>();
-  /** The cells waiting to be placed, each with the end of its wait: `dispose` ends them all. */
-  private readonly placing = new Set<() => void>();
+  /** The end of each wait of a cell (to be placed, or for a busy extension id): `dispose` ends them all. */
+  private readonly waits = new Set<() => void>();
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin] }: DashboardRootOptions) {
     // Every request of the root goes through this host, so `dispose` ends them all.
@@ -404,7 +410,7 @@ export class DashboardRoot {
     this.listeners.clear();
     this.overlayHolders.clear();
     this.published.overlays = undefined;
-    for (const end of [...this.placing]) end();
+    for (const end of [...this.waits]) end();
     // A widget still mounting is unregistered once its mount ended, within the mount timeout, so its unmount runs.
     const mountsEnded = Promise.all([...this.mountWaiters.keys()].map((id) => this.mountEnded(id)));
     for (const waiters of [...this.mountWaiters.values()]) for (const waiter of [...waiters]) waiter(new Error(DISPOSED));
@@ -415,16 +421,25 @@ export class DashboardRoot {
     this.file = undefined;
     const ids = new Set([...this.extensions.values()].flatMap((set) => [...set]));
     this.extensions.clear();
-    await Promise.all(this.releasing.values());
     await mountsEnded;
-    for (const id of ids) {
-      this.leaving.add(id);
-      await this.registry?.unregisterExtension(id).catch(() => undefined);
-    }
+    // All unregisters at once, next to what is still busy: a widget whose unmount never ends keeps no other widget
+    // on the page. What a late end of busy work writes goes nowhere: the maps below are cleared after this.
+    await Promise.all([
+      ...this.busy.values(),
+      ...[...ids].map(async (id) => {
+        this.leaving.add(id);
+        try {
+          await this.registry?.unregisterExtension(id).catch(() => undefined);
+        } finally {
+          this.leaving.delete(id);
+        }
+      }),
+    ]);
     await this.registry?.dispose().catch(() => undefined);
     for (const container of this.containers.values()) container.remove();
     this.containers.clear();
     this.leaving.clear();
+    this.busy.clear();
     this.cells.clear();
     this.cellIdentity.clear();
     this.cellHolders.clear();
@@ -587,14 +602,14 @@ export class DashboardRoot {
   /**
    * Unregisters the generated extensions of a dashboard the viewer left for
    * another one, except those another running cell or dashboard of the root
-   * holds at the call. A cell that starts before this finishes waits for it,
-   * and so does a cell of a listed extension that was already waiting on
-   * another release, so no cell reuses an extension about to be unregistered.
+   * holds at the call. Each listed id goes onto the record as busy until its
+   * unregister ended, so a cell that is about to take a listed id waits for
+   * that and never reuses an extension about to be unregistered.
    */
   release(dashboardId: string): Promise<void> {
     const ids = this.extensions.get(dashboardId);
     this.extensions.delete(dashboardId);
-    return this.unregister(dashboardId, [...(ids ?? [])].filter((id) => !this.held(id)));
+    return this.unregister([...(ids ?? [])].filter((id) => !this.held(id)));
   }
 
   /**
@@ -618,7 +633,7 @@ export class DashboardRoot {
     const stale = [...ids].filter((id) => !named.has(id));
     for (const id of stale) ids.delete(id);
     // Extension ids do not depend on the dashboard: one another dashboard of the root still holds stays registered.
-    return this.unregister(dashboardId, stale.filter((id) => !this.held(id)));
+    return this.unregister(stale.filter((id) => !this.held(id)));
   }
 
   /** Whether a running cell names the extension id, or a dashboard of the root holds it. */
@@ -646,30 +661,36 @@ export class DashboardRoot {
   }
 
   /**
-   * Unregisters `ids` after the release still running for the dashboard id; a cell that starts meanwhile waits for it,
-   * and a cell of one of `ids` waits for it whenever it started. An extension still mounting is unregistered once its
+   * Unregisters `ids`, each on its own, so one whose unregister never ends holds no other id back; a cell that is
+   * about to take one of them waits for it whenever it started. An extension still mounting is unregistered once its
    * mount ended, within the mount timeout, so its unmount runs. No cell holds a listed id while this runs: a cell
-   * counts itself only once no running release lists its id, so every listed id is unregistered.
+   * counts itself only once its id is not busy, so every listed id is unregistered.
    */
-  private unregister(dashboardId: string, ids: readonly string[]): Promise<void> {
-    const before = this.releasing.get(dashboardId) ?? Promise.resolve();
-    // Taken at the call: a dispose that comes before the release runs ends the mount waiters this reads.
-    const mountsEnded = ids.map((id) => this.mountEnded(id));
-    const done = before.then(async () => {
-      for (const [at, id] of ids.entries()) {
-        await mountsEnded[at];
-        this.leaving.add(id);
-        await this.registry?.unregisterExtension(id).catch(() => undefined);
-        this.leaving.delete(id);
-      }
+  private async unregister(ids: readonly string[]): Promise<void> {
+    await Promise.all(
+      ids.map((id) => {
+        // Taken at the call: a dispose that comes before the release runs ends the mount waiters this reads.
+        const done = this.mountEnded(id).then(async () => {
+          this.leaving.add(id);
+          try {
+            await this.registry?.unregisterExtension(id).catch(() => undefined);
+          } finally {
+            this.leaving.delete(id);
+          }
+        });
+        this.occupy(id, done);
+        return done;
+      }),
+    );
+  }
+
+  /** Records work the root has begun at the registry for `id`, next to what is there: the entry goes when all of it ended. */
+  private occupy(id: string, work: Promise<unknown>): void {
+    const over = Promise.all([this.busy.get(id), work]).then(() => undefined);
+    this.busy.set(id, over);
+    void over.then(() => {
+      if (this.busy.get(id) === over) this.busy.delete(id);
     });
-    this.releasing.set(dashboardId, done);
-    for (const id of ids) this.unregistering.set(id, done);
-    void done.then(() => {
-      if (this.releasing.get(dashboardId) === done) this.releasing.delete(dashboardId);
-      for (const id of ids) if (this.unregistering.get(id) === done) this.unregistering.delete(id);
-    });
-    return done;
   }
 
   /**
@@ -790,6 +811,8 @@ export class DashboardRoot {
     let awaited: Promise<unknown> | undefined;
     let current = values;
     let extensionId: string | undefined;
+    /** Ends the cell's wait for a busy extension id, when it leaves during it. */
+    let stopWaiting: (() => void) | undefined;
     const registry = this.registry;
     const typeId = typeOfWidget(widget.id);
     // A cell that runs on a disposed root fails with that reason; one that was running when the root was disposed
@@ -846,13 +869,37 @@ export class DashboardRoot {
         return fail(render ? `the render fails ${renderType}: ${problem}` : `the render cannot be read: ${problem}`, 'definition');
       }
       const id = extensionIdOf(widget.id, role, entry);
-      // Extension ids do not depend on the dashboard: a widget named by two dashboards waits for every running release.
-      // A release that started during that wait and lists this id is waited for too, and so is each one after it; a
-      // release ends within its dashboard's earlier release, the mount timeout per id and the registry's unregisters,
-      // and a new one lists this id only while no cell holds it.
-      await Promise.all(this.releasing.values());
-      while (this.unregistering.has(id)) await this.unregistering.get(id);
+      // Extension ids do not depend on the dashboard: a cell takes its id once the registry finished everything the
+      // root began for it, whichever dashboard of the root began it. A leave and a release of the same commit come
+      // first: StrictMode's first run ends here and registers nothing.
+      await Promise.resolve();
+      // The whole wait of the cell for its id carries one deadline, set once before the first look at the record;
+      // the look repeats after every turn, and work a writer begins during the wait is waited for too. While it
+      // waits the cell shows its loading state, a static widget too. After the look that finds the record free, the
+      // cell counts itself as a holder and writes its own registration into the record with no await in between, so
+      // of the cells a wake frees up, the one that looks first takes the id and the others wait for it.
+      let deadline = false;
+      let stop: () => void = () => undefined;
+      const stopped = new Promise<void>((resolve) => (stop = () => resolve()));
+      stopWaiting = stop;
+      const timer = setTimeout(() => ((deadline = true), stop()), MOUNT_TIMEOUT_MS);
+      this.waits.add(stop);
+      try {
+        while (!deadline) {
+          if (gone()) break;
+          const busy = this.busy.get(id);
+          if (!busy) break;
+          update({ state: 'loading' });
+          await Promise.race([busy, stopped]);
+        }
+      } finally {
+        clearTimeout(timer);
+        this.waits.delete(stop);
+      }
       if (gone()) return;
+      if (this.busy.has(id)) {
+        return fail(`mount_ext failed: the widget of a cell that left did not finish within ${MOUNT_TIMEOUT_MS} ms`, 'mount');
+      }
       extensionId = id;
       this.cells.set(id, (this.cells.get(id) ?? 0) + 1);
       // The cell's own holder of the extension id, next to any other dashboard's: a `pick_mark` the extension sends
@@ -862,9 +909,15 @@ export class DashboardRoot {
       this.cellHolders.set(id, holders);
       holders.set(dashboardId, (holders.get(dashboardId) ?? 0) + 1);
       this.cellIdentity.set(id, { widgetId: widget.id, role });
+      let registered = (): void => undefined;
       try {
         const registers = !registry.getExtension(id);
-        if (registers) await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
+        if (registers) {
+          // Busy from here to the cell's own checks below: a cell that comes meanwhile sees the id either busy or
+          // free, never an extension that is registered but about to be taken back.
+          this.occupy(id, new Promise<void>((resolve) => (registered = resolve)));
+          await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
+        }
         // The dispose took its list of extensions before this registration ended: this cell takes its own one back.
         if (this.disposed) return void (await registry.unregisterExtension(id).catch(() => undefined));
         // The cell left while it registered, so the prune after its leave did not see the id: it records nothing, and
@@ -878,6 +931,8 @@ export class DashboardRoot {
         ids.add(id);
       } catch (error) {
         return fail(`the generated extension is rejected: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
+      } finally {
+        registered();
       }
       if (gone()) return;
       // Each run waits on its own: a re-run of the same extension never takes over an earlier run's waiter.
@@ -954,12 +1009,17 @@ export class DashboardRoot {
           lastHolder = total <= 0;
         }
         live = false;
+        stopWaiting?.();
         // A disposed root unmounted every widget already.
         if (!registry || !extensionId || this.disposed) return;
         // Only the leave of the last holder drops the fallback of the render_widget chain: another dashboard of the
         // root may still show the widget, and its cell keeps failing when the chain it runs later falls back.
         if (!lastHolder) return;
         this.renderFallbacks.delete(extensionId);
+        // Nothing is mounted before the extension is registered, and the registry refuses an `unmount_ext` that
+        // names an unregistered extension without ever answering it: a cell that left during its registration sends
+        // none, and takes its extension back inside its own recorded part.
+        if (!registry.getExtension(extensionId)) return;
         this.leaving.add(extensionId);
         registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: extensionId, history: 'none' } } });
       },
@@ -1042,11 +1102,11 @@ export class DashboardRoot {
       await new Promise<void>((resolve) => {
         const end = () => {
           clearTimeout(timer);
-          this.placing.delete(end);
+          this.waits.delete(end);
           resolve();
         };
         const timer = setTimeout(end, PLACE_TIMEOUT_MS);
-        this.placing.add(end);
+        this.waits.add(end);
         update({ container, placed: end });
       });
     }
