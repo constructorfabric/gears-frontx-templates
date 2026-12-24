@@ -27,7 +27,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpt
 import { ToneBadge } from '../tones';
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import styles from '../widgets.module.css';
-import { useAriaSort } from './useAriaSort';
+import { GRID_MESSAGES, changeSorting, useAriaSort } from './useAriaSort';
 import { useDataVersion } from './useDataVersion';
 import { DEFAULT_PAGE_SIZES, checkGrid, isLink, isSortable, pinnedCount, searchRows, shownTextOf, sortRows, valueFormatOf } from './gridModel';
 
@@ -342,7 +342,8 @@ export function GridWidget({
   const sortedHeading = sortedAt >= 0 ? headingOf(render.columns[sortedAt]) : undefined;
   // Two columns may share a title: count the same-titled sortable columns before the sorted one.
   const occurrence = render.columns.slice(0, Math.max(sortedAt, 0)).filter((column) => isSortable(column) && headingOf(column) === sortedHeading).length;
-  useAriaSort(root, sortedHeading, order?.[0]?.direction, occurrence);
+  // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
+  useAriaSort(root, sortedHeading === undefined ? undefined : changeSorting(sortedHeading), order?.[0]?.direction, occurrence);
 
   if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
   if (rows.length === 0) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
@@ -354,7 +355,7 @@ export function GridWidget({
       {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. The kit's slot store never unregisters a slot, so the note going away needs its own remount, or the toolbar keeps the note's empty slot and its gap. */}
       <GridTexts.Provider value={texts}>
         <GridNote.Provider value={note}>
-          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}:${note !== null}`} name={name} label={label} load={load} columns={columns} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
+          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}:${note !== null}`} name={name} label={label} load={load} columns={columns} messages={GRID_MESSAGES} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
             {render.search ? <GridSearchPlugin /> : null}
             {note === null ? null : <GridNotePlugin />}
             {/* No pager while every delivered row fits the smallest page size. The flag is not the kit's own single-page rule: that rule also hides the pager when a larger page size shows every row, which would leave the viewer no way back to a smaller one. */}
