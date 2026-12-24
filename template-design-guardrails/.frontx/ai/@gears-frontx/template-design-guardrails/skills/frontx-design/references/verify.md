@@ -211,7 +211,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   (`token=x&flag`). The navigation uses every address as given, and the
   cause of a failed screen is found in the lines as the page printed them.
   The value of a sweep that returns something other than a list is stored and
-  printed whole.
+  printed whole. The error of the runner's own sweep call (`sweep threw: ...`)
+  is cut like any text from outside, not as a selector, so
+  `a[href="reset?abc"]` quoted in it stays. Of the server's last output only
+  the end is kept, and a `[design-defects]` line cut at its start has lost its
+  tag and is cut like any text from outside. The text of a boot fallback is
+  stored and printed as the page shows it, an address in it included.
 - The selector of a finding (`target`) can quote an attribute of the page.
   Each quoted value in it loses the logins of its addresses and what follows
   the address, and a value that lost anything ends in the mark a route's label

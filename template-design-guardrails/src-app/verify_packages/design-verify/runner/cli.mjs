@@ -537,7 +537,9 @@ export async function main(argv = process.argv.slice(2)) {
     // The server's own words say why it never answered (a port in use, a
     // failed build); a healthy start never prints them. A dev server can pass
     // the page's console on among its own lines, so each is shown as a line
-    // of the page is.
+    // of the page is. Only the end of the output is kept: a line cut at its
+    // start may have lost its `[design-defects]` tag and is then cut as any
+    // text from outside.
     const serverOutput = () =>
       (server.output() || '(no output)').split('\n').map((line) => shownLine(line)).join('\n');
     const printServerOutput = async () => {

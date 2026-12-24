@@ -1058,6 +1058,12 @@ describe('config', () => {
 
   // The digest is the first 8 hex digits of the SHA-256 of the exact text the
   // cut took away: the login first, then everything from the `?` or `#` on.
+  // The marks themselves are names a baseline and a waiver keep.
+  it('keeps the marks of a route with a query and of one with a login', () => {
+    expect(routeLabel('/?screen=orders&token=x')).toBe('/?screen=orders [7f72dc2b]');
+    expect(routeLabel('//a:1@h/x')).toBe('//h/x [e3a54252]');
+  });
+
   it('marks a cut label with the digest of the part the cut took away', () => {
     const digestOf = (cut: string) => createHash('sha256').update(cut).digest('hex').slice(0, 8);
     expect(routeLabel('/both?view=a')).toBe(`/both [${digestOf('?view=a')}]`);

@@ -22,6 +22,8 @@ type Page = {
   sweepError?: string;
   /** What the sweep returns instead of an empty list. */
   sweepFindings?: unknown[];
+  /** The text the page's sweep call rejects with. */
+  sweepRejects?: string;
   /** Commands whose expression carries this are refused by the browser. */
   failExpression?: string;
   /** Commands whose expression carries this close the browser mid-call. */
@@ -459,6 +461,9 @@ describe('cli main: the state loop over a scripted page', () => {
             // localStorage, say) makes the whole expression throw, and a
             // thrown expression comes back as an exception, not as a value.
             result = { exceptionDetails: { exception: { description: page.themeReadError } } };
+          } else if (page.sweepRejects !== undefined && String(params.expression).includes('__frontxDesignDefects')) {
+            // An awaited promise that rejects comes back as an exception too.
+            result = { exceptionDetails: { text: 'Uncaught (in promise)', exception: { description: page.sweepRejects } } };
           } else if (String(params.expression).includes('data-theme-id')) {
             // The run's data-theme-id reads, in order: one of them can be
             // refused like any other command the page went away for.
@@ -1486,6 +1491,22 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(logged).toContain('waiting for http://app/');
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
+    }
+  });
+
+  // The error of the sweep call is text from outside: its token and its login
+  // reach no printed line and no findings.json value.
+  it('prints and stores no token and no login from the error of a rejected sweep', async () => {
+    const { code, states, logged, raw } = await run(['--routes', '/?screen=orders', '--widths', '1440'], () => ({
+      mounted: 'orders',
+      sweepRejects: 'Error: no row at /reset?token=MADEUP\n    at https://u:MADEUPP@h/x:1:2',
+    }));
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toMatch(/^sweep threw: Error: no row at \/reset/);
+    expect(states[0].findings).toBeUndefined();
+    for (const place of [logged, raw]) {
+      expect(place).toContain('sweep threw');
+      expect(place).not.toContain('MADEUP');
     }
   });
 
