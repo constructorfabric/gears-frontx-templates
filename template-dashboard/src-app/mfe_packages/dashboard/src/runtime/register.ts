@@ -135,6 +135,17 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     });
     if (taken) return `its dashboard ${idOfInstance(taken)} is already served otherwise`;
   }
+  // Two definitions under one type id in the same part would register once, the store keeping the first, and a later
+  // read of the same file would be refused for the second; alike ones are fine, keys in any order. Only a repeated
+  // id is compared, so a type whose id names nothing fails at the registry, not here.
+  const seenTypes = new Map<string, Record<string, unknown>>();
+  for (const schema of served.types) {
+    const id = idOf(schema);
+    if (!id) continue;
+    const was = seenTypes.get(id);
+    if (was !== undefined && canonical(was) !== canonical(schema)) return `its type ${id} comes twice, the second otherwise`;
+    seenTypes.set(id, schema);
+  }
   try {
     for (const schema of served.types) {
       // Recorded once the type registers, only when the store lacked it before: a type the store held before any file

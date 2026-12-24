@@ -1214,9 +1214,28 @@ describe('the served file in parts', () => {
       }
     });
 
+    it('leaves out a part that brings one type id twice with other content, and takes one that brings it twice alike', () => {
+      const pie = bundlePart('pie_chart');
+      const type = pieType();
+      const twice = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, types: [...pie.types, { ...type, description: 'otherwise' }] }]);
+      expect(twice.lines).toEqual([expect.stringMatching(new RegExp(`pie_chart.* is left out: its type ${PIE.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`))]);
+      expect(failedSlots(twice)).toEqual(pieSlots());
+      const alike = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, types: [...pie.types, Object.fromEntries(Object.entries(type).reverse())] }]);
+      expect(alike.lines).toEqual([]);
+      expect(failedSlots(alike)).toEqual([]);
+    });
+
     it('fails every dashboard when the base file brings one dashboard id twice with other content', () => {
       const { outcome } = loadedParts([{ ...DEMO_WITHOUT_BUNDLES, instances: [...DEMO_WITHOUT_BUNDLES.instances, { ...demoDashboard(), title: 'Otherwise' }] }, IN_BUNDLE_PARTS]);
       expect(outcome).toMatchObject({ ok: false, problem: expect.stringMatching(/^the served file: its dashboard .* comes twice, the second otherwise$/) });
+    });
+
+    it('fails every dashboard when the base file, joined or in parts, brings one type id twice with other content', () => {
+      // The demo base file carries no types of its own, so the base brings the pie bundle's type twice.
+      const base = { ...DEMO_WITHOUT_BUNDLES, types: [pieType(), { ...pieType(), description: 'otherwise' }] };
+      const problem = expect.stringMatching(/^the served file: its type .* comes twice, the second otherwise$/);
+      expect(loadedParts([base, IN_BUNDLE_PARTS]).outcome).toMatchObject({ ok: false, problem });
+      expect(loadedParts([composeServedFile(base, IN_BUNDLE_PARTS)]).outcome).toMatchObject({ ok: false, problem });
     });
 
     it('leaves two records with no id to the registry, so the part line names its own reason, not a repeated id', () => {
