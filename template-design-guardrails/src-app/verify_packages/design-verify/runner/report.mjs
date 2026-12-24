@@ -18,8 +18,8 @@
  * counted and printed, never findings, so they neither gate nor enter the
  * baseline diff.
  */
-import { withoutAddressSecrets } from './cdp.mjs';
-import { routeLabel } from './config.mjs';
+import { cutAddresses, withoutAddressSecrets, withoutLogins } from './cdp.mjs';
+import { cutMark, routeLabel } from './config.mjs';
 import { CONTRAST_CHECK } from './contrast.mjs';
 import { diffFindings, findingsExitCode } from './gate.mjs';
 import { themeMismatch } from './theme.mjs';
@@ -58,6 +58,29 @@ export function labelledBaseline(baseline, menus) {
     ...baseline,
     states: baseline.states.map((state) => (isRoute(state) ? { ...state, route: routeLabel(state.route) } : state)),
   };
+}
+
+/** An entry with its target in the shown form. A missing target stays missing. */
+const shownEntry = (entry) =>
+  typeof entry?.target === 'string' ? { ...entry, target: shownSelector(entry.target) } : entry;
+
+/**
+ * A baseline whose selectors are in the form this run shows its own in, so an
+ * address in one neither reads as new nor reaches the comparison. It holds for
+ * every baseline: `routeForm` speaks of the routes alone. The targets of a
+ * state with a `check` are names from DESIGN.md and no selectors.
+ *
+ * @param {any} baseline the parsed findings.json
+ * @returns {any}
+ */
+export function withShownTargets(baseline) {
+  if (!Array.isArray(baseline?.states)) return baseline;
+  const shownState = (state) => {
+    if (state.check) return state;
+    const lists = ['findings', 'needsReview', 'waived'].filter((name) => Array.isArray(state[name]));
+    return { ...state, ...Object.fromEntries(lists.map((name) => [name, state[name].map(shownEntry)])) };
+  };
+  return { ...baseline, states: baseline.states.map(shownState) };
 }
 
 /**
@@ -106,8 +129,9 @@ export function splitSweep(entries, gateFor) {
  * Fills one sweep state from what the page gave back. A page that is not in
  * the requested theme (runner/theme.mjs) is an environment failure: its
  * sweep measured another theme, so it is never clean. So is a sweep that
- * threw or returned no list. Otherwise the findings are split, gated and
- * waived. Changes `record` in place and returns it.
+ * threw or returned no list. Otherwise every target gets its shown form, and
+ * the findings are split, gated and waived. Changes `record` in place and
+ * returns it.
  *
  * @param {StateResult} record route, theme and width of the state
  * @param {{applied: Parameters<typeof themeMismatch>[1], themeKey: string,
@@ -128,7 +152,7 @@ export function sweepState(record, { applied, themeKey, sweep, gateFor, waivers,
   } else if (!Array.isArray(sweep.value)) {
     record.environmentError = `sweep returned a non-array: ${JSON.stringify(sweep.value)}`;
   } else {
-    Object.assign(record, splitSweep(sweep.value, gateFor));
+    Object.assign(record, splitSweep(sweep.value.map(shownEntry), gateFor));
     waiveStates([record], waivers, coversState);
   }
   return record;
@@ -244,7 +268,7 @@ function stateLabel(state) {
  * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
  * CSS-escaped colon form wherever a selector carries them) change on every
  * run and name nothing a person can act on, so the diff replaces each with
- * one placeholder before comparing; the report keeps the target as seen. A
+ * one placeholder before comparing; the report keeps the id as seen. A
  * generated token never follows a letter or digit, so an id a person chose
  * that only carries one in its middle (`user_r_12_row`) is no generated id.
  * The colon form has no such anchor: `:root:` is `:r` + `oot` + `:` with
@@ -302,6 +326,82 @@ export function normalizeGeneratedIds(target) {
       GENERATED_ID_PATTERN.test(part) && hasTagNameBefore(whole, index) ? '' : part,
     )
     .replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER);
+}
+
+/** An attribute selector up to its opening quote, its value, and the quote that closes it; or an escape outside one. */
+const ATTRIBUTE_VALUE = /\\.|(\[((?:[^\\"=[\]]|\\.)+)=")((?:[^"\\]|\\.|\\$)*)("?)/gs;
+/** The attributes that hold an address, by a part of the name or by the whole of it. */
+const ADDRESS_ATTRIBUTE = /href|src|url|uri|^(?:action|formaction|poster|cite|data)$/i;
+/** An in-page link: axe writes one as `[href$="#main"]`, and nothing else in the selector would name it. */
+const IN_PAGE_NAME = /^#[\p{L}\p{N}_.:-]+$/u;
+/** The login of an address `new URL()` reads one in: up to the last `@` before the path, whatever slashes stand before it. */
+const READ_LOGIN = /^([\0- ]*(?:[a-z][a-z0-9+.\t\n\r-]*:)?[\\/\t\n\r]*)([^\\/]*@)/i;
+
+/** The text of a quoted value; axe writes `"`, `\` and control characters escaped. @param {string} value */
+const unescaped = (value) =>
+  value.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gis, (_, hex, character) =>
+    hex === undefined ? character : String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff)),
+  );
+
+/** The text as axe writes it into a quoted value. @param {string} text */
+const escaped = (text) =>
+  text.replace(/["\\]/g, '\\$&').replace(/[^ -~\u0080-\uffff]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `);
+
+/**
+ * The value of an address attribute without its logins and without everything
+ * from its first `?` or `#`: the whole value is an address, so its look does
+ * not have to say so.
+ *
+ * @param {string} value
+ * @param {string[]} removed receives each piece that was removed
+ * @returns {string}
+ */
+function cutAddress(value, removed) {
+  if (IN_PAGE_NAME.test(value)) return value;
+  const [head] = value.split(/[?#]/, 1);
+  let kept = withoutLogins(head, removed);
+  // A base makes an address without a scheme readable (`///user:password@h/`).
+  const base = URL.canParse(kept) ? undefined : 'http://h/';
+  const url = URL.canParse(kept, base) ? new URL(kept, base) : undefined;
+  if (url?.username || url?.password) {
+    kept = kept.replace(READ_LOGIN, (_, start, login) => {
+      removed.push(login);
+      return start;
+    });
+  }
+  removed.push(value.slice(head.length));
+  return kept;
+}
+
+/**
+ * The form a finding's selector is printed, stored and compared in. axe writes
+ * the short attributes of an element into its selector, so a quoted value can
+ * hold an address of the page with a login or a token in it. Such a value
+ * loses what outside text loses (runner/cdp.mjs), and the mark a route's label
+ * carries (cutMark) stands at its end for all of it, so two elements that
+ * differ only there stay two. Generated ids in the removed text give way to
+ * their placeholder first: they change on every run.
+ *
+ * Only quoted values change; the rest of the selector stays as it is. Behind
+ * a quote that never closes nothing can be told apart, so the mark stands for
+ * all of it, in a value that is closed. A value ends in its mark and holds
+ * nothing more to cut, so the shown form of a shown form is the same text.
+ *
+ * @param {string} selector
+ * @returns {string}
+ */
+export function shownSelector(selector) {
+  return selector.replace(ATTRIBUTE_VALUE, (whole, start, name, value, end) => {
+    if (start === undefined) return whole;
+    const removed = [];
+    let kept = '';
+    if (end === '') removed.push(value);
+    else if (ADDRESS_ATTRIBUTE.test(name.replace(/[~|^$*]$/, ''))) kept = cutAddress(unescaped(value), removed);
+    else kept = cutAddresses(unescaped(value), '', removed);
+    const cut = removed.join('');
+    if (cut === '') return whole;
+    return `${start}${escaped(kept)}${cutMark(cut.replace(GENERATED_ID_PATTERN_GLOBAL, GENERATED_ID_PLACEHOLDER))}"`;
+  });
 }
 
 /**
@@ -396,7 +496,7 @@ function completedStates(report) {
  * lived in was re-observed without it.
  *
  * @param {{states?: StateResult[]}} baseline a prior buildReport() result
- *   (labelledBaseline)
+ *   (labelledBaseline, withShownTargets)
  * @param {{states?: StateResult[]}} current
  */
 export function diffReports(baseline, current) {
@@ -445,7 +545,7 @@ function escapeControl(character) {
  * The one printable form of a line the runner prints about a state or in the
  * summary: a page can put escape sequences in an error it reports and the
  * terminal would obey them, so every printed line passes through here once,
- * at the print point. The stored record stays as the page gave it - the
+ * at the print point. The stored record keeps such characters - the
  * runner escapes the characters JSON.stringify leaves raw (U+007F to U+009F)
  * when it writes findings.json (runner/cli.mjs), and every character this
  * function escapes is escaped only in the printed line.

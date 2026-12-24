@@ -35,10 +35,12 @@ import {
   normalizeGeneratedIds,
   pageErrorsSuffix,
   printable,
+  shownSelector,
   splitSweep,
   summaryLines,
   sweepState,
   waiveStates,
+  withShownTargets,
 } from '../runner/report.mjs';
 import { readSkillJson } from '../runner/skill.mjs';
 import { diffStatic, staticExitCode } from '../runner/static.mjs';
@@ -1314,6 +1316,207 @@ describe('sweepState', () => {
     );
     expect(sweepState(record(), input(inDark, { error: 'boom' })).environmentError).toBe('sweep threw: boom');
     expect(sweepState(record(), input(inDark, { value: 3 })).environmentError).toBe('sweep returned a non-array: 3');
+  });
+});
+
+// axe writes an attribute of the page into a finding's selector, an address
+// with a token in it included. The shown form of a selector carries the mark a
+// route's label carries (`mark` below) in place of what was cut.
+describe('shownSelector', () => {
+  const mark = (cut: string) => ` [${createHash('sha256').update(cut).digest('hex').slice(0, 8)}]`;
+  /** selector, its shown form. */
+  const CUTS: Array<[string, string]> = [
+    ['a[href="/reset?token=MADEUP"]', `a[href="/reset${mark('?token=MADEUP')}"]`],
+    ['a[href$="reset#token=MADEUP"]', `a[href$="reset${mark('#token=MADEUP')}"]`],
+    ['[data-url="https://u:MADEUP@h/"]', `[data-url="https://h/${mark('u:MADEUP@')}"]`],
+    // An address attribute is cut with no `/` or `=` in the value.
+    ['a[href="reset?MADEUP"]', `a[href="reset${mark('?MADEUP')}"]`],
+    ['a[href$="reset#MADEUP"]', `a[href$="reset${mark('#MADEUP')}"]`],
+    ['a[href$="#access_token=MADEUP"]', `a[href$="${mark('#access_token=MADEUP')}"]`],
+    ['a[href="#/invite/MADEUP"]', `a[href="${mark('#/invite/MADEUP')}"]`],
+    ['a[href="reset? MADEUP"]', `a[href="reset${mark('? MADEUP')}"]`],
+    ['a[href="reset?MADEUP\\a MADEUP"]', `a[href="reset${mark('?MADEUP\nMADEUP')}"]`],
+    ...['src', 'xlink\\:href', 'HREF', 'data-uri', 'action', 'formaction', 'poster', 'cite', 'data'].map(
+      (name): [string, string] => [`[${name}="reset?MADEUP"]`, `[${name}="reset${mark('?MADEUP')}"]`],
+    ),
+    ['form[action$="reset?MADEUP"]', `form[action$="reset${mark('?MADEUP')}"]`],
+    // Any other attribute goes by the rule for outside text.
+    ['[title="see /x?MADEUP"]', `[title="see /x${mark('?MADEUP')}"]`],
+    ['[data-q="see a=1&b=MADEUP"]', `[data-q="see ${mark('a=1&b=MADEUP')}"]`],
+    ['[title="a // b @ //u:MADEUP@h/"]', `[title="a // b @ //h/${mark('u:MADEUP@')}"]`],
+    ['[title="/x?MADEUP\\a more"]', `[title="/x\\a more${mark('?MADEUP')}"]`],
+    // A login new URL() reads, whatever slashes stand before it.
+    ...['https:/', 'https:', 'https:///', 'https:\\\\\\\\', '///', '/\\\\', '/\\9 /', 'HTTPS:/'].map(
+      (start): [string, string] => [`a[href="${start}u:MADEUP@h/"]`, `a[href="${start}h/${mark('u:MADEUP@')}"]`],
+    ),
+    ['a[href="https:/MADEUP@h/"]', `a[href="https:/h/${mark('MADEUP@')}"]`],
+    ['a[href="https:/:MADEUP@h/"]', `a[href="https:/h/${mark(':MADEUP@')}"]`],
+    // One value makes one mark, of the login and the query together.
+    ['a[href="https://u:MADEUP@h/x?t=MADEUP"]', `a[href="https://h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
+    ['a[href="https:/u:MADEUP@h/x?t=MADEUP"]', `a[href="https:/h/x${mark('u:MADEUP@?t=MADEUP')}"]`],
+    ['a[href="https://u@/x:MADEUP@y/"]', `a[href="https:///y/${mark('u@x:MADEUP@')}"]`],
+    // Everything outside the value stays byte for byte.
+    ['a[href="/x?t=MADEUP"] > span', `a[href="/x${mark('?t=MADEUP')}"] > span`],
+    ['a[href="/x?t=MADEUP" i]:nth-child(2)', `a[href="/x${mark('?t=MADEUP')}" i]:nth-child(2)`],
+    [
+      'my-app >>> .a\\?b[title="why? yes"][href="/x?t=MADEUP"][data-src="y#MADEUP"] >>> p',
+      `my-app >>> .a\\?b[title="why? yes"][href="/x${mark('?t=MADEUP')}"][data-src="y${mark('#MADEUP')}"] >>> p`,
+    ],
+    // What ends a value, and what does not.
+    ['a[href="/x\\"y?t=\\"MADEUP"]', `a[href="/x\\"y${mark('?t="MADEUP')}"]`],
+    ['a[href="/x\\\\y?t=MADEUP\\\\"][title="b"]', `a[href="/x\\\\y${mark('?t=MADEUP\\')}"][title="b"]`],
+    ['a[href="/x\\\\"][data-url="/y?t=MADEUP"]', `a[href="/x\\\\"][data-url="/y${mark('?t=MADEUP')}"]`],
+    ['a[href="/x],>?t=]MADEUP>,"] > b', `a[href="/x],>${mark('?t=]MADEUP>,')}"] > b`],
+    ['a[href="/\\9 x?t=MADEUP"]', `a[href="/\\9 x${mark('?t=MADEUP')}"]`],
+    // An escape past the last code point is read as the last one.
+    ['a[href="\\ffffff ?MADEUP"]', `a[href="\u{10ffff}${mark('?MADEUP')}"]`],
+    // A quote that never closes: its value is closed, its bracket is not.
+    ['a[href="/x MADEUP', `a[href="${mark('/x MADEUP')}"`],
+    ['p > [title="MADEUP\\" > b', `p > [title="${mark('MADEUP\\" > b')}"`],
+    ['[title="MADEUP\\', `[title="${mark('MADEUP\\')}"`],
+  ];
+  const KEPT = [
+    'div#main.card > p',
+    'div#a?b=c.x',
+    '.w-\\[10px\\] > [data-token="abc"]',
+    'a\\[href\\=\\"x\\?y\\"\\]',
+    'a[href="/orders"]',
+    'a[href$="#main"]',
+    'a[href="#part-2.1:b_c"]',
+    'a[href="#größe"]',
+    'a[href="mailto:a@b.example"]',
+    'a[href="https://h/@name"]',
+    '[title="why? yes"]',
+    '[title="item #12"]',
+    '[aria-label="a @ b"]',
+    '[title="say \\"why? yes\\" \\\\ \\a x"]',
+    // A page's own text in the shape of a mark is shown as it is.
+    '[title="/x [1234abcd]"]',
+    'a[href="',
+  ];
+
+  it.each(CUTS)('shows %s as %s', (selector, shown) => {
+    expect(shownSelector(selector)).toBe(shown);
+    expect(shown).not.toContain('MADEUP');
+  });
+
+  it.each(KEPT)('gives %s back unchanged', (selector) => {
+    expect(shownSelector(selector)).toBe(selector);
+  });
+
+  it('gives its own result back unchanged', () => {
+    for (const [selector] of CUTS) {
+      const shown = shownSelector(selector);
+      expect(shownSelector(shown)).toBe(shown);
+    }
+    // Every short value of the characters the rules turn on, in an address
+    // attribute, in another one, and with its quote left open.
+    const pieces = ['/', '//', '?', '#', '&', 'a=', '@', 'https:', ' ', '\\\\', '\\"', '\\a '];
+    const values = pieces.flatMap((a) => pieces.flatMap((b) => pieces.flatMap((c) => pieces.map((d) => `${a}${b}u${c}h${d}`))));
+    const unstable = values
+      .flatMap((value) => [`a[href="${value}"]`, `a[title="${value}"]`, `a[title="${value}`])
+      .filter((selector) => shownSelector(shownSelector(selector)) !== shownSelector(selector));
+    expect(unstable).toEqual([]);
+  });
+
+  it('keeps two selectors apart that differ in the cut text or behind it', () => {
+    for (const [one, other] of [
+      ['a[href="/x?t=1"] > span', 'a[href="/x?t=1"] > b'],
+      ['a[href="/x?t=1"]', 'a[href="/x?t=2"]'],
+      ['a[href="https://u:1@h/"]', 'a[href="https://u:2@h/"]'],
+      ['a[href="/x?t=1', 'a[href="/x?t=1"]'],
+    ]) {
+      expect(shownSelector(one)).not.toBe(shownSelector(other));
+    }
+  });
+
+  // React rolls its ids between two runs; the finding stays the same one.
+  it('keeps selectors equal whose generated ids alone differ', () => {
+    const key = (selector: string) => normalizeGeneratedIds(shownSelector(selector));
+    for (const [before, after] of [
+      ['a[href="/x?id=_r_1_"]', 'a[href="/x?id=_r_2_"]'],
+      ['a[href="/x?id=:r1:&t=1"]', 'a[href="/x?id=:r2:&t=1"]'],
+      ['a[href="https://_r_1_:p@h/"]', 'a[href="https://_r_2_:p@h/"]'],
+      ['#_r_1_ > a[href="/x?t=1"]', '#_r_2_ > a[href="/x?t=1"]'],
+      ['a[href="/_r_1_?t=1"]', 'a[href="/_r_2_?t=1"]'],
+      ['a[href$="#_r_1_"]', 'a[href$="#_r_2_"]'],
+      ['a[href="/x _r_1_', 'a[href="/x _r_2_'],
+    ]) {
+      expect(key(before)).toBe(key(after));
+    }
+    expect(key('a[href="/x?id=_r_1_&t=1"]')).not.toBe(key('a[href="/x?id=_r_1_&t=2"]'));
+    // With no address the identity is the one it always was.
+    for (const selector of ['div#_r_1_.card', '#radix-_r_1_-content > p', 'li\\:r3\\: > p', '[id="_r_1_"]']) {
+      expect(key(selector)).toBe(normalizeGeneratedIds(selector));
+    }
+  });
+
+  it('reads a long selector in linear time', () => {
+    const n = 200_000;
+    const started = performance.now();
+    for (const selector of [
+      '['.repeat(n),
+      '\\['.repeat(n),
+      `[${'\\['.repeat(n)}`,
+      `[${'a'.repeat(n)}`,
+      '[a="'.repeat(n),
+      '[a="b"]'.repeat(n),
+      `[href="${'\\"'.repeat(n)}`,
+      `[href="${'\\\\'.repeat(n)}\\`,
+      `[href="${'//a@/'.repeat(n)}"]`,
+      `[href="https:${'/'.repeat(n)}u:p@h/"]`,
+      `[href="https:/${'\\9 '.repeat(n)}u@h/"]`,
+      `[title="${'?'.repeat(n)}"]`,
+      `[title="${'//a@/ '.repeat(n)}"]`,
+    ]) {
+      shownSelector(selector);
+    }
+    // A pass that starts over at each character needs minutes here.
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('shows the target of every sweep entry before the gates and the waivers', () => {
+    const asked: string[] = [];
+    const entry = (target: string, extra = {}) => ({ id: 'tiny-text', detail: 'd', target, ...extra });
+    const state = sweepState({ route: '/', theme: 'dark', width: 320 }, {
+      applied: { value: { id: 'dark', attribute: 'dark', stored: 'dark' } },
+      themeKey: 'k',
+      sweep: {
+        value: [
+          entry('a[href="/x?t=MADEUP1"]'),
+          entry('a[href="/x?t=MADEUP2"]'),
+          entry('a[href="/y?t=MADEUP"]', { kind: 'needs-review' }),
+          { id: 'page-horizontal-scroll', detail: 'd' },
+        ],
+      },
+      gateFor: () => 'TYP-001',
+      waivers: [{ index: 0, gate: 'TYP-001', screen: { route: '/' }, reason: 'r', expired: false, used: 0 }],
+      coversState: () => {
+        asked.push('asked');
+        return true;
+      },
+    });
+    expect(asked).toHaveLength(3);
+    expect(state.waived?.map((f: { target?: string }) => f.target)).toEqual([
+      `a[href="/x${mark('?t=MADEUP1')}"]`,
+      `a[href="/x${mark('?t=MADEUP2')}"]`,
+      undefined,
+    ]);
+    expect(state.needsReview?.[0].target).toBe(`a[href="/y${mark('?t=MADEUP')}"]`);
+    expect(JSON.stringify(state)).not.toContain('MADEUP');
+  });
+
+  // The runner names a DESIGN.md pair itself: its target is no selector.
+  it('shows the targets of every list of a baseline, and leaves the contrast state', () => {
+    const entry = { id: 'x', target: 'a[href="/x?t=MADEUP"]' };
+    const contrast = { check: 'design-md-contrast', route: 'DESIGN.md', findings: [{ target: 'components.card' }] };
+    const report = { routeForm: 'label', states: [{ route: '/', findings: [entry], needsReview: [entry], waived: [entry] }, contrast] };
+    const shown = withShownTargets(report);
+    expect(JSON.stringify(shown)).not.toContain('MADEUP');
+    expect(shown.states[0].waived).toEqual([{ id: 'x', target: `a[href="/x${mark('?t=MADEUP')}"]` }]);
+    expect(shown.states[1]).toBe(contrast);
+    expect(withShownTargets(shown)).toEqual(shown);
+    expect(withShownTargets({ states: 1 })).toEqual({ states: 1 });
   });
 });
 

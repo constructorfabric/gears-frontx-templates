@@ -1864,6 +1864,75 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(given(crossed)).not.toMatch(/MADE|q=/);
   });
 
+  // An address of the page's markup stands in a finding's selector. Whatever
+  // the baseline says of its routes, its selectors are read as this run shows
+  // its own, so the same page brings nothing new and nothing resolved.
+  describe('a token in the selector of a finding', () => {
+    const entries = (token: string) => [
+      { id: 'tiny-text', detail: 'd', target: `a[href="/reset?token=${token}"]` },
+      { id: 'tiny-text', detail: 'd', target: `a[href="/reset?token=${token}2"]` },
+      { id: 'control-height-mismatch', detail: 'd', target: `a[href$="reset#${token}"] vs a` },
+      { id: 'axe-incomplete/color-contrast', detail: 'd', kind: 'needs-review', target: `[data-url="https:/u:${token}@h/"]` },
+    ];
+    const ROUTE = '/?screen=orders';
+    const waived = () => ['--waivers', waiverFile(ROUTE)];
+    const sweep = (token: string, args: string[] = []) => sweepRoutes([ROUTE], args, entries(token));
+    /** The report as it was written before its selectors were cut. */
+    const raw = (report: { states: object[] }, token: string) => {
+      const [tiny, tiny2, waivedEntry, review] = entries(token);
+      const [state] = report.states;
+      const reason = { waiver: { index: 0, reason: 'On purpose.' } };
+      return {
+        ...report,
+        states: [{ ...state, findings: [tiny, tiny2], needsReview: [review], waived: [{ ...waivedEntry, ...reason }] }],
+      };
+    };
+
+    it('reaches no list, no line and no file', async () => {
+      const first = await sweep('MADEUP', waived());
+      expect(first.states[0]).toMatchObject({ findings: [{}, {}], needsReview: [{}], waived: [{}] });
+      expect(first.logged).toMatch(/WAIVED .* @ a\[href\$="reset \[[0-9a-f]{8}\]"\] vs a - waiver #0/);
+      expect(first.logged).toMatch(/NEEDS REVIEW .* @ \[data-url="https:\/h\/ \[[0-9a-f]{8}\]"\]/);
+      expect(first.raw).toContain('/reset [');
+      expect(given(first)).not.toContain('MADEUP');
+    });
+
+    it('carries over from every form of a baseline', async () => {
+      const first = await sweep('MADEUP', waived());
+      const old = raw(first.report, 'MADEUP');
+      const { routeForm, ...formless } = old as typeof old & { routeForm: string };
+      expect(routeForm).toBe('label');
+      for (const baseline of [first.file, jsonFile(old), jsonFile(formless)]) {
+        const again = await sweep('MADEUP', [...waived(), '--baseline', baseline, '--fail-on-findings']);
+        expect(again.report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: 2 });
+        expect(again.code).toBe(0);
+        expect(given(again)).not.toContain('MADEUP');
+      }
+      // A menu run's old report shares its names with --menu.
+      const state = { ...formless.states[0], route: 'Orders', findings: entries('MADEUP').slice(0, 3) };
+      const again = await run(
+        ['--menu', 'Orders', '--widths', '1440', '--baseline', jsonFile({ states: [state] })],
+        () => ({ mounted: 'orders' }), 'menu-item-orders', undefined, 'http://app/', entries('MADEUP'),
+      );
+      expect(again.report.baselineComparison).toMatchObject({ new: [], resolved: [], unverified: [], carriedOver: 3 });
+      expect(given(again)).not.toContain('MADEUP');
+    });
+
+    it('is one new and one resolved finding once it changes, and unverified in a state not swept', async () => {
+      const one = (token: string) => entries(token).slice(0, 1);
+      const first = await sweepRoutes([ROUTE], [], one('MADEUP'));
+      const old = { ...first.report, states: [{ ...first.states[0], findings: one('MADEUP') }] };
+      const changed = await sweepRoutes([ROUTE], ['--baseline', jsonFile(old)], one('MADEUPz'));
+      expect(changed.report.baselineComparison).toMatchObject({ new: [{ count: 1 }], resolved: [{ count: 1 }], unverified: [], carriedOver: 0 });
+      expect(changed.logged).toMatch(/ {2}NEW .* @ a\[href="\/reset \[[0-9a-f]{8}\]"\]/);
+      expect(changed.logged).toMatch(/ {2}RESOLVED .* @ a\[href="\/reset \[[0-9a-f]{8}\]"\]/);
+      expect(given(changed)).not.toContain('MADEUP');
+      const elsewhere = await sweepRoutes(['/?screen=healthy'], ['--baseline', jsonFile(old)], []);
+      expect(elsewhere.logged).toMatch(/ {2}UNVERIFIED .* @ a\[href="\/reset \[[0-9a-f]{8}\]"\]/);
+      expect(given(elsewhere)).not.toContain('MADEUP');
+    });
+  });
+
   // A finished line of the runner is printed as it is: the waiver's label and
   // the words behind it stay.
   it('prints the waiver lines whole', async () => {

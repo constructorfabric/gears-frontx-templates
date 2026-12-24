@@ -47,6 +47,7 @@ import {
   printable,
   summaryLines,
   sweepState,
+  withShownTargets,
 } from './report.mjs';
 import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
@@ -461,7 +462,9 @@ export async function main(argv = process.argv.slice(2)) {
   let baselineReport;
   if (config.baseline) {
     try {
-      baselineReport = labelledBaseline(JSON.parse(fs.readFileSync(config.baseline, 'utf8')), config.menus);
+      baselineReport = withShownTargets(
+        labelledBaseline(JSON.parse(fs.readFileSync(config.baseline, 'utf8')), config.menus),
+      );
     } catch (error) {
       console.error(
         `design-verify: --baseline ${config.baseline} could not be read: ${readFailure(error)}`,
