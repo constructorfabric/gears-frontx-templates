@@ -18,7 +18,7 @@ import { DashboardRoot } from './DashboardRoot';
 const DEMO_FILE = composeServedFile(DEMO_WITHOUT_BUNDLES, IN_BUNDLE_PARTS);
 const METRIC_ENTRY = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.metric_card.v1';
 const METRIC = String(BUNDLE_TYPES.metric_card!.at(-1)!.$id).replace('gts://', '');
-const MOUNT_FAILURE = 'mount_ext failed: the widget of a cell that left did not finish within 30000 ms';
+const MOUNT_FAILURE = 'mount_ext failed: earlier work on this extension did not finish within 30000 ms';
 const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** How one mount and its unmount run: a number of ms, or `never` for one that never settles. */

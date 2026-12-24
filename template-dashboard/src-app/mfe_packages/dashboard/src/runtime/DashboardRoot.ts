@@ -898,7 +898,7 @@ export class DashboardRoot {
       }
       if (gone()) return;
       if (this.busy.has(id)) {
-        return fail(`mount_ext failed: the widget of a cell that left did not finish within ${MOUNT_TIMEOUT_MS} ms`, 'mount');
+        return fail(`mount_ext failed: earlier work on this extension did not finish within ${MOUNT_TIMEOUT_MS} ms`, 'mount');
       }
       extensionId = id;
       this.cells.set(id, (this.cells.get(id) ?? 0) + 1);
