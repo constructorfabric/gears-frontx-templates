@@ -75,7 +75,7 @@ The domain declaration fields (the concrete FrontX domain-declaration call is an
 
 **Larger view.** The cell frame shows the button only when the cell has `larger_view`. A click opens the overlay inside the dashboard root's own container, then the root runs the cell flow for the `larger_view` widget in the same extension domain, with its own binding. The cell and its larger view are independent snapshots for the own and static forms; a shared-form larger view shows the same held response as its cell. The overlay is accessible: a close button with an accessible name, focus kept inside, and closing on Escape or a click outside. It closes on a page refresh. Every `mount_ext` and `unmount_ext` the root sends carries `history: "none"`; FrontX treats a missing intent as `push`, which would drop the host's captured initial route.
 
-**Lifecycle.** On leaving, the root unmounts every extension and keeps the registrations. Before another dashboard loads, it unregisters the generated extensions. Results that arrive late are dropped for any extension that has been unmounted; the root never sends to an unmounted extension.
+**Lifecycle.** On leaving, the root unmounts every extension and keeps the registrations. When another dashboard id begins to load, it unregisters the generated extensions of the dashboard left behind; the new dashboard loads meanwhile, and only a cell that takes an extension id whose unregister still runs waits for that unregister. Results that arrive late are dropped for any extension that has been unmounted; the root never sends to an unmounted extension.
 
 ### Consequences
 
@@ -94,7 +94,7 @@ The domain declaration fields (the concrete FrontX domain-declaration call is an
 * A test confirms the domain is rejected without its `render_widget` handler.
 * A test confirms a widget entry lacking `render_widget` is rejected at admission.
 * A test mounts a dashboard and confirms one extension is generated per cell and per larger view, with ids of the form `<widgets extension type>~<UUIDv5(namespace, widget id | role | entry id)>`, and that a reload reuses the same ids.
-* A test loads the same dashboard twice with another dashboard in between, and confirms the generated ids are equal for the same widget, role and entry, that the extensions of the first dashboard are unregistered before the second registers, and that no collision diagnostic is logged.
+* A test loads the same dashboard twice with another dashboard in between, and confirms the generated ids are equal for the same widget, role and entry, that the second dashboard's cells register while the extensions of the first are still being unregistered, that a cell of the second that takes such an id waits until its unregister ended, and that no collision diagnostic is logged.
 * A test opens a larger view and confirms the overlay appears inside the root's container, the close button and Escape and a click outside close it, focus stays inside while open, and it closes on a page refresh.
 * A test confirms every `mount_ext` and `unmount_ext` carries `history: "none"`.
 * A test confirms a late result for an extension that has been unmounted is dropped and never sent.
