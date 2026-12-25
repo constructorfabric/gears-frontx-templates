@@ -42,6 +42,8 @@ const WIDGET_BASE = BUNDLE_SCHEMAS[0]! as Json;
 const BUNDLE_PROBLEM = new RegExp(`its type ${String(WIDGET_BASE.$id).replace(/^gts:\/\//, '')} equals a bundle base$`);
 /** A copy of the theme property type the root registers at start, with the description changed. */
 const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
+/** The id of the theme property type, as an entry's property lists carry it. */
+const THEME_ID = String((SHARED_PROPERTY_SCHEMAS[0]! as Json).$id).replace(/^gts:\/\//, '');
 /** A type schema document that an instance list carries: the store registers it as a type, under its `$id`. */
 const schemaType = (name: string, version: number): Json => ({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -260,6 +262,21 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1))]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)], manifest('alpha'), entry('alpha'))])] },
   { name: 'o3 the instance stands in the base file; the part with the entry changes the type it brought', verdict: 'refused',
     files: () => [file(['alpha'], [named('alpha', A())], { base: part([], schemaType('gamma', 1)) }), file(['alpha'], [part([schemaType('gamma', 2)], manifest('alpha'), entry('alpha'))])] },
+  // p) a refusal that rests on what the left-out part names alone: a served dashboard, a manifest, an entry.
+  { name: 'p1 a good refresh adds a dashboard; the next refresh would take it away', verdict: 'refused',
+    files: () => [
+      file(['alpha'], [named('alpha', A())]),
+      file(['alpha'], [named('alpha', A()), part([], own())]),
+      file(['alpha'], [part([A(2)], manifest('alpha'), entry('alpha'), own()), named('alpha', A())]),
+    ] },
+  { name: 'p2 the types are kept by another part; the part that clashes carries only the manifest a shown widget uses', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A(2)], manifest('alpha')), part([A()])])] },
+  { name: 'p3 the types are kept by another part; the part that clashes carries only the entry a shown widget uses, and the answer changes it', verdict: 'refused',
+    files: () => [
+      file(['alpha'], [named('alpha', A())]),
+      // The entry the answer would leave names one shared property more: other content under the id the root serves.
+      file(['alpha'], [part([A(2)], entry('alpha')), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
+    ] },
 ];
 
 /** The problem a refused refresh names: the part, the type held otherwise, and the only way a type changes. The
@@ -280,7 +297,6 @@ interface Case {
 }
 
 interface Run {
-  name: string;
   verdict: 'refused' | 'ok';
   outcome: RefreshOutcome | undefined;
   versionBefore: number;
@@ -362,7 +378,7 @@ describe('the table of refreshes', () => {
           lines.length = 0;
           outcome = await root.refresh();
         }
-        checkCase({ name: single.name, verdict: single.verdict, outcome, versionBefore, version: root.version, lines, firstLoad, reload: await root.load(MAIN) }, single.problem ?? PROBLEM);
+        checkCase({ verdict: single.verdict, outcome, versionBefore, version: root.version, lines, firstLoad, reload: await root.load(MAIN) }, single.problem ?? PROBLEM);
       }
     } finally {
       await root.dispose();
@@ -394,6 +410,31 @@ describe('the console and the refresh after a refusal', () => {
       // The dry run left the part out in silence; the real run never ran, so no line of it is written.
       expect(lines).toEqual([expect.stringContaining('the dashboard definitions cannot be refreshed: ')]);
       expect(lines[0]).not.toContain('is left out');
+    } finally {
+      await root.dispose();
+    }
+  });
+
+  it('the dry run writes nothing into the root: a type it brings beside a refused clash stays new', async () => {
+    const { root, lines } = await rootOver([
+      file(['alpha', 'beta'], [named('alpha', A())]),
+      // The refused answer brings the new type beta with content 2 beside the clash of alpha.
+      file(['alpha', 'beta'], [part([B(2)]), named('alpha', A(2))]),
+      // The next answer brings beta with content 1: judged against the last good read it is still new.
+      file(['alpha', 'beta'], [named('alpha', A()), named('beta', B(1))]),
+    ]);
+    try {
+      expect((await root.load(MAIN)).ok).toBe(true);
+      lines.length = 0;
+      expect(await root.refresh()).toEqual({ ok: false, problem: expect.stringMatching(PROBLEM) });
+      expect(lines).toHaveLength(1);
+      lines.length = 0;
+      expect(await root.refresh()).toEqual({ ok: true });
+      // Nothing was left out and no cell failed: the beta cell of the dashboard mounts with the type as brought.
+      expect(lines).toEqual([]);
+      const reload = await root.load(MAIN);
+      expect(reload.ok).toBe(true);
+      if (reload.ok) expect([...reload.failed.keys()]).toEqual([]);
     } finally {
       await root.dispose();
     }

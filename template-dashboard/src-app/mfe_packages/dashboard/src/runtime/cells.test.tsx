@@ -34,6 +34,10 @@ describe('a cell waits until the registry finished what the root began for its e
   let uuid = 0;
   let started = 0;
   let plans: Plan[] = [{ mount: 0, unmount: 0 }];
+  /** Set by a test whose widget's unmount never ends: the dispose of the root never settles then. */
+  let anUnmountNeverEnds = false;
+  /** The element under the page that `beforeEach` attaches the root to; `afterEach` takes it away. */
+  let page: HTMLDivElement;
   const errors: string[] = [];
   const entry = (): MfeEntryLifecycle => {
     let output: HTMLElement | undefined;
@@ -89,19 +93,26 @@ describe('a cell waits until the registry finished what the root began for its e
   beforeEach(async () => {
     vi.useFakeTimers();
     errors.length = 0;
+    anUnmountNeverEnds = false;
     vi.spyOn(console, 'error').mockImplementation((line) => void errors.push(String(line)));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     root = new DashboardRoot({ host: { loadFile: async () => DEMO_FILE, request: () => new Promise(() => undefined) }, entries: { [METRIC_ENTRY]: entry }, origin: 'http://localhost' });
-    root.attach(document.body.appendChild(document.createElement('div')));
+    page = document.body.appendChild(document.createElement('div'));
+    root.attach(page);
     started = 0;
     plans = [{ mount: 0, unmount: 0 }];
     expect((await root.load(DEMO_DASHBOARD_ID)).ok).toBe(true);
   });
   afterEach(async () => {
+    page.remove();
     // A root whose unregister never ends never finishes its dispose: everything that can end has ended after this.
-    const disposing = root.dispose().catch(() => undefined);
+    let settled = false;
+    void root.dispose().then(
+      () => (settled = true),
+      () => (settled = true),
+    );
     await vi.advanceTimersByTimeAsync(120_000);
-    await Promise.race([disposing, Promise.resolve()]);
+    if (!anUnmountNeverEnds) expect(settled).toBe(true);
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -193,6 +204,8 @@ describe('a cell waits until the registry finished what the root began for its e
       { mount: 10, unmount: 'never' },
       { mount: 10, unmount: 0 },
     ];
+    // The unmount of the hung widget never ends, so the dispose in afterEach never settles.
+    anUnmountNeverEnds = true;
     const hung = widgetOf();
     const good = widgetOf();
     const foreign = widgetOf();
@@ -272,6 +285,11 @@ describe('a cell waits until the registry finished what the root began for its e
     await vi.advanceTimersByTimeAsync(100);
     expect(waiting.states.at(-1)).toBe('loading');
     expect(waiting.container).toBeUndefined();
+    expect(waiting.failures).toEqual([]);
+    expect(errors.length).toBe(before);
+    // Counted while the gate is still shut: the dispose ended the wait of the cell for its busy id,
+    // so its deadline timer is gone before the busy work could end the wait by itself.
+    expect(vi.getTimerCount()).toBe(0);
     open();
     await vi.advanceTimersByTimeAsync(1_000);
     await disposing;
@@ -304,17 +322,14 @@ describe('a cell waits until the registry finished what the root began for its e
     expect(root.registry!.getExtensionsForDomain(WIDGETS_DOMAIN_ID)).toHaveLength(1);
   });
 
-  it('asks registerExtension one microtask after a first showing starts: an id with no work waits for nothing', async () => {
+  it('asks registerExtension with no timer turn after a first showing starts: an id with no work waits for nothing', async () => {
     const registering = vi.spyOn(root.registry!, 'registerExtension');
     registering.mockClear();
     const widget = widgetOf();
     start(widget);
-    let steps = 0;
-    while (!registering.mock.calls.length && steps < 100) {
-      await Promise.resolve();
-      steps += 1;
-    }
-    expect(steps).toBe(1);
+    // One turn of the clock that fires no timer: the ask is there already, on the microtasks alone.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registering).toHaveBeenCalledTimes(1);
   });
 
   it('draws the second cell of an id whose first cell left while its widget mounted, at every moment of the switch', async () => {
