@@ -216,6 +216,29 @@ describe('a word that does not serve', () => {
   });
 });
 
+describe('the en table in one lookup', () => {
+  it('calls a function of the en table once per lookup for English, and the built-in word comes', () => {
+    let calls = 0;
+    const table = { en: { dataOf: () => { calls += 1; return ''; } } };
+    const texts = resolveTexts('en', table, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    expect(calls).toBe(2);
+  });
+
+  it('calls a function of the en table once per lookup for en-GB too', () => {
+    let calls = 0;
+    const table = { en: { dataOf: () => { calls += 1; return ''; } } };
+    const texts = resolveTexts('en-GB', table, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    expect(calls).toBe(1);
+  });
+
+  it('still reads the en table for another language, last before the built-in words', () => {
+    expect(resolveTexts('de', { en: { empty: 'Nothing here' } }, DEFAULT_WIDGET_TEXTS).empty).toBe('Nothing here');
+  });
+});
+
 describe('the rule for metric.points', () => {
   const points = (value: string) => `${value} PP`;
 

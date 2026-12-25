@@ -133,7 +133,9 @@ function cached<T extends object>(locale: string, table: object | undefined, eng
 function resolve<T extends object>(locale: string, table: Table | undefined, english: T): T {
   const words = byTag(table);
   const chain = chainOf(intlLocaleOf(locale));
-  const layers = [...chain.map((tag) => words.get(tag)), words.get('en')].filter((one) => one !== undefined);
+  // A set, because the chain of an English tag holds `en` already: a table read twice would call a function of it that
+  // throws or answers with nothing twice in one lookup.
+  const layers = [...new Set([...chain, 'en'])].map((tag) => words.get(tag)).filter((one) => one !== undefined);
   return merge(layers, english as Table) as T;
 }
 
