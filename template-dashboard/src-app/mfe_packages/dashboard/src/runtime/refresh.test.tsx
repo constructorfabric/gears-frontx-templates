@@ -57,6 +57,12 @@ const PROBLEM = new RegExp(
 );
 /** A copy of the theme property type the root registers at start, with the description changed. */
 const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
+/** A plain object type that an instance list carries as a definition, and that takes any properties. */
+const THING: Json = { $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'gts://gts.frontx.test.widget.thing.v1~', type: 'object' };
+/** An instance of `THING` with no field the store reads as an id: the store writes it nowhere. */
+const anonymous = (value: number): Json => ({ type: 'gts.frontx.test.widget.thing.v1~', a: value });
+/** The line of a part left out for a type it declares: the type named, and no way to take the change. */
+const LEFT_OUT_LINE = new RegExp(`is left out: its type ${THEME_ID} is already defined otherwise$`);
 /** A type schema document that an instance list carries: the store registers it as a type, under its `$id`. */
 const schemaType = (name: string, version: number): Json => ({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -295,14 +301,14 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], WIDGET_BASE, manifest('alpha'), entry('alpha'))])] },
   { name: 'o10 one part carries the held type in its types list and another definition of it as an instance', verdict: 'refused',
     files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)], schemaType('gamma', 2))])] },
-  { name: 'o11 one part carries the same definition of a type in both lists, keys in any order', verdict: 'ok',
-    files: () => { const g = schemaType('gamma', 1); const reordered = Object.fromEntries(Object.entries(g).reverse()) as Json; return [file(['alpha'], [named('alpha', A()), part([g])]), file(['alpha'], [named('alpha', A()), part([g], reordered)])]; } },
+  { name: 'o11 one part carries the same definition of a type in both lists, keys in any order', verdict: 'ok', loadFailures: [],
+    files: () => { const g = schemaType('gamma', 1); const reordered = Object.fromEntries(Object.entries(g).reverse()) as Json; const carrier = () => part([A(), g], manifest('alpha'), entry('alpha'), reordered); return [file(['alpha'], [carrier()]), file(['alpha'], [carrier()])]; } },
   { name: 'o12 the held definition stays in a types list; another part changes the type', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)]), part([schemaType('gamma', 2)])])] },
   { name: 'o13 the held definition comes as an instance again; another part changes the type', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1))]), file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])])] },
-  { name: 'o14 a part changes the type and another part of the same answer still brings the held definition as an instance, the answer read again', verdict: 'ok',
-    files: () => { const answer = () => file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])]); return [answer(), answer()]; } },
+  { name: 'o14 the changed definition stands before the part that brings the held one as an instance, and the held one is still brought', verdict: 'ok',
+    files: () => { const held = () => file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1))]); const changed = () => file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 2)]), part([], schemaType('gamma', 1))]); return [held(), changed()]; } },
   { name: 'o15 the held definition was in a types list and comes as an instance beside the change', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])])] },
   { name: 'o16 one part brings the changed type twice, as an instance and in its types list, and nothing brings the held definition', verdict: 'refused',
@@ -326,6 +332,16 @@ const CASES: Case[] = [
       // The entry the answer would leave names one shared property more: other content under the id the root serves.
       file(['alpha'], [part([A(2)], entry('alpha')), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
     ] },
+  // q) what a part's own records name: two anonymous instances of one type, the type ids a part declares from both
+  //    of its lists, and the type a refusal names when a type of the root's own stands beside a held one.
+  { name: 'q1 two parts with different anonymous instances of a type that takes them', verdict: 'ok', loadFailures: [],
+    files: () => { const answer = () => file(['alpha', 'beta'], [part([A(), THING], manifest('alpha'), entry('alpha'), anonymous(1)), part([B()], manifest('beta'), entry('beta'), anonymous(2))]); return [answer(), answer()]; } },
+  { name: 'q2 a left-out part brings the widget type as an instance and the theme type otherwise; another part brings the manifest and entry', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
+    files: () => { const answer = () => file(['alpha'], [part([], A(), changedTheme()), part([], manifest('alpha'), entry('alpha'))]); return [answer(), answer()]; } },
+  { name: 'q3 the part changes the theme type and a held one that is still brought, and takes the entry away', verdict: 'refused', problem: BROUGHT_BY_NOBODY('alpha'),
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()], manifest('alpha')), part([changedTheme(), A(2)], entry('alpha'))])] },
+  { name: 'q4 a definition in the instances list that carries the id of a served entry names no id, so the cell keeps the line of the left-out part', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
+    files: () => { const carrier = () => part([A(), changedTheme()], manifest('alpha'), entry('alpha')); const named_ = () => part([A()]); const typed = () => part([], { ...schemaType('gamma', 1), id: entryIdOf('alpha') }); return [file(['alpha'], [carrier(), named_(), typed()]), file(['alpha'], [carrier(), named_(), typed()])]; } },
 ];
 
 interface Run {

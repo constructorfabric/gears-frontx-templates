@@ -20,9 +20,10 @@ const scriptOf = (tag: string): string | undefined => {
 };
 
 /**
- * The tags to try for one language, nearest first: the tag, then each tag cut from its end, then the tag with its
- * script cut out (`zh-Hant-TW` also tries `zh-TW`), then the tag's likely script when no cut names that script,
- * and the bare language when no cut names it. A language read in a script that is not its usual one does not fall
+ * The tags to try for one language, nearest first: the tag, then each tag cut from its end, then its language and
+ * region alone (`zh-Hant-TW` also tries `zh-TW`; a tag with a variant tries no tag with the variant, so
+ * `ca-Latn-ES-valencia` tries `ca-ES` and not `ca-ES-valencia`), then the tag's likely script when no cut names that
+ * script, and the bare language when no cut names it. A language read in a script that is not its usual one does not fall
  * to the bare language: `zh-TW` tries `zh-Hant` and never `zh`. A language Intl has no script data for compares
  * with its cuts as unknown, so `tlh-US` falls to `tlh`, while `tlh-Latn` names a script and does not.
  */
