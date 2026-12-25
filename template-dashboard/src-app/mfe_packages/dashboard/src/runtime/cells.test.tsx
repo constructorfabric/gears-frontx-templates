@@ -112,9 +112,11 @@ describe('a cell waits until the registry finished what the root began for its e
       () => (settled = true),
     );
     await vi.advanceTimersByTimeAsync(120_000);
-    if (!anUnmountNeverEnds) expect(settled).toBe(true);
+    // Restored before the assertion: a failing expectation must not leak the fake timers or the console
+    // spies into the next test and hide the failure there.
     vi.useRealTimers();
     vi.restoreAllMocks();
+    if (!anUnmountNeverEnds) expect(settled).toBe(true);
   });
 
   it('draws the second cell whenever the first left during its registration, at every step of it', async () => {
@@ -327,8 +329,9 @@ describe('a cell waits until the registry finished what the root began for its e
     registering.mockClear();
     const widget = widgetOf();
     start(widget);
-    // One turn of the clock that fires no timer: the ask is there already, on the microtasks alone.
-    await vi.advanceTimersByTimeAsync(0);
+    // The ask is there already, on the microtasks alone: the loop gives the schedule its microtasks and fires no
+    // timer, so a timer turn is not needed for it.
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
     expect(registering).toHaveBeenCalledTimes(1);
   });
 
