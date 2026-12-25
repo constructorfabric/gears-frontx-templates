@@ -208,7 +208,9 @@ describe('the publication', () => {
     const root = rootOf(FILE);
     await root.dispose();
     errors.mockClear();
-    root.publishWidgetTexts({ de: GERMAN });
+    // One wrong key: the check that writes the line of it must not run on a disposed root either.
+    // The key of the wrong kind reaches the publication only from untyped code; the cast stands for it.
+    root.publishWidgetTexts({ de: { ...GERMAN, noSuchWord: 'x' } } as never);
     expect(errors.mock.calls).toEqual([]);
   });
 });
@@ -364,6 +366,20 @@ describe('the holder the domain hands out', () => {
     await waitFor(() => expect(allWords()).toContain('Tortendiagramm'), { timeout: 5000 });
     root.dispose();
   }, 20_000);
+
+  it('the root works on a copy: a change of the product\'s own object after the publication does not show', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const table = { de: GERMAN, fr: { empty: 'Pas de données', chart: 'Graphique' } };
+    const root = rootOf(withCells([emptyPie()]), { widgetTexts: table });
+    const { rerender } = render(view(root, DEMO_DASHBOARD_ID, 'de'));
+    await waitFor(() => expect(allWords()).toContain(GERMAN.empty), { timeout: 5000 });
+    table.fr.empty = 'changé';
+    rerender(view(root, DEMO_DASHBOARD_ID, 'fr'));
+    // The word published with the table is shown, not the one the product wrote into its own object after.
+    await waitFor(() => expect(allWords()).toContain('Pas de données'), { timeout: 5000 });
+    expect(allWords()).not.toContain('changé');
+    root.dispose();
+  }, 15_000);
 });
 
 describe('the accessible name of every widget through the root', () => {
