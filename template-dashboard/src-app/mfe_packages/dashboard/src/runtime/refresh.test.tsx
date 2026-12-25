@@ -456,6 +456,50 @@ describe('the console and the refresh after a refusal', () => {
     return { root, lines };
   }
 
+  /** A cell whose widget carries an own `$schema` and the type's `$id`: the store writes it as a definition
+   * under the `$id`, so the widget is not registered under its `id` and the dashboard fails its type. */
+  const holeCell = (): Json => ({
+    size: 'small',
+    widget: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: `gts://${typeIdOf('hole')}`,
+      id: `${typeIdOf('hole')}1a2b3c4d-0000-4000-8000-4f5a61000001`,
+      title: 'hole',
+      render: {},
+      data: { params: {}, transform: "{'value': 7}" },
+    },
+  });
+  /** The base of the finding: the dashboard with the hole widget beside a second, well-formed one. */
+  const baseOf = (instances: Json[]): unknown[] => [{ types: [...DEMO_WITHOUT_BUNDLES.types], instances }, METRIC_PART];
+
+  it('a refresh is refused over a type an embedded widget left in the store, though no served file brought it', async () => {
+    const { root, lines } = await rootOver([
+      // The first answer: two dashboards in the base. MAIN fails its type over the hole widget; OWN shows.
+      baseOf([{ ...dashboard(MAIN, ['metric']), layout: { cells: [cell('metric', 1, '1c2d3e4f5a61'), holeCell()] } }, own()]),
+      // The refresh: OWN moves into a part that also defines the hole type otherwise.
+      [...baseOf([{ ...dashboard(MAIN, ['metric']), layout: { cells: [cell('metric', 1, '1c2d3e4f5a61'), holeCell()] } }]), part([schemaType('hole', 2)], manifest('alpha'), entry('alpha'), own())],
+    ]);
+    try {
+      expect((await root.load(MAIN)).ok).toBe(false);
+      const shown = render(<Dashboard root={root} dashboardId={OWN} theme="light" language="en" onFailure={() => undefined} />);
+      await waitFor(() => expect(shown.container.querySelector('[data-widget-extension]')?.shadowRoot?.querySelector('output')?.textContent).toBe('5'));
+      const versionBefore = root.version;
+      lines.length = 0;
+      // The part is left out on the real run: the store holds the hole type with the widget's content, so the
+      // shown dashboard of OWN would go missing while the refresh reports success.
+      expect(await root.refresh()).toEqual({
+        ok: false,
+        problem: expect.stringMatching(new RegExp(`its type ${typeIdOf('hole')} is already defined otherwise$`)),
+      });
+      expect(root.version).toBe(versionBefore);
+      expect(shown.container.querySelector('[data-widget-extension]')?.shadowRoot?.querySelector('output')?.textContent).toBe('5');
+      expect(lines).toEqual([expect.stringContaining('the dashboard definitions cannot be refreshed: ')]);
+    } finally {
+      cleanup();
+      await root.dispose();
+    }
+  });
+
   it('a refused refresh writes its one line and the dry run writes nothing', async () => {
     const { root, lines } = await rootOver([file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', A(2))])]);
     try {

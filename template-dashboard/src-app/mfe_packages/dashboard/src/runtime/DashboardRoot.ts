@@ -86,6 +86,32 @@ Object.freeze(WidgetTextsHolder.prototype);
 const DISPOSED = 'the dashboard root is disposed';
 
 /**
+ * A fresh type store that holds what the root's store holds: the bundle, every other type, then every instance. An
+ * instance may refer to one that the root's store lists after it, so the refused ones are tried again as long as one
+ * more registers.
+ */
+function dryStoreOf(root: TypeSystemPlugin): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
+  const store = new GtsPlugin({ isolated: true });
+  const bundleIds = registerBundle(store);
+  const ids = root.query('gts.*').filter((id) => !bundleIds.has(id));
+  // A type id ends in `~`, an instance id does not; `getSchema` answers the content of both.
+  for (const id of ids) if (id.endsWith('~')) store.registerSchema(root.getSchema(id) as Record<string, unknown>);
+  let waiting = ids.filter((id) => !id.endsWith('~'));
+  for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
+    before = waiting.length;
+    waiting = waiting.filter((id) => {
+      try {
+        store.register(root.getSchema(id));
+        return false;
+      } catch {
+        return true;
+      }
+    });
+  }
+  return { store, bundleIds };
+}
+
+/**
  * Checks one publication of widget texts against `WIDGET_TEXT_KINDS` and returns the table the widgets get: one
  * console line per wrong key, and that key is left out, so it falls through to the next table, key by key. The
  * wrong things: a language key that is no tag, a second key for one tag, a language or a group that is no table
@@ -456,19 +482,14 @@ export class DashboardRoot {
       if (changed) return this.refreshFailed(`the served file: ${changed}`);
       const tried = registerServedFile(trial, base, trialBundle);
       if (!tried.ok) return this.refreshFailed(tried.problem);
-      // The dry run: the whole answer on a fresh type store of its own, after every type the root holds from served
-      // files is copied in, so a part that would be left out for one of its types, and would take a definition or a
-      // view the root serves with it, refuses the refresh. The base file registers here a second time, on the dry
-      // run's own store and not on the one the base was tried on: a type that only the base file of this answer
-      // brings is recorded as brought with the served file as its source, and a part left out for it refuses
-      // nothing, as for a type an earlier part of the answer brought. The run writes into the copy of the map of
-      // sources it gets, and judges by the keys the copy has here: the types held before the refresh.
-      const dryStore = new GtsPlugin({ isolated: true });
-      const dryBundle = registerBundle(dryStore);
-      for (const id of this.sources.keys()) {
-        const schema = this.types.getSchema(id) as Record<string, unknown> | undefined;
-        if (schema) dryStore.registerSchema(schema);
-      }
+      // The dry run: the whole answer on a fresh type store of its own that holds everything the root's store
+      // holds (`dryStoreOf`), so a part that would be left out for one of its types, and would take a
+      // definition or a view the root serves with it, refuses the refresh. The base file registers here a second
+      // time, on the dry run's own store and not on the one the base was tried on: a type that only the base file
+      // of this answer brings is recorded as brought with the served file as its source, and a part left out for
+      // it refuses nothing, as for a type an earlier part of the answer brought. The run writes into the copy of
+      // the map of sources it gets, and judges by the keys the copy has here: the types held before the refresh.
+      const { store: dryStore, bundleIds: dryBundle } = dryStoreOf(this.types);
       const dry = registerServedFile(dryStore, answer, dryBundle, new Map(this.sources), this.serving);
       if (!dry.ok) return this.refreshFailed(dry.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
