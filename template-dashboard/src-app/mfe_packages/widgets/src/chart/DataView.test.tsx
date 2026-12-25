@@ -98,9 +98,9 @@ describe('DataView', () => {
   it.each([
     ['one sentence for every column', () => 'Sortierung ändern', 'Sortierung ändern'],
     ['one sentence per case of the heading', (column: string) => `Sortierung ändern: ${column.toLowerCase()}`, 'Sortierung ändern: total'],
-  ] as const)('counts the earlier columns by the sentence, when changeSorting gives %s', async (_name, changeSorting, sentence) => {
-    // A product's `changeSorting` may name two different headings with one sentence: the header is found by the
-    // sentence, so the earlier columns count by the sentence they get, not by the heading.
+  ] as const)('marks the sorted header when changeSorting gives %s', async (_name, changeSorting, sentence) => {
+    // A product's `changeSorting` may name two different headings with one sentence: the second button sorts the
+    // second column, and its header is the one the kit marks.
     const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting } };
     const { container } = render(
       <DataView table={{ columns: ['Total', 'TOTAL'], rows: [[11, 21], [13, 22]] }} label="Data of Orders" format={format} locale="en" texts={texts} />,

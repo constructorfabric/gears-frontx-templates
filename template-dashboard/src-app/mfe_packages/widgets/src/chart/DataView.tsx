@@ -12,7 +12,6 @@ import {
 
 import { sortRows } from '../grid/gridModel';
 import { useGridMessages } from '../grid/gridMessages';
-import { useAriaSort } from '../grid/useAriaSort';
 import { useDataVersion } from '../grid/useDataVersion';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import styles from '../widgets.module.css';
@@ -113,7 +112,6 @@ export function DataView({
   const headings = useMemo(() => table.columns, [headingsKey]);
   const rowsKey = version ?? JSON.stringify(table.rows);
   const stable = useMemo(() => table, [rowsKey]);
-  const [order, setOrder] = useState<{ column: string; direction: 'asc' | 'desc' } | undefined>(undefined);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const dataVersion = useDataVersion(stable);
   const ids = useMemo(() => stable.columns.map((_, index) => `field_${index}`), [stable]);
@@ -146,7 +144,6 @@ export function DataView({
       }
       const items: Item[] = stable.rows.map((values, index) => ({ id: index + 1, values }));
       const first = context.order?.[0];
-      setOrder(first);
       const column = first ? ids.indexOf(first.column) : -1;
       const results = first && column >= 0 ? sortRows(items, (item) => item.values[column] ?? null, first.direction, locale) : items;
       return { results, total: results.length };
@@ -166,10 +163,6 @@ export function DataView({
       if (current) scrollPickedRow(current.closest('td') ?? current);
     });
   }, [root]);
-  const sortedIndex = order ? ids.indexOf(order.column) : -1;
-  // The kit names every header cell with its column id, so the header is found by the id and no header is counted
-  // by name or by place.
-  useAriaSort(root, sortedIndex >= 0 ? ids[sortedIndex] : undefined, order?.direction);
   // The kit's words, from the same texts: their identity holds while the texts object does.
   const messages = useGridMessages(texts);
   return (
