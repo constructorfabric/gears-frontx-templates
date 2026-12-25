@@ -6,9 +6,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@gears-frontx/ui-kit';
 import { useEffect, useRef } from 'react';
 
 import { formatValue } from './format';
-import { createWidgetLifecycle } from './lifecycle';
+import { createWidgetLifecycle, textsOf } from './lifecycle';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
-import { textsOf } from './texts';
 
 // The vitest config processes CSS modules only, so the kit's theme.css reaches the widget as an empty
 // string here (a built widget bundle inlines the real file). The fixture keeps the :root input the
@@ -675,27 +674,7 @@ describe('the sheets the overlay layer copies from the widget root', () => {
     await act(async () => lifecycle.unmount(shadow));
   });
 
-  // The loader ends its wait the same way whether a link fires `error` or its bound passes: the failure is
-  // swallowed and the gate is revealed and removed, and the injected links are not touched
-  // (@gears-frontx/mfes, MfeHandlerMF.js: the gate timer rejects with the collected failure, the link
-  // `error` listener settles the link with its URL, executeOptional swallows the rejection, and the mount
-  // wrapper reveals the gate on the settled wait either way; removeInjectedStylesheets runs on a throw of
-  // the mount or on unmount only). The root sees one change for both, so one test covers both.
-  it('shows the same layer when the loader gives up on a sheet, by its bound or by the error of the link: the hiding copy goes, the failed link keeps its copy', async () => {
-    const { outside, shadow, link, hiding, lifecycle } = await mountedSheets();
-    const layer = layerOf(outside);
-    const linkCopy = layer.querySelector('link#widget-sheet')!;
-    await settle(() => {
-      hiding.textContent = REVEAL;
-      hiding.remove();
-      link.dispatchEvent(new Event('error'));
-    });
-    expect(layer.querySelector('#loader-style')).toBeNull();
-    expect(layer.querySelector('link#widget-sheet')).toBe(linkCopy);
-    expect(shadow.contains(link)).toBe(true);
-    await act(async () => lifecycle.unmount(shadow));
-  });
-
+  // A sheet the loader gives up on is not followed: a failed link stays in the root, and its copy in the layer.
   it('puts the copy of a style added later, first, in the middle and last at its place in the order, and does not move the copies of the others', async () => {
     const { outside, shadow, hiding, lifecycle } = await mountedSheets();
     const layer = layerOf(outside);
@@ -707,8 +686,15 @@ describe('the sheets the overlay layer copies from the widget root', () => {
     const last = Object.assign(document.createElement('style'), { id: 'added-last', textContent: '.last { color: blue; }' });
     await settle(() => shadow.prepend(first));
     expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'loader-style']);
+    // The change of the root is watched in the layer itself: an unchanged copy that is put in again shows up as
+    // a removal, and a link that is inserted again loads again, so an open overlay would lose its styles.
+    const records: MutationRecord[] = [];
+    const watch = new MutationObserver((list) => void records.push(...list));
+    watch.observe(layer, { childList: true });
     await settle(() => shadow.insertBefore(middle, hiding));
     expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'added-middle', 'loader-style']);
+    expect(records.flatMap((record) => [...record.removedNodes])).toEqual([]);
+    watch.disconnect();
     await settle(() => shadow.append(last));
     expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'added-middle', 'loader-style', 'added-last']);
     // The copies of the others are the same nodes.
@@ -719,21 +705,74 @@ describe('the sheets the overlay layer copies from the widget root', () => {
     await act(async () => lifecycle.unmount(shadow));
   });
 
-  it('copies anew the text of a style and the href of a link that change, in the place of the old copy, and keeps every other copy', async () => {
+  it('copies anew the text of a style, the href of a link and the data of the style\'s text node, each in its own step, in the place of the old copy, and keeps every other copy', async () => {
     const { outside, shadow, link, hiding, lifecycle } = await mountedSheets();
     const layer = layerOf(outside);
     const [tokensCopy, linkCopy, hidingCopy] = copiesOf(layer);
+    // One change per step, each with its own expectations: the observer of a sheet has to follow every kind on
+    // its own, since the record of one change can wake the reconcile that then finds the other as well.
     await settle(() => {
       hiding.textContent = '.x { color: green; }';
+    });
+    let copies = copiesOf(layer);
+    expect(copies.map(label)).toEqual(['tokens', 'widget-sheet', 'loader-style']);
+    expect(copies[0]).toBe(tokensCopy);
+    expect(layer.querySelector('style#loader-style')).not.toBe(hidingCopy);
+    expect(layer.querySelector('style#loader-style')?.textContent).toBe('.x { color: green; }');
+    expect(layer.querySelector('link#widget-sheet')).toBe(linkCopy);
+    expect(layer.querySelector('link#widget-sheet')?.getAttribute('href')).toBe('/widgets/one.css');
+    await settle(() => {
       link.href = '/widgets/two.css';
     });
-    const copies = copiesOf(layer);
+    copies = copiesOf(layer);
     expect(copies.map(label)).toEqual(['tokens', 'widget-sheet', 'loader-style']);
     expect(copies[0]).toBe(tokensCopy);
     expect(layer.querySelector('link#widget-sheet')).not.toBe(linkCopy);
     expect(layer.querySelector('link#widget-sheet')?.getAttribute('href')).toBe('/widgets/two.css');
-    expect(layer.querySelector('style#loader-style')).not.toBe(hidingCopy);
     expect(layer.querySelector('style#loader-style')?.textContent).toBe('.x { color: green; }');
+    // The text node's own data changes, with no node added or taken away: characterData alone.
+    await settle(() => {
+      (hiding.firstChild as Text).data = '.y { color: yellow; }';
+    });
+    expect(layer.querySelector('style#loader-style')?.textContent).toBe('.y { color: yellow; }');
+    expect(layer.querySelector('link#widget-sheet')?.getAttribute('href')).toBe('/widgets/two.css');
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('gives a sheet that is taken out and put back in a later task a copy again', async () => {
+    const { outside, shadow, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    await settle(() => hiding.remove());
+    expect(layer.querySelector('#loader-style')).toBeNull();
+    await settle(() => shadow.append(hiding));
+    expect(layer.querySelector('#loader-style')?.textContent).toBe(HIDE);
+    expect(copiesOf(layer).map(label)).toEqual(['tokens', 'widget-sheet', 'loader-style']);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('holds the copies of the sheets and the element of the overlays, and nothing else', async () => {
+    const { outside, shadow, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    // Every child is compared, none filtered out: the drawn widget stays in the root, and the layer takes the
+    // copies of the sheets and the overlays element alone.
+    const held = [...layer.children].map((child) => (child.matches('style, link[rel="stylesheet"]') ? `${child.tagName}:${label(child)}` : `${child.tagName}:${child.className}`));
+    expect([...held].sort()).toEqual(['DIV:', 'LINK:widget-sheet', 'STYLE:loader-style', 'STYLE:tokens']);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('puts the adopted style sheets of the root into the layer', async () => {
+    const { outside, shadow } = sheetPoint();
+    // jsdom takes `adoptedStyleSheets` as an own property only after a first assignment, so the check the
+    // lifecycle reads it with sees it only then.
+    shadow.adoptedStyleSheets = [];
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule('output { color: red; }');
+    shadow.adoptedStyleSheets = [sheet];
+    const lifecycle = createWidgetLifecycle((payload) => <output>{String((payload.render as { text?: string }).text ?? '')}</output>);
+    const { child } = bridge({ [OVERLAY_CONTAINER_PROPERTY_ID]: holding(outside) });
+    await act(async () => lifecycle.mount(shadow, child));
+    const layer = layerOf(outside);
+    expect([...(layer.adoptedStyleSheets ?? [])]).toEqual([sheet]);
     await act(async () => lifecycle.unmount(shadow));
   });
 
