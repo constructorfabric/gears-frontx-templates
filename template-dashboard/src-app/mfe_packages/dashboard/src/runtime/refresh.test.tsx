@@ -1,4 +1,5 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { GtsPlugin } from '@gears-frontx/gts-plugin';
 import { ActionHandler, type ChildMfeBridge, type MfeEntryLifecycle } from '@gears-frontx/mfes';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +60,10 @@ const PROBLEM = new RegExp(
 const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
 /** A plain object type that an instance list carries as a definition, and that takes any properties. */
 const THING: Json = { $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'gts://gts.frontx.test.widget.thing.v1~', type: 'object' };
+/** An object type whose instances may name another one of the same type, which the store must hold first. */
+const NODE: Json = { $schema: THING.$schema, $id: 'gts://gts.frontx.test.widget.node.v1~', type: 'object', properties: { next: { type: 'string', 'x-gts-instance-ref': 'gts.frontx.test.widget.node.v1~*' } } };
+const nodeId = (name: string) => `gts.frontx.test.widget.node.v1~frontx.test.widget.${name}.v1`;
+const node = (name: string, next?: string): Json => ({ id: nodeId(name), ...(next && { next: nodeId(next) }) });
 /** An instance of `THING` with no field the store reads as an id: the store writes it nowhere. */
 const anonymous = (value: number): Json => ({ type: 'gts.frontx.test.widget.thing.v1~', a: value });
 /** The line of a part left out for a type it declares: the type named, and no way to take the change. */
@@ -337,6 +342,16 @@ const CASES: Case[] = [
       file(['alpha'], [named('alpha', A())]),
       file(['alpha'], [part([A(2)], { gtsId: entryIdOf('alpha'), requiredProperties: [], actions: [], domainActions: [] }), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
     ] },
+  { name: 'p5 a type that only a good refresh brought changes in the next answer; its entry stays with another part', verdict: 'refused',
+    files: () => [file([], []), file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], manifest('alpha'), entry('alpha')), part([A(2)])])] },
+  { name: 'p6 the base file carries the theme type with other content: the first load takes it so, and so does the refresh', verdict: 'ok',
+    files: () => { const answer = () => file(['alpha'], [named('alpha', A())], { base: part([changedTheme()]) }); return [answer(), answer()]; } },
+  { name: 'p7 the part that brings the held type, the manifest and the entry names an instance the root keeps, which itself names one the root got later', verdict: 'ok',
+    files: () => [
+      file(['alpha'], [named('alpha', A()), part([NODE], node('one'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('two'), node('one', 'two'))]),
+      file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('three', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
+    ] },
   // q) what a part's own records name: two anonymous instances of one type, the type ids a part declares from both
   //    of its lists, and the type a refusal names when a type of the root's own stands beside a held one.
   { name: 'q1 two parts with different anonymous instances of a type that takes them', verdict: 'ok', loadFailures: [],
@@ -494,6 +509,37 @@ describe('the console and the refresh after a refusal', () => {
       expect(root.version).toBe(versionBefore);
       expect(shown.container.querySelector('[data-widget-extension]')?.shadowRoot?.querySelector('output')?.textContent).toBe('5');
       expect(lines).toEqual([expect.stringContaining('the dashboard definitions cannot be refreshed: ')]);
+    } finally {
+      cleanup();
+      await root.dispose();
+    }
+  });
+
+  it('a dashboard first opened after a refused refresh loads from the definitions read before', async () => {
+    const { root } = await rootOver([file(['alpha'], [named('alpha', A()), part([], own())]), file(['alpha'], [named('alpha', A(2))])]);
+    try {
+      expect((await root.load(MAIN)).ok).toBe(true);
+      expect(await root.refresh()).toEqual({ ok: false, problem: expect.stringMatching(PROBLEM) });
+      expect((await root.load(OWN)).ok).toBe(true);
+    } finally {
+      await root.dispose();
+    }
+  });
+
+  it('the dry run does not register the shown dashboard, its widgets and its cells again', async () => {
+    const { root } = await rootOver([file([], []), file([], [])]);
+    try {
+      const shown = render(<Dashboard root={root} dashboardId={MAIN} theme="light" language="en" onFailure={() => undefined} />);
+      await waitFor(() => expect(shown.container.querySelector('[data-widget-extension]')?.shadowRoot?.querySelector('output')?.textContent).toBe('1'));
+      // The dashboard, the widget, its render, its data and its extension; the answer itself registers no dashboard.
+      const shownIds = root.types.query('gts.*').filter((id) => !id.endsWith('~') && /^gts\.frontx\.(dashboard|mfes\.ext\.extension)\./.test(id));
+      expect(shownIds).toHaveLength(5);
+      const register = vi.spyOn(GtsPlugin.prototype, 'register');
+      expect(await root.refresh()).toEqual({ ok: true });
+      // The stores of the refresh are the ones that are not the root's own.
+      const written = register.mock.calls.filter((_call, n) => register.mock.contexts[n] !== root.types).map(([instance]) => String((instance as Json).id));
+      expect(written).toContain(METRIC_PART.instances[0]!.id);
+      expect(written.filter((id) => shownIds.includes(id))).toEqual([]);
     } finally {
       cleanup();
       await root.dispose();

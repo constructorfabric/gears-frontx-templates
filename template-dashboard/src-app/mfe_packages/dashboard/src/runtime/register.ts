@@ -390,8 +390,8 @@ const partSource = (ids: string[], index: number) => `the widget part ${partName
  * type it extends, its entry, its render type or its data type with that part's line.
  *
  * With `dryRun`, the call is the dry run of a refresh: it registers on a
- * separate store that already holds the definitions the root keeps from served
- * files, writes no console line, and refuses with `refreshProblem` when the
+ * separate store that already holds what the answer can meet in the root's
+ * store, writes no console line, and refuses with `refreshProblem` when the
  * answer would take something away that the root serves.
  */
 export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundleIds: ReadonlySet<string>, sources: TypeSources = new Map(), dryRun?: Serving): FileOutcome {
