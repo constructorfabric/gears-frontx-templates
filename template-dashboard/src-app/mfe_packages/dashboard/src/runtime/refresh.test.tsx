@@ -346,10 +346,11 @@ const CASES: Case[] = [
     files: () => [file([], []), file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], manifest('alpha'), entry('alpha')), part([A(2)])])] },
   { name: 'p6 the base file carries the theme type with other content: the first load takes it so, and so does the refresh', verdict: 'ok',
     files: () => { const answer = () => file(['alpha'], [named('alpha', A())], { base: part([changedTheme()]) }); return [answer(), answer()]; } },
-  { name: 'p7 the part that brings the held type, the manifest and the entry names an instance the root keeps, which itself names one the root got later', verdict: 'ok',
+  { name: 'p7 the part that brings the held type, the manifest and the entry names an instance the last good answer dropped and the root keeps, which itself names one the root got later', verdict: 'ok',
     files: () => [
       file(['alpha'], [named('alpha', A()), part([NODE], node('one'))]),
       file(['alpha'], [named('alpha', A()), part([NODE], node('two'), node('one', 'two'))]),
+      file(['alpha'], [named('alpha', A())]),
       file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('three', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
     ] },
   // q) what a part's own records name: two anonymous instances of one type, the type ids a part declares from both

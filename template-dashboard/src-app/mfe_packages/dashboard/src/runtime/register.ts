@@ -86,7 +86,8 @@ const canonical = (value: unknown) =>
 /**
  * Each type id a served file or part registered first, with the phrase naming that source: the served file or the
  * widget part. The root keeps one for its whole life and passes it to every `registerServedFile` call on its store, so
- * a type keeps its first source over a retry of a failed call and a refresh.
+ * a type keeps its first source over a retry of a failed call and a refresh. The instance ids the files brought stand
+ * beside the type ids (which end in `~`), so the root can tell them from what it writes for a dashboard it shows.
  */
 export type TypeSources = Map<string, string>;
 
@@ -98,7 +99,7 @@ interface Held {
   /** Each manifest and entry id with its canonical content. */
   instances: Map<string, string>;
   dashboards: Map<string, Dashboard>;
-  /** Each type id a served file or part registered first, with the phrase naming that source. */
+  /** Each type id a served file or part registered first, with the phrase naming that source, and the instance ids. */
   sources: TypeSources;
   /** Each type id of this answer that registered with the content the store holds. */
   brought: Set<string>;
@@ -226,7 +227,10 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
         if (!had) held.sources.set(id, source);
       }
     }
-    for (const instance of ordered) types.register(instance);
+    for (const instance of ordered) {
+      types.register(instance);
+      held.sources.set(idOfInstance(instance), source);
+    }
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }

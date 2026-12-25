@@ -90,18 +90,19 @@ const SHOWN = ['gts.frontx.dashboard.', 'gts.frontx.mfes.ext.extension.v1~'];
 
 /**
  * A fresh type store that holds what an answer can meet in the root's store: the bundle, every other type, and every
- * instance but the `SHOWN` ones that are not `served` by the file. The root wrote those, nothing in an answer refers
- * to them, and there is one for each dashboard, widget, render, data and extension it ever showed, so a copy of them
- * would make a refresh slower with every one. An instance may refer to one that the root's store lists after it, so
- * the refused ones are tried again as long as one more registers; one that never does is left out.
+ * instance but the `SHOWN` ones that no file ever brought (`sources`). The root wrote those itself, one for each
+ * dashboard, widget, render, data and extension it ever showed, so a copy of them would make a refresh slower with
+ * every one. An answer cannot refer to them: on a new root, which showed nothing yet, it would fail. An instance may
+ * refer to one that the root's store lists after it, so the refused ones are tried again as long as one more
+ * registers; one that never does is left out.
  */
-function dryStoreOf(root: TypeSystemPlugin, served: Serving['instances']): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
+function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
   const store = new GtsPlugin({ isolated: true });
   const bundleIds = registerBundle(store);
   const ids = root.query('gts.*').filter((id) => !bundleIds.has(id));
   // A type id ends in `~`, an instance id does not; `getSchema` answers the content of both.
   for (const id of ids) if (id.endsWith('~')) store.registerSchema(root.getSchema(id) as Record<string, unknown>);
-  let waiting = ids.filter((id) => !id.endsWith('~') && (served.has(id) || !SHOWN.some((start) => id.startsWith(start))));
+  let waiting = ids.filter((id) => !id.endsWith('~') && (sources.has(id) || !SHOWN.some((start) => id.startsWith(start))));
   for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
     before = waiting.length;
     waiting = waiting.filter((id) => {
@@ -346,7 +347,7 @@ export class DashboardRoot {
    * own and holds no other id back.
    */
   private readonly busy = new Map<string, Promise<void>>();
-  /** The first source of each type the served file brought, kept over every read of the file. */
+  /** The first source of each type the served file brought, and the ids of its instances, kept over every read of the file. */
   private readonly sources: TypeSources = new Map();
   /** What the last good read of the served file serves: the manifests and entries with their canonical content, and the dashboards. */
   private serving: Serving = { dashboards: new Map(), instances: new Map() };
@@ -494,7 +495,7 @@ export class DashboardRoot {
       // of this answer brings is recorded as brought with the served file as its source, and a part left out for
       // it refuses nothing, as for a type an earlier part of the answer brought. The run writes into the copy of
       // the map of sources it gets, and judges by the keys the copy has here: the types held before the refresh.
-      const { store: dryStore, bundleIds: dryBundle } = dryStoreOf(this.types, this.serving.instances);
+      const { store: dryStore, bundleIds: dryBundle } = dryStoreOf(this.types, this.sources);
       const dry = registerServedFile(dryStore, answer, dryBundle, new Map(this.sources), this.serving);
       if (!dry.ok) return this.refreshFailed(dry.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
