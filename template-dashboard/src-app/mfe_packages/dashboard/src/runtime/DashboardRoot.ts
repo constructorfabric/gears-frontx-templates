@@ -64,6 +64,11 @@ class OverlayContainer implements OverlayContainerValue {
  * reason the overlay container's element does: the type store walks and copies the own fields of every value it
  * is given, and the table carries the product's functions, which a walk would reach and a copy would break.
  * The domain hands this same object to each widget, which reads its `table`.
+ *
+ * Every widget bundle of the root gets this one holder, and the checked table under it is made of plain objects:
+ * a bundle that wrote into it, a language key of it or the `table` getter itself would change the words of every
+ * other widget of the root. So the holder, the checked table at every depth and the prototype of this class are
+ * frozen, and the root freezes only its own copy, never the object the product gave.
  */
 class WidgetTextsHolder implements WidgetTextsValue {
   readonly #table: WidgetTextsByLanguage;
@@ -74,6 +79,8 @@ class WidgetTextsHolder implements WidgetTextsValue {
     return this.#table;
   }
 }
+
+Object.freeze(WidgetTextsHolder.prototype);
 
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
@@ -108,7 +115,9 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
       const word = typeof kind === 'object' && kind !== null ? groupOf(key, at, words[name], kind as Record<string, unknown>) : wordOf(key, at, words[name], kind as 'string' | 'function');
       if (word !== undefined) kept[name] = word;
     }
-    return kept;
+    // Frozen at every depth: every bundle of the root reads this one table, and a write into it from one bundle
+    // would change the words of every other widget.
+    return Object.freeze(kept);
   };
   const clean: Record<string, Record<string, unknown>> = {};
   const seen = new Map<string, string>();
@@ -127,7 +136,8 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
     const kept = groupOf(key, '', words, WIDGET_TEXT_KINDS);
     if (kept) clean[key] = kept;
   }
-  return clean;
+  // The table of languages is frozen with its groups: the leaves, the product's own words and functions, are not.
+  return Object.freeze(clean);
 }
 
 /**
@@ -598,7 +608,7 @@ export class DashboardRoot {
   publishWidgetTexts(table: WidgetTextsByLanguage): void {
     if (!this.registry || this.disposed) return;
     try {
-      this.registry.updateSharedProperty(WIDGET_TEXTS_PROPERTY_ID, new WidgetTextsHolder(checkedWidgetTexts(table)));
+      this.registry.updateSharedProperty(WIDGET_TEXTS_PROPERTY_ID, Object.freeze(new WidgetTextsHolder(checkedWidgetTexts(table))));
     } catch (error) {
       console.error(`[dashboard] ${escapeControls(`the widget texts cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
     }

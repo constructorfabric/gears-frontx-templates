@@ -274,6 +274,98 @@ describe('the console lines of a publication', () => {
   }, 15_000);
 });
 
+describe('the holder the domain hands out', () => {
+  /** The catalog grid entry, wrapped so its mount tries four writes into the published holder. */
+  const writingEntryOf = (seen: { holder?: unknown; writes: string[] }) => (): MfeEntryLifecycle => {
+    const real = WIDGET_ENTRIES[`${ENTRY}grid.v1`]();
+    return {
+      mount: (into, bridge: ChildMfeBridge, context) => {
+        const holder = (bridge.getProperty(WIDGET_TEXTS_PROPERTY_ID) as { value?: unknown } | undefined)?.value;
+        seen.holder = holder;
+        if (typeof holder === 'object' && holder !== null) {
+          const box = holder as { table?: unknown };
+          const table = typeof box.table === 'object' && box.table !== null ? (box.table as Record<string, unknown>) : undefined;
+          const german = table && typeof table.de === 'object' && table.de !== null ? (table.de as Record<string, unknown>) : undefined;
+          try {
+            if (german) german.empty = 'gehackt';
+          } catch {
+            seen.writes.push('word');
+          }
+          try {
+            if (table) table.fr = { empty: 'x' };
+          } catch {
+            seen.writes.push('language');
+          }
+          try {
+            (holder as { table?: unknown }).table = {};
+          } catch {
+            seen.writes.push('own table');
+          }
+          try {
+            Object.defineProperty(Object.getPrototypeOf(holder), 'table', { value: { de: { empty: 'gehackt' } } });
+          } catch {
+            seen.writes.push('getter');
+          }
+        }
+        return real.mount(into, bridge, context);
+      },
+      unmount: (into) => real.unmount(into),
+    };
+  };
+
+  it('a bundle that writes into the holder changes nothing for the other widget', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const seen: { holder?: unknown; writes: string[] } = { writes: [] };
+    const root = rootOf(withCells([emptyPie(), gridCell()]), {
+      widgetTexts: { de: GERMAN },
+      entries: { ...WIDGET_ENTRIES, [`${ENTRY}grid.v1`]: writingEntryOf(seen) },
+    });
+    const { rerender } = render(view(root, DEMO_DASHBOARD_ID, 'en'));
+    await waitFor(() => expect(allWords()).toContain('No data to show'), { timeout: 5000 });
+    await waitFor(() => expect(drawn(1)).toBe(true), { timeout: 5000 });
+    // The four writes all met the freeze: a word, a language, an own table on the holder, the getter of its class.
+    expect(seen.writes).toEqual(['word', 'language', 'own table', 'getter']);
+    rerender(view(root, DEMO_DASHBOARD_ID, 'de'));
+    await waitFor(() => expect(allWords()).toContain(GERMAN.empty), { timeout: 5000 });
+    // The pie, which wrote nothing, speaks the product's words in the new language too.
+    expect(allWords()).toContain(GERMAN.empty);
+    expect(allWords()).not.toContain('gehackt');
+    // The checked table is frozen at every depth, the holder and the prototype of its class with it.
+    const holder = seen.holder as { table: Record<string, unknown> };
+    expect(Object.isFrozen(holder)).toBe(true);
+    expect(Object.isFrozen(holder.table)).toBe(true);
+    expect(Object.isFrozen(holder.table.de)).toBe(true);
+    expect(Object.isFrozen((holder.table.de as Record<string, unknown>).grid)).toBe(true);
+    root.dispose();
+  }, 20_000);
+
+  it('the freeze touches the copy alone: the product\'s table, its groups and its functions stay open', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const dataOf = () => 'Data of Runs';
+    const table = { de: { chart: GERMAN.chart, dataOf } };
+    const got: unknown[] = [];
+    const root = rootOf(withCells([untitledPie()]), {
+      widgetTexts: table,
+      entries: { ...WIDGET_ENTRIES, [`${ENTRY}pie_chart.v1`]: readingEntryOf(got) },
+    });
+    render(view(root, DEMO_DASHBOARD_ID, 'de'));
+    await waitFor(() => expect(drawn(0)).toBe(true), { timeout: 5000 });
+    await waitFor(() => expect(allWords()).toContain(GERMAN.chart), { timeout: 5000 });
+    expect(Object.isFrozen(table)).toBe(false);
+    expect(Object.isFrozen(table.de)).toBe(false);
+    expect(Object.isFrozen(dataOf)).toBe(false);
+    // The published copy keeps the product's own function object, unfrozen with the rest of the copy's leaves.
+    const holder = got[0] as { table: Record<string, Record<string, unknown>> };
+    expect(holder.table.de.dataOf).toBe(dataOf);
+    expect(Object.isFrozen(holder.table.de.dataOf)).toBe(false);
+    // The product changes its own table and publishes it again.
+    table.de.chart = 'Tortendiagramm';
+    root.publishWidgetTexts(table);
+    await waitFor(() => expect(allWords()).toContain('Tortendiagramm'), { timeout: 5000 });
+    root.dispose();
+  }, 20_000);
+});
+
 describe('the accessible name of every widget through the root', () => {
   it.each([...NAMED, ...UNNAMED])('%s in a cell and in its larger view', async (type) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
