@@ -12,7 +12,9 @@ import type { WidgetTexts } from '../states';
  * The previous and next buttons of the pager are not in it. Their visible
  * words, "Previous" and "Next", come from the kit's pagination component and
  * cannot be replaced, and their spoken names must hold the visible ones, so
- * both stay the kit's English.
+ * both stay the kit's English. The kit's spinner says "Loading" while a grid
+ * or a data view loads, and the `messages` have no key for it, so that word
+ * stays the kit's English too.
  */
 export function useGridMessages(texts: WidgetTexts): DataGridMessagesOverride {
   return useMemo(

@@ -403,7 +403,8 @@ export interface WidgetTexts {
    * picker, the spoken name of a page button, and the position line with and without the row count, which take the
    * raw numbers so the wording picks its plural form. There are no keys for the previous and next buttons: the
    * visible "Previous" and "Next" of the kit's pager cannot be replaced, and their spoken names must hold the
-   * visible ones, so both stay the kit's English.
+   * visible ones, so both stay the kit's English. The kit's spinner says "Loading" while a grid or a data view
+   * loads, and the kit's `messages` have no key for it, so that word stays the kit's English too.
    */
   pager: {
     name: string;
