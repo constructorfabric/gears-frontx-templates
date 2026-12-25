@@ -276,6 +276,50 @@ describe('the console lines of a publication', () => {
   }, 15_000);
 });
 
+describe('a word that cannot be read', () => {
+  it('names each key once, leaves it out, and still publishes the good words beside it', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A getter of the product's table can throw at each depth: the language, a group, a word.
+    const table = {
+      de: {
+        empty: GERMAN.empty,
+        chart: GERMAN.chart,
+        get feed(): never {
+          throw new Error('the words of the feed are secret');
+        },
+        grid: { get search(): never { throw new Error('the word of the grid is secret'); } },
+      },
+      get fr(): never {
+        throw new Error('the words of the language are secret');
+      },
+    } as never;
+    const root = rootOf(withCells([untitledPie()]), { widgetTexts: table });
+    render(view(root, DEMO_DASHBOARD_ID, 'de'));
+    // The good words reach the widget, the throwing keys are left out: the untitled pie names itself with the chart word.
+    await waitFor(() => expect(allWords()).toContain(GERMAN.chart), { timeout: 5000 });
+    expect(allWords()).not.toContain('secret');
+    expect(errors.mock.calls.map(([line]) => String(line))).toEqual([
+      '[dashboard] the widget text de.feed cannot be read',
+      '[dashboard] the widget text de.grid.search cannot be read',
+      '[dashboard] the widget text fr cannot be read',
+    ]);
+    root.dispose();
+  }, 15_000);
+
+  it('a table whose keys cannot be listed: one fixed line, and the words before it stay', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const root = rootOf(withCells([emptyPie()]), { widgetTexts: { de: GERMAN } });
+    render(view(root, DEMO_DASHBOARD_ID, 'de'));
+    await waitFor(() => expect(allWords()).toContain(GERMAN.empty), { timeout: 5000 });
+    errors.mockClear();
+    const unreadable = new Proxy({}, { ownKeys() { throw new Error('the keys are secret'); } });
+    root.publishWidgetTexts(unreadable as never);
+    expect(errors.mock.calls.map(([line]) => String(line))).toEqual(['[dashboard] the widget texts cannot be published']);
+    expect(allWords()).toContain(GERMAN.empty);
+    root.dispose();
+  }, 15_000);
+});
+
 describe('the holder the domain hands out', () => {
   /** The catalog grid entry, wrapped so its mount tries four writes into the published holder. */
   const writingEntryOf = (seen: { holder?: unknown; writes: string[] }) => (): MfeEntryLifecycle => {
