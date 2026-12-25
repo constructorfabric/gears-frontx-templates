@@ -94,7 +94,12 @@ const SHOWN = ['gts.frontx.dashboard.', 'gts.frontx.mfes.ext.extension.v1~'];
  * dashboard, widget, render, data and extension it ever showed, so a copy of them would make a refresh slower with
  * every one. An answer cannot refer to them: on a new root, which showed nothing yet, it would fail. An instance may
  * refer to one that the root's store lists after it, so the refused ones are tried again as long as one more
- * registers; one that never does is left out.
+ * registers; one that never does is left out. Two instances that refer to each other can stand in the root's store,
+ * because one of them was registered earlier with other content: neither registers first, both would be left out,
+ * and a healthy part of the answer that names one of them would fail in the dry run alone. So each waiting one then
+ * registers once without its references to the other waiting ones (its own id stays), and the tried-again loop runs
+ * once more over the full contents, which a ring registers. One the store refuses is still left out: one whose
+ * reference is a required property, for one.
  */
 function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
   const store = new GtsPlugin({ isolated: true });
@@ -103,16 +108,38 @@ function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsP
   // A type id ends in `~`, an instance id does not; `getSchema` answers the content of both.
   for (const id of ids) if (id.endsWith('~')) store.registerSchema(root.getSchema(id) as Record<string, unknown>);
   let waiting = ids.filter((id) => !id.endsWith('~') && (sources.has(id) || !SHOWN.some((start) => id.startsWith(start))));
-  for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
-    before = waiting.length;
-    waiting = waiting.filter((id) => {
+  const retry = () => {
+    for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
+      before = waiting.length;
+      waiting = waiting.filter((id) => {
+        try {
+          store.register(root.getSchema(id));
+          return false;
+        } catch {
+          return true;
+        }
+      });
+    }
+  };
+  retry();
+  if (waiting.length > 0) {
+    // A copy of the instance whose properties and list items that name another waiting instance are taken away, at
+    // any depth; its own id stays.
+    const waitingIds = new Set(waiting);
+    const loose = (value: unknown, id: string): unknown => {
+      const kept = (one: unknown) => typeof one !== 'string' || one === id || !waitingIds.has(one);
+      if (Array.isArray(value)) return value.filter(kept).map((one) => loose(one, id));
+      if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([, one]) => kept(one)).map(([key, one]) => [key, loose(one, id)]));
+      return value;
+    };
+    for (const id of waiting) {
       try {
-        store.register(root.getSchema(id));
-        return false;
+        store.register(loose(root.getSchema(id), id));
       } catch {
-        return true;
+        // Still left out, as one whose reference is a required property is.
       }
-    });
+    }
+    retry();
   }
   return { store, bundleIds };
 }
