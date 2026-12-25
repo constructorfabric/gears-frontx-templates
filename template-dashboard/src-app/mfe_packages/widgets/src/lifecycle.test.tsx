@@ -610,6 +610,157 @@ describe('kit overlays with a host overlay container', () => {
   });
 });
 
+describe('the sheets the overlay layer copies from the widget root', () => {
+  const HIDE = ':host { opacity: 0 !important; pointer-events: none !important; }';
+  const REVEAL = ':host { transition: none !important; }';
+
+  /** A page element for the layer, and a widget mount point, both removed when the test ends. */
+  function sheetPoint() {
+    const outside = document.body.appendChild(document.createElement('div'));
+    const point = mountPoint();
+    onTestFinished(() => {
+      outside.remove();
+      point.host.remove();
+    });
+    return { outside, shadow: point.shadow };
+  }
+
+  /** A mounted widget whose root holds a stylesheet link and the loader's temporary hiding style. */
+  async function mountedSheets(properties: Record<string, unknown> = {}) {
+    const { outside, shadow } = sheetPoint();
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/widgets/one.css', id: 'widget-sheet' });
+    const hiding = Object.assign(document.createElement('style'), { id: 'loader-style', textContent: HIDE });
+    shadow.append(link, hiding);
+    const lifecycle = createWidgetLifecycle((payload) => <output>{String((payload.render as { text?: string }).text ?? '')}</output>);
+    const { child, send, change } = bridge({ [OVERLAY_CONTAINER_PROPERTY_ID]: holding(outside), ...properties });
+    await act(async () => lifecycle.mount(shadow, child));
+    await send({ render: { text: 'drawn' } });
+    return { outside, shadow, link, hiding, lifecycle, change };
+  }
+
+  const layerOf = (outside: HTMLElement) => outside.firstElementChild!.shadowRoot!;
+  const copiesOf = (layer: ShadowRoot) => Array.from(layer.children).filter((child): child is Element => child.matches('style, link[rel="stylesheet"]'));
+  const label = (sheet: Element) => (sheet.hasAttribute('data-kit-tokens') ? 'tokens' : sheet.id || sheet.getAttribute('href') || '');
+  /** Lets the change of the root reach the layer: the observer reads it in a microtask. */
+  const settle = (mutate: () => void) => act(async () => {
+    mutate();
+    await new Promise((done) => setTimeout(done, 0));
+  });
+
+  it('copies the hiding style at the first draw, drops that copy when the style is taken out of the root, and keeps the copy of an unchanged link', async () => {
+    const { outside, shadow, link, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    expect(layer.querySelector('#loader-style')?.textContent).toBe(HIDE);
+    const linkCopy = layer.querySelector('link#widget-sheet')!;
+    expect(linkCopy).toBeTruthy();
+    await settle(() => hiding.remove());
+    expect(layer.querySelector('#loader-style')).toBeNull();
+    expect(layer.querySelector('link#widget-sheet')).toBe(linkCopy);
+    expect(shadow.contains(link)).toBe(true);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('keeps nothing of the hiding style when its text changes and it is taken out in one task', async () => {
+    const { outside, shadow, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    expect(layer.querySelector('#loader-style')).not.toBeNull();
+    await settle(() => {
+      hiding.textContent = REVEAL;
+      hiding.remove();
+    });
+    const kept = copiesOf(layer).map((sheet) => `${sheet.tagName} ${label(sheet)}: ${sheet.getAttribute('href') ?? sheet.textContent}`).join(' | ');
+    expect(kept).not.toContain('opacity');
+    expect(kept).not.toContain('transition: none');
+    expect(layer.querySelector('#loader-style')).toBeNull();
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  // The loader ends its wait the same way whether a link fires `error` or its bound passes: the failure is
+  // swallowed and the gate is revealed and removed, and the injected links are not touched
+  // (@gears-frontx/mfes, MfeHandlerMF.js: the gate timer rejects with the collected failure, the link
+  // `error` listener settles the link with its URL, executeOptional swallows the rejection, and the mount
+  // wrapper reveals the gate on the settled wait either way; removeInjectedStylesheets runs on a throw of
+  // the mount or on unmount only). The root sees one change for both, so one test covers both.
+  it('shows the same layer when the loader gives up on a sheet, by its bound or by the error of the link: the hiding copy goes, the failed link keeps its copy', async () => {
+    const { outside, shadow, link, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    const linkCopy = layer.querySelector('link#widget-sheet')!;
+    await settle(() => {
+      hiding.textContent = REVEAL;
+      hiding.remove();
+      link.dispatchEvent(new Event('error'));
+    });
+    expect(layer.querySelector('#loader-style')).toBeNull();
+    expect(layer.querySelector('link#widget-sheet')).toBe(linkCopy);
+    expect(shadow.contains(link)).toBe(true);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('puts the copy of a style added later, first, in the middle and last at its place in the order, and does not move the copies of the others', async () => {
+    const { outside, shadow, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    const [tokensCopy, linkCopy, hidingCopy] = copiesOf(layer);
+    const order = () => copiesOf(layer).map(label);
+    expect(order()).toEqual(['tokens', 'widget-sheet', 'loader-style']);
+    const first = Object.assign(document.createElement('style'), { id: 'added-first', textContent: '.first { color: red; }' });
+    const middle = Object.assign(document.createElement('style'), { id: 'added-middle', textContent: '.middle { color: green; }' });
+    const last = Object.assign(document.createElement('style'), { id: 'added-last', textContent: '.last { color: blue; }' });
+    await settle(() => shadow.prepend(first));
+    expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'loader-style']);
+    await settle(() => shadow.insertBefore(middle, hiding));
+    expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'added-middle', 'loader-style']);
+    await settle(() => shadow.append(last));
+    expect(order()).toEqual(['added-first', 'tokens', 'widget-sheet', 'added-middle', 'loader-style', 'added-last']);
+    // The copies of the others are the same nodes.
+    const copies = copiesOf(layer);
+    expect(copies[1]).toBe(tokensCopy);
+    expect(copies[2]).toBe(linkCopy);
+    expect(copies[4]).toBe(hidingCopy);
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('copies anew the text of a style and the href of a link that change, in the place of the old copy, and keeps every other copy', async () => {
+    const { outside, shadow, link, hiding, lifecycle } = await mountedSheets();
+    const layer = layerOf(outside);
+    const [tokensCopy, linkCopy, hidingCopy] = copiesOf(layer);
+    await settle(() => {
+      hiding.textContent = '.x { color: green; }';
+      link.href = '/widgets/two.css';
+    });
+    const copies = copiesOf(layer);
+    expect(copies.map(label)).toEqual(['tokens', 'widget-sheet', 'loader-style']);
+    expect(copies[0]).toBe(tokensCopy);
+    expect(layer.querySelector('link#widget-sheet')).not.toBe(linkCopy);
+    expect(layer.querySelector('link#widget-sheet')?.getAttribute('href')).toBe('/widgets/two.css');
+    expect(layer.querySelector('style#loader-style')).not.toBe(hidingCopy);
+    expect(layer.querySelector('style#loader-style')?.textContent).toBe('.x { color: green; }');
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('keeps one layer across an unmount, another container and a second mount without an unmount, and a sheet change after a layer is gone touches no old layer', async () => {
+    const { outside, hiding, lifecycle, change } = await mountedSheets();
+    const oldLayer = layerOf(outside);
+    const oldHidingCopy = oldLayer.querySelector('#loader-style');
+    const next = sheetPoint();
+    await change(OVERLAY_CONTAINER_PROPERTY_ID, holding(next.outside));
+    expect(outside.childElementCount).toBe(0);
+    expect(next.outside.childElementCount).toBe(1);
+    expect(layerOf(next.outside)).not.toBe(oldLayer);
+    // The old layer is out of the page, and a change of the sheets in the root does not touch it.
+    await settle(() => hiding.remove());
+    expect(oldLayer.querySelector('#loader-style')).toBe(oldHidingCopy);
+    expect(layerOf(next.outside).querySelector('#loader-style')).toBeNull();
+    // A second mount with no unmount between: the layer of the earlier mount goes with its root.
+    const previous = layerOf(next.outside);
+    const again = sheetPoint();
+    await act(async () => lifecycle.mount(again.shadow, bridge({ [OVERLAY_CONTAINER_PROPERTY_ID]: holding(next.outside) }).child));
+    expect(next.outside.childElementCount).toBe(1);
+    expect(layerOf(next.outside)).not.toBe(previous);
+    await act(async () => lifecycle.unmount(again.shadow));
+    expect(next.outside.childElementCount).toBe(0);
+  });
+});
+
 describe('the texts the lifecycle hands the widget', () => {
   /** A widget with words of its own by language, as a custom widget resolves them, and a count of its mounts. */
   function OwnWords({ locale }: { locale: string }) {
