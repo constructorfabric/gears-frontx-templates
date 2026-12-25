@@ -1213,6 +1213,23 @@ describe('pie_chart', () => {
     expect(await within(region).findByText('South', { selector: '[aria-current="true"]' })).toBeTruthy();
   });
 
+  it('gives the data view the words of the texts, when the data button is pressed', async () => {
+    const user = userEvent.setup();
+    const german: WidgetTexts = {
+      ...DEFAULT_WIDGET_TEXTS,
+      showData: 'Daten zeigen',
+      dataOf: (title) => `Daten von ${title}`,
+      columns: { ...DEFAULT_WIDGET_TEXTS.columns, label: 'Name', value: 'Wert' },
+      grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting: (column) => `Sortierung von '${column}' aendern` },
+    };
+    render(<PieChart payload={{ render: { drill_down: true }, data: { slices: [{ label: 'Offen', value: 3 }, { label: 'Bestanden', value: 1 }] } }} locale="de" texts={german} label="Verteilung" />);
+    await user.click(screen.getByRole('button', { name: 'Daten zeigen' }));
+    const region = await screen.findByRole('region', { name: 'Daten von Verteilung' });
+    // The sort buttons carry the sentence the texts give, in the German words: the data view is drawn with the same texts.
+    expect(within(region).getByRole('button', { name: "Sortierung von 'Wert' aendern" })).toBeTruthy();
+    expect(within(region).getByRole('button', { name: "Sortierung von 'Name' aendern" })).toBeTruthy();
+  });
+
   // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the slice hands its pick to the host.
   it('sends one pick of the clicked slice to the host, and draws no data view of its own', async () => {
     const user = userEvent.setup();

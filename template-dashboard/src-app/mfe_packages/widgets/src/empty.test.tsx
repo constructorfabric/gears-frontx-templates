@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { MetricCard } from './cards/MetricCard';
 import type { WidgetRenderer } from './lifecycle';
-import { ACTIVITY_FEED_SAMPLE, PROGRESS_LIST_CARD_SAMPLE, RANKED_LIST_CARD_SAMPLE } from './samples';
+import { EMPTY } from './spoken';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
 
 /*
@@ -21,24 +21,6 @@ const dataWidgetBundles = Object.entries(sources)
   .filter(([, source]) => (source.schemas ?? []).some((type) => String(type.$id).startsWith(`${DATA_WIDGET}`) && type.allOf?.some((part) => part.$ref === DATA_WIDGET)))
   .map(([file]) => bundleOf(file))
   .sort();
-
-/** One payload per data widget bundle whose data meets the widget's empty condition. */
-const EMPTY: Record<string, { render: object; data: object }> = {
-  metric_card: { render: {}, data: { value: null } },
-  summary_card: { render: {}, data: { rows: [] } },
-  ranked_list_card: { render: RANKED_LIST_CARD_SAMPLE.render, data: { rows: [] } },
-  progress_list_card: { render: PROGRESS_LIST_CARD_SAMPLE.render, data: { rows: [] } },
-  radial_progress: { render: {}, data: { current: null, target: 10 } },
-  grid: { render: { columns: [{ key: 'name', title: 'Name' }] }, data: { rows: [] } },
-  cartesian_chart: { render: {}, data: { series: [] } },
-  pie_chart: { render: {}, data: { slices: [] } },
-  radar_chart: { render: {}, data: { points: ['Mon', 'Tue', 'Wed'].map((axis) => ({ axis, series: null, value: null })) } },
-  treemap_chart: { render: {}, data: { items: [{ label: 'a', value: 0, group: null }] } },
-  waterfall_chart: { render: {}, data: { steps: [{ label: 'a', value: null }, { label: 'b', value: null }] } },
-  activity_feed: { render: ACTIVITY_FEED_SAMPLE.render, data: { items: [] } },
-  funnel_chart: { render: {}, data: { stages: [{ label: 'a', value: null }] } },
-  heatmap: { render: {}, data: { rows: [] } },
-};
 
 const drawOf = (bundle: string) => renderers[`../bundles/${bundle}/lifecycle.tsx`];
 const TEXT = 'Nothing for this period yet.';

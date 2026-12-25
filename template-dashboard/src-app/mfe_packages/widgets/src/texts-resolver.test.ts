@@ -177,18 +177,19 @@ describe('a word that does not serve', () => {
     const boom = () => {
       throw new Error('no');
     };
-    const texts = resolveTexts('de', { de: { dataOf: boom }, en: { dataOf: (title: string) => `Data of ${title}` } }, DEFAULT_WIDGET_TEXTS);
-    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    // The product's en words carry a text of their own, so the fall goes to them and not to the built-in English.
+    const texts = resolveTexts('de', { de: { dataOf: boom }, en: { dataOf: (title: string) => `EN ${title}` } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('EN Laeufe');
     const only = resolveTexts('de', { de: { dataOf: boom } }, DEFAULT_WIDGET_TEXTS);
     expect(only.dataOf('Laeufe')).toBe('Data of Laeufe');
     expect(only.empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
   });
 
   it('falls to the next table when a function answers with no string or an empty one', () => {
-    const texts = resolveTexts('de', { de: { dataOf: () => undefined as never }, en: { dataOf: (title: string) => `Data of ${title}` } }, DEFAULT_WIDGET_TEXTS);
-    expect(texts.dataOf('Laeufe')).toBe('Data of Laeufe');
+    const texts = resolveTexts('de', { de: { dataOf: () => undefined as never }, en: { dataOf: (title: string) => `EN ${title}` } }, DEFAULT_WIDGET_TEXTS);
+    expect(texts.dataOf('Laeufe')).toBe('EN Laeufe');
     for (const nothing of ['', '   ', 42, null]) {
-      const perCall = resolveTexts('fr', { de: { dataOf: () => nothing as never } }, DEFAULT_WIDGET_TEXTS);
+      const perCall = resolveTexts('de', { de: { dataOf: () => nothing as never } }, DEFAULT_WIDGET_TEXTS);
       expect(perCall.dataOf('Laeufe')).toBe(`Data of Laeufe`);
     }
   });
@@ -220,9 +221,8 @@ describe('the rule for metric.points', () => {
     expect(texts.metric.pointsSpoken('2')).toBe('2 PP');
   });
 
-  it('mixes keys across tables: de gives points, the built-in English still speaks its own form', () => {
+  it('mixes keys across tables: de names points, and the built-in English keeps the keys it does not name', () => {
     const texts = resolveTexts('de', { de: { metric: { points } } }, DEFAULT_WIDGET_TEXTS);
-    expect(texts.metric.pointsSpoken('2')).toBe('2 PP');
     expect(texts.metric.reference).toBe(DEFAULT_WIDGET_TEXTS.metric.reference);
   });
 
