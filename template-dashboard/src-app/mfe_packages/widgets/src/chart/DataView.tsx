@@ -167,13 +167,9 @@ export function DataView({
     });
   }, [root]);
   const sortedIndex = order ? ids.indexOf(order.column) : -1;
-  const sortedLabel = sortedIndex >= 0 ? headings[sortedIndex] : undefined;
-  // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
-  const sortedName = sortedLabel === undefined ? undefined : texts.grid.changeSorting(sortedLabel);
-  // Two headings may give their sort buttons one sentence, though they differ: the header is found by the sentence,
-  // so the columns before the sorted one count by the sentence they get.
-  const occurrence = sortedName === undefined ? 0 : headings.slice(0, Math.max(sortedIndex, 0)).filter((title) => texts.grid.changeSorting(title) === sortedName).length;
-  useAriaSort(root, sortedName, order?.direction, occurrence);
+  // The kit names every header cell with its column id, so the header is found by the id and no header is counted
+  // by name or by place.
+  useAriaSort(root, sortedIndex >= 0 ? ids[sortedIndex] : undefined, order?.direction);
   // The kit's words, from the same texts: their identity holds while the texts object does.
   const messages = useGridMessages(texts);
   return (

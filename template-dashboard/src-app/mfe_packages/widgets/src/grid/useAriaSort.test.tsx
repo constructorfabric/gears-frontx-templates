@@ -4,23 +4,50 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { useAriaSort } from './useAriaSort';
 
-// A caller whose header sentence is its own, not the one this repo gives the kit grid: the hook
-// matches the name it is handed and builds no sentence.
-const nameOf = (label: string) => `Sortiere nach ${label}`;
-
-function Table({ labels, sorted, direction, occurrence = 0 }: { labels: string[]; sorted?: string; direction?: 'asc' | 'desc'; occurrence?: number }) {
+function Table({ sorted, direction }: { sorted?: string; direction?: 'asc' | 'desc' }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  useAriaSort(root, sorted, direction, occurrence);
+  useAriaSort(root, sorted, direction);
   return (
     <div ref={setRoot}>
       <table>
         <thead>
           <tr>
-            {labels.map((label, index) => (
-              <th key={index}>
-                <button aria-label={nameOf(label)}>{label}</button>
-              </th>
-            ))}
+            <th data-column-id="col_0">
+              <button aria-label="Sortiere nach 0">0</button>
+            </th>
+            <th data-column-id="col_1">
+              <button aria-label="Sortiere nach 1">1</button>
+            </th>
+            <th data-column-id="col_2">still</th>
+          </tr>
+        </thead>
+      </table>
+    </div>
+  );
+}
+
+function GroupedTable({ sorted, direction }: { sorted?: string; direction?: 'asc' | 'desc' }) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  useAriaSort(root, sorted, direction);
+  // The kit draws the members of a group into a second header row, so the page does not draw the headers in
+  // column order: the header of the first column stands third.
+  return (
+    <div ref={setRoot}>
+      <table>
+        <thead>
+          <tr>
+            <th>group</th>
+            <th data-column-id="col_2">
+              <button aria-label="Sortiere nach 2">2</button>
+            </th>
+          </tr>
+          <tr>
+            <th data-column-id="col_0">
+              <button aria-label="Sortiere nach 0">0</button>
+            </th>
+            <th data-column-id="col_1">
+              <button aria-label="Sortiere nach 1">1</button>
+            </th>
           </tr>
         </thead>
       </table>
@@ -31,20 +58,17 @@ function Table({ labels, sorted, direction, occurrence = 0 }: { labels: string[]
 const sorts = () => [...document.querySelectorAll('th')].map((header) => header.getAttribute('aria-sort'));
 
 describe('useAriaSort', () => {
-  it('marks the header the given name belongs to ascending and the others none', async () => {
-    const { rerender } = render(<Table labels={['Tag', 'Wert']} sorted={nameOf('Wert')} direction="asc" />);
-    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'ascending']));
-    rerender(<Table labels={['Tag', 'Wert']} sorted={nameOf('Wert')} direction="desc" />);
-    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'descending']));
-    rerender(<Table labels={['Tag', 'Wert']} sorted={undefined} direction="asc" />);
-    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'none']));
+  it('marks the header the given column id names ascending and the others none', async () => {
+    const { rerender } = render(<Table sorted="col_1" direction="asc" />);
+    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'ascending', null]));
+    rerender(<Table sorted="col_1" direction="desc" />);
+    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'descending', null]));
+    rerender(<Table sorted={undefined} direction="asc" />);
+    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'none', null]));
   });
 
-  it('picks the occurrence-th of two headers that share their name', async () => {
-    const props = { labels: ['x', 'x', 'y'], sorted: nameOf('x'), direction: 'asc' as const };
-    const { rerender } = render(<Table {...props} />);
-    await vi.waitFor(() => expect(sorts()).toEqual(['ascending', 'none', 'none']));
-    rerender(<Table {...props} occurrence={1} />);
-    await vi.waitFor(() => expect(sorts()).toEqual(['none', 'ascending', 'none']));
+  it('marks the header by its id, not by its place among the drawn rows', async () => {
+    render(<GroupedTable sorted="col_0" direction="asc" />);
+    await vi.waitFor(() => expect(sorts()).toEqual([null, 'none', 'ascending', 'none']));
   });
 });

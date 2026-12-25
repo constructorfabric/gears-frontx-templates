@@ -278,17 +278,14 @@ export const kitScopeOf = (theme: string | undefined): 'light' | 'dark' => (them
  * ""); Intl rejects it with a RangeError, so it falls back to `en`.
  */
 export function intlLocaleOf(locale: string | undefined): string {
-  try {
-    return Intl.getCanonicalLocales(locale ?? 'en')[0] ?? 'en';
-  } catch {
-    return 'en';
-  }
+  return languageTagOf(locale ?? 'en') ?? 'en';
 }
 
 /**
  * A language tag as Intl reads it, or undefined for anything else (`pt_BR`, an empty string, a key of a words
- * table that is no tag): the resolver reads both the language and the table keys through it, so a key answers
- * the language it is asked for by, or it is skipped.
+ * table that is no tag): the resolver and the root read the keys of a words table through it, so a key answers
+ * the language it is asked for by, or it is skipped; the language itself goes through `intlLocaleOf`, which
+ * falls back to `en`.
  */
 export function languageTagOf(key: string): string | undefined {
   try {
