@@ -1,3 +1,8 @@
+// The type check runs without the node types, so the two imports of the test's own garbage collection carry their errors.
+// @ts-expect-error node:v8 has no type declarations here
+import v8 from 'node:v8';
+// @ts-expect-error node:vm has no type declarations here
+import vm from 'node:vm';
 import { act, fireEvent } from '@testing-library/react';
 import type { ActionHandler, ChildMfeBridge } from '@gears-frontx/mfes';
 import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGET_TEXTS_PROPERTY_ID, WIDGETS_DOMAIN_ID } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -15,6 +20,10 @@ import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
 vi.mock('@gears-frontx/ui-kit/theme.css?inline', () => ({
   default: ':root { --kit-fixture-surface: white; } :root[data-theme="dark"] { --kit-fixture-surface: black; } @media (prefers-color-scheme: dark) { :root:not([data-theme=\'light\']) { --kit-fixture-surface: black; } }',
 }));
+
+// A garbage collection for the test that holds none of the product's table back: exposed on a fresh context.
+v8.setFlagsFromString('--expose_gc');
+const gc = vm.runInNewContext('gc') as () => void;
 
 function mountPoint() {
   const host = document.createElement('div');
@@ -867,6 +876,53 @@ describe('the texts the lifecycle hands the widget', () => {
     expect(shadow.querySelector('output')?.textContent).toBe('No data to show');
     expect(shadow.querySelector('[lang]')?.getAttribute('lang')).toBe('fr');
     await act(async () => lifecycle.unmount(shadow));
+  });
+});
+
+describe('the words after the unmount', () => {
+  it('reads the table of the bridge again on a mount after the unmount', async () => {
+    const lifecycle = createWidgetLifecycle((_payload, { texts }) => <output>{texts.empty}</output>);
+    const { shadow } = mountPoint();
+    const first = bridge({ [LANGUAGE_PROPERTY_ID]: 'de', [WIDGET_TEXTS_PROPERTY_ID]: { table: { de: { empty: 'Erste Worte' } } } });
+    await act(async () => lifecycle.mount(shadow, first.child));
+    await first.send({ render: {} });
+    expect(shadow.querySelector('output')?.textContent).toBe('Erste Worte');
+    await act(async () => lifecycle.unmount(shadow));
+    const second = bridge({ [LANGUAGE_PROPERTY_ID]: 'de', [WIDGET_TEXTS_PROPERTY_ID]: { table: { de: { empty: 'Zweite Worte' } } } });
+    await act(async () => lifecycle.mount(shadow, second.child));
+    await second.send({ render: {} });
+    expect(shadow.querySelector('output')?.textContent).toBe('Zweite Worte');
+    await act(async () => lifecycle.unmount(shadow));
+  });
+
+  it('keeps none of the product tables after their unmounts', async () => {
+    const kept: ReturnType<typeof createWidgetLifecycle>[] = [];
+    const refs: WeakRef<object>[] = [];
+    const hosts: HTMLElement[] = [];
+    const round = async () => {
+      // A fresh table per round, kept only by what the lifecycle keeps: the local is dropped, and with it the
+      // bridge's record of the holder, which in the product the host owns.
+      let table: object = { de: { empty: 'Keine Daten vorhanden' } };
+      refs.push(new WeakRef(table));
+      const lifecycle = createWidgetLifecycle(() => null);
+      const properties: Record<string, unknown> = { [LANGUAGE_PROPERTY_ID]: 'de', [WIDGET_TEXTS_PROPERTY_ID]: { table } };
+      const { child } = bridge(properties);
+      const host = document.body.appendChild(document.createElement('div'));
+      hosts.push(host);
+      await act(async () => lifecycle.mount(host.attachShadow({ mode: 'open' }), child));
+      delete properties[WIDGET_TEXTS_PROPERTY_ID];
+      await act(async () => lifecycle.unmount(host.shadowRoot!));
+      // The lifecycle lives for the page's life: it is kept, as the FrontX MF handler keeps one per extension id.
+      kept.push(lifecycle);
+      table = {};
+    };
+    for (let at = 0; at < 20; at += 1) await round();
+    for (const host of hosts) host.remove();
+    for (let at = 0; at < 10; at += 1) {
+      gc();
+      await new Promise((done) => setTimeout(done, 0));
+    }
+    expect(refs.map((ref) => ref.deref())).toEqual(Array.from({ length: refs.length }, () => undefined));
   });
 });
 

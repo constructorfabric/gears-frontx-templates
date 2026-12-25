@@ -374,8 +374,11 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       unsubscribe = [];
       root?.unmount();
       root = undefined;
-      // The lifecycle lives for the page's life: it keeps no host element after the widget leaves.
+      // The lifecycle lives for the page's life: it keeps no host element and none of the product's words after
+      // the widget leaves. Both stores are emptied after the root is gone, so the widget is never drawn once more,
+      // in the built-in English or otherwise, and a later mount reads the bridge's values again.
       overlayContainer.set(null);
+      widgetTexts.set({});
     },
   };
 }
