@@ -51,8 +51,9 @@ export interface WidgetContext {
    * The element kit overlays (Dialog, Tooltip, Select, Popover, DropdownMenu)
    * open in, carrying the kit theme scope and the language. Without a host
    * overlay container it sits inside this widget's shadow root; with one, in a
-   * shadow root of its own inside the host's element, which holds copies of the
-   * widget's stylesheets. Either way the overlay keeps the widget's styles.
+   * shadow root of its own inside the host's element, whose sheets follow this
+   * widget's own while the widget is mounted. Either way the overlay keeps the
+   * widget's styles.
    */
   container: HTMLElement | null;
   /**
@@ -156,11 +157,18 @@ const tableOf = (value: unknown): WidgetTextsByLanguage => {
   }
 };
 
+/** The direct children of the widget root whose copy the overlay layer keeps: its stylesheets. */
+const OVERLAY_SHEET_SELECTOR = 'style, link[rel="stylesheet"]';
+
 /**
  * A shadow root inside the host's overlay container for this widget's overlays, or null without a container. It
- * holds copies of the stylesheets of the widget's own shadow root (the kit tokens, the kit component CSS and the
- * widget CSS the bundle brings), so an overlay drawn there is styled as inside the widget, and the page's styles stay
- * out. It is removed when the widget unmounts or the host names another container.
+ * copies the stylesheets of the widget's own shadow root (the kit tokens, the kit component CSS and the widget CSS
+ * the bundle brings), so an overlay drawn there is styled as inside the widget, and the page's styles stay out.
+ * The copies follow the widget's own sheets while the widget is mounted: a sheet that arrives or leaves takes its
+ * copy with it, and a sheet whose text or attributes change gets a new copy, so no copy outlives its original. What
+ * is not followed, as before: the list of `adoptedStyleSheets`, which is taken once, and the rules a sheet adds
+ * with `insertRule` after it is copied. The layer is removed when the widget unmounts or the host names another
+ * container.
  */
 function useOverlayRoot(outside: HTMLElement | null, styled: Element | ShadowRoot): ShadowRoot | null {
   const [overlayRoot, setOverlayRoot] = useState<ShadowRoot | null>(null);
@@ -170,11 +178,50 @@ function useOverlayRoot(outside: HTMLElement | null, styled: Element | ShadowRoo
     const host = outside.ownerDocument.createElement('div');
     host.dataset.widgetOverlays = '';
     const shadow = host.attachShadow({ mode: 'open' });
-    for (const sheet of Array.from(styled.children)) if (sheet.matches('style, link[rel="stylesheet"]')) shadow.append(sheet.cloneNode(true));
     if ('adoptedStyleSheets' in styled) shadow.adoptedStyleSheets = [...styled.adoptedStyleSheets];
+    // The layer's copy of each sheet, by that sheet.
+    const copies = new Map<Element, Element>();
+    // Brings the copies to the sheets the root holds now. The state is read from the root, not from the records one
+    // by one: a sheet can change and leave in one task, and then the records and the state differ. The copy of an
+    // unchanged original stays the same node and is not moved: inserting a link again loads it again, and an open
+    // overlay would lose its styles until it does.
+    const reconcile = () => {
+      const sheets = Array.from(styled.children).filter((child) => child.matches(OVERLAY_SHEET_SELECTOR));
+      for (const [sheet, copy] of copies) {
+        if (sheets.includes(sheet)) continue;
+        copy.remove();
+        copies.delete(sheet);
+      }
+      // From the last to the first, so each new copy goes right before the copy of the sheet that follows it.
+      let next: Element | null = null;
+      for (const sheet of sheets.reverse()) {
+        const held = copies.get(sheet);
+        if (held?.isEqualNode(sheet)) {
+          next = held;
+          continue;
+        }
+        const copy = sheet.cloneNode(true) as Element;
+        if (held) held.replaceWith(copy);
+        else shadow.insertBefore(copy, next);
+        copies.set(sheet, copy);
+        observer.observe(sheet, { attributes: true, childList: true, characterData: true, subtree: true });
+        next = copy;
+      }
+    };
+    // One observer for the mount: it watches the direct children of the root, so it sees a sheet that arrives or
+    // leaves, and each sheet itself, so it sees its attributes and its text change. Drawing the widget touches
+    // neither, so it does not wake it.
+    const observer = new MutationObserver(reconcile);
+    // The first copies and the start of the watching are one synchronous block, and both before the layer is
+    // attached, so no change of the root can fall between them.
+    reconcile();
+    observer.observe(styled, { childList: true });
     outside.append(host);
     setOverlayRoot(shadow);
-    return () => host.remove();
+    return () => {
+      observer.disconnect();
+      host.remove();
+    };
   }, [outside, styled]);
   return overlayRoot;
 }
