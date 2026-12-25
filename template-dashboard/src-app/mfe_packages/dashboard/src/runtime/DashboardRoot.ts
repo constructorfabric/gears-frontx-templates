@@ -85,23 +85,23 @@ Object.freeze(WidgetTextsHolder.prototype);
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
 
-/** What the root writes into its store for the dashboards it loads and the cells it draws, by the start of the id. */
+/** How the ids start under which the root writes the dashboards it loads and the cells it draws into its store. */
 const SHOWN = ['gts.frontx.dashboard.', 'gts.frontx.mfes.ext.extension.v1~'];
 
 /**
  * A fresh type store that holds what an answer can meet in the root's store: the bundle, every other type, and every
- * instance but the `SHOWN` ones. Nothing in an answer refers to those, and the root keeps one for each dashboard,
- * widget, render, data and extension it ever showed, so a copy of them would make a refresh slower with every one. An
- * instance may refer to one that the root's store lists after it, so the refused ones are tried again as long as one
- * more registers; one that never does is left out.
+ * instance but the `SHOWN` ones that are not `served` by the file. The root wrote those, nothing in an answer refers
+ * to them, and there is one for each dashboard, widget, render, data and extension it ever showed, so a copy of them
+ * would make a refresh slower with every one. An instance may refer to one that the root's store lists after it, so
+ * the refused ones are tried again as long as one more registers; one that never does is left out.
  */
-function dryStoreOf(root: TypeSystemPlugin): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
+function dryStoreOf(root: TypeSystemPlugin, served: Serving['instances']): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
   const store = new GtsPlugin({ isolated: true });
   const bundleIds = registerBundle(store);
   const ids = root.query('gts.*').filter((id) => !bundleIds.has(id));
   // A type id ends in `~`, an instance id does not; `getSchema` answers the content of both.
   for (const id of ids) if (id.endsWith('~')) store.registerSchema(root.getSchema(id) as Record<string, unknown>);
-  let waiting = ids.filter((id) => !id.endsWith('~') && !SHOWN.some((start) => id.startsWith(start)));
+  let waiting = ids.filter((id) => !id.endsWith('~') && (served.has(id) || !SHOWN.some((start) => id.startsWith(start))));
   for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
     before = waiting.length;
     waiting = waiting.filter((id) => {
@@ -494,7 +494,7 @@ export class DashboardRoot {
       // of this answer brings is recorded as brought with the served file as its source, and a part left out for
       // it refuses nothing, as for a type an earlier part of the answer brought. The run writes into the copy of
       // the map of sources it gets, and judges by the keys the copy has here: the types held before the refresh.
-      const { store: dryStore, bundleIds: dryBundle } = dryStoreOf(this.types);
+      const { store: dryStore, bundleIds: dryBundle } = dryStoreOf(this.types, this.serving.instances);
       const dry = registerServedFile(dryStore, answer, dryBundle, new Map(this.sources), this.serving);
       if (!dry.ok) return this.refreshFailed(dry.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
