@@ -14,7 +14,7 @@ import { uuidv5, type Role } from './ids';
  * reference fails:
  *
  * 1. the bundle: its schemas, and the theme and language property types where the store has none;
- * 2. the served file: its types, then its manifests and entries; a rejection fails every dashboard in the file;
+ * 2. the served file: its type definitions, then its manifests and entries; a rejection fails every dashboard in the file;
  *    a file served in parts registers the base file so, then each widget part on its own, in order: a rejected
  *    part is left out with one console line, its dashboards are dropped, and the manifest and entry ids it failed
  *    to bring, with the type ids it declared and did not register, are recorded as rejected;
@@ -95,6 +95,20 @@ interface Held {
 const idOfInstance = (instance: Record<string, unknown>) => String(instance.id ?? '');
 
 /**
+ * The split of a served file or part the type store makes when it registers: an entry with an own `$schema` is a type
+ * definition and is written under its `$id`, every other entry an instance and is written under its `id` (the plugin's
+ * `register` reads the same marker out of the entry). Every entry of the `types` list is a definition, so the two
+ * lists are read as one list of definitions and one of instances; an entry that is no object lands in neither.
+ */
+function splitServed(served: Partial<ServedFile>): { definitions: Record<string, unknown>[]; instances: Record<string, unknown>[] } {
+  const definitions: Record<string, unknown>[] = (Array.isArray(served.types) ? served.types : []).filter(isObject);
+  const instances: Record<string, unknown>[] = [];
+  for (const entry of Array.isArray(served.instances) ? served.instances : [])
+    if (isObject(entry)) (Object.hasOwn(entry, '$schema') ? definitions : instances).push(entry);
+  return { definitions, instances };
+}
+
+/**
  * The reason a served file or part cannot register, or nothing. A widget part is checked whole against what is held
  * before anything of it registers; past that check, the store keeps what the part registered before a failing item.
  * Only a part that registers whole adds its manifests, entries and dashboards to `held`. A type id the served file
@@ -106,10 +120,10 @@ const idOfInstance = (instance: Record<string, unknown>) => String(instance.id ?
 function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: ReadonlySet<string>, held: Held, isBase: boolean, source: string): string | undefined {
   const served = part as Partial<ServedFile> | null;
   if (!isObject(served) || !Array.isArray(served.types) || !Array.isArray(served.instances)) return 'it has no types and instances lists';
-  const schemas = served.types.filter(isObject);
+  const { definitions, instances } = splitServed(served);
   const bundle: string[] = [];
   const otherwise: string[] = [];
-  for (const schema of schemas) {
+  for (const schema of definitions) {
     const id = idOf(schema);
     if (bundleIds.has(id)) {
       if (!bundle.includes(id)) bundle.push(id);
@@ -125,7 +139,7 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     }
   }
   // The ids are noted before any reason is returned, so a dry run judges every conflict of a part that carries a
-  // bundle base beside a changed type; the reason text stays the one of the first reason in part order.
+  // bundle base beside a changed type; a bundle base is named before a changed type.
   if (bundle.length > 0) {
     if (!isBase) held.clashes.push({ part: served, source, ids: [...bundle, ...otherwise], bundle });
     return `its type ${bundle[0]!} equals a bundle base`;
@@ -135,18 +149,18 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     const first = held.sources.get(otherwise[0]!);
     return `its type ${otherwise[0]!} is already defined otherwise${first ? ` by ${first}` : ''}`;
   }
-  if (schemas.length !== served.types.length || !served.instances.every(isObject)) return 'it has an entry that is not an object';
-  const dashboards = served.instances.filter((instance) => idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  if (served.types.some((entry) => !isObject(entry)) || !served.instances.every(isObject)) return 'it has an entry that is not an object';
+  const dashboards = instances.filter((instance) => idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
   // A manifest lists the entries it serves by reference, so each entry registers before the manifest that lists it.
-  const notDashboard = served.instances.filter((instance) => !idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
-  const instances = [
+  const notDashboard = instances.filter((instance) => !idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  const ordered = [
     ...notDashboard.filter((instance) => !idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
     ...notDashboard.filter((instance) => idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
   ];
   // Two records under one id in the same part would both register, the last write winning; alike ones are fine. Only a
   // repeated id is compared, so a record that cannot be read fails where it did before, not the whole part.
   const seen = new Map<string, Record<string, unknown>>();
-  for (const instance of served.instances) {
+  for (const instance of instances) {
     const id = idOfInstance(instance);
     if (!id) continue;
     const was = seen.get(id);
@@ -154,10 +168,13 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     seen.set(id, instance);
   }
   if (!isBase) {
-    // The store keeps the last write of an instance; a part may not replace what the base file or a registered part brought.
-    for (const instance of instances) {
-      const was = held.instances.get(idOfInstance(instance));
-      if (was !== undefined && was !== canonical(instance)) return `its instance ${idOfInstance(instance)} is already registered otherwise`;
+    // The store keeps the last write of an instance; a part may not replace what the base file or a registered part
+    // brought. An entry with no id is anonymous to the store: it is written nowhere, so it holds nothing to collide with.
+    for (const instance of ordered) {
+      const id = idOfInstance(instance);
+      if (!id) continue;
+      const was = held.instances.get(id);
+      if (was !== undefined && was !== canonical(instance)) return `its instance ${id} is already registered otherwise`;
     }
     // A dashboard id already served is the part's only with the same content, as for manifests and entries.
     const taken = dashboards.find((dashboard) => {
@@ -170,7 +187,7 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   // read of the same file would be refused for the second; alike ones are fine, keys in any order. Only a repeated
   // id is compared, so a type whose id names nothing fails at the registry, not here.
   const seenTypes = new Map<string, Record<string, unknown>>();
-  for (const schema of served.types) {
+  for (const schema of definitions) {
     const id = idOf(schema);
     if (!id) continue;
     const was = seenTypes.get(id);
@@ -178,7 +195,7 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     seenTypes.set(id, schema);
   }
   try {
-    for (const schema of served.types) {
+    for (const schema of definitions) {
       // The source is recorded once the type registers, only when the store lacked it before: a type the store held
       // before any file (its own, such as the shared-property base, or one the root registers, such as the theme type)
       // has no file as its source even when a file carries an identical copy, and a type a failed earlier call or part
@@ -193,36 +210,25 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
         if (!had) held.sources.set(id, source);
       }
     }
-    // An entry of the instances list that carries its own `$schema` registers as a type schema, not as an instance:
-    // the store may take a type from it that no `types` list of the part carried. Such a type is recorded like one
-    // of the `types` list is, so a refresh that changes it is judged on the definition the store holds.
-    for (const instance of instances) {
-      const brought = Object.hasOwn(instance, '$schema') ? idOf(instance) : '';
-      const had = brought ? types.getSchema(brought) !== undefined : true;
-      types.register(instance);
-      if (brought && !had && types.getSchema(brought) !== undefined) {
-        held.brought.add(brought);
-        held.sources.set(brought, source);
-      }
-    }
+    for (const instance of ordered) types.register(instance);
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }
-  for (const instance of instances) held.instances.set(idOfInstance(instance), canonical(instance));
+  // An anonymous instance is written nowhere by the store, so nothing of it is held under an empty key.
+  for (const instance of ordered) if (idOfInstance(instance)) held.instances.set(idOfInstance(instance), canonical(instance));
   for (const dashboard of dashboards) held.dashboards.set(idOfInstance(dashboard), dashboard as unknown as Dashboard);
   return undefined;
 }
 
 /**
- * The reason a base file read again cannot register, or nothing: its first type that `types` holds otherwise. The
- * store keeps the first definition of a type and ignores a later one, so such a type would be dropped without a word.
- * A type `fresh` (a new store with the bundle registered, as before a first load) holds already is the store's or the
- * root's own, which a first load ignores too, and is skipped.
+ * The reason a base file read again cannot register, or nothing: its first type definition that `types` holds
+ * otherwise, whatever list of the base file carries it. The store keeps the first definition of a type and ignores a
+ * later one, so such a type would be dropped without a word. A type `fresh` (a new store with the bundle registered,
+ * as before a first load) holds already is the store's or the root's own, which a first load ignores too.
  */
 export function baseTypeChanged(types: TypeSystemPlugin, fresh: TypeSystemPlugin, base: unknown): string | undefined {
-  if (!isObject(base) || !Array.isArray(base.types)) return undefined;
-  for (const schema of base.types) {
-    if (!isObject(schema)) continue;
+  if (!isObject(base)) return undefined;
+  for (const schema of splitServed(base as Partial<ServedFile>).definitions) {
     const id = idOf(schema);
     const was = types.getSchema(id);
     if (was && !fresh.getSchema(id) && canonical(was) !== canonical(schema)) return `its type ${id} is already defined otherwise, and a type changes only in a new dashboard root`;
@@ -250,7 +256,8 @@ function refreshProblem(held: Held, heldBefore: ReadonlySet<string>, serving: Se
   const takenAway = (part: Partial<ServedFile>) => {
     try {
       for (const instance of part.instances ?? []) {
-        if (!isObject(instance)) continue;
+        // The definitions of the part are no instances of it: they name no view the root serves.
+        if (!isObject(instance) || Object.hasOwn(instance, '$schema')) continue;
         const id = idOfInstance(instance);
         if (judged.has(id)) continue;
         judged.add(id);
@@ -278,7 +285,9 @@ function refreshProblem(held: Held, heldBefore: ReadonlySet<string>, serving: Se
       // A refusal that rests on a bundle base says what the part's own reason says: the store keeps every bundle
       // base, so no definition of it was refused. A changed type beside the base keeps the text of a held definition.
       if (notBrought === undefined && bundle.length > 0) return `${source}: its type ${bundle[0]!} equals a bundle base`;
-      return `${source}: its type ${notBrought ?? fromServed[0] ?? heldBeforeTheRun[0]!} is already defined otherwise, and a type changes only in a new dashboard root`;
+      // The type named is the one nobody brings as held; over a type of the store's own the refusal ends after the
+      // definition, since a new root leaves the part out too and is no way to take the change.
+      return `${source}: its type ${notBrought ?? fromServed[0] ?? heldBeforeTheRun[0]!} is already defined otherwise${fromServed.length > 0 ? ', and a type changes only in a new dashboard root' : ''}`;
     }
   }
   return undefined;
@@ -362,9 +371,9 @@ const partSource = (ids: string[], index: number) => `the widget part ${partName
  * type it extends, its entry, its render type or its data type with that part's line.
  *
  * With `dryRun`, the call is the dry run of a refresh: it registers on a
- * separate store that already holds the definitions the root keeps, writes no
- * console line, and refuses with `refreshProblem` when the answer would take
- * something away that the root serves.
+ * separate store that already holds the definitions the root keeps from served
+ * files, writes no console line, and refuses with `refreshProblem` when the
+ * answer would take something away that the root serves.
  */
 export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundleIds: ReadonlySet<string>, sources: TypeSources = new Map(), dryRun?: Serving): FileOutcome {
   const [base, ...parts] = Array.isArray(file) ? file : [file];
@@ -377,8 +386,8 @@ export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundl
     brought: new Set(),
     clashes: [],
   };
-  // The types the store held before this run, fixed here: the registration below writes into `sources`, and only a
-  // type of this set makes a left-out part refuse a dry run.
+  // The types that came with served files before this run, fixed here: the registration below writes into `sources`,
+  // and the set tells them from the types the store holds of its own, which the answer need not bring.
   const heldBefore = dryRun ? new Set(sources.keys()) : undefined;
   const problem = guarded(() => registerPart(types, base, bundleIds, held, true, 'the served file'));
   if (problem) return { ok: false, problem: `the served file: ${problem}` };
@@ -394,7 +403,7 @@ export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundl
       return registerPart(types, part, bundleIds, held, false, partSource(ids, index));
     });
     guarded(() => {
-      if (isObject(part) && Array.isArray(part.types)) typeIds = part.types.filter(isObject).map(idOf).filter(Boolean);
+      if (isObject(part)) typeIds = splitServed(part as Partial<ServedFile>).definitions.map(idOf).filter(Boolean);
       return undefined;
     });
     if (!reason) {
