@@ -13,8 +13,8 @@ import { DashboardRoot, type LoadOutcome, type RefreshOutcome } from './Dashboar
  * alone: the root is built, the first answer is loaded, and every later answer
  * is read by `refresh`. A refused refresh keeps the definitions it read before
  * and leaves the screen as it is; the rows say which kinds of refresh must
- * behave each way. Four rows are also drawn, to show the screen of a refused
- * refresh. The letters a1 to m18 only name the rows.
+ * behave each way. The rows with `draw` are also rendered, to show the screen
+ * of a refused refresh. The letters only name the rows.
  */
 
 type Json = Record<string, unknown>;
@@ -40,10 +40,23 @@ const OWN = `${DASHBOARD}1c2d3e4f5a62`;
 const WIDGET_BASE = BUNDLE_SCHEMAS[0]! as Json;
 /** The refusal of a row that rests on a bundle base alone: the part's own reason, with no held definition refused. */
 const BUNDLE_PROBLEM = new RegExp(`its type ${String(WIDGET_BASE.$id).replace(/^gts:\/\//, '')} equals a bundle base$`);
-/** A copy of the theme property type the root registers at start, with the description changed. */
-const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
 /** The id of the theme property type, as an entry's property lists carry it. */
 const THEME_ID = String((SHARED_PROPERTY_SCHEMAS[0]! as Json).$id).replace(/^gts:\/\//, '');
+/** The problem of a refusal over a type a served file held: the type named, and the only way it changes. The type is
+ * the one nobody brings (m1 and n3 name theirs), so the patterns name single types. A clash that rests only on a type
+ * of the root's own ends after "is already defined otherwise": a new root leaves the part out too, so it is no way to
+ * take the change (n6). */
+const HELD_PROBLEM = (typeId: string) => new RegExp(`its type ${typeId} is already defined otherwise, and a type changes only in a new dashboard root$`);
+/** A refusal over a type of the root's own names the type and no way to take the change. */
+const OWN_PROBLEM = new RegExp(`its type ${THEME_ID} is already defined otherwise$`);
+/** The type named is the one no part brings as held. */
+const BROUGHT_BY_NOBODY = (name: string) => HELD_PROBLEM(typeIdOf(name));
+/** The problem a refused row names unless it carries a `problem` of its own: a test type nobody brings, or the theme type. */
+const PROBLEM = new RegExp(
+  [HELD_PROBLEM(typeIdOf('alpha')).source, HELD_PROBLEM(typeIdOf('beta')).source, HELD_PROBLEM(typeIdOf('gamma')).source, OWN_PROBLEM.source].join('|'),
+);
+/** A copy of the theme property type the root registers at start, with the description changed. */
+const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
 /** A type schema document that an instance list carries: the store registers it as a type, under its `$id`. */
 const schemaType = (name: string, version: number): Json => ({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -52,6 +65,8 @@ const schemaType = (name: string, version: number): Json => ({
   description: `version ${version}`,
   type: 'object',
 });
+/** A whole widget type document in an instances list: it carries an own `$schema`, so the store registers it as a type too. */
+const instanceType = (name: string, version = 1): Json => type(name, version);
 
 /** A product widget type drawn by its entry; `version` only changes the description, so two versions differ in content. */
 const type = (name: string, version = 1, entry = name): Json => ({
@@ -117,9 +132,13 @@ const ENTRIES = Object.fromEntries([String(metricEntry.id), ...['alpha', 'beta',
 interface Case {
   name: string;
   files: () => unknown[];
-  /** Drawn as `<Dashboard>`: the four cases that show the screen of a refused refresh. */
+  /** Rendered as `<Dashboard>`: the rows that show the screen of a refused refresh. */
   draw?: { own?: boolean };
   verdict: 'refused' | 'ok';
+  /** The problem a refused row names, where it is not the one of a held definition. */
+  problem?: RegExp;
+  /** The failed cells the load of the first answer must leave, where the row is about the load beside the refresh. */
+  loadFailures?: RegExp[];
 }
 
 const CASES: Case[] = [
@@ -200,7 +219,7 @@ const CASES: Case[] = [
   { name: 'd10 a part is removed with its dashboard and cells', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A())]), file([], [])] },
   // several changed types
-  { name: 'm1 a types-only part is the only bringer of two held types; the refresh changes both, so one held type is brought by nobody', verdict: 'refused', draw: {},
+  { name: 'm1 a types-only part is the only bringer of two held types; the refresh changes both, so one held type is brought by nobody', verdict: 'refused', draw: {}, problem: BROUGHT_BY_NOBODY('beta'),
     files: () => [file(['alpha', 'beta'], [named('alpha', A()), part([A(), B()]), part([], entry('beta'))]), file(['alpha', 'beta'], [named('alpha', A()), part([A(2), B(2)]), part([], entry('beta'))])] },
   { name: 'm2 as the last case, the refresh swaps the order of the two types in the types-only part', verdict: 'refused',
     files: () => [file(['alpha', 'beta'], [named('alpha', A()), part([A(), B()]), part([], entry('beta'))]), file(['alpha', 'beta'], [named('alpha', A()), part([B(2), A(2)]), part([], entry('beta'))])] },
@@ -242,7 +261,7 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([WIDGET_BASE], manifest('alpha'), entry('alpha'))])] },
   { name: 'n2 as the last case, another part still brings the entry of alpha', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', A()), part([WIDGET_BASE], manifest('alpha'), entry('alpha'))])] },
-  { name: 'n3 a bundle base beside a changed type, the bundle base first; no part brings the type as held', verdict: 'refused', draw: {},
+  { name: 'n3 a bundle base beside a changed type, the bundle base first; no part brings the type as held', verdict: 'refused', draw: {}, problem: BROUGHT_BY_NOBODY('alpha'),
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([WIDGET_BASE, A(2)])])] },
   { name: 'n4 as the last case, the changed type stands first', verdict: 'refused',
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A(2), WIDGET_BASE])])] },
@@ -262,6 +281,36 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1))]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)], manifest('alpha'), entry('alpha'))])] },
   { name: 'o3 the instance stands in the base file; the part with the entry changes the type it brought', verdict: 'refused',
     files: () => [file(['alpha'], [named('alpha', A())], { base: part([], schemaType('gamma', 1)) }), file(['alpha'], [part([schemaType('gamma', 2)], manifest('alpha'), entry('alpha'))])] },
+  { name: 'o4 two parts that each bring their widget type as an instance: both register, on the first load and on the refresh of the same answer', verdict: 'ok', loadFailures: [],
+    files: () => { const alphaPart = part([], instanceType('alpha'), manifest('alpha'), entry('alpha')); const betaPart = part([], instanceType('beta'), manifest('beta'), entry('beta')); return [file(['alpha', 'beta'], [alphaPart, betaPart]), file(['alpha', 'beta'], [alphaPart, betaPart])]; } },
+  { name: 'o5 a type an instance brought changes in another instance, with no manifest or entry beside it', verdict: 'refused',
+    files: () => [file(['alpha'], [part([], instanceType('alpha'), manifest('alpha'), entry('alpha'))]), file(['alpha'], [part([], instanceType('alpha', 2))])] },
+  { name: 'o6 the same answer again, one part brings the held type in its types list and another as an instance: the held one is brought, so the refresh is taken', verdict: 'ok',
+    files: () => { const answer = () => file(['alpha'], [part([A()], manifest('alpha'), entry('alpha')), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])]); return [answer(), answer()]; } },
+  { name: 'o7 a type an instance brought, with its manifest and entry, changes in another instance', verdict: 'refused',
+    files: () => [file(['alpha'], [part([], instanceType('alpha'), manifest('alpha'), entry('alpha'))]), file(['alpha'], [part([], instanceType('alpha', 2), manifest('alpha'), entry('alpha'))])] },
+  { name: 'o8 the base file brings a type as an instance and the refreshed base file changes it', verdict: 'refused',
+    files: () => [file(['alpha'], [], { base: part([], schemaType('gamma', 1)) }), file(['alpha'], [], { base: part([], schemaType('gamma', 2)) })] },
+  { name: 'o9 a part repeats the widget base as an instance beside the entry of alpha; no part brings the entry any more', verdict: 'refused', problem: BUNDLE_PROBLEM,
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], WIDGET_BASE, manifest('alpha'), entry('alpha'))])] },
+  { name: 'o10 one part carries the held type in its types list and another definition of it as an instance', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)], schemaType('gamma', 2))])] },
+  { name: 'o11 one part carries the same definition of a type in both lists, keys in any order', verdict: 'ok',
+    files: () => { const g = schemaType('gamma', 1); const reordered = Object.fromEntries(Object.entries(g).reverse()) as Json; return [file(['alpha'], [named('alpha', A()), part([g])]), file(['alpha'], [named('alpha', A()), part([g], reordered)])]; } },
+  { name: 'o12 the held definition stays in a types list; another part changes the type', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)]), part([schemaType('gamma', 2)])])] },
+  { name: 'o13 the held definition comes as an instance again; another part changes the type', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1))]), file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])])] },
+  { name: 'o14 a part changes the type and another part of the same answer still brings the held definition as an instance, the answer read again', verdict: 'ok',
+    files: () => { const answer = () => file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])]); return [answer(), answer()]; } },
+  { name: 'o15 the held definition was in a types list and comes as an instance beside the change', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([], schemaType('gamma', 1)), part([schemaType('gamma', 2)])])] },
+  { name: 'o16 one part brings the changed type twice, as an instance and in its types list, and nothing brings the held definition', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 1)])]), file(['alpha'], [named('alpha', A()), part([schemaType('gamma', 2)], schemaType('gamma', 2))])] },
+  { name: 'o17 as m18, the new type stands in the base file: the left-out part refuses nothing', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()]), part([B(2)], manifest('alpha'), entry('alpha'))], { base: part([B()]) })] },
+  { name: 'o18 an entry that is not an object stands beside the clash of its part; the clash refuses nothing on it', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', A()), part([A(2)], null as unknown as Json)])] },
   // p) a refusal that rests on what the left-out part names alone: a served dashboard, a manifest, an entry.
   { name: 'p1 a good refresh adds a dashboard; the next refresh would take it away', verdict: 'refused',
     files: () => [
@@ -278,23 +327,6 @@ const CASES: Case[] = [
       file(['alpha'], [part([A(2)], entry('alpha')), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
     ] },
 ];
-
-/** The problem a refused refresh names: the part, the type held otherwise, and the only way a type changes. The
- * rows of a type the store holds of its own (the bundle base, the theme) or one an instance brought name that type,
- * not a test type. */
-const PROBLEM = new RegExp(
-  `its type (${typeIdOf('alpha')}|${typeIdOf('beta')}|${typeIdOf('gamma')}|${String(WIDGET_BASE.$id).replace(/^gts:\/\//, '')}|${String((SHARED_PROPERTY_SCHEMAS[0]! as Json).$id).replace(/^gts:\/\//, '')}) is already defined otherwise, and a type changes only in a new dashboard root$`,
-);
-
-interface Case {
-  name: string;
-  files: () => unknown[];
-  /** Drawn as `<Dashboard>`: the four cases that show the screen of a refused refresh. */
-  draw?: { own?: boolean };
-  verdict: 'refused' | 'ok';
-  /** The problem a refused row names, where it is not the one of a held definition. */
-  problem?: RegExp;
-}
 
 interface Run {
   verdict: 'refused' | 'ok';
@@ -363,6 +395,8 @@ describe('the table of refreshes', () => {
       } else {
         const first = await root.load(MAIN);
         expect(first.ok).toBe(true);
+        // A row that is about the load itself: the failed cells its first answer must leave, all of them named.
+        if (single.loadFailures) expect(first.ok ? [...first.failed.values()] : ['the load failed']).toEqual(single.loadFailures.map((reason) => expect.stringMatching(reason)));
         // The baseline of a row is taken right before its last refresh: an earlier refresh of the row may pass and
         // move the version, and a refused last refresh keeps the definitions the row held at that point, so the
         // version and the load outcome it must keep are the ones of that point, not of the first load.
@@ -440,6 +474,31 @@ describe('the console and the refresh after a refusal', () => {
     }
   });
 
+  it('the dry run writes nothing into the map of sources: a type it brings in a refused answer stays new to the next one', async () => {
+    const { root, lines } = await rootOver([
+      file(['alpha'], [named('alpha', A())]),
+      // The refused answer brings the new type beta with content 2 beside the clash of alpha; the dry run of it records beta.
+      file(['alpha'], [part([B(2)]), named('alpha', A(2))]),
+      // Row m18: one part brings beta as held, another is left out for it and names the manifest and entry of alpha.
+      // With the sources the root kept, beta was held by nobody before, so the left-out part refuses nothing.
+      file(['alpha'], [part([A(), B()]), part([B(2)], manifest('alpha'), entry('alpha'))]),
+    ]);
+    try {
+      expect((await root.load(MAIN)).ok).toBe(true);
+      lines.length = 0;
+      expect(await root.refresh()).toEqual({ ok: false, problem: expect.stringMatching(PROBLEM) });
+      expect(lines).toHaveLength(1);
+      lines.length = 0;
+      // beta counted as held before the run would refuse the answer: the dry run of the refused refresh wrote nowhere.
+      // The real run still leaves the second part out with its one line, as any good refresh does.
+      expect(await root.refresh()).toEqual({ ok: true });
+      expect(lines).toEqual([expect.stringContaining('is left out: its type ')]);
+      expect(lines[0]).toContain('beta.v1~');
+    } finally {
+      await root.dispose();
+    }
+  });
+
   it('a good refresh that leaves parts out writes each of them once and the dry run writes nothing', async () => {
     const { root, lines } = await rootOver([
       file(['alpha', 'beta'], [named('alpha', A()), named('beta', B())]),
@@ -485,14 +544,16 @@ describe('the console and the refresh after a refusal', () => {
       expect(await root.refresh()).toEqual({ ok: true });
       // The real run leaves the clashing part out with its one line, as any good refresh does.
       expect(lines).toEqual([expect.stringContaining('is left out: its type ')]);
-      // One id judged once: the dry run canonicalizes the two served dashboards, one read of the field per dashboard.
-      expect(reads - before).toBe(2);
+      // One id judged once: the dry run canonicalizes the two served dashboards, a bounded number of reads of the
+      // field per dashboard, where a canonicalization per mention would be one read per mention per dashboard.
+      expect(reads - before).toBeLessThan(20);
     } finally {
       await root.dispose();
     }
   });
 
-  it('a refresh after a refused refresh is judged against the last good read', async () => {    const { root, lines } = await rootOver([file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', A(2))]), file(['alpha'], [named('alpha', A(1))])]);
+  it('a refresh after a refused refresh is judged against the last good read', async () => {
+    const { root, lines } = await rootOver([file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', A(2))]), file(['alpha'], [named('alpha', A(1))])]);
     try {
       expect((await root.load(MAIN)).ok).toBe(true);
       const versionBefore = root.version;

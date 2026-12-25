@@ -402,10 +402,12 @@ export class DashboardRoot {
    *
    * A refresh fails when the file request fails, the base file is rejected by the type store, a base type is defined
    * otherwise than the type store holds it, or the dry run of the answer refuses it. The dry run refuses when a part
-   * left out for a type held from an earlier read would take a definition or a view the root serves with it; only a
-   * new root can take that. On a failure the root keeps the definitions it read before, every shown dashboard stays
-   * as drawn, one console line names the problem, and the outcome carries it. A widget part left out for any other
-   * reason does not fail the refresh, as it does not fail a first load.
+   * is left out for one of its types, one that equals a bundle base or one the store holds with other content,
+   * whatever else is wrong with the part, and either a type of that clash which a served file held before the run is
+   * not brought as held by the answer, or a manifest, entry or dashboard the part names, which the root serves now,
+   * would be missing or different. On a failure the root keeps the definitions it read before, every shown dashboard
+   * stays as drawn, one console line names the problem, and the outcome carries it. A part left out for any other
+   * reason does not fail the refresh, as on a first load.
    *
    * The last call wins: a call made while another runs aborts the other's file request, and every earlier call
    * resolves with the outcome of the latest one. After `dispose` it resolves `{ ok: false }` and reads nothing; a call
@@ -451,16 +453,20 @@ export class DashboardRoot {
       if (changed) return this.refreshFailed(`the served file: ${changed}`);
       const tried = registerServedFile(trial, base, trialBundle);
       if (!tried.ok) return this.refreshFailed(tried.problem);
-      // The dry run: the whole answer on that store, after every type the root holds from served files is copied in,
-      // so a part that would be left out for one of them, and would take a definition or a view the root serves with
-      // it, refuses the refresh. The run writes into the map of sources, so it gets a copy and judges by the keys the
-      // copy has here: the types held before the refresh. A throw here fails the refresh, as one in the registration
-      // on the root's store below does.
+      // The dry run: the whole answer on a fresh type store of its own, after every type the root holds from served
+      // files is copied in, so a part that would be left out for one of its types, and would take a definition or a
+      // view the root serves with it, refuses the refresh. The base file registers here a second time, on the dry
+      // run's own store and not on the one the base was tried on: a type that only the base file of this answer
+      // brings is recorded as brought with the served file as its source, and a part left out for it refuses
+      // nothing, as for a type an earlier part of the answer brought. The run writes into the copy of the map of
+      // sources it gets, and judges by the keys the copy has here: the types held before the refresh.
+      const dryStore = new GtsPlugin({ isolated: true });
+      const dryBundle = registerBundle(dryStore);
       for (const id of this.sources.keys()) {
         const schema = this.types.getSchema(id) as Record<string, unknown> | undefined;
-        if (schema) trial.registerSchema(schema);
+        if (schema) dryStore.registerSchema(schema);
       }
-      const dry = registerServedFile(trial, answer, trialBundle, new Map(this.sources), this.serving);
+      const dry = registerServedFile(dryStore, answer, dryBundle, new Map(this.sources), this.serving);
       if (!dry.ok) return this.refreshFailed(dry.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
     } catch (error) {
