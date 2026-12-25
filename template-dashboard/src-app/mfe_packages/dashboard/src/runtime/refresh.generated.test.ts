@@ -509,6 +509,9 @@ const namedBesideClash = (answer: unknown[], typeId: string, held: string): stri
 /** The id an item stands under: the type id of a definition, else the id the store reads first. */
 const idIn = (item: Json): string => (item.$schema === undefined ? String(item.gtsId ?? item.id) : String(item.$id).replace('gts://', ''));
 
+/** The entries a manifest lists; none for any other item. */
+const entriesOf = (item: Json): string[] => Object.values((item.exposes ?? {}) as Record<string, { entries?: string[] }>).flatMap((record) => record.entries ?? []);
+
 /** The definitions of an answer, from both lists of every part, as their type id with the content. */
 const definitionsOf = (answer: unknown[]): (readonly [id: string, text: string])[] =>
   (answer as { types: Json[]; instances: Json[] }[])
@@ -544,25 +547,28 @@ const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot, t
 };
 
 /**
- * Whether the answer contradicts itself in a part that carries one of `view`, the ids a cell stands on. One id comes
- * with two contents, and which of them registers depends on what the root holds already, so a refreshed root may leave
- * out another part than a new one:
+ * Whether the answer contradicts itself in a part that carries one of `view`, the ids a cell stands on, or a manifest
+ * of its entry. The base file registers first on every root, so it is no such part. One id comes with two contents, and
+ * which of them registers depends on what the root holds already, so a refreshed root may leave out another part than
+ * a new one:
  * - a manifest, one of its contents in a part before the entry it lists: a new root refuses that part, since nobody
  *   brought the entry yet; a refreshed root still holds the entry, takes the part, and leaves out the later one;
- * - a type that only this answer brings: a new root takes the first content, a refreshed root another one when it
- *   leaves out the first part for a type it holds. A clash over such a type refuses nothing.
+ * - a type that only this answer brings: a new root takes the first content, and `root` holds another one, since it
+ *   left out the first part for a type it held before. A clash over such a type refuses nothing.
  */
-const contradictsItself = (answer: unknown[], view: string[], heldTypes: ReadonlyMap<string, string>): boolean => {
+const contradictsItself = (answer: unknown[], view: string[], heldTypes: ReadonlyMap<string, string>, root: DashboardRoot): boolean => {
   const parts = (answer as { types: Json[]; instances: Json[] }[]).map(({ types, instances }) => [...types, ...instances].filter((item) => typeof item === 'object'));
-  const twice = (id: string) => new Set(parts.flat().filter((item) => idIn(item) === id).map(canonicalOf)).size > 1;
+  const contents = (id: string) => parts.flat().filter((item) => idIn(item) === id).map(canonicalOf);
+  const lateType = (id: string) => !heldTypes.has(id) && contents(id).indexOf(canonicalOf(root.types.getSchema(id))) > 0;
   const early = (id: string) =>
     parts.some((items, index) => {
       const brought = new Set(parts.slice(0, index + 1).flat().map(idIn));
-      return items.some((item) => idIn(item) === id && Object.values((item.exposes ?? {}) as Record<string, { entries?: string[] }>).some((record) => record.entries?.some((listed) => !brought.has(listed))));
+      return items.some((item) => idIn(item) === id && entriesOf(item).some((listed) => !brought.has(listed)));
     });
   return parts
-    .filter((items) => items.some((item) => view.includes(idIn(item))))
-    .some((items) => items.some((item) => twice(idIn(item)) && (item.$schema === undefined ? early(idIn(item)) : !heldTypes.has(idIn(item)))));
+    .slice(1)
+    .filter((items) => items.some((item) => [idIn(item), ...entriesOf(item)].some((id) => view.includes(id))))
+    .some((items) => items.some((item) => new Set(contents(idIn(item))).size > 1 && (item.$schema === undefined ? early(idIn(item)) : lateType(idIn(item)))));
 };
 
 /** The name an odd item is counted under, or nothing for a healthy one. */
@@ -622,13 +628,13 @@ describe('the generated refresh pairs', () => {
         if (key) oddHeld.set(key, (oddHeld.get(key) ?? 0) + 1);
       }
       /** The ids a cell stands on, each brought by a part: its dashboard, its type and its entry. */
-      const viewOf = (id: 'MAIN' | 'OWN', widget: string) => [id === 'MAIN' ? MAIN : OWN, typeOfWidget(widget), String(effectiveTraits(root.types, typeOfWidget(widget)).entry)];
+      const viewOf = (id: 'MAIN' | 'OWN', widget: string) => [id === 'MAIN' ? MAIN : OWN, typeOfWidget(widget), String(effectiveTraits(fresh.types, typeOfWidget(widget)).entry)];
       await check(pair, 1, first, second, () => {
         if (refused) return;
         for (const id of ['MAIN', 'OWN'] as const)
           for (const widget of cellMap(before, id).keys()) {
             if (!fine(before, id, widget) || !fine(alone, id, widget)) continue;
-            if (!fine(after, id, widget) && !contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore)) throw new Error(`${id} ${widget} fine before and alone is not fine after`);
+            if (!fine(after, id, widget) && !contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore, root)) throw new Error(`${id} ${widget} fine before and alone is not fine after`);
           }
       });
       await check(pair, 2, first, second, () => {
@@ -643,7 +649,7 @@ describe('the generated refresh pairs', () => {
             // new root, so this root keeps the part with its own definition, and a new one takes the first part.
             const keeps = (...records: string[]) => mine.type !== theirs.type && answerBrings(secondAnswer(), [mine.type, ...records], root, records.length === 0);
             if (mine.type !== theirs.type && !keeps()) throw new Error('another type than a new root reads');
-            if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore)) throw new Error('another manifest than a new root reads');
+            if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore, root)) throw new Error('another manifest than a new root reads');
             if (mine.entry !== theirs.entry && !keeps(mine.entry)) throw new Error('another entry than a new root reads');
           }
       });
