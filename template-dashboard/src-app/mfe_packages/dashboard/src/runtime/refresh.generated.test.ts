@@ -503,7 +503,7 @@ const namedBesideClash = (answer: unknown[], typeId: string, held: string): stri
   (answer as { types: Json[]; instances: Json[] }[]).slice(1).flatMap(({ types, instances }) => {
     const objects = [...types, ...instances].filter((item) => typeof item === 'object');
     const clashes = objects.some((item) => item.$schema !== undefined && item.$id === `gts://${typeId}` && canonicalOf(item) !== held);
-    return clashes ? objects.filter((item) => item.$schema === undefined).map((item) => String(item.gtsId ?? item.id)) : [];
+    return clashes ? objects.filter((item) => item.$schema === undefined).map(idIn) : [];
   });
 
 /** The id an item stands under: the type id of a definition, else the id the store reads first. */
@@ -536,7 +536,7 @@ const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot, t
     if (typeof item !== 'object') return false;
     if (typesOnly && item.$schema === undefined) return true;
     const text = canonicalOf(item);
-    return (item.$schema === undefined ? (served.get(String(item.gtsId ?? item.id)) ?? text) : canonicalOf(root.types.getSchema(String(item.$id).replace('gts://', '')))) === text;
+    return (item.$schema === undefined ? (served.get(idIn(item)) ?? text) : canonicalOf(root.types.getSchema(idIn(item)))) === text;
   };
   return (answer as { types: Json[]; instances: Json[] }[]).some(({ types, instances }) => {
     const items = [...types, ...instances];
@@ -551,8 +551,9 @@ const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot, t
  * of its entry. The base file registers first on every root, so it is no such part. One id comes with two contents, and
  * which of them registers depends on what the root holds already, so a refreshed root may leave out another part than
  * a new one:
- * - a manifest, one of its contents in a part before the entry it lists: a new root refuses that part, since nobody
- *   brought the entry yet; a refreshed root still holds the entry, takes the part, and leaves out the later one;
+ * - a manifest, an entry or a dashboard, one of its contents in a part that only a new root leaves out: the part lists
+ *   an entry nobody brought yet, or it brings a type as `root` held it after another part brought the type otherwise. A
+ *   refreshed root holds that entry or type, takes the part, and leaves out the later one;
  * - a type that only this answer brings: a new root takes the first content, and `root` holds another one, since it
  *   left out the first part for a type it held before. A clash over such a type refuses nothing.
  */
@@ -560,15 +561,18 @@ const contradictsItself = (answer: unknown[], view: string[], heldTypes: Readonl
   const parts = (answer as { types: Json[]; instances: Json[] }[]).map(({ types, instances }) => [...types, ...instances].filter((item) => typeof item === 'object'));
   const contents = (id: string) => parts.flat().filter((item) => idIn(item) === id).map(canonicalOf);
   const lateType = (id: string) => !heldTypes.has(id) && contents(id).indexOf(canonicalOf(root.types.getSchema(id))) > 0;
-  const early = (id: string) =>
+  const leftOutAnew = (id: string) =>
     parts.some((items, index) => {
-      const brought = new Set(parts.slice(0, index + 1).flat().map(idIn));
-      return items.some((item) => idIn(item) === id && entriesOf(item).some((listed) => !brought.has(listed)));
+      const soFar = parts.slice(0, index + 1).flat();
+      const firstBrought = (other: string) => soFar.find((item) => idIn(item) === other);
+      const asHeld = (item: Json) => item.$schema !== undefined && heldTypes.get(idIn(item)) === canonicalOf(item);
+      const carrier = items.find((item) => idIn(item) === id);
+      return carrier !== undefined && (entriesOf(carrier).some((listed) => !firstBrought(listed)) || items.some((item) => asHeld(item) && canonicalOf(firstBrought(idIn(item))) !== canonicalOf(item)));
     });
   return parts
     .slice(1)
     .filter((items) => items.some((item) => [idIn(item), ...entriesOf(item)].some((id) => view.includes(id))))
-    .some((items) => items.some((item) => new Set(contents(idIn(item))).size > 1 && (item.$schema === undefined ? early(idIn(item)) : lateType(idIn(item)))));
+    .some((items) => items.some((item) => new Set(contents(idIn(item))).size > 1 && (item.$schema === undefined ? leftOutAnew(idIn(item)) : lateType(idIn(item)))));
 };
 
 /** The name an odd item is counted under, or nothing for a healthy one. */
@@ -648,9 +652,10 @@ describe('the generated refresh pairs', () => {
             // The answer brings two definitions of the type, and one of them is the held one: a type changes only in a
             // new root, so this root keeps the part with its own definition, and a new one takes the first part.
             const keeps = (...records: string[]) => mine.type !== theirs.type && answerBrings(secondAnswer(), [mine.type, ...records], root, records.length === 0);
+            const contradicted = () => contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore, root);
             if (mine.type !== theirs.type && !keeps()) throw new Error('another type than a new root reads');
-            if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradictsItself(secondAnswer(), viewOf(id, widget), typesBefore, root)) throw new Error('another manifest than a new root reads');
-            if (mine.entry !== theirs.entry && !keeps(mine.entry)) throw new Error('another entry than a new root reads');
+            if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradicted()) throw new Error('another manifest than a new root reads');
+            if (mine.entry !== theirs.entry && !keeps(mine.entry) && !contradicted()) throw new Error('another entry than a new root reads');
           }
       });
       await check(pair, 3, first, second, () => {
@@ -703,7 +708,7 @@ describe('the generated refresh pairs', () => {
           if (clashes.length === 0) continue;
           for (const id of clashes) if (servedBefore.has(id) && !answerBrings(secondAnswer(), [servedBefore.get(id)!], root, true)) throw new Error('a missing refusal: no part brings the held type');
           for (const item of [...served.types, ...served.instances]) {
-            const id = String(item.gtsId ?? item.id);
+            const id = idIn(item);
             if (item.$schema === undefined && servingBefore.has(id) && now.get(id) !== servingBefore.get(id)) throw new Error('a missing refusal: a view is taken away');
           }
         }
