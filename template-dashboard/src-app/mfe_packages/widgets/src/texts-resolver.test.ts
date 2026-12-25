@@ -104,7 +104,7 @@ describe('the language a table is read by', () => {
     ['de-Latn-CH', 'de-CH'],
     ['de-Latn-CH-1996', 'de-CH'],
     ['es-Latn-419', 'es-419'],
-  ])('%s finds the table of %s, the tag with the script cut out', (locale, tag) => {
+  ])('%s finds the table of %s, its language and region alone', (locale, tag) => {
     // A language that names its usual script reads the table of the tag without it, under the same check of the
     // script. The region is found behind the script too, so a variant after it hides no table.
     expect(resolveTexts(locale, named(tag), DEFAULT_WIDGET_TEXTS).empty).toBe(tag);

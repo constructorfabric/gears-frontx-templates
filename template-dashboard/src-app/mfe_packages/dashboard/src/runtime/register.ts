@@ -96,9 +96,10 @@ const idOfInstance = (instance: Record<string, unknown>) => String(instance.id ?
 
 /**
  * The split of a served file or part the type store makes when it registers: an entry with an own `$schema` is a type
- * definition and is written under its `$id`, every other entry an instance and is written under its `id` (the plugin's
- * `register` reads the same marker out of the entry). Every entry of the `types` list is a definition, so the two
- * lists are read as one list of definitions and one of instances; an entry that is no object lands in neither.
+ * definition and is written under its `$id`, every other entry an instance and is written under the id the store reads
+ * out of it, its `id` or another field it takes as one when the `id` is missing (the plugin's `register` reads the same
+ * `$schema` marker out of the entry). Every entry of the `types` list is a definition, so the two lists are read as one
+ * list of definitions and one of instances; an entry that is no object lands in neither.
  */
 function splitServed(served: Partial<ServedFile>): { definitions: Record<string, unknown>[]; instances: Record<string, unknown>[] } {
   const definitions: Record<string, unknown>[] = (Array.isArray(served.types) ? served.types : []).filter(isObject);
@@ -169,7 +170,9 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   }
   if (!isBase) {
     // The store keeps the last write of an instance; a part may not replace what the base file or a registered part
-    // brought. An entry with no id is anonymous to the store: it is written nowhere, so it holds nothing to collide with.
+    // brought. The part is checked by the `id` of its instances only: an entry that carries another field the store
+    // reads as an id instead (`$id`, `gtsId`, `gtsIid`, ... see GTS_IDENTITY_FIELDS in DashboardRoot.ts) is checked
+    // by nothing here, and the store keeps its last write under that id, whatever the part before it brought.
     for (const instance of ordered) {
       const id = idOfInstance(instance);
       if (!id) continue;
@@ -214,7 +217,8 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }
-  // An anonymous instance is written nowhere by the store, so nothing of it is held under an empty key.
+  // Only an entry with an `id` is held: one with no `id` at all is written nowhere by the store, and one that names
+  // another id field instead is held by nothing here, though the store writes it under that field's value.
   for (const instance of ordered) if (idOfInstance(instance)) held.instances.set(idOfInstance(instance), canonical(instance));
   for (const dashboard of dashboards) held.dashboards.set(idOfInstance(dashboard), dashboard as unknown as Dashboard);
   return undefined;
@@ -244,7 +248,8 @@ export function baseTypeChanged(types: TypeSystemPlugin, fresh: TypeSystemPlugin
  * store holds of its own (a bundle base, the root's, the type store's built-ins), so a clash over one refuses by the
  * views the part names alone. A clash over a type that only this answer brought refuses nothing, and neither does a
  * part left out for any other reason. Parts are never matched between two answers: types, manifests, entries and
- * dashboards are, by their own ids, so the order of types and parts cannot change the verdict.
+ * dashboards are, by their own ids, so the order of parts changes the verdict only where it decides which of two
+ * contents of one id registers, and the order inside a part only where a malformed item stops the part before a type.
  */
 function refreshProblem(held: Held, heldBefore: ReadonlySet<string>, serving: Serving): string | undefined {
   // Each id is judged once for the whole run: a part that names one id many times, as an answer read from JSON text
@@ -351,9 +356,10 @@ const partName = (ids: string[], index: number) => {
   return listed ? quoted(listed.length > NAME_CAP ? `${listed.slice(0, NAME_CAP)}...` : listed) : `number ${index + 2} of the answer (the served file is number 1)`;
 };
 
-/** The ids a widget part is named by: its instance ids other than its dashboards'. */
+/** The ids a widget part is named by: its instance ids other than its dashboards', as the type store splits the
+ * part, so a definition the `instances` list carries is no instance of it and names no id. */
 const idsOfPart = (part: unknown) =>
-  (isObject(part) && Array.isArray(part.instances) ? part.instances.filter(isObject) : []).map(idOfInstance).filter((id) => id && !id.startsWith(DASHBOARD_TYPE_ID));
+  (isObject(part) ? splitServed(part as Partial<ServedFile>).instances : []).map(idOfInstance).filter((id) => id && !id.startsWith(DASHBOARD_TYPE_ID));
 
 /**
  * The source a widget part's types are recorded under and the name its console lines give it, built in one place:
