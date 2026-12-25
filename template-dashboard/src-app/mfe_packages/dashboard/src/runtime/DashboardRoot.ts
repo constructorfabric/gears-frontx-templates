@@ -23,7 +23,7 @@ import {
 import { CellFailure, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
 import { RequestFailure, withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
-import { baseTypeChanged, CANNOT_SHOW, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type Serving, type TypeSources } from './register';
+import { baseTypeChanged, CANNOT_SHOW, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, GTS_ENTITY_ID_FIELDS, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type Serving, type TypeSources } from './register';
 import { createWidgetsRegistry, WidgetEntryHandler, type WidgetEntries } from './registry';
 
 /*
@@ -233,11 +233,14 @@ export interface DashboardRootOptions {
 
 const MOUNT_TIMEOUT_MS = 30_000;
 
+/** The entity-id fields without `id`, in the store's order: the two lists below share them with `register.ts`. */
+const GTS_ID_FIELDS = GTS_ENTITY_ID_FIELDS.filter((field) => field !== 'id');
+
 /**
  * Fields the type store (gts-ts 0.11) reads as an entity's id or schema before `id`; transform output must not
  * carry them. No catalog data type has a top-level field of these names, so valid data never does.
  */
-const GTS_IDENTITY_FIELDS = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', '$schema', 'gtsTid', 'gtsType', 'gtsT', 'gts_t', 'gts_tid', 'gts_type', 'type', 'schema'];
+const GTS_IDENTITY_FIELDS = [...GTS_ID_FIELDS, '$schema', 'gtsTid', 'gtsType', 'gtsT', 'gts_t', 'gts_tid', 'gts_type', 'type', 'schema'];
 
 /**
  * Top-level render fields the type store (gts-ts 0.11) reads as the instance's identity or as a schema marker, and `id`,
@@ -245,7 +248,7 @@ const GTS_IDENTITY_FIELDS = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id
  * names (`type`, `schema`, `gtsType` and their kin) are not here: the store validates a render that carries one against
  * the stamp's render type, which judges it like any other field.
  */
-export const RENDER_RESERVED_FIELDS = ['id', '$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', '$schema'];
+export const RENDER_RESERVED_FIELDS = ['id', ...GTS_ID_FIELDS, '$schema'];
 
 /** An allowed bundle origin as the check compares it: a base address such as `https://cdn.example.com/widgets/` counts as its origin. */
 const originOf = (address: string): string[] => {

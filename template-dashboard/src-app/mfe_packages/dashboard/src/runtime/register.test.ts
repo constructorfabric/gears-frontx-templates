@@ -1198,6 +1198,42 @@ describe('the served file in parts', () => {
       expect(failedSlots(loadedFile)).toEqual([]);
     });
 
+    it('leaves out a part that names the base file\'s entry by gtsId, with and without an id beside it, and keeps the served entry', () => {
+      // The store reads `gtsId` before `id`, so both records name the served entry, and the part may replace
+      // neither: the check reads the same id the store writes under, whatever field of the two carries it. The
+      // base file brings the pie entry, the pie part serves its cells without it, and the pie cells keep working.
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const base = { ...DEMO_WITHOUT_BUNDLES, instances: [...DEMO_WITHOUT_BUNDLES.instances, entry] };
+      const withoutEntry = { ...pie, instances: pie.instances.filter((instance) => instance.id !== PIE_ENTRY) };
+      const byGtsId = { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions };
+      const withId = { ...byGtsId, id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.otherwise.v1' };
+      for (const instance of [byGtsId, withId]) {
+        const loadedFile = loadedParts([base, otherPart(), withoutEntry, { types: [], instances: [instance] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`part number 4 of the answer \\(the served file is number 1\\) is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} is already registered otherwise$`)),
+        ]);
+        expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
+        // The served entry keeps serving: no cell of the demo dashboard fails.
+        expect(failedSlots(loadedFile)).toEqual([]);
+      }
+    });
+
+    it('leaves out a part that names an entry a healthy part registered by gtsId, with and without an id beside it', () => {
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const byGtsId = { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions };
+      const withId = { ...byGtsId, id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.otherwise.v1' };
+      for (const instance of [byGtsId, withId]) {
+        const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), pie, { types: [], instances: [instance] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`part number 4 of the answer \\(the served file is number 1\\) is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} is already registered otherwise$`)),
+        ]);
+        expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
+        expect(failedSlots(loadedFile)).toEqual([]);
+      }
+    });
+
     it('leaves out a part that brings one manifest, entry or dashboard id twice with other content, and takes one that brings it twice alike', () => {
       const pie = bundlePart('pie_chart');
       const manifest = pie.instances.find((instance) => instance.id === PIE_MANIFEST)!;
@@ -1212,6 +1248,20 @@ describe('the served file in parts', () => {
         expect(alike.lines).toEqual([]);
         expect(failedSlots(alike)).toEqual([]);
       }
+    });
+
+    it('leaves out a part that names one instance by id and by gtsId with the same value and other content', () => {
+      // One record of the part names the entry by `id`, the other by `gtsId` with the same value: the store writes
+      // both under one id, so the second otherwise is the part's failure, as for two records named by `id`.
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const loadedFile = loadedParts([
+        DEMO_WITHOUT_BUNDLES,
+        otherPart(),
+        { ...pie, instances: [...pie.instances, { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions }] },
+      ]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(new RegExp(`pie_chart.* is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`))]);
+      expect(failedSlots(loadedFile)).toEqual(pieSlots());
     });
 
     it('leaves out a part that brings one type id twice with other content, and takes one that brings it twice alike', () => {

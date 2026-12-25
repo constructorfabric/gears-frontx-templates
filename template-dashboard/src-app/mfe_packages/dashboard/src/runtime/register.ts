@@ -29,6 +29,23 @@ const message = (error: unknown) => firstLinesOf(error instanceof Error ? error.
 
 const idOf = (schema: Record<string, unknown>) => String(schema.$id ?? '').replace(/^gts:\/\//, '');
 
+/**
+ * The fields the type store (gts-ts 0.11.2, `GtsExtractor.findFirstValidField` over its `entityIdFields`) reads an
+ * instance's id from, in its order: the first one that carries a string whose trimmed value, without the `gts://`
+ * prefix, is not empty, a valid GTS id or not. DashboardRoot.ts derives its two lists of these names from this one.
+ */
+export const GTS_ENTITY_ID_FIELDS = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', 'id'];
+
+/** The id the type store writes the instance under, or '' when it writes it nowhere: the first of
+ * `GTS_ENTITY_ID_FIELDS` that carries a non-empty string, trimmed and without the `gts://` prefix. */
+const idOfInstance = (instance: Record<string, unknown>) => {
+  for (const field of GTS_ENTITY_ID_FIELDS) {
+    const value = typeof instance[field] === 'string' ? (instance[field] as string).trim().replace(/^gts:\/\//, '') : '';
+    if (value) return value;
+  }
+  return '';
+};
+
 /** Step 1. Returns the ids of the bundle schemas, which a served type must not reuse. */
 export function registerBundle(types: TypeSystemPlugin): Set<string> {
   for (const schema of BUNDLE_SCHEMAS) types.registerSchema(schema);
@@ -92,14 +109,12 @@ interface Held {
   clashes: { part: Partial<ServedFile>; source: string; ids: string[]; bundle: string[] }[];
 }
 
-const idOfInstance = (instance: Record<string, unknown>) => String(instance.id ?? '');
-
 /**
  * The split of a served file or part the type store makes when it registers: an entry with an own `$schema` is a type
- * definition and is written under its `$id`, every other entry an instance and is written under the id the store reads
- * out of it, its `id` or another field it takes as one when the `id` is missing (the plugin's `register` reads the same
- * `$schema` marker out of the entry). Every entry of the `types` list is a definition, so the two lists are read as one
- * list of definitions and one of instances; an entry that is no object lands in neither.
+ * definition and is written under its `$id`, every other entry an instance and is written under the id `idOfInstance`
+ * reads out of it (the plugin's `register` reads the same `$schema` marker out of the entry). Every entry of the
+ * `types` list is a definition, so the two lists are read as one list of definitions and one of instances; an entry
+ * that is no object lands in neither.
  */
 function splitServed(served: Partial<ServedFile>): { definitions: Record<string, unknown>[]; instances: Record<string, unknown>[] } {
   const definitions: Record<string, unknown>[] = (Array.isArray(served.types) ? served.types : []).filter(isObject);
@@ -170,9 +185,7 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   }
   if (!isBase) {
     // The store keeps the last write of an instance; a part may not replace what the base file or a registered part
-    // brought. The part is checked by the `id` of its instances only: an entry that carries another field the store
-    // reads as an id instead (`$id`, `gtsId`, `gtsIid`, ... see GTS_IDENTITY_FIELDS in DashboardRoot.ts) is checked
-    // by nothing here, and the store keeps its last write under that id, whatever the part before it brought.
+    // brought. The part is checked by the id the store writes each instance under, the one `idOfInstance` reads.
     for (const instance of ordered) {
       const id = idOfInstance(instance);
       if (!id) continue;
@@ -217,8 +230,8 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }
-  // Only an entry with an `id` is held: one with no `id` at all is written nowhere by the store, and one that names
-  // another id field instead is held by nothing here, though the store writes it under that field's value.
+  // Every instance the store writes somewhere is held, under the id `idOfInstance` reads; one no field names is
+  // written nowhere by the store and is held by nothing here.
   for (const instance of ordered) if (idOfInstance(instance)) held.instances.set(idOfInstance(instance), canonical(instance));
   for (const dashboard of dashboards) held.dashboards.set(idOfInstance(dashboard), dashboard as unknown as Dashboard);
   return undefined;
