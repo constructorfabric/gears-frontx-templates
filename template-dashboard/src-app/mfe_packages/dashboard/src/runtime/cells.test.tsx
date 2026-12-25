@@ -305,6 +305,17 @@ describe('a cell waits until the registry finished what the root began for its e
     expect(errors.length).toBe(before);
   });
 
+  it('takes every other widget off the page on dispose while the unmount of one never ends', async () => {
+    plans = [{ mount: 10, unmount: 'never' }, { mount: 10, unmount: 5 }];
+    anUnmountNeverEnds = true;
+    const cells = [start(widgetOf(), 'one'), start(widgetOf(), 'one'), start(widgetOf(), 'two')];
+    await vi.advanceTimersByTimeAsync(200);
+    expect(cells.map((cell) => cell.drawn())).toEqual([true, true, true]);
+    void root.dispose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(cells.map((cell) => cell.container!.isConnected)).toEqual([true, false, false]);
+  });
+
   it('draws a cell whose release runs during its wait, and registers the extension once', async () => {
     const real = root.registry!.unregisterExtension.bind(root.registry);
     vi.spyOn(root.registry!, 'unregisterExtension').mockImplementation(async (id) => (await later(20), real(id as never)));
@@ -335,7 +346,7 @@ describe('a cell waits until the registry finished what the root began for its e
     expect(registering).toHaveBeenCalledTimes(1);
   });
 
-  it('draws the second cell of an id whose first cell left while its widget mounted, at every moment of the switch', async () => {
+  it('draws the second cell of an id whose first cell left while its widget mounted, at every moment after that mount ended', async () => {
     // One mount of 100 ms and one unmount of 50 ms for every widget of the test: the first cell's
     // unmount waits for its mount, so the `mounted` event of that mount settles before the unmount
     // begins, and the second cell starts while that unmount runs.
