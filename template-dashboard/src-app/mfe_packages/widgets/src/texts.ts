@@ -26,7 +26,7 @@ const scriptOf = (tag: string): string | undefined => {
  * to the bare language: `zh-TW` tries `zh-Hant` and never `zh`. A language Intl has no script data for compares
  * with its cuts as unknown, so `tlh-US` falls to `tlh`, while `tlh-Latn` names a script and does not.
  */
-export function chainOf(tag: string): string[] {
+function chainOf(tag: string): string[] {
   const parts = tag.replace(/-[a-z0-9]-.*$/i, '').split('-');
   const script = scriptOf(tag);
   const cuts = parts.map((_, at) => parts.slice(0, parts.length - at).join('-'));

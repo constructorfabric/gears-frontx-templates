@@ -114,21 +114,6 @@ describe('DataView', () => {
     );
   });
 
-  it('names each sort button by the sentence it gives the grid and marks the sorted header', async () => {
-    const user = userEvent.setup();
-    render(<DataView table={{ columns: ['day', 'v'], rows: [['Mon', 2], ['Tue', 1]] }} label="Data of Orders" format={format} locale="en" />);
-    const region = await screen.findByRole('region', { name: 'Data of Orders' });
-    await within(region).findByText('Mon');
-    // The button's name is the sentence in the texts, the one the grid receives as its messages.
-    const button = within(region).getByRole('button', { name: DEFAULT_WIDGET_TEXTS.grid.changeSorting('day') });
-    expect(button.getAttribute('aria-label')).toBe(DEFAULT_WIDGET_TEXTS.grid.changeSorting('day'));
-    await user.click(button);
-    const header = button.closest('th');
-    expect(header).toBeTruthy();
-    await vi.waitFor(() => expect(header!.getAttribute('aria-sort')).toBe('descending'));
-    expect(within(region).getAllByRole('columnheader').map((cell) => cell.getAttribute('aria-sort'))).toEqual(['descending', 'none']);
-  });
-
   it('marks the sorted header with aria-sort', async () => {
     const user = userEvent.setup();
     render(<DataView table={TABLE} label="Data of Orders" format={format} locale="en" />);

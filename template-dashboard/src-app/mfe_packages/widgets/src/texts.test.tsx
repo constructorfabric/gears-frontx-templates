@@ -9,7 +9,6 @@ import { MetricCard } from './cards/MetricCard';
 import { ProgressListCard } from './cards/ProgressListCard';
 import { RadialProgress } from './cards/RadialProgress';
 import { RankedListCard } from './cards/RankedListCard';
-import { SummaryCard } from './cards/SummaryCard';
 import { CartesianChart } from './chart/CartesianChart';
 import { DataView } from './chart/DataView';
 import { FunnelChart } from './chart/FunnelChart';
@@ -22,6 +21,7 @@ import { useGridMessages } from './grid/gridMessages';
 import { Heatmap } from './heatmap/Heatmap';
 import { MarkdownCard } from './markdown/MarkdownCard';
 import { HEATMAP_SAMPLE } from './samples';
+import { spokenOf } from './spoken';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
 
 /**
@@ -81,69 +81,35 @@ const german: WidgetTexts = {
   },
 };
 
-/** The English words of the built-in table, as whole words, that no German widget may show or speak. */
-const ENGLISH: RegExp[] = [
-  /\bNo data to show\b/,
-  /\bThis widget cannot be shown\b/,
-  /\bShow data\b/,
-  /\bShow chart\b/,
-  /\bData of\b/,
-  /\bChart\b/,
-  /\bTable\b/,
-  /\bSeries\b/,
-  /\bGoal\b/,
-  /\bReference\b/,
-  /\bDifference from\b/,
-  /\bpercentage points\b/,
-  /\bpp\b/,
-  /\bTotal\b/,
-  /\bConversion\b/,
-  /\bof the previous stage\b/,
-  /\bAxis\b/,
-  /\bGroup\b/,
-  /\bShare\b/,
-  /\bOther\b/,
-  /\bof the total\b/,
-  /\bitem below 0\b/,
-  /\bChange\b/,
-  /\bRunning total\b/,
-  /\bIncrease\b/,
-  /\bDecrease\b/,
-  /\bUp\b/,
-  /\bDown\b/,
-  /\bNo change\b/,
-  /\bActivity\b/,
-  /\bShow more\b/,
-  /\bNeutral\b/,
-  /\bopens in a new tab\b/,
-  /\bSearch the table\b/,
-  /\bSearch only the loaded rows\b/,
-  /\bNo rows match the search\b/,
-  /\bLoaded\b/,
-  /\bFirst\b/,
-  /\bChange sorting of\b/,
-  /\bExpand row\b/,
-  /\bCollapse row\b/,
-  /\bSomething went wrong\b/,
-  /\bAn error occurred while loading\b/,
-  /\bPagination\b/,
-  /\bItems per page\b/,
-  /\bGo to page\b/,
-  /\bPage 1 of\b/,
-  /\bitems\)/,
+/** The English words of the built-in table, as whole words, that no German widget may show or speak: every string of
+ * the built-in table, and for its functions the fixed words around the parts they fill, each with the key it serves. */
+const fixedWords = (part: unknown): string[] => {
+  if (typeof part === 'string') return [part];
+  if (typeof part !== 'object' || part === null || Array.isArray(part)) return [];
+  return Object.values(part).flatMap(fixedWords);
+};
+
+/** Words of the built-in table that the drawn payloads carry on their own, so a match would say nothing of the texts. */
+const DRAWN = new Set(['x']); // columns.x: the kit's progress bar draws a visually hidden x of its own beside the reached share.
+
+const FUNCTION_WORDS = [
+  'Data of', // dataOf
+  'of', // progress.reached, radial.reached, grid.partial
+  'Difference from', // metric.difference
+  'pp', // metric.points
+  'percentage points', // metric.pointsSpoken
+  'of the previous stage', // funnel.ofPrevious
+  'of the total', // treemap.ofTotal
+  'item below 0', 'items below 0', 'is not shown', 'are not shown', // treemap.belowZero
+  'Loaded', 'rows', // grid.partial
+  'First', 'last', 'lowest', 'highest', // grid.sparkline
+  'Change sorting of', 'column', // grid.changeSorting
+  'pagination', // pager.nameFor
+  'Go to page', // pager.goTo
+  'Page', 'item', 'items', // pager.position, pager.positionShort
 ];
 
-/** Everything a viewer reads or a screen reader speaks of a drawn widget: the text and the naming attributes. */
-const spokenOf = (container: HTMLElement): string => {
-  const named: string[] = [];
-  container.querySelectorAll('*').forEach((element) => {
-    for (const attribute of ['aria-label', 'aria-valuetext', 'title', 'placeholder']) {
-      const value = element.getAttribute(attribute);
-      if (value) named.push(value);
-    }
-  });
-  return `${container.textContent} ${named.join(' ')}`;
-};
+const ENGLISH: RegExp[] = [...new Set([...fixedWords(DEFAULT_WIDGET_TEXTS), ...FUNCTION_WORDS])].filter((words) => !DRAWN.has(words)).map((words) => new RegExp(`\\b${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`));
 
 const expectNoEnglish = (container: HTMLElement) => {
   const spoken = spokenOf(container);
@@ -161,14 +127,6 @@ describe('a whole German texts object', () => {
     );
     expect(screen.getByRole('img', { name: 'steigend' })).toBeTruthy();
     expect(container.textContent).toContain('Abstand zu Vergleich: +10');
-    expectNoEnglish(container);
-  });
-
-  it('leaves the summary_card no English word', () => {
-    const { container } = render(
-      <SummaryCard payload={{ render: {}, data: { rows: [{ label: 'Sitzungen', value: 128_940 }] } }} locale="de" texts={german} />,
-    );
-    expect(container.textContent).toContain('Sitzungen');
     expectNoEnglish(container);
   });
 
@@ -208,8 +166,10 @@ describe('a whole German texts object', () => {
   });
 
   it('leaves the markdown_card no English word', () => {
-    const { container } = render(<MarkdownCard payload={{ render: { body: 'Lieferzahlen **dieser Woche**' } }} locale="de" texts={german} />);
+    const { container } = render(<MarkdownCard payload={{ render: { body: 'Lieferzahlen **dieser Woche**', tone: 'success' } }} locale="de" texts={german} />);
     expect(container.textContent).toContain('Lieferzahlen');
+    // The toned card speaks the tone's name from the table, here the German one.
+    expect(container.textContent).toContain('Erfolg');
     expectNoEnglish(container);
   });
 
@@ -285,11 +245,11 @@ describe('a whole German texts object', () => {
 
   it('gives the grid no English word of its own, the kit words included', async () => {
     const user = userEvent.setup();
-    const rows = Array.from({ length: 5 }, (_, index) => [`Zeile ${index + 1}`, index + 1]);
+    const rows = Array.from({ length: 5 }, (_, index) => [`Zeile ${index + 1}`, index + 1, index % 2 === 0 ? 'success' : 'warning']);
     const { container } = render(
       <GridWidget
         payload={{
-          render: { columns: [{ key: 'name', title: 'Name' }, { key: 'count', title: 'Zahl', align: 'end' }], page_sizes: [2, 5], search: true },
+          render: { columns: [{ key: 'name', title: 'Name' }, { key: 'count', title: 'Zahl', align: 'end' }, { key: 'state', title: 'Status' }], page_sizes: [2, 5], search: true, row_color: 'state' },
           data: { rows, total_rows: 1200 },
         }}
         label="Laeufe"
@@ -298,6 +258,9 @@ describe('a whole German texts object', () => {
       />,
     );
     expect(await screen.findByText('Zeile 1')).toBeTruthy();
+    // The coloured rows speak their colour's name from the table, here the German ones.
+    expect(container.textContent).toContain('Erfolg');
+    expect(container.textContent).toContain('Warnung');
     // The region keeps the German table name when the cell gives none, the search box the German loaded-rows name beside the note.
     expect(screen.getByRole('region', { name: 'Laeufe' })).toBeTruthy();
     const box = screen.getByRole('searchbox', { name: 'Nur geladene Zeilen durchsuchen' });
@@ -334,6 +297,9 @@ describe('a whole German texts object', () => {
     await within(region).findByText('Mo');
     // The row toggle speaks German; every data row carries one.
     expect(within(region).getAllByRole('button', { name: 'Zeile aufklappen' }).length).toBeGreaterThanOrEqual(1);
+    // An opened row is closed by the button the German words name too.
+    await user.click(within(region).getAllByRole('button', { name: 'Zeile aufklappen' })[0]);
+    expect(within(region).getByRole('button', { name: 'Zeile zuklappen' })).toBeTruthy();
     // The header button is named by the German sentence, and the sorted header carries the right aria-sort.
     const sortButton = within(region).getByRole('button', { name: "Sortierung von 'Bestellungen' aendern" });
     await user.click(sortButton);

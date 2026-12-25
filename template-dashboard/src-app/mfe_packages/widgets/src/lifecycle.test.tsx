@@ -1,6 +1,6 @@
 import { act, fireEvent } from '@testing-library/react';
 import type { ActionHandler, ChildMfeBridge } from '@gears-frontx/mfes';
-import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGETS_DOMAIN_ID } from '@gears-frontx/frontx-dashboard-root/contract';
+import { LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, THEME_PROPERTY_ID, WIDGET_TEXTS_PROPERTY_ID, WIDGETS_DOMAIN_ID } from '@gears-frontx/frontx-dashboard-root/contract';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Popover, PopoverContent, PopoverTrigger } from '@gears-frontx/ui-kit';
 import { useEffect, useRef } from 'react';
@@ -670,12 +670,64 @@ describe('the texts the lifecycle hands the widget', () => {
       return <output>{texts.empty}</output>;
     });
     const { shadow } = mountPoint();
-    const { child, send } = bridge({ [LANGUAGE_PROPERTY_ID]: 'pt_BR' });
+    const { child, send } = bridge({ [LANGUAGE_PROPERTY_ID]: 'fr', [WIDGET_TEXTS_PROPERTY_ID]: { table: { de: { empty: 'Keine Daten vorhanden' } } } });
     await act(async () => lifecycle.mount(shadow, child));
     await send({ render: {} });
     expect(seen.at(-1)!.empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
     expect(shadow.querySelector('output')?.textContent).toBe('No data to show');
-    expect(shadow.querySelector('[lang]')?.getAttribute('lang')).toBe('en');
+    expect(shadow.querySelector('[lang]')?.getAttribute('lang')).toBe('fr');
     await act(async () => lifecycle.unmount(shadow));
   });
+});
+
+describe('the table the lifecycle reads the texts from', () => {
+  /** A holder shaped as the root publishes it, with anything in its `table`. */
+  class TableHolder {
+    readonly #table: unknown;
+    constructor(table: unknown) {
+      this.#table = table;
+    }
+    get table() {
+      return this.#table;
+    }
+  }
+  // Each shape stands for a value the shared property may carry that is no holder of a table: a bare table, a holder
+  // whose `table` throws (a proxy can), and a holder with something else in `table`. The throwing holder is built in
+  // the test body: the case list is read to name the tests, and reading it would throw.
+  const wrongOf = (shape: string): unknown => {
+    switch (shape) {
+      case 'a bare table':
+        return { de: { empty: 'Keine Daten vorhanden' } };
+      case 'a holder whose table throws':
+        return {
+          get table(): never {
+            throw new Error('no table');
+          },
+        };
+      default:
+        return new TableHolder('no table');
+    }
+  };
+  const SHAPES = ['a bare table', 'a holder whose table throws', 'a holder with something else in table'] as const;
+
+  it.each([...SHAPES.map((shape) => [shape, 'at the mount', true] as const), ...SHAPES.map((shape) => [shape, 'as a later change', false] as const)])(
+    'takes %s %s as no words: the widget is still drawn and speaks the built-in English',
+    async (shape, _when, atMount) => {
+      const value = wrongOf(shape);
+      const seen: WidgetTexts[] = [];
+      const lifecycle = createWidgetLifecycle((_payload, { texts }) => {
+        seen.push(texts);
+        return <output>{texts.empty}</output>;
+      });
+      const { shadow } = mountPoint();
+      // The widget reads German, so a shape wrongly read as the table would show the German word inside it.
+      const { child, send, change } = bridge({ [LANGUAGE_PROPERTY_ID]: 'de', ...(atMount ? { [WIDGET_TEXTS_PROPERTY_ID]: value } : {}) });
+      await act(async () => lifecycle.mount(shadow, child));
+      await send({ render: {} });
+      if (!atMount) await change(WIDGET_TEXTS_PROPERTY_ID, value);
+      expect(shadow.querySelector('output')?.textContent).toBe(DEFAULT_WIDGET_TEXTS.empty);
+      expect(seen.at(-1)!.empty).toBe(DEFAULT_WIDGET_TEXTS.empty);
+      await act(async () => lifecycle.unmount(shadow));
+    },
+  );
 });
