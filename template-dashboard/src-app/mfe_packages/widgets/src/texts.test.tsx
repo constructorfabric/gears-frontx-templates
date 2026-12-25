@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DataGridMessagesOverride } from '@gears-frontx/ui-kit';
 
@@ -130,6 +130,20 @@ describe('a whole German texts object', () => {
     expectNoEnglish(container);
   });
 
+  it('leaves the reference change of the metric_card no English word', () => {
+    const { container } = render(
+      <MetricCard
+        payload={{ render: { reference_display: 'change', reference_label: 'Vortag' }, value_format: { value_type: 'number' }, data: { value: 110, reference_value: 100 } }}
+        locale="de"
+        texts={german}
+      />,
+    );
+    // The direction icon of the change badge is named by the trend table, the label stands beside it.
+    expect(screen.getByRole('img', { name: 'steigend' })).toBeTruthy();
+    expect(container.textContent).toContain('Vortag');
+    expectNoEnglish(container);
+  });
+
   it('leaves the ranked_list_card no English word', () => {
     const { container } = render(
       <RankedListCard payload={{ render: {}, data: { rows: [{ label: 'eins', value: 5, secondary: 3 }] } }} locale="de" texts={german} />,
@@ -243,6 +257,148 @@ describe('a whole German texts object', () => {
     expectNoEnglish(container);
   });
 
+  // Every chart with drill-down holds its data view under the German words: the region is named by the
+  // data view sentence of the texts, and the one button of the shell swaps its word with the view.
+  const dataViewCases: [string, string, ReactElement][] = [
+    [
+      'the cartesian chart in its scatter form',
+      'Streuung',
+      <CartesianChart
+        payload={{ render: { x_axis: { type: 'value' }, series: [{ name: 'Sterne', type: 'scatter' }], drill_down: true }, data: { series: [{ name: 'Sterne', points: [{ x: 1, y: 2 }, { x: 3, y: 5 }] }] } }}
+        label="Streuung"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the cartesian chart in its bar form',
+      'Verlauf',
+      <CartesianChart
+        payload={{ render: { series: [{ name: 'Umsatz', type: 'bar' }], drill_down: true }, data: { series: [{ name: 'Umsatz', points: [{ x: 'Mo', y: 3 }, { x: 'Di', y: 5 }] }] } }}
+        label="Verlauf"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the funnel chart',
+      'Stufen',
+      <FunnelChart payload={{ render: { drill_down: true }, data: { stages: [{ label: 'Offen', value: 200 }, { label: 'Fertig', value: 90 }] } }} label="Stufen" locale="de" texts={german} />,
+    ],
+    [
+      'the radar chart',
+      'Faehigkeiten',
+      <RadarChart
+        payload={{ render: { drill_down: true }, data: { points: [{ axis: 'Mo', series: null, value: 1 }, { axis: 'Di', series: null, value: 2 }, { axis: 'Mi', series: null, value: 3 }] } }}
+        label="Faehigkeiten"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the treemap chart',
+      'Verteilung',
+      <TreemapChart payload={{ render: { drill_down: true }, data: { items: [{ label: 'a', value: 3, group: 'Web' }, { label: 'b', value: 1, group: null }] } }} label="Verteilung" locale="de" texts={german} />,
+    ],
+    [
+      'the waterfall chart',
+      'Schritte',
+      <WaterfallChart
+        payload={{ render: { drill_down: true }, data: { steps: [{ label: 'Start', value: 10, kind: 'total' }, { label: 'Auf', value: 4 }, { label: 'Ende', value: 14, kind: 'total' }] } }}
+        label="Schritte"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the heatmap in its calendar form',
+      'Tage',
+      <Heatmap
+        payload={{ render: { mode: 'calendar', drill_down: true }, value_format: { value_type: 'number' }, data: { rows: [{ x: '2026-11-02', value: 3 }, { x: '2026-11-03', value: 5 }] } }}
+        label="Tage"
+        locale="de"
+        texts={german}
+      />,
+    ],
+  ];
+
+  it.each(dataViewCases)('opens the data view of %s under its German names', async (_name, label, element) => {
+    const user = userEvent.setup();
+    const { container } = render(element);
+    await user.click(screen.getByRole('button', { name: 'Daten zeigen' }));
+    expect(await screen.findByRole('region', { name: `Daten von ${label}` })).toBeTruthy();
+    // Once the data view is open, the one button of the shell carries the word that leads back to the chart.
+    expect(screen.getByRole('button', { name: 'Diagramm zeigen' })).toBeTruthy();
+    expectNoEnglish(container);
+  });
+
+  // The table headings of the data view come from the texts too, where the delivered data gives no name.
+  const headingCases: [string, string, string, ReactElement][] = [
+    [
+      'the scatter form of the cartesian chart with a named point',
+      'Streuung',
+      'Name',
+      <CartesianChart
+        payload={{ render: { x_axis: { type: 'value' }, series: [{ name: 'Sterne', type: 'scatter' }], drill_down: true }, data: { series: [{ name: 'Sterne', points: [{ x: 1, y: 2, label: 'Hoch' }] }] } }}
+        label="Streuung"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the bar form of the cartesian chart with a scatter series of named points',
+      'Verlauf',
+      'Spitzen: Name',
+      <CartesianChart
+        payload={{
+          render: {
+            series: [{ name: 'Umsatz', type: 'bar' }, { name: 'Spitzen', type: 'scatter' }],
+            drill_down: true,
+          },
+          data: { series: [{ name: 'Umsatz', points: [{ x: 'Mo', y: 3 }] }, { name: 'Spitzen', points: [{ x: 'Mo', y: 9, label: 'Hoch' }] }] },
+        }}
+        label="Verlauf"
+        locale="de"
+        texts={german}
+      />,
+    ],
+    [
+      'the calendar heatmap',
+      'Tage',
+      'Wert',
+      <Heatmap
+        payload={{ render: { mode: 'calendar', drill_down: true }, value_format: { value_type: 'number' }, data: { rows: [{ x: '2026-11-02', value: 3 }, { x: '2026-11-03', value: 5 }] } }}
+        label="Tage"
+        locale="de"
+        texts={german}
+      />,
+    ],
+  ];
+
+  it.each(headingCases)('writes the heading of %s from the texts', async (_name, label, heading, element) => {
+    const user = userEvent.setup();
+    render(element);
+    await user.click(screen.getByRole('button', { name: 'Daten zeigen' }));
+    const region = await screen.findByRole('region', { name: `Daten von ${label}` });
+    expect(within(region).getAllByRole('columnheader').map((cell) => cell.textContent)).toContain(heading);
+  });
+
+  it('names the unnamed radar series from the texts in the legend', () => {
+    const { container } = render(
+      <RadarChart
+        payload={{
+          render: {},
+          data: { points: [{ axis: 'Mo', series: 'Netz', value: 3 }, { axis: 'Mo', series: null, value: 1 }, { axis: 'Di', series: 'Netz', value: 4 }, { axis: 'Di', series: null, value: 2 }, { axis: 'Mi', series: 'Netz', value: 5 }, { axis: 'Mi', series: null, value: 6 }] },
+        }}
+        locale="de"
+        texts={german}
+      />,
+    );
+    // Two series draw the legend; the one without a name takes the series word of the texts.
+    expect([...container.querySelectorAll('.recharts-legend-wrapper [class*="legendItem"]')].map((item) => item.textContent)).toEqual(['Netz', 'Reihe']);
+    expectNoEnglish(container);
+  });
+
   it('gives the grid no English word of its own, the kit words included', async () => {
     const user = userEvent.setup();
     const rows = Array.from({ length: 5 }, (_, index) => [`Zeile ${index + 1}`, index + 1, index % 2 === 0 ? 'success' : 'warning']);
@@ -347,5 +503,15 @@ describe('the kit messages built from the texts', () => {
     expect(messages.pagination!.nextPage).toBeUndefined();
     expect(messages.pagination!.pageInfo!(1, 67, 200)).toBe('Page 1 of 67 (200 items)');
     expect(messages.pagination!.pageInfo!(1, 1, 1)).toBe('Page 1 of 1 (1 item)');
+  });
+
+  it('passes the load error words and the pager name and compact page line on to the kit', () => {
+    const onMessages = vi.fn();
+    render(<MessagesProbe texts={german} onMessages={onMessages} />);
+    const messages = onMessages.mock.calls[0][0] as DataGridMessagesOverride;
+    expect(messages.loadError!.headerDefault).toBe('Etwas ging schief');
+    expect(messages.loadError!.bodyDefault).toBe('Beim Laden trat ein Fehler auf');
+    expect(messages.pagination!.ariaLabel).toBe('Seitennavigation');
+    expect(messages.pagination!.pageInfoCompact!(1, 3)).toBe('Seite 1 von 3');
   });
 });

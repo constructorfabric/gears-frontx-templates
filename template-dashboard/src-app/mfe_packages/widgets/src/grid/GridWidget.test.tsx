@@ -225,6 +225,26 @@ describe('GridWidget', () => {
     expect(firstCells()).toEqual(['c', 'b']);
   });
 
+  it('takes the new words inside the cells when only the texts change', async () => {
+    const german: WidgetTexts = {
+      ...DEFAULT_WIDGET_TEXTS,
+      rowMeaning: { ...DEFAULT_WIDGET_TEXTS.rowMeaning, success: 'Erfolg' },
+      link: { newTab: 'oeffnet in einem neuen Tab' },
+    };
+    const payload = {
+      render: { columns: [{ key: 'name', title: 'Name' }, { key: 'state', title: 'State' }, { key: 'link', title: 'Link' }], row_color: 'state' },
+      data: { rows: [['Zeile', 'success', { text: 'Bericht', href: 'https://example.org/r' }]] },
+    };
+    // The same payload and locale, only the texts object changes: the coloured row speaks its colour's name
+    // inside the cell, and the link to another origin says that it opens in a new tab, both in the new words.
+    const { rerender } = render(<GridWidget payload={payload} locale="en" />);
+    expect(await screen.findByRole('link', { name: 'Bericht (opens in a new tab)' })).toBeTruthy();
+    expect(bodyRows()[0].textContent).toContain('Success: Zeile');
+    rerender(<GridWidget payload={payload} locale="en" texts={german} />);
+    expect(await screen.findByRole('link', { name: 'Bericht (oeffnet in einem neuen Tab)' })).toBeTruthy();
+    expect(bodyRows()[0].textContent).toContain('Erfolg: Zeile');
+  });
+
   it('writes the number cells by value_format and finds a row by the text its cell shows', async () => {
     const user = userEvent.setup();
     const columns: GridColumn[] = [{ key: 'name', title: 'Name' }, { key: 'hours', title: 'Hours' }];
