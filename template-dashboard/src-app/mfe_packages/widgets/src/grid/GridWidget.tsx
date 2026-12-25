@@ -335,17 +335,12 @@ export function GridWidget({
     [rows, locale, sizes, render, value_format],
   );
 
-  const headingOf = (column: GridColumn) => column.title ?? column.key;
   // A sort kept from earlier data may name a column the new render no longer has.
   const orderedAt = order?.[0] ? indexOfColumnId(order[0].column) : -1;
   const sortedAt = orderedAt < render.columns.length ? orderedAt : -1;
-  const sortedHeading = sortedAt >= 0 ? headingOf(render.columns[sortedAt]) : undefined;
-  // The header is named by the sentence the grid itself is given, so the name matched here is the one the kit renders.
-  const sortedName = sortedHeading === undefined ? undefined : texts.grid.changeSorting(sortedHeading);
-  // Two columns may share the sentence their sort buttons are named by, though their titles differ: the header is
-  // found by the sentence, so the sortable columns before the sorted one count by the sentence they get.
-  const occurrence = render.columns.slice(0, Math.max(sortedAt, 0)).filter((column) => isSortable(column) && texts.grid.changeSorting(headingOf(column)) === sortedName).length;
-  useAriaSort(root, sortedName, order?.[0]?.direction, occurrence);
+  // The kit names every header cell with its column id, in the grouped grid too, so the header is found by the id
+  // and no header is counted by name or by place.
+  useAriaSort(root, sortedAt >= 0 ? columnId(sortedAt) : undefined, order?.[0]?.direction);
   // The kit's words, from the same texts: their identity holds while the texts object does.
   const messages = useGridMessages(texts);
 

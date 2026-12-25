@@ -28,6 +28,8 @@ const DATA: GridData = {
 
 const bodyRows = () => screen.getAllByRole('row').filter((row) => within(row).queryAllByRole('cell').length > 0);
 const firstCells = () => bodyRows().map((row) => within(row).getAllByRole('cell')[0].textContent);
+/** The kit names every member header with its column id, in the grouped grid too; read by id, not in drawn order. */
+const headerMarks = () => ['col_0', 'col_1', 'col_2'].map((id) => `${id}=${document.querySelector(`th[data-column-id="${id}"]`)?.getAttribute('aria-sort')}`);
 
 describe('GridWidget', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -94,6 +96,40 @@ describe('GridWidget', () => {
     expect(buttons).toHaveLength(2);
     await userEvent.setup().click(buttons[1]);
     await vi.waitFor(() => expect(screen.getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
+  });
+
+  it('marks the sorted header when a group is followed by an ungrouped column and one sentence names every sort button', async () => {
+    const user = userEvent.setup();
+    // One sentence for every column: only the column a header belongs to can tell it apart from the others.
+    const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting: () => 'Sortierung ändern' } };
+    render(
+      <GridWidget
+        payload={{
+          render: { columns: [{ key: 'a', title: 'A' }, { key: 'b', title: 'B' }, { key: 'c', title: 'C' }], column_groups: [{ title: 'G', members: ['a', 'b'] }] },
+          data: { rows: [[11, 21, 31], [13, 22, 32]] },
+        }}
+        texts={texts}
+      />,
+    );
+    await screen.findByText('11');
+    // The kit draws the ungrouped column into the first header row and the members into the second, so the page does
+    // not draw the headers in column order: the sorted column's own header is marked, whatever the rows are.
+    const sortColumn = (at: number) => user.click(document.querySelector<HTMLElement>(`th[data-column-id="col_${at}"] button`)!);
+    await sortColumn(0);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=descending', 'col_1=none', 'col_2=none']));
+    await sortColumn(2);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=none', 'col_1=none', 'col_2=descending']));
+    await sortColumn(1);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=none', 'col_1=descending', 'col_2=none']));
+  });
+
+  it('marks the sorted one of two columns of one title when the first cannot be sorted', async () => {
+    const user = userEvent.setup();
+    render(<GridWidget payload={{ render: { columns: [{ key: 'a', title: 'Total', sortable: false }, { key: 'b', title: 'Total' }] }, data: { rows: [[11, 12], [13, 14]] } }} />);
+    await screen.findByText('11');
+    expect(screen.getAllByRole('button', { name: /sorting of 'Total'/ })).toHaveLength(1);
+    await user.click(screen.getAllByRole('button', { name: /sorting of 'Total'/ })[0]);
+    await vi.waitFor(() => expect(screen.getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual([null, 'descending']));
   });
 
   it('accepts column keys that the kit would not take as column ids', async () => {

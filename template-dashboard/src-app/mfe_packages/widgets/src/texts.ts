@@ -30,8 +30,10 @@ function chainOf(tag: string): string[] {
   const parts = tag.replace(/-[a-z0-9]-.*$/i, '').split('-');
   const script = scriptOf(tag);
   const cuts = parts.map((_, at) => parts.slice(0, parts.length - at).join('-'));
-  // The last part may be a region (two letters or three digits): the tag without its script tries that region.
-  const region = parts.length > 1 && /^[a-z]{2}$|^[0-9]{3}$/i.test(parts[parts.length - 1]) ? `${parts[0]}-${parts[parts.length - 1]}` : undefined;
+  // The region is a part of its own after the language, two letters or three digits, and the script is never one:
+  // `de-Latn-CH-1996` finds `de-CH`, and the extension is cut off above, so none of its parts can be taken for one.
+  const regionPart = parts.slice(1).find((part) => /^(?:[a-z]{2}|[0-9]{3})$/i.test(part));
+  const region = regionPart === undefined ? undefined : `${parts[0]}-${regionPart}`;
   const likely = script !== undefined && !cuts.some((one) => one.split('-')[1] === script) ? [`${parts[0]}-${script}`] : [];
   return [...new Set([tag, ...cuts.slice(0, -1), ...(region ? [region] : []), ...likely, parts[0]])].filter((one) => one === tag || scriptOf(one) === script);
 }

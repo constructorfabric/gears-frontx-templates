@@ -102,9 +102,25 @@ describe('the language a table is read by', () => {
     ['zh-Hant-TW', 'zh-TW'],
     ['zh-Hans-CN', 'zh-CN'],
     ['de-Latn-CH', 'de-CH'],
+    ['de-Latn-CH-1996', 'de-CH'],
+    ['es-Latn-419', 'es-419'],
   ])('%s finds the table of %s, the tag with the script cut out', (locale, tag) => {
-    // A language that names its usual script reads the table of the tag without it, under the same check of the script.
+    // A language that names its usual script reads the table of the tag without it, under the same check of the
+    // script. The region is found behind the script too, so a variant after it hides no table.
     expect(resolveTexts(locale, named(tag), DEFAULT_WIDGET_TEXTS).empty).toBe(tag);
+  });
+
+  it.each([
+    ['de-CH-1996', ['de-CH-1996', 'de-CH', 'de-Latn', 'de']],
+  ])('%s tries the tags of its chain %s in this order', (locale, chain) => {
+    // The region without the script stands before the likely script: de-CH-1996 reads de-CH, not de-Latn.
+    for (const at of chain.keys()) {
+      expect(resolveTexts(locale, named(...chain.slice(at)), DEFAULT_WIDGET_TEXTS).empty).toBe(chain[at]);
+    }
+  });
+
+  it('takes no part of an extension for a region: es-u-419 reads the table of es, not of es-419', () => {
+    expect(resolveTexts('es-u-419', named('es-419', 'es'), DEFAULT_WIDGET_TEXTS).empty).toBe('es');
   });
 
   it('reads a script that is not the usual one without falling to the bare language', () => {
