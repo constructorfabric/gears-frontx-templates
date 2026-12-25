@@ -353,6 +353,27 @@ const CASES: Case[] = [
       file(['alpha'], [named('alpha', A())]),
       file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('three', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
     ] },
+  { name: 'p8 as p7, two instances the root keeps refer to each other; a healthy part of the next answer names one of them', verdict: 'ok',
+    files: () => [
+      file(['alpha'], [named('alpha', A()), part([NODE], node('one'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('two'), node('one', 'two'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('two', 'one'), node('one', 'two'))]),
+      file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('three', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
+    ] },
+  { name: 'p9 as p8, three instances the root keeps form a ring; a healthy part of the next answer names one of them', verdict: 'ok',
+    files: () => [
+      file(['alpha'], [named('alpha', A()), part([NODE], node('one'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('two'), node('one', 'two'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('three'), node('two', 'three'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('three', 'one'))]),
+      file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('four', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
+    ] },
+  { name: 'p10 as p8, one instance the root keeps refers to itself; a healthy part of the next answer names it', verdict: 'ok',
+    files: () => [
+      file(['alpha'], [named('alpha', A()), part([NODE], node('one'))]),
+      file(['alpha'], [named('alpha', A()), part([NODE], node('one', 'one'))]),
+      file(['alpha'], [part([A(), NODE], manifest('alpha'), entry('alpha'), node('two', 'one')), part([A(2)], manifest('alpha'), entry('alpha'))]),
+    ] },
   // q) what a part's own records name: two anonymous instances of one type, the type ids a part declares from both
   //    of its lists, and the type a refusal names when a type of the root's own stands beside a held one.
   { name: 'q1 two parts with different anonymous instances of a type that takes them', verdict: 'ok', loadFailures: [],
