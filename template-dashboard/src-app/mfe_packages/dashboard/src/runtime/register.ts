@@ -85,8 +85,11 @@ interface Held {
   sources: TypeSources;
   /** Each type id of this answer that registered with the content the store holds. */
   brought: Set<string>;
-  /** Each part left out for a type the store holds otherwise, with every type of the part that differs. */
-  clashes: { part: Partial<ServedFile>; source: string; ids: string[] }[];
+  /**
+   * Each part left out for a type the store holds otherwise, with every type of the part that differs: `bundle`
+   * carries the ids of the clash that are bundle bases, `ids` all of the clash.
+   */
+  clashes: { part: Partial<ServedFile>; source: string; ids: string[]; bundle: string[] }[];
 }
 
 const idOfInstance = (instance: Record<string, unknown>) => String(instance.id ?? '');
@@ -104,24 +107,33 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   const served = part as Partial<ServedFile> | null;
   if (!isObject(served) || !Array.isArray(served.types) || !Array.isArray(served.instances)) return 'it has no types and instances lists';
   const schemas = served.types.filter(isObject);
-  const clash = schemas.map(idOf).find((id) => bundleIds.has(id));
-  if (clash) return `its type ${clash} equals a bundle base`;
-  if (!isBase) {
-    // The first check of a part's content, so a changed type is seen whatever else is wrong with the part. All types
-    // of the part are compared, not only up to the first that differs, because a dry run judges every conflict.
-    // The store keeps the first definition of a type and ignores a different one; a part that brings one is left out,
-    // with the name of the source that registered the type first.
-    const otherwise: string[] = [];
-    for (const schema of schemas) {
-      const id = idOf(schema);
+  const bundle: string[] = [];
+  const otherwise: string[] = [];
+  for (const schema of schemas) {
+    const id = idOf(schema);
+    if (bundleIds.has(id)) {
+      if (!bundle.includes(id)) bundle.push(id);
+      continue;
+    }
+    if (!isBase) {
+      // The first check of a part's content, so a changed type is seen whatever else is wrong with the part. All
+      // types of the part are compared, not only up to the first that differs, because a dry run judges every
+      // conflict. The store keeps the first definition of a type and ignores a different one; a part that brings one
+      // is left out, with the name of the source that registered the type first.
       const was = types.getSchema(id);
-      if (was && canonical(was) !== canonical(schema)) otherwise.push(id);
+      if (was && canonical(was) !== canonical(schema) && !otherwise.includes(id)) otherwise.push(id);
     }
-    if (otherwise.length > 0) {
-      held.clashes.push({ part: served, source, ids: otherwise });
-      const first = held.sources.get(otherwise[0]!);
-      return `its type ${otherwise[0]!} is already defined otherwise${first ? ` by ${first}` : ''}`;
-    }
+  }
+  // The ids are noted before any reason is returned, so a dry run judges every conflict of a part that carries a
+  // bundle base beside a changed type; the reason text stays the one of the first reason in part order.
+  if (bundle.length > 0) {
+    if (!isBase) held.clashes.push({ part: served, source, ids: [...bundle, ...otherwise], bundle });
+    return `its type ${bundle[0]!} equals a bundle base`;
+  }
+  if (otherwise.length > 0) {
+    held.clashes.push({ part: served, source, ids: otherwise, bundle: [] });
+    const first = held.sources.get(otherwise[0]!);
+    return `its type ${otherwise[0]!} is already defined otherwise${first ? ` by ${first}` : ''}`;
   }
   if (schemas.length !== served.types.length || !served.instances.every(isObject)) return 'it has an entry that is not an object';
   const dashboards = served.instances.filter((instance) => idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
@@ -181,7 +193,18 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
         if (!had) held.sources.set(id, source);
       }
     }
-    for (const instance of instances) types.register(instance);
+    // An entry of the instances list that carries its own `$schema` registers as a type schema, not as an instance:
+    // the store may take a type from it that no `types` list of the part carried. Such a type is recorded like one
+    // of the `types` list is, so a refresh that changes it is judged on the definition the store holds.
+    for (const instance of instances) {
+      const brought = Object.hasOwn(instance, '$schema') ? idOf(instance) : '';
+      const had = brought ? types.getSchema(brought) !== undefined : true;
+      types.register(instance);
+      if (brought && !had && types.getSchema(brought) !== undefined) {
+        held.brought.add(brought);
+        held.sources.set(brought, source);
+      }
+    }
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }
@@ -208,35 +231,54 @@ export function baseTypeChanged(types: TypeSystemPlugin, fresh: TypeSystemPlugin
 }
 
 /**
- * The reason a refresh is refused, or nothing, judged on the notes of a dry run. A part left out for a type the store
- * held before the run (its id in `heldBefore`) refuses it when the held definition of one of its conflicts is not
- * brought by the answer, or when a manifest, entry or dashboard the root serves now and the part names would be
- * missing or different after the run. Parts are never matched between two answers: types, manifests, entries and
- * dashboards are, by their own ids, so the order of types and parts cannot change the verdict. A part left out for any
- * other reason refuses nothing, and so does a conflict over a type that only the parts of this answer hold.
+ * The reason a refresh is refused, or nothing, judged on the notes of a dry run. A part left out because of one of
+ * its types, whatever else is wrong with it, refuses the refresh when one of these holds: a type of its clash that
+ * a served file held before the run is not brought as held by the answer, or a manifest, entry or dashboard the
+ * root serves now and the part names would be missing or different after the run. No answer has to bring a type the
+ * store holds of its own (a bundle base, the root's, the type store's built-ins), so a clash over one refuses by the
+ * views the part names alone. A clash over a type that only this answer brought refuses nothing, and neither does a
+ * part left out for any other reason. Parts are never matched between two answers: types, manifests, entries and
+ * dashboards are, by their own ids, so the order of types and parts cannot change the verdict.
  */
 function refreshProblem(held: Held, heldBefore: ReadonlySet<string>, serving: Serving): string | undefined {
+  // Each id is judged once for the whole run: a part that names one id many times, as an answer read from JSON text
+  // does, canonicalizes what the root serves once, not once per mention. An id that was taken away ends the search,
+  // so an id seen before was fine.
+  const judged = new Set<string>();
   // What the answer would leave of an id the root serves now: gone, or there with other content. A dashboard the root
   // serves is judged as a dashboard, every other id as a manifest or entry.
   const takenAway = (part: Partial<ServedFile>) => {
     try {
-      return (part.instances ?? []).filter(isObject).some((instance) => {
+      for (const instance of part.instances ?? []) {
+        if (!isObject(instance)) continue;
         const id = idOfInstance(instance);
+        if (judged.has(id)) continue;
+        judged.add(id);
         const served = serving.dashboards.get(id);
-        if (served !== undefined) return canonical(held.dashboards.get(id)) !== canonical(served);
-        return serving.instances.has(id) && held.instances.get(id) !== serving.instances.get(id);
-      });
+        if (served !== undefined) {
+          if (canonical(held.dashboards.get(id)) !== canonical(served)) return true;
+          continue;
+        }
+        if (serving.instances.has(id) && held.instances.get(id) !== serving.instances.get(id)) return true;
+      }
+      return false;
     } catch {
       // What the part names cannot be read, so what it would take away cannot be ruled out.
       return true;
     }
   };
-  for (const { part, source, ids } of held.clashes) {
-    const conflicts = ids.filter((id) => heldBefore.has(id));
-    if (conflicts.length === 0) continue;
-    const notBrought = conflicts.find((id) => !held.brought.has(id));
+  for (const { part, source, ids, bundle } of held.clashes) {
+    // Held before the run: by a served file (`heldBefore`), or by the store on its own (no source at all). An id with
+    // a source that is not in `heldBefore` came with an earlier part of this answer, and does not count.
+    const heldBeforeTheRun = ids.filter((id) => heldBefore.has(id) || !held.sources.has(id));
+    if (heldBeforeTheRun.length === 0) continue;
+    const fromServed = heldBeforeTheRun.filter((id) => heldBefore.has(id));
+    const notBrought = fromServed.find((id) => !held.brought.has(id));
     if (notBrought !== undefined || takenAway(part)) {
-      return `${source}: its type ${notBrought ?? conflicts[0]!} is already defined otherwise, and a type changes only in a new dashboard root`;
+      // A refusal that rests on a bundle base says what the part's own reason says: the store keeps every bundle
+      // base, so no definition of it was refused. A changed type beside the base keeps the text of a held definition.
+      if (notBrought === undefined && bundle.length > 0) return `${source}: its type ${bundle[0]!} equals a bundle base`;
+      return `${source}: its type ${notBrought ?? fromServed[0] ?? heldBeforeTheRun[0]!} is already defined otherwise, and a type changes only in a new dashboard root`;
     }
   }
   return undefined;
