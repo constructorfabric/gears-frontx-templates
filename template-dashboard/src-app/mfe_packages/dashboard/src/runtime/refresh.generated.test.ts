@@ -518,16 +518,23 @@ const servedTypes = (root: DashboardRoot, answer: unknown[], own: ReadonlySet<st
   new Map(definitionsOf(answer).filter(([id, text]) => !own.has(id) && canonicalOf(root.types.getSchema(id)) === text));
 
 /**
- * Whether one part that `root` took brings all of `texts`, in either list. A part left out brings nothing: one that
- * repeats a bundle base, or one with a type, dashboard, manifest or entry that the root has otherwise or not at all.
+ * Whether one part brings all of `texts` to `root`, in either list. A malformed part brings nothing, nor one that
+ * repeats a bundle base or has a type, dashboard, manifest or entry that the root holds otherwise. One whose records
+ * the registry rejects still brings its types, which registered before. Whether a record another part brings otherwise
+ * leaves a part out depends on which of the two comes first, so `typesOnly` counts such a part too.
  */
-const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot): boolean => {
+const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot, typesOnly = false): boolean => {
   const served = servingOf(root);
-  const has = (item: Json) => (item.$schema === undefined ? served.get(String(item.gtsId ?? item.id)) : canonicalOf(root.types.getSchema(String(item.$id).replace('gts://', '')))) === canonicalOf(item);
+  const agrees = (item: Json) => {
+    if (typeof item !== 'object') return false;
+    if (typesOnly && item.$schema === undefined) return true;
+    const text = canonicalOf(item);
+    return (item.$schema === undefined ? (served.get(String(item.gtsId ?? item.id)) ?? text) : canonicalOf(root.types.getSchema(String(item.$id).replace('gts://', '')))) === text;
+  };
   return (answer as { types: Json[]; instances: Json[] }[]).some(({ types, instances }) => {
     const items = [...types, ...instances];
     const own = new Set(items.map(canonicalOf));
-    return texts.every((text) => own.has(text)) && !types.includes(WIDGET_BASE) && items.every(has);
+    return texts.every((text) => own.has(text)) && !types.includes(WIDGET_BASE) && items.every(agrees);
   });
 };
 
@@ -627,7 +634,7 @@ describe('the generated refresh pairs', () => {
             if (!mine || !theirs || mine === 'failed' || theirs === 'failed') continue;
             // The answer brings two definitions of the type, and one of them is the held one: a type changes only in a
             // new root, so this root keeps the part with its own definition, and a new one takes the first part.
-            const keeps = (...texts: string[]) => mine.type !== theirs.type && answerBrings(secondAnswer(), [mine.type, ...texts], root);
+            const keeps = (...records: string[]) => mine.type !== theirs.type && answerBrings(secondAnswer(), [mine.type, ...records], root, records.length === 0);
             if (mine.type !== theirs.type && !keeps()) throw new Error('another type than a new root reads');
             if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradictsItself(secondAnswer(), entryOfWidget(root, widget))) throw new Error('another manifest than a new root reads');
             if (mine.entry !== theirs.entry && !keeps(mine.entry)) throw new Error('another entry than a new root reads');
@@ -678,11 +685,10 @@ describe('the generated refresh pairs', () => {
       await check(pair, 7, first, second, () => {
         if (refused) return;
         const now = servingOf(root);
-        const brought = definitionsOf(secondAnswer());
         for (const served of (secondAnswer() as { types: Json[]; instances: Json[] }[]).slice(1)) {
-          const clashes = definitionsOf([served]).filter(([id, text]) => served.types.includes(WIDGET_BASE) || (typesBefore.has(id) && typesBefore.get(id) !== text)).map(([id]) => id);
+          const clashes = definitionsOf([served]).filter(([id, text]) => text === canonicalOf(WIDGET_BASE) || (typesBefore.has(id) && typesBefore.get(id) !== text)).map(([id]) => id);
           if (clashes.length === 0) continue;
-          for (const id of clashes) if (servedBefore.has(id) && !brought.some(([other, text]) => other === id && text === servedBefore.get(id))) throw new Error('a missing refusal: no part brings the held type');
+          for (const id of clashes) if (servedBefore.has(id) && !answerBrings(secondAnswer(), [servedBefore.get(id)!], root, true)) throw new Error('a missing refusal: no part brings the held type');
           for (const item of [...served.types, ...served.instances]) {
             const id = String(item.gtsId ?? item.id);
             if (item.$schema === undefined && servingBefore.has(id) && now.get(id) !== servingBefore.get(id)) throw new Error('a missing refusal: a view is taken away');

@@ -60,9 +60,9 @@ const PROBLEM = new RegExp(
 const changedTheme = (): Json => ({ ...(SHARED_PROPERTY_SCHEMAS[0]! as Json), description: 'changed theme' });
 /** A plain object type that an instance list carries as a definition, and that takes any properties. */
 const THING: Json = { $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'gts://gts.frontx.test.widget.thing.v1~', type: 'object' };
-/** An object type whose instances may name another one of the same type, which the store must hold first. */
-const NODE: Json = { $schema: THING.$schema, $id: 'gts://gts.frontx.test.widget.node.v1~', type: 'object', properties: { next: { type: 'string', 'x-gts-instance-ref': 'gts.frontx.test.widget.node.v1~*' } } };
-const nodeId = (name: string) => `gts.frontx.test.widget.node.v1~frontx.test.widget.${name}.v1`;
+/** An object type whose instances may name another one of the same type, which the store must hold first. Its id starts like the ones the root writes for a cell. */
+const NODE: Json = { $schema: THING.$schema, $id: 'gts://gts.frontx.dashboard.test.node.v1~', type: 'object', properties: { next: { type: 'string', 'x-gts-instance-ref': 'gts.frontx.dashboard.test.node.v1~*' } } };
+const nodeId = (name: string) => `gts.frontx.dashboard.test.node.v1~frontx.test.widget.${name}.v1`;
 const node = (name: string, next?: string): Json => ({ id: nodeId(name), ...(next && { next: nodeId(next) }) });
 /** An instance of `THING` with no field the store reads as an id: the store writes it nowhere. */
 const anonymous = (value: number): Json => ({ type: 'gts.frontx.test.widget.thing.v1~', a: value });
