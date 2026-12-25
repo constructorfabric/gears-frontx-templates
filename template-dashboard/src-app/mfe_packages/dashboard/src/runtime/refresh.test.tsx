@@ -332,6 +332,11 @@ const CASES: Case[] = [
       // The entry the answer would leave names one shared property more: other content under the id the root serves.
       file(['alpha'], [part([A(2)], entry('alpha')), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
     ] },
+  { name: 'p4 as the last case, the part that clashes names the served entry by gtsId, which the store reads before the id', verdict: 'refused',
+    files: () => [
+      file(['alpha'], [named('alpha', A())]),
+      file(['alpha'], [part([A(2)], { gtsId: entryIdOf('alpha'), requiredProperties: [], actions: [], domainActions: [] }), part([A()], { ...entry('alpha'), optionalProperties: [THEME_ID] })]),
+    ] },
   // q) what a part's own records name: two anonymous instances of one type, the type ids a part declares from both
   //    of its lists, and the type a refusal names when a type of the root's own stands beside a held one.
   { name: 'q1 two parts with different anonymous instances of a type that takes them', verdict: 'ok', loadFailures: [],
