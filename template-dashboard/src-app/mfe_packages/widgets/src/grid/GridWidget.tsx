@@ -28,7 +28,6 @@ import { ToneBadge } from '../tones';
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import styles from '../widgets.module.css';
 import { useGridMessages } from './gridMessages';
-import { useAriaSort } from './useAriaSort';
 import { useDataVersion } from './useDataVersion';
 import { DEFAULT_PAGE_SIZES, checkGrid, isLink, isSortable, pinnedCount, searchRows, shownTextOf, sortRows, valueFormatOf } from './gridModel';
 
@@ -48,7 +47,6 @@ const FLEXIBLE_COLUMN_FLOOR = 160;
  * group title and their values break apart; with it the table scrolls sideways instead.
  */
 const tableFloorOf = (columns: GridColumn[]) => columns.reduce((sum, column) => sum + (column.width ?? FLEXIBLE_COLUMN_FLOOR), 0);
-type Order = DataGridLoadContext['order'];
 
 const ROW_COLORS = {
   success: { icon: CircleCheckIcon },
@@ -236,8 +234,6 @@ export function GridWidget({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.table);
   const name = `grid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [order, setOrder] = useState<Order>(undefined);
   // The finite-number walk reads the whole payload: once per payload, not on every sort, page or search keystroke.
   const problem = useMemo(() => (data ? (nonFiniteProblemOf('grid', payload) ?? checkGrid(render, data)) : 'grid: no data'), [payload, data, render]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -314,7 +310,6 @@ export function GridWidget({
       // @cpt-end:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-search-do
       // @cpt-begin:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-sort-do
       const first = context.order?.[0];
-      setOrder(context.order);
       const column = first ? indexOfColumnId(first.column) : -1;
       // A badge column sorts by the text its badges show, so a number in it sorts among the strings. A badge with no
       // visible character draws nothing, so it sorts with the nulls.
@@ -335,12 +330,6 @@ export function GridWidget({
     [rows, locale, sizes, render, value_format],
   );
 
-  // A sort kept from earlier data may name a column the new render no longer has.
-  const orderedAt = order?.[0] ? indexOfColumnId(order[0].column) : -1;
-  const sortedAt = orderedAt < render.columns.length ? orderedAt : -1;
-  // The kit names every header cell with its column id, in the grouped grid too, so the header is found by the id
-  // and no header is counted by name or by place.
-  useAriaSort(root, sortedAt >= 0 ? columnId(sortedAt) : undefined, order?.[0]?.direction);
   // The kit's words, from the same texts: their identity holds while the texts object does.
   const messages = useGridMessages(texts);
 
@@ -350,7 +339,7 @@ export function GridWidget({
   const total = data?.total_rows ?? 0;
   const note = total > rows.length ? texts.grid.partial({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale), shownCount: rows.length, totalCount: total }) : null;
   return (
-    <div ref={setRoot} className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
+    <div className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
       {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. The kit's slot store never unregisters a slot, so the note going away needs its own remount, or the toolbar keeps the note's empty slot and its gap. */}
       <GridTexts.Provider value={texts}>
         <GridNote.Provider value={note}>
