@@ -149,8 +149,8 @@ function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsP
  * console line per wrong key, and that key is left out, so it falls through to the next table, key by key. The
  * wrong things: a language key that is no tag, a second key for one tag, a language or a group that is no table
  * of words, an unknown word key, a value that is no string where a string is wanted or no function where a
- * function is wanted, and an empty string. No limit on the length of a text. The product's value is never
- * printed, only its keys and the kinds the kinds table names.
+ * function is wanted, a language, a group or a word that cannot be read, and an empty string. No limit on the
+ * length of a text. The product's value is never printed, only its keys and the kinds the kinds table names.
  */
 function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage {
   const wrong = (detail: string) => console.error(`[dashboard] ${escapeControls(`the widget text ${detail}`)}`);
@@ -166,12 +166,27 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
       return undefined;
     }
     const words = given as Record<string, unknown>;
-    for (const name of Object.keys(words)) if (!Object.hasOwn(kinds, name)) wrong(`${key}${path}.${name} is not a word of a widget`);
+    // A read of the product's table can throw (a getter, a proxy). The key is named once and left out, and the
+    // other words of the same table are still published.
+    let names: string[];
+    try {
+      names = Object.keys(words).filter((name) => !Object.hasOwn(kinds, name));
+    } catch {
+      wrong(`${key}${path} cannot be read`);
+      return undefined;
+    }
+    for (const name of names) wrong(`${key}${path}.${name} is not a word of a widget`);
     const kept: Record<string, unknown> = {};
     for (const [name, kind] of Object.entries(kinds)) {
-      if (!Object.hasOwn(words, name)) continue;
       const at = `${path}.${name}`;
-      const word = typeof kind === 'object' && kind !== null ? groupOf(key, at, words[name], kind as Record<string, unknown>) : wordOf(key, at, words[name], kind as 'string' | 'function');
+      let word: unknown;
+      try {
+        if (!Object.hasOwn(words, name)) continue;
+        word = typeof kind === 'object' && kind !== null ? groupOf(key, at, words[name], kind as Record<string, unknown>) : wordOf(key, at, words[name], kind as 'string' | 'function');
+      } catch {
+        wrong(`${key}${at} cannot be read`);
+        continue;
+      }
       if (word !== undefined) kept[name] = word;
     }
     // Frozen at every depth: every bundle of the root reads this one table, and a write into it from one bundle
@@ -180,7 +195,15 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
   };
   const clean: Record<string, Record<string, unknown>> = {};
   const seen = new Map<string, string>();
-  for (const [key, words] of Object.entries(table)) {
+  // The languages are read one by one, so a value that throws takes its key alone and no other one down.
+  for (const key of Object.keys(table)) {
+    let words: unknown;
+    try {
+      words = (table as Record<string, unknown>)[key];
+    } catch {
+      wrong(`${key} cannot be read`);
+      continue;
+    }
     const tag = languageTagOf(key);
     if (tag === undefined) {
       wrong(`${key} is not a language tag`);
@@ -672,8 +695,9 @@ export class DashboardRoot {
     if (!this.registry || this.disposed) return;
     try {
       this.registry.updateSharedProperty(WIDGET_TEXTS_PROPERTY_ID, Object.freeze(new WidgetTextsHolder(checkedWidgetTexts(table))));
-    } catch (error) {
-      console.error(`[dashboard] ${escapeControls(`the widget texts cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
+    } catch {
+      // Nothing of the exception: the line names no value of the product's table.
+      console.error('[dashboard] the widget texts cannot be published');
     }
   }
 
