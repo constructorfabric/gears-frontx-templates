@@ -279,7 +279,10 @@ describe('the console lines of a publication', () => {
 describe('a word that cannot be read', () => {
   it('names each key once, leaves it out, and still publishes the good words beside it', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    // A getter of the product's table can throw at each depth: the language, a group, a word.
+    // A getter of the product's table can throw at each depth: the language, a group, a word. A revoked proxy is read
+    // without a throw and throws at the first look into it.
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
     const table = {
       de: {
         empty: GERMAN.empty,
@@ -292,6 +295,7 @@ describe('a word that cannot be read', () => {
       get fr(): never {
         throw new Error('the words of the language are secret');
       },
+      it: revoked.proxy,
     } as never;
     const root = rootOf(withCells([untitledPie()]), { widgetTexts: table });
     render(view(root, DEMO_DASHBOARD_ID, 'de'));
@@ -302,6 +306,7 @@ describe('a word that cannot be read', () => {
       '[dashboard] the widget text de.feed cannot be read',
       '[dashboard] the widget text de.grid.search cannot be read',
       '[dashboard] the widget text fr cannot be read',
+      '[dashboard] the widget text it cannot be read',
     ]);
     root.dispose();
   }, 15_000);

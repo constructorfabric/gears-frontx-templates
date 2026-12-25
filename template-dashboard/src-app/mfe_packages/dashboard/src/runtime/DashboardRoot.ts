@@ -98,8 +98,9 @@ const SHOWN = ['gts.frontx.dashboard.', 'gts.frontx.mfes.ext.extension.v1~'];
  * because one of them was registered earlier with other content: neither registers first, both would be left out,
  * and a healthy part of the answer that names one of them would fail in the dry run alone. So each waiting one then
  * registers once without its references to the other waiting ones (its own id stays), and the tried-again loop runs
- * once more over the full contents, which a ring registers. One the store refuses is still left out: one whose
- * reference is a required property, for one.
+ * once more over the full contents. A ring in which no instance can stand without its reference (a required property)
+ * is still left out. One outside a ring that names such an instance can stay without that reference: the store asks
+ * only whether a named instance is there, never what it holds.
  */
 function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
   const store = new GtsPlugin({ isolated: true });
@@ -136,7 +137,7 @@ function dryStoreOf(root: TypeSystemPlugin, sources: TypeSources): { store: GtsP
       try {
         store.register(loose(root.getSchema(id), id));
       } catch {
-        // Still left out, as one whose reference is a required property is.
+        // It waits for the loop below, which registers it once the ones it names are there.
       }
     }
     retry();
@@ -166,16 +167,7 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
       return undefined;
     }
     const words = given as Record<string, unknown>;
-    // A read of the product's table can throw (a getter, a proxy). The key is named once and left out, and the
-    // other words of the same table are still published.
-    let names: string[];
-    try {
-      names = Object.keys(words).filter((name) => !Object.hasOwn(kinds, name));
-    } catch {
-      wrong(`${key}${path} cannot be read`);
-      return undefined;
-    }
-    for (const name of names) wrong(`${key}${path}.${name} is not a word of a widget`);
+    for (const name of Object.keys(words)) if (!Object.hasOwn(kinds, name)) wrong(`${key}${path}.${name} is not a word of a widget`);
     const kept: Record<string, unknown> = {};
     for (const [name, kind] of Object.entries(kinds)) {
       const at = `${path}.${name}`;
@@ -195,15 +187,9 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
   };
   const clean: Record<string, Record<string, unknown>> = {};
   const seen = new Map<string, string>();
-  // The languages are read one by one, so a value that throws takes its key alone and no other one down.
+  // A read of the product's table can throw (a getter, a proxy). Each language, group and word is read in a `try` of
+  // its own, here and in `groupOf`, so what throws takes its key alone down.
   for (const key of Object.keys(table)) {
-    let words: unknown;
-    try {
-      words = (table as Record<string, unknown>)[key];
-    } catch {
-      wrong(`${key} cannot be read`);
-      continue;
-    }
     const tag = languageTagOf(key);
     if (tag === undefined) {
       wrong(`${key} is not a language tag`);
@@ -215,8 +201,12 @@ function checkedWidgetTexts(table: WidgetTextsByLanguage): WidgetTextsByLanguage
       continue;
     }
     seen.set(tag, key);
-    const kept = groupOf(key, '', words, WIDGET_TEXT_KINDS);
-    if (kept) clean[key] = kept;
+    try {
+      const kept = groupOf(key, '', (table as Record<string, unknown>)[key], WIDGET_TEXT_KINDS);
+      if (kept) clean[key] = kept;
+    } catch {
+      wrong(`${key} cannot be read`);
+    }
   }
   // The table of languages is frozen with its groups: the leaves, the product's own words and functions, are not.
   return Object.freeze(clean);
