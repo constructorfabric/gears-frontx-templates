@@ -10,7 +10,9 @@ import { effectiveTraits, typeOfWidget } from './register';
  * Pairs of served answers made by chance, and what a refresh between them
  * keeps. A description of an answer is plain data; `answerOf` makes the served
  * file of one, `firstOf` makes a mostly healthy one, and `changed` applies a
- * few moves to one. The checks over a pair stand in the tests below.
+ * few moves to one. The checks over a pair stand in the tests below. A second
+ * refresh of one root, a joined file and a change of the metric bundle itself
+ * are not made here: `refresh.test.tsx` has the cases for those.
  */
 
 type Json = Record<string, unknown>;
@@ -208,8 +210,11 @@ const oddItem = (next: Random): Item => {
   }
 };
 
-/** How an entry or a manifest is named: half of them by `id`, the others by the field the store reads before it. */
-const namingOf = (next: Random): Naming => (chance(next, 0.5) ? 'id' : pick(next, ['gtsId', 'both'] as const));
+/**
+ * How an entry or a manifest is named: most of them by `id`, the others by the field the store reads before it. The
+ * registry rejects a manifest named by `gtsId`, and an entry that carries both, after the types of the part registered.
+ */
+const namingOf = (next: Random): Naming => (chance(next, 0.85) ? 'id' : pick(next, ['gtsId', 'both'] as const));
 const holeOf = (next: Random) => ({ name: pick(next, NAMES) as string, version: pick(next, [1, 2] as const) });
 
 /** A mostly healthy description: MAIN in the base, one or two healthy parts, OWN in the base or in a part. */
@@ -218,7 +223,7 @@ const firstOf = (next: Random): Description => {
   const parts: Item[][] = [];
   const first = pick(next, NAMES);
   const second = pick(next, NAMES);
-  base.push({ kind: 'dashboard', which: 'MAIN', cells: chance(next, 0.5) ? ['metric', first] : ['metric'] });
+  base.push({ kind: 'dashboard', which: 'MAIN', cells: chance(next, 0.9) ? ['metric', first] : ['metric'] });
   // The part of the first name holds its type as it is served, with its entry and manifest beside it.
   parts.push([
     { kind: 'type', name: first, version: 1, where: chance(next, 0.3) ? 'instances' : 'types' },
@@ -232,7 +237,7 @@ const firstOf = (next: Random): Description => {
       { kind: 'manifest', name: second, content: 1, naming: namingOf(next) },
     ]);
   }
-  const own: Item = { kind: 'dashboard', which: 'OWN', cells: chance(next, 0.4) ? ['metric', second] : ['metric'] };
+  const own: Item = { kind: 'dashboard', which: 'OWN', cells: chance(next, 0.6) ? ['metric', second] : ['metric'] };
   if (chance(next, 0.5)) base.push(own);
   else pick(next, parts).push(own);
   // At most one odd item, into a part: the base file stays healthy, so MAIN keeps at least its metric cell.
@@ -250,7 +255,7 @@ const applyOne = (next: Random, description: Description): void => {
   const lists = listsOf(description);
   const move = pick(
     next,
-    ['version', 'version', 'version', 'content', 'naming', 'hole', 'drop', 'repeat', 'fork', 'move', 'swap parts', 'swap items', 'list', 'odd', 'part'] as const,
+    ['version', 'version', 'version', 'content', 'naming', 'hole', 'drop', 'repeat', 'fork', 'move', 'swap parts', 'swap items', 'list', 'odd', 'part', 'merge', 'new type'] as const,
   );
   const filled = lists.filter((list) => list.length > 0);
   const one = <T,>(list: T[]): T => list[Math.floor(next() * list.length)]!;
@@ -351,6 +356,23 @@ const applyOne = (next: Random, description: Description): void => {
       description.parts.push(chance(next, 0.5) ? [] : [JSON.parse(JSON.stringify(one(one(filled)))) as Item]);
       return;
     }
+    case 'merge': {
+      // Two parts come as one, half of the time with every type of it changed.
+      if (description.parts.length < 2) return;
+      const [from] = description.parts.splice(Math.floor(next() * description.parts.length), 1);
+      const into = one(description.parts);
+      into.push(...from!);
+      if (chance(next, 0.5)) for (const item of into) if (item.kind === 'type') item.version = item.version === 1 ? 2 : 1;
+      return;
+    }
+    case 'new type': {
+      // A type the first answer may not hold, half of the time with two contents in two places.
+      const name = NAMES.find((other) => !lists.flat().some((item) => item.kind === 'type' && item.name === other)) ?? pick(next, NAMES);
+      const version = pick(next, [1, 2] as const);
+      one(lists).push({ kind: 'type', name, version, where: 'types' });
+      if (chance(next, 0.5)) one(lists).push({ kind: 'type', name, version: version === 1 ? 2 : 1, where: 'types' });
+      return;
+    }
   }
 };
 
@@ -364,15 +386,16 @@ const changed = (next: Random, description: Description): Description => {
 };
 
 /**
- * The seed of each pair. Without the environment a short fixed list, whose pairs find three faults the refresh once
- * had: a dry run that knew only the types of served files, an instance known by its `id` alone, and a type among the
- * instances taken for an instance. `REFRESH_PAIRS=3000 REFRESH_SEED=1` runs that many pairs from that seed on, about
+ * The seed of each pair. Without the environment a short fixed list, whose pairs find each of three faults the refresh
+ * once had (a dry run that knew only the types of served files, an instance known by its `id` alone, a type among the
+ * instances taken for an instance) and a refusal that lost one of its conditions. A change of the generator changes
+ * every pair, and the list has to be chosen again. `REFRESH_PAIRS=3000 REFRESH_SEED=1` runs that many pairs from that seed on, about
  * four a second. A failure names the seeds of its pairs.
  */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.REFRESH_PAIRS
   ? Array.from({ length: Number(env.REFRESH_PAIRS) }, (_, n) => Number(env.REFRESH_SEED ?? 1) + n)
-  : [15, 22, 26, 44, 92, 164, 269, 293];
+  : [3, 22, 30, 39, 42, 51, 52, 65, 121, 142, 151, 166];
 
 /** A root over answers made fresh for it: the host consumes the array, so every root needs its own. */
 const rootOver = (makers: (() => unknown[])[]): DashboardRoot => {
@@ -483,22 +506,60 @@ const namedBesideClash = (answer: unknown[], typeId: string, held: string): stri
     return clashes ? objects.filter((item) => item.$schema === undefined).map((item) => String(item.gtsId ?? item.id)) : [];
   });
 
-/** The types a served file brought, each with the content the store holds. */
-const servedTypes = (root: DashboardRoot): Map<string, string> => {
-  const sources = (root as unknown as { sources: Map<string, string> }).sources;
-  return new Map([...sources.keys()].map((id) => [id, canonicalOf(root.types.getSchema(id))]));
+/** The definitions of an answer, from both lists of every part, as their type id with the content. */
+const definitionsOf = (answer: unknown[]): (readonly [id: string, text: string])[] =>
+  (answer as { types: Json[]; instances: Json[] }[])
+    .flatMap(({ types, instances }) => [...types, ...instances])
+    .filter((item) => item.$schema !== undefined)
+    .map((item) => [String(item.$id).replace('gts://', ''), canonicalOf(item)] as const);
+
+/** The types a root holds as `answer` brought them, without the ones it holds before any answer. */
+const servedTypes = (root: DashboardRoot, answer: unknown[], own: ReadonlySet<string>): Map<string, string> =>
+  new Map(definitionsOf(answer).filter(([id, text]) => !own.has(id) && canonicalOf(root.types.getSchema(id)) === text));
+
+/**
+ * Whether one part that `root` took brings all of `texts`, in either list. A part left out brings nothing: one that
+ * repeats a bundle base, or one with a type, dashboard, manifest or entry that the root has otherwise or not at all.
+ */
+const answerBrings = (answer: unknown[], texts: string[], root: DashboardRoot): boolean => {
+  const served = servingOf(root);
+  const has = (item: Json) => (item.$schema === undefined ? served.get(String(item.gtsId ?? item.id)) : canonicalOf(root.types.getSchema(String(item.$id).replace('gts://', '')))) === canonicalOf(item);
+  return (answer as { types: Json[]; instances: Json[] }[]).some(({ types, instances }) => {
+    const items = [...types, ...instances];
+    const own = new Set(items.map(canonicalOf));
+    return texts.every((text) => own.has(text)) && !types.includes(WIDGET_BASE) && items.every(has);
+  });
 };
 
 /**
- * Whether a part that is taken brings a type as it is held, in either list. A part left out brings nothing: one that
- * repeats a bundle base, or one with a dashboard, manifest or entry that the root serves otherwise or not at all.
+ * Whether the answer contradicts itself over the cell of `entryId`: it brings the manifest of the entry with two
+ * contents, one of them in a part that comes before the entry. A new root refuses that part, since its manifest lists
+ * an entry nobody brought yet; a refreshed root still holds the entry, takes the part, and leaves out the later one.
  */
-const answerBrings = (answer: unknown[], typeId: string, held: string, served: Map<string, string>): boolean =>
-  (answer as { types: Json[]; instances: Json[] }[]).some(({ types, instances }) => {
-    const items = [...types, ...instances];
-    if (!items.some((item) => item.$schema !== undefined && item.$id === `gts://${typeId}` && canonicalOf(item) === held)) return false;
-    return !types.includes(WIDGET_BASE) && items.every((item) => item.$schema !== undefined || served.get(String(item.gtsId ?? item.id)) === canonicalOf(item));
-  });
+const contradictsItself = (answer: unknown[], entryId: string): boolean => {
+  const contents = new Map<string, Set<string>>();
+  let entryCame = false;
+  let early = false;
+  for (const { instances } of answer as { instances: Json[] }[]) {
+    if (instances.some((item) => String(item.gtsId ?? item.id) === entryId)) entryCame = true;
+    for (const item of instances) {
+      if (!Object.values((item.exposes ?? {}) as Record<string, { entries?: string[] }>).some((record) => record.entries?.includes(entryId))) continue;
+      if (!entryCame) early = true;
+      const id = String(item.gtsId ?? item.id);
+      contents.set(id, (contents.get(id) ?? new Set()).add(canonicalOf(item)));
+    }
+  }
+  return early && [...contents.values()].some((texts) => texts.size > 1);
+};
+const entryOfWidget = (root: DashboardRoot, widget: string) => String(effectiveTraits(root.types, typeOfWidget(widget)).entry);
+
+/** The name an odd item is counted under, or nothing for a healthy one. */
+const oddNameOf = (item: Item): string | undefined => {
+  if (item.kind === 'bad') return `bad ${item.what}`;
+  if (item.kind === 'bundle') return 'bundle';
+  if (item.kind === 'dashboard' && item.hole) return 'hole';
+  return item.kind === 'type' && item.name === 'theme' ? 'theme' : undefined;
+};
 
 describe('the generated refresh pairs', () => {
   it('the pairs hold', async () => {
@@ -509,6 +570,9 @@ describe('the generated refresh pairs', () => {
     let healthy = 0;
     let refusedCount = 0;
     const oddHeld = new Map<string, number>();
+    const bare = rootOver([]);
+    const ownTypes = new Set(bare.types.query('gts.*').filter((id) => id.endsWith('~')));
+    await bare.dispose();
     /** Runs one check of a pair and keeps its failure instead of stopping the run. */
     const check = async (pair: number, n: number, first: Description, second: Description, body: () => void | Promise<void>) => {
       try {
@@ -525,9 +589,10 @@ describe('the generated refresh pairs', () => {
       const secondAnswer = (): unknown[] => answerOf(second);
       const root = rootOver([firstAnswer, secondAnswer]);
       const before = await stateOf(root);
-      if ([...before.MAIN.cells, ...before.OWN.cells].some((cell) => cell.content !== 'failed')) healthy += 1;
+      if ([...before.MAIN.cells, ...before.OWN.cells].some((cell) => cell.content !== 'failed' && !cell.widget.startsWith(METRIC))) healthy += 1;
       const servingBefore = servingOf(root);
-      const servedBefore = servedTypes(root);
+      const servedBefore = servedTypes(root, firstAnswer(), ownTypes);
+      const typesBefore = new Map(root.types.query('gts.*').filter((id) => id.endsWith('~')).map((id) => [id, canonicalOf(root.types.getSchema(id))]));
       const versionBefore = root.version;
       registerCalls.length = 0;
       const outcome = await root.refresh();
@@ -541,7 +606,7 @@ describe('the generated refresh pairs', () => {
       if (refused) refusedCount += 1;
       else accepted += 1;
       for (const item of [...listsOf(first), ...listsOf(second)].flat()) {
-        const key = item.kind === 'bad' ? `bad ${item.what}` : item.kind === 'type' ? `type ${item.name}` : item.kind === 'bundle' ? 'bundle' : item.kind === 'dashboard' && item.hole ? 'hole' : undefined;
+        const key = oddNameOf(item);
         if (key) oddHeld.set(key, (oddHeld.get(key) ?? 0) + 1);
       }
       await check(pair, 1, first, second, () => {
@@ -549,7 +614,7 @@ describe('the generated refresh pairs', () => {
         for (const id of ['MAIN', 'OWN'] as const)
           for (const widget of cellMap(before, id).keys()) {
             if (!fine(before, id, widget) || !fine(alone, id, widget)) continue;
-            if (!fine(after, id, widget)) throw new Error(`${id} ${widget} fine before and alone is not fine after`);
+            if (!fine(after, id, widget) && !contradictsItself(secondAnswer(), entryOfWidget(root, widget))) throw new Error(`${id} ${widget} fine before and alone is not fine after`);
           }
       });
       await check(pair, 2, first, second, () => {
@@ -560,11 +625,12 @@ describe('the generated refresh pairs', () => {
             const mine = contentOf(after, id, widget);
             const theirs = contentOf(alone, id, widget);
             if (!mine || !theirs || mine === 'failed' || theirs === 'failed') continue;
-            if (mine.manifest !== theirs.manifest) throw new Error('another manifest than a new root reads');
-            if (mine.entry !== theirs.entry) throw new Error('another entry than a new root reads');
-            // The one allowed difference: the answer brings two definitions of the type, and one of them is the held
-            // one. A type changes only in a new root, so this root keeps it, and a new one takes the first.
-            if (mine.type !== theirs.type && !answerBrings(secondAnswer(), typeOfWidget(widget), mine.type, servingOf(root))) throw new Error('another type than a new root reads');
+            // The answer brings two definitions of the type, and one of them is the held one: a type changes only in a
+            // new root, so this root keeps the part with its own definition, and a new one takes the first part.
+            const keeps = (...texts: string[]) => mine.type !== theirs.type && answerBrings(secondAnswer(), [mine.type, ...texts], root);
+            if (mine.type !== theirs.type && !keeps()) throw new Error('another type than a new root reads');
+            if (mine.manifest !== theirs.manifest && !keeps(mine.manifest) && !contradictsItself(secondAnswer(), entryOfWidget(root, widget))) throw new Error('another manifest than a new root reads');
+            if (mine.entry !== theirs.entry && !keeps(mine.entry)) throw new Error('another entry than a new root reads');
           }
       });
       await check(pair, 3, first, second, () => {
@@ -587,10 +653,11 @@ describe('the generated refresh pairs', () => {
           // The base file itself is refused, rule or no rule: nothing of the answer could be shown.
           if (!taken) return;
           const typeId = /its type (\S+) /.exec(outcome.ok ? '' : outcome.problem)![1]!;
+          if (!typesBefore.has(typeId)) throw new Error('a refusal over a type that only this answer brings');
           // The type came with a served file, and no part brings it as it is held.
           const heldType = servedBefore.get(typeId);
           const served = servingOf(probe);
-          if (heldType !== undefined && !answerBrings(secondAnswer(), typeId, heldType, served)) return;
+          if (heldType !== undefined && !answerBrings(secondAnswer(), [heldType], probe)) return;
           // A dashboard, manifest or entry named by a part that is left out, and served before, is gone or another.
           const named = namedBesideClash(secondAnswer(), typeId, typeId === String(WIDGET_BASE.$id).replace('gts://', '') ? '' : canonicalOf(root.types.getSchema(typeId)));
           if (!named.some((id) => servingBefore.has(id) && served.get(id) !== servingBefore.get(id))) throw new Error('a needless refusal');
@@ -607,6 +674,31 @@ describe('the generated refresh pairs', () => {
         };
         expect(shown(dry)).toBe(shown(afterDry));
       });
+      // The other side of check 4: a refusal that had to come and did not.
+      await check(pair, 7, first, second, () => {
+        if (refused) return;
+        const now = servingOf(root);
+        const brought = definitionsOf(secondAnswer());
+        for (const served of (secondAnswer() as { types: Json[]; instances: Json[] }[]).slice(1)) {
+          const clashes = definitionsOf([served]).filter(([id, text]) => served.types.includes(WIDGET_BASE) || (typesBefore.has(id) && typesBefore.get(id) !== text)).map(([id]) => id);
+          if (clashes.length === 0) continue;
+          for (const id of clashes) if (servedBefore.has(id) && !brought.some(([other, text]) => other === id && text === servedBefore.get(id))) throw new Error('a missing refusal: no part brings the held type');
+          for (const item of [...served.types, ...served.instances]) {
+            const id = String(item.gtsId ?? item.id);
+            if (item.$schema === undefined && servingBefore.has(id) && now.get(id) !== servingBefore.get(id)) throw new Error('a missing refusal: a view is taken away');
+          }
+        }
+      });
+      // A refusal over the base file has its reason: a new root refuses the file too, or it changes a type that came
+      // with a file or that a widget with an own `$schema` left in the store.
+      await check(pair, 8, first, second, () => {
+        if (!refused || outcome.problem.startsWith('the widget part')) return;
+        const changedType = /^the served file: its type (\S+) is already defined otherwise, and/.exec(outcome.problem)?.[1];
+        const reason = changedType
+          ? !ownTypes.has(changedType) && typesBefore.has(changedType) && definitionsOf(secondAnswer().slice(0, 1)).some(([id, text]) => id === changedType && text !== typesBefore.get(changedType))
+          : servingOf(fresh).size === 0;
+        if (!reason) throw new Error(`a refusal without a reason: ${outcome.problem.slice(0, 80)}`);
+      });
       if (pair % 4 === 0) {
         const moved = cloneDescription(second);
         for (const item of listsOf(moved).flat()) if (item.kind === 'type') item.where = item.where === 'types' ? 'instances' : 'types';
@@ -621,7 +713,7 @@ describe('the generated refresh pairs', () => {
       await fresh.dispose();
       await root.dispose();
     }
-    if (env.REFRESH_PAIRS) console.log(`pairs ${SEEDS.length}: first answers that show a cell ${healthy}; accepted ${accepted} refused ${refusedCount}; odd items held: ${[...oddHeld].sort().map(([kind, count]) => `${kind} ${count}`).join(', ')}`);
+    if (env.REFRESH_PAIRS) console.log(`pairs ${SEEDS.length}: first answers that show a product widget ${healthy}; accepted ${accepted} refused ${refusedCount}; odd items held: ${[...oddHeld].sort().map(([kind, count]) => `${kind} ${count}`).join(', ')}`);
     // The classes of the run: one line per group, with the first pair of it.
     const groups = new Map<string, { seeds: number[]; sample?: (typeof failures)[number] }>();
     for (const failure of failures) {
@@ -633,8 +725,10 @@ describe('the generated refresh pairs', () => {
     }
     for (const [key, group] of groups)
       console.log(`check ${key}: ${group.seeds.length} pairs, seeds ${group.seeds.slice(0, 40).join(' ')}\n${JSON.stringify(group.sample!.first)}\n${JSON.stringify(group.sample!.second)}`);
-    // Most first answers show something, or the pairs would prove nothing.
+    // Most first answers show a product widget, and both outcomes occur, or the pairs would prove nothing. A run of a few
+    // chosen seeds may hold one outcome only.
     expect(healthy).toBeGreaterThan(SEEDS.length / 2);
+    if (!env.REFRESH_PAIRS) expect([accepted > 0, refusedCount > 0]).toEqual([true, true]);
     expect(failures).toEqual([]);
   }, 600_000);
 });

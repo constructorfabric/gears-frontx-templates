@@ -85,10 +85,15 @@ Object.freeze(WidgetTextsHolder.prototype);
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
 
+/** What the root writes into its store for the dashboards it loads and the cells it draws, by the start of the id. */
+const SHOWN = ['gts.frontx.dashboard.', 'gts.frontx.mfes.ext.extension.v1~'];
+
 /**
- * A fresh type store that holds what the root's store holds: the bundle, every other type, then every instance. An
+ * A fresh type store that holds what an answer can meet in the root's store: the bundle, every other type, and every
+ * instance but the `SHOWN` ones. Nothing in an answer refers to those, and the root keeps one for each dashboard,
+ * widget, render, data and extension it ever showed, so a copy of them would make a refresh slower with every one. An
  * instance may refer to one that the root's store lists after it, so the refused ones are tried again as long as one
- * more registers.
+ * more registers; one that never does is left out.
  */
 function dryStoreOf(root: TypeSystemPlugin): { store: GtsPlugin; bundleIds: ReadonlySet<string> } {
   const store = new GtsPlugin({ isolated: true });
@@ -96,7 +101,7 @@ function dryStoreOf(root: TypeSystemPlugin): { store: GtsPlugin; bundleIds: Read
   const ids = root.query('gts.*').filter((id) => !bundleIds.has(id));
   // A type id ends in `~`, an instance id does not; `getSchema` answers the content of both.
   for (const id of ids) if (id.endsWith('~')) store.registerSchema(root.getSchema(id) as Record<string, unknown>);
-  let waiting = ids.filter((id) => !id.endsWith('~'));
+  let waiting = ids.filter((id) => !id.endsWith('~') && !SHOWN.some((start) => id.startsWith(start)));
   for (let before = Infinity; waiting.length > 0 && waiting.length < before; ) {
     before = waiting.length;
     waiting = waiting.filter((id) => {
@@ -482,8 +487,8 @@ export class DashboardRoot {
       if (changed) return this.refreshFailed(`the served file: ${changed}`);
       const tried = registerServedFile(trial, base, trialBundle);
       if (!tried.ok) return this.refreshFailed(tried.problem);
-      // The dry run: the whole answer on a fresh type store of its own that holds everything the root's store
-      // holds (`dryStoreOf`), so a part that would be left out for one of its types, and would take a
+      // The dry run: the whole answer on a fresh type store of its own that holds what the answer can meet in the
+      // root's store (`dryStoreOf`), so a part that would be left out for one of its types, and would take a
       // definition or a view the root serves with it, refuses the refresh. The base file registers here a second
       // time, on the dry run's own store and not on the one the base was tried on: a type that only the base file
       // of this answer brings is recorded as brought with the served file as its source, and a part left out for
