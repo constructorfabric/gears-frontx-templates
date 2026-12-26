@@ -374,7 +374,7 @@ To mock the product's own endpoints, copy `src-app/mfe_packages/dashboard/src/mo
 
 ## What shows when something fails
 
-- A cell whose request, transform, data or widget fails shows "This widget cannot be shown"; the rest of the dashboard is unaffected. The same holds for a widget bundle that does not load, answers 404 or throws while it loads: only the cells of that widget type fail. The same holds for a cell that waited 30000 ms for earlier work of the root on its own widget (a registration another cell began, or an unregister of a dashboard the viewer left) that never ended; the cells of other widgets are unaffected.
+- A cell whose request, transform, data or widget fails shows "This widget cannot be shown"; the rest of the dashboard is unaffected. The same holds for a widget bundle that does not load, answers 404 or throws while it loads: only the cells of that widget type fail. The same holds for a cell that waited 30000 ms for earlier work of the root on its own widget (a registration another cell began, or an unregister of a dashboard the viewer left) that never ended; the cells of other widgets are unaffected. With `@gears-frontx/mfes` 0.9.0 the cells of a dashboard that is closed during its first load and opened again at once can show it too, until the dashboard is shown again after the load.
 - A served file that cannot be loaded or registered, an unknown dashboard id, a dashboard that fails its type, or one that fails a layout check (two cells that name one widget id, for one) shows "This dashboard cannot be shown".
 - Each failure writes one line to the browser console naming the dashboard, the widget and the failing step. The viewer never sees the cause.
 
