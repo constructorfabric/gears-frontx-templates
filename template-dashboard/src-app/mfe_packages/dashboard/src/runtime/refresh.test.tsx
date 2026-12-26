@@ -118,6 +118,15 @@ const brokenEntry = (): Json => ({ id: entryIdOf('broken'), actions: 7 });
 
 const A = (version = 1) => type('alpha', version);
 const B = (version = 1) => type('beta', version);
+/** The alpha type of version 2 with its id in one field the store reads: `$id` with a blank before it, `gtsId`, or
+ * `id`, and no `$id` where one of the two other fields carries it. */
+const renamed = (field: '$id' | 'gtsId' | 'id'): Json => {
+  const id = typeIdOf('alpha');
+  const { $id: _drop, ...withoutId } = A(2);
+  if (field === '$id') return { ...A(2), $id: ` gts://${id}` };
+  if (field === 'gtsId') return { ...withoutId, gtsId: `gts://${id}` };
+  return { ...withoutId, id };
+};
 /** A part under one manifest id that brings `types` and serves the entry of the same name. */
 const named = (name: string, ...types: Json[]) => part(types, manifest(name), entry(name));
 /** The second dashboard, with one metric cell that no case changes. */
@@ -378,6 +387,22 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()], manifest('alpha')), part([changedTheme(), A(2)], entry('alpha'))])] },
   { name: 'q4 a definition in the instances list that carries the id of a served entry names no id, so the cell keeps the line of the left-out part', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
     files: () => { const carrier = () => part([A(), changedTheme()], manifest('alpha'), entry('alpha')); const named_ = () => part([A()]); const typed = () => part([], { ...schemaType('gamma', 1), id: entryIdOf('alpha') }); return [file(['alpha'], [carrier(), named_(), typed()]), file(['alpha'], [carrier(), named_(), typed()])]; } },
+  // r) the changed type names its id in a field other than a plain `$id`: the store reads the id of a type
+  //    definition the way it reads the id of an instance, so the change is seen and the refresh is refused.
+  { name: 'r1 the refreshed type names its id by $id with a blank before it, in the types list of its part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', renamed('$id'))])] },
+  { name: 'r2 as r1, the type stands in the instances list of the part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], renamed('$id'), manifest('alpha'), entry('alpha'))])] },
+  { name: 'r3 the refreshed type names its id by gtsId with no $id, in the types list of its part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', renamed('gtsId'))])] },
+  { name: 'r4 as r3, the type stands in the instances list of the part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], renamed('gtsId'), manifest('alpha'), entry('alpha'))])] },
+  { name: 'r5 the refreshed type names its id by id with no $id, in the types list of its part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', renamed('id'))])] },
+  { name: 'r6 as r5, the type stands in the instances list of the part', verdict: 'refused',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], renamed('id'), manifest('alpha'), entry('alpha'))])] },
+  { name: 'r7 the base file changes a type its first answer brought, named by gtsId', verdict: 'refused', problem: HELD_PROBLEM(typeIdOf('alpha')),
+    files: () => [file(['alpha'], [], { base: part([A()]) }), file(['alpha'], [], { base: part([renamed('gtsId')]) })] },
 ];
 
 interface Run {

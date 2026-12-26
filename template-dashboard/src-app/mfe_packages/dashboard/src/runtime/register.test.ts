@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Dashboard, DashboardRequest, ServedFile } from '../contract';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
-import { STAND_IN, STAND_IN_TYPE_ID } from '../gts';
+import { BUNDLE_SCHEMAS, STAND_IN, STAND_IN_TYPE_ID } from '../gts';
 import { createMockHost, DEMO_DASHBOARD_ID, DEMO_SERVED_FILE as DEMO_WITHOUT_BUNDLES } from '../mock/mockHost';
 import { DASHBOARD_TYPE_ID } from '../contract';
 import { composeServedFile } from './served';
@@ -1273,6 +1273,54 @@ describe('the served file in parts', () => {
       const alike = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, types: [...pie.types, Object.fromEntries(Object.entries(type).reverse())] }]);
       expect(alike.lines).toEqual([]);
       expect(failedSlots(alike)).toEqual([]);
+    });
+
+    // The store reads the id of a type definition the way it reads the id of an instance, from any of its id fields.
+    it('leaves out a part that carries a bundle base named by gtsId, or by $id with a blank before it', () => {
+      const base = BUNDLE_SCHEMAS[0]! as Record<string, unknown>;
+      const id = String(base.$id).replace(/^gts:\/\//, '');
+      const { $id: _drop, ...withoutId } = base;
+      const byGtsId = { ...withoutId, gtsId: id };
+      const byBlankId = { ...base, $id: ` ${String(base.$id)}` };
+      for (const named of [byGtsId, byBlankId]) {
+        const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [named], instances: [] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} equals a bundle base$`)),
+        ]);
+        expect(loadedFile.outcome.ok).toBe(true);
+      }
+    });
+
+    it('leaves out a part that defines one type id twice with other content, once by $id and once by gtsId', () => {
+      const id = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.test.widget_data.shared.v1~';
+      const parent = { $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' };
+      const first = { $id: `gts://${id}`, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent] };
+      const { $id: _drop, ...withoutId } = first;
+      const second = { ...withoutId, gtsId: id, required: ['value'] };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [first, second], instances: [] }]);
+      expect(loadedFile.lines).toEqual([
+        expect.stringMatching(new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`)),
+      ]);
+    });
+
+    it('records the source of a type that registered under gtsId, and names it in the line of the part left out for it', () => {
+      const id = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.test.widget_data.shared.v1~';
+      const parent = { $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' };
+      const first = { gtsId: id, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent] };
+      const changed = { $id: `gts://${id}`, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent], required: ['value'] };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [first], instances: [] }, { types: [changed], instances: [] }]);
+      expect(loadedFile.lines).toEqual([
+        expect.stringMatching(
+          new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} is already defined otherwise by the widget part number 3 of the answer \\(the served file is number 1\\)$`),
+        ),
+      ]);
+    });
+
+    it('leaves two definitions that no field names to the registry, so the part line names its own reason, not a repeated id', () => {
+      const unnamed = (description: string) => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', description });
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [unnamed('one'), unnamed('two')], instances: [] }]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(/is left out: the registry rejected it: /)]);
+      expect(loadedFile.lines[0]).not.toMatch(/comes twice/);
     });
 
     it('fails every dashboard when the base file brings one dashboard id twice with other content', () => {

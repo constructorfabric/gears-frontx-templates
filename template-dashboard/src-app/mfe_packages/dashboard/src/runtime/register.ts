@@ -27,20 +27,19 @@ import { uuidv5, type Role } from './ids';
 // Two lines of any thrown value, the Error path's form for an Error and its text for anything else.
 const message = (error: unknown) => firstLinesOf(error instanceof Error ? error.message : error, 2, CANNOT_SHOW);
 
-const idOf = (schema: Record<string, unknown>) => String(schema.$id ?? '').replace(/^gts:\/\//, '');
-
 /**
- * The fields the type store (gts-ts 0.11.2, `GtsExtractor.findFirstValidField` over its `entityIdFields`) reads an
- * instance's id from, in its order: the first one that carries a string whose trimmed value, without the `gts://`
- * prefix, is not empty, a valid GTS id or not. DashboardRoot.ts derives its two lists of these names from this one.
+ * The fields the type store (gts-ts 0.11.2, `GtsExtractor.findFirstValidField` over its `entityIdFields`) reads the id
+ * of an instance or a type definition from, in its order: the first one that carries a string whose trimmed value,
+ * without the `gts://` prefix, is not empty, a valid GTS id or not. DashboardRoot.ts derives its two lists of these
+ * names from this one.
  */
 export const GTS_ENTITY_ID_FIELDS = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', 'id'];
 
-/** The id the type store writes the instance under, or '' when it writes it nowhere: the first of
+/** The id the type store writes a type definition or an instance under, or '' when it writes it nowhere: the first of
  * `GTS_ENTITY_ID_FIELDS` that carries a non-empty string, trimmed and without the `gts://` prefix. */
-const idOfInstance = (instance: Record<string, unknown>) => {
+const idOf = (record: Record<string, unknown>) => {
   for (const field of GTS_ENTITY_ID_FIELDS) {
-    const value = typeof instance[field] === 'string' ? (instance[field] as string).trim().replace(/^gts:\/\//, '') : '';
+    const value = typeof record[field] === 'string' ? (record[field] as string).trim().replace(/^gts:\/\//, '') : '';
     if (value) return value;
   }
   return '';
@@ -112,10 +111,10 @@ interface Held {
 
 /**
  * The split of a served file or part the type store makes when it registers: an entry with an own `$schema` is a type
- * definition and is written under its `$id`, every other entry an instance and is written under the id `idOfInstance`
- * reads out of it (the plugin's `register` reads the same `$schema` marker out of the entry). Every entry of the
- * `types` list is a definition, so the two lists are read as one list of definitions and one of instances; an entry
- * that is no object lands in neither.
+ * definition, every other entry an instance, and the store writes both under the id `idOf` reads out of the entry (the
+ * plugin's `register` reads the same `$schema` marker out of the entry). Every entry of the `types` list is a
+ * definition, so the two lists are read as one list of definitions and one of instances; an entry that is no object
+ * lands in neither.
  */
 function splitServed(served: Partial<ServedFile>): { definitions: Record<string, unknown>[]; instances: Record<string, unknown>[] } {
   const definitions: Record<string, unknown>[] = (Array.isArray(served.types) ? served.types : []).filter(isObject);
@@ -167,18 +166,18 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     return `its type ${otherwise[0]!} is already defined otherwise${first ? ` by ${first}` : ''}`;
   }
   if (served.types.some((entry) => !isObject(entry)) || !served.instances.every(isObject)) return 'it has an entry that is not an object';
-  const dashboards = instances.filter((instance) => idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  const dashboards = instances.filter((instance) => idOf(instance).startsWith(DASHBOARD_TYPE_ID));
   // A manifest lists the entries it serves by reference, so each entry registers before the manifest that lists it.
-  const notDashboard = instances.filter((instance) => !idOfInstance(instance).startsWith(DASHBOARD_TYPE_ID));
+  const notDashboard = instances.filter((instance) => !idOf(instance).startsWith(DASHBOARD_TYPE_ID));
   const ordered = [
-    ...notDashboard.filter((instance) => !idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
-    ...notDashboard.filter((instance) => idOfInstance(instance).startsWith(MANIFEST_TYPE_PREFIX)),
+    ...notDashboard.filter((instance) => !idOf(instance).startsWith(MANIFEST_TYPE_PREFIX)),
+    ...notDashboard.filter((instance) => idOf(instance).startsWith(MANIFEST_TYPE_PREFIX)),
   ];
   // Two records under one id in the same part would both register, the last write winning; alike ones are fine. Only a
   // repeated id is compared, so a record that cannot be read fails where it did before, not the whole part.
   const seen = new Map<string, Record<string, unknown>>();
   for (const instance of instances) {
-    const id = idOfInstance(instance);
+    const id = idOf(instance);
     if (!id) continue;
     const was = seen.get(id);
     if (was !== undefined && canonical(was) !== canonical(instance)) return `its ${id.startsWith(DASHBOARD_TYPE_ID) ? 'dashboard' : 'instance'} ${id} comes twice, the second otherwise`;
@@ -186,19 +185,19 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   }
   if (!isBase) {
     // The store keeps the last write of an instance; a part may not replace what the base file or a registered part
-    // brought. The part is checked by the id the store writes each instance under, the one `idOfInstance` reads.
+    // brought. The part is checked by the id the store writes each instance under, the one `idOf` reads.
     for (const instance of ordered) {
-      const id = idOfInstance(instance);
+      const id = idOf(instance);
       if (!id) continue;
       const was = held.instances.get(id);
       if (was !== undefined && was !== canonical(instance)) return `its instance ${id} is already registered otherwise`;
     }
     // A dashboard id already served is the part's only with the same content, as for manifests and entries.
     const taken = dashboards.find((dashboard) => {
-      const was = held.dashboards.get(idOfInstance(dashboard));
+      const was = held.dashboards.get(idOf(dashboard));
       return was !== undefined && canonical(was) !== canonical(dashboard);
     });
-    if (taken) return `its dashboard ${idOfInstance(taken)} is already served otherwise`;
+    if (taken) return `its dashboard ${idOf(taken)} is already served otherwise`;
   }
   // Two definitions under one type id in the same part would register once, the store keeping the first, and a later
   // read of the same file would be refused for the second; alike ones are fine, keys in any order. Only a repeated
@@ -229,15 +228,15 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
     }
     for (const instance of ordered) {
       types.register(instance);
-      held.sources.set(idOfInstance(instance), source);
+      held.sources.set(idOf(instance), source);
     }
   } catch (error) {
     return `the registry rejected it: ${message(error)}`;
   }
-  // Every instance the store writes somewhere is held, under the id `idOfInstance` reads; one no field names is
+  // Every instance the store writes somewhere is held, under the id `idOf` reads; one no field names is
   // written nowhere by the store and is held by nothing here.
-  for (const instance of ordered) if (idOfInstance(instance)) held.instances.set(idOfInstance(instance), canonical(instance));
-  for (const dashboard of dashboards) held.dashboards.set(idOfInstance(dashboard), dashboard as unknown as Dashboard);
+  for (const instance of ordered) if (idOf(instance)) held.instances.set(idOf(instance), canonical(instance));
+  for (const dashboard of dashboards) held.dashboards.set(idOf(dashboard), dashboard as unknown as Dashboard);
   return undefined;
 }
 
@@ -280,7 +279,7 @@ function refreshProblem(held: Held, heldBefore: ReadonlySet<string>, serving: Se
       for (const instance of part.instances ?? []) {
         // The definitions of the part are no instances of it: they name no view the root serves.
         if (!isObject(instance) || Object.hasOwn(instance, '$schema')) continue;
-        const id = idOfInstance(instance);
+        const id = idOf(instance);
         if (judged.has(id)) continue;
         judged.add(id);
         const served = serving.dashboards.get(id);
@@ -376,7 +375,7 @@ const partName = (ids: string[], index: number) => {
 /** The ids a widget part is named by: its instance ids other than its dashboards', as the type store splits the
  * part, so a definition the `instances` list carries is no instance of it and names no id. */
 const idsOfPart = (part: unknown) =>
-  (isObject(part) ? splitServed(part as Partial<ServedFile>).instances : []).map(idOfInstance).filter((id) => id && !id.startsWith(DASHBOARD_TYPE_ID));
+  (isObject(part) ? splitServed(part as Partial<ServedFile>).instances : []).map(idOf).filter((id) => id && !id.startsWith(DASHBOARD_TYPE_ID));
 
 /**
  * The source a widget part's types are recorded under and the name its console lines give it, built in one place:
@@ -404,7 +403,7 @@ export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundl
   // The stand-in records and the plugin's lifecycle stages, in the store before the file, count as held, so no part replaces them.
   const before = [...STAND_IN.instances, ...(loadLifecycleStages() as unknown as Record<string, unknown>[])];
   const held: Held = {
-    instances: new Map(before.map((instance) => [idOfInstance(instance), canonical(instance)])),
+    instances: new Map(before.map((instance) => [idOf(instance), canonical(instance)])),
     dashboards: new Map(),
     sources,
     brought: new Set(),
@@ -419,7 +418,7 @@ export function registerServedFile(types: TypeSystemPlugin, file: unknown, bundl
   parts.forEach((part, index) => {
     let ids: string[] = [];
     let typeIds: string[] = [];
-    // The instance ids are read first, and the type ids in a guard of their own: a type whose `$id` cannot be read
+    // The instance ids are read first, and the type ids in a guard of their own: a type whose id cannot be read
     // is left out with the part, but must not take the part's name and its instance ids down with it, which the
     // cells of the type fail by.
     const reason = guarded(() => {
