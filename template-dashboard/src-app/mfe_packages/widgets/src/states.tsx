@@ -1,103 +1,19 @@
 import { useEffect } from 'react';
 import { Empty, EmptyHeader, EmptyTitle, Text, VisuallyHidden } from '@gears-frontx/ui-kit';
 
+import type { WidgetTexts } from '@gears-frontx/frontx-dashboard-root/contract';
+
 import { hasVisibleText } from './links';
 import styles from './widgets.module.css';
-import type { Tone } from './types';
 
-/** The widget's own wordings: English, whatever the host language (gears-frontx-templates#105). */
-export interface WidgetTexts {
-  empty: string;
-  cannotBeShown: string;
-  showData: string;
-  showChart: string;
-  dataOf: (title: string) => string;
-  /** The accessible names of the grid's row colour meanings. */
-  rowMeaning: Record<'success' | 'warning' | 'error' | 'info', string>;
-  /** The accessible name of a chart or a grid when the cell gives none. */
-  chart: string;
-  table: string;
-  /**
-   * The column headings of a chart's text alternative and data view where the configuration names none: the series
-   * of a scatter point, the x and y of a point when the axis has no label, and the label and value of a pie slice.
-   */
-  columns: Record<'series' | 'x' | 'y' | 'label' | 'value' | 'size', string>;
-  /** The accessible names of the metric_card trend icon: an increase, a decrease, no change. */
-  trend: Record<'up' | 'down' | 'flat', string>;
-  /** The default headings of a ranked_list_card's two value columns, when the render names neither. */
-  ranked: { value: string; secondary: string };
-  /**
-   * A progress_list_card bar: the word between its current and target value, the name of a goal when the render
-   * gives none, and the note on a goal outside the bar, whose mark stands at the bar's nearer end.
-   */
-  progress: { of: string; goal: string; goalOutside: string };
-  /**
-   * A radial_progress ring: its accessible name, the word between its current and target value, the name of a goal
-   * when the render gives none, the note on a current value above the target, and the note on a goal outside the
-   * ring, whose tick stands at the ring's nearer end.
-   */
-  radial: { name: string; of: string; goal: string; overTarget: string; goalOutside: string };
-  /**
-   * A metric_card reference: its name when the render gives none, and the accessible name of its difference. With
-   * `reference_display` `change`, a change of a percent value in percentage points: `points` as shown (the number comes
-   * formatted and signed), and `pointsSpoken` as a screen reader says it. Both are optional: without `points` the
-   * English `-3.2 pp`; without `pointsSpoken` the host's `points` when it gives one, so two languages never mix, else
-   * the English `-3.2 percentage points`.
-   */
-  metric: {
-    reference: string;
-    difference: (reference: string) => string;
-    points?: (points: string) => string;
-    pointsSpoken?: (points: string) => string;
-  };
-  /** The pie_chart total, in the text alternative when the render gives no centre caption. */
-  pie: { total: string };
-  /**
-   * A funnel_chart: the heading of the conversion column in its text alternative and data view, and the words after a
-   * stage's conversion in its tooltip.
-   */
-  funnel: { conversion: string; ofPrevious: string };
-  /** A radar_chart: the heading of the axis column in its text alternative and data view. */
-  radar: { axis: string };
-  /**
-   * A treemap_chart: the headings of the group column and (with show_share) the share column in its text alternative
-   * and data view, the name of the group the items without one go under, the words after a tile's share in its
-   * tooltip, and the note on the items below 0 the treemap draws no tile for, in the singular and in the plural (no
-   * plural rule exists in these texts, so the widget picks by count). The two note callbacks are optional: a host
-   * whose texts object predates them, written out in full without them, keeps type-checking, and its object renders
-   * negative treemap values with the English defaults instead of failing.
-   */
-  treemap: { group: string; share: string; other: string; ofTotal: string; belowZeroOne?: (count: string) => string; belowZeroMany?: (count: string) => string };
-  /**
-   * A waterfall_chart: the headings of the change and running total columns in its text alternative and data view,
-   * and the names of its three bar tones in its legend, an increase, a decrease and a total.
-   */
-  waterfall: { change: string; running: string; increase: string; decrease: string; total: string };
-  /**
-   * An activity_feed: the accessible name of its list when the cell gives none, the Show more button that reveals the
-   * next page of items, and the name of each shared tone an item's mark stands for, which the row writes in text so the
-   * tone never rides on colour alone. A toned markdown_card reads the same tone names before its body.
-   */
-  feed: { name: string; showMore: string; tone: Record<Tone, string> };
-  /** The accessible note of a link that opens in a new tab. */
-  link: { newTab: string };
-  /**
-   * The grid: the name of its search box, and its name when the rows are only part of the full result; the text shown
-   * when a search keeps no row; the note that the rows are only part of the full result, with the row count shown and
-   * the full one; and the text alternative of a sparkline cell, which names its first, last, lowest and highest values.
-   * Every number comes already formatted. `searchPartial` and `partial` are optional: without them, or with a blank
-   * `searchPartial`, the grid uses the English defaults.
-   */
-  grid: {
-    search: string;
-    searchPartial?: string;
-    noMatch: string;
-    partial?: (counts: { shown: string; total: string }) => string;
-    sparkline: (values: { first: string; last: string; min: string; max: string }) => string;
-  };
-}
+/*
+ * The words a widget draws or speaks are typed by `WidgetTexts` in the dashboard package's contract: the root
+ * needs the type for its option, and this package already depends on the contract, not the reverse. This
+ * package keeps the built-in English words and re-exports the types its consumers name.
+ */
+export type { WidgetTexts, WidgetTextsPart, WidgetTextsByLanguage } from '@gears-frontx/frontx-dashboard-root/contract';
 
-export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']>; treemap: Required<WidgetTexts['treemap']> } = {
+export const DEFAULT_WIDGET_TEXTS: WidgetTexts = {
   empty: 'No data to show',
   cannotBeShown: 'This widget cannot be shown',
   showData: 'Show data',
@@ -109,8 +25,8 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['g
   columns: { series: 'Series', x: 'x', y: 'y', label: 'Label', value: 'Value', size: 'Size' },
   trend: { up: 'Up', down: 'Down', flat: 'No change' },
   ranked: { value: 'Value', secondary: 'Secondary' },
-  progress: { of: 'of', goal: 'Goal', goalOutside: 'outside the bar' },
-  radial: { name: 'Progress', of: 'of', goal: 'Goal', overTarget: 'over the target', goalOutside: 'outside the ring' },
+  progress: { reached: (current, target) => `${current} of ${target}`, goal: 'Goal', goalOutside: 'outside the bar' },
+  radial: { name: 'Progress', reached: (current, target) => `${current} of ${target}`, goal: 'Goal', overTarget: 'over the target', goalOutside: 'outside the ring' },
   metric: {
     reference: 'Reference',
     difference: (reference) => `Difference from ${reference}`,
@@ -118,15 +34,14 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['g
     pointsSpoken: (points) => `${points} percentage points`,
   },
   pie: { total: 'Total' },
-  funnel: { conversion: 'Conversion', ofPrevious: 'of the previous stage' },
+  funnel: { conversion: 'Conversion', ofPrevious: (share) => `${share} of the previous stage` },
   radar: { axis: 'Axis' },
   treemap: {
     group: 'Group',
     share: 'Share',
     other: 'Other',
-    ofTotal: 'of the total',
-    belowZeroOne: (count) => `${count} item below 0 is not shown`,
-    belowZeroMany: (count) => `${count} items below 0 are not shown`,
+    ofTotal: (share) => `${share} of the total`,
+    belowZero: (count, shown) => (count === 1 ? `${shown} item below 0 is not shown` : `${shown} items below 0 are not shown`),
   },
   waterfall: { change: 'Change', running: 'Running total', increase: 'Increase', decrease: 'Decrease', total: 'Total' },
   feed: { name: 'Activity', showMore: 'Show more', tone: { neutral: 'Neutral', success: 'Success', warning: 'Warning', danger: 'Error', info: 'Info' } },
@@ -137,6 +52,20 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['g
     noMatch: 'No rows match the search',
     partial: ({ shown, total }) => `Loaded ${shown} of ${total} rows`,
     sparkline: ({ first, last, min, max }) => `First ${first}, last ${last}, lowest ${min}, highest ${max}`,
+    changeSorting: (column) => `Change sorting of '${column}' column`,
+    expandRow: 'Expand row',
+    collapseRow: 'Collapse row',
+    loadError: 'Something went wrong',
+    loadErrorBody: 'An error occurred while loading',
+  },
+  pager: {
+    name: 'Pagination',
+    nameFor: (grid) => `${grid} pagination`,
+    pageSize: 'Items per page',
+    goTo: (page) => `Go to page ${page}`,
+    // The kit's own line says "1 items" for one row; the word takes its plural form by the raw count here.
+    position: (page, pages, rows) => `Page ${page} of ${pages} (${rows} ${rows === 1 ? 'item' : 'items'})`,
+    positionShort: (page, pages) => `Page ${page} of ${pages}`,
   },
 };
 

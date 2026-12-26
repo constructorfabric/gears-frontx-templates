@@ -241,6 +241,31 @@ export interface OverlayContainerValue {
   readonly element: HTMLElement;
 }
 
+/**
+ * The product's words for the widgets, by language tag, shared on the `widgets` domain like the theme and the
+ * language: the `widgetTexts` option and `publishWidgetTexts()` of {@link DashboardRoot} publish it, and every
+ * widget resolves its words from the table it carries. The property is common to the root, so the widgets of
+ * every view of the root read the same table. No widget entry requires it: an entry that does not know the
+ * property mounts as before, on the built-in English.
+ *
+ * The value is a {@link WidgetTextsValue} that holds the table, never the table itself. The type store reads
+ * every value it is given: it walks the own enumerable fields of each nested object for references, copies them
+ * and compares the copy with the value before (see the overlay container above); a table of words carries the
+ * product's functions, which a walk would reach and a copy would break. The holder keeps the table in a private
+ * field, which the store neither walks nor copies; the domain hands each widget the holder the root published.
+ *
+ * The value schema is open (a table of words is not JSON), so nothing in the type store checks what a widget
+ * receives. A widget reads the value's `table` and treats anything else (a bare table, an object whose `table`
+ * throws or holds something else) as no words. A product's own widget bundle gets the value as `unknown` and
+ * reads that shape: the holder's class is the root's own, so `instanceof` of it does not hold across bundles.
+ */
+export const WIDGET_TEXTS_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.dashboard.mfe.widget_texts.v1~';
+
+/** The value of the widget texts property: a holder of the product's table (see above). */
+export interface WidgetTextsValue {
+  readonly table: WidgetTextsByLanguage;
+}
+
 /** Host theme ids whose palette is dark; any other id maps to the kit's light scope. */
 export const DARK_THEMES = new Set(['dark', 'dracula', 'dracula-large']);
 
@@ -253,12 +278,199 @@ export const kitScopeOf = (theme: string | undefined): 'light' | 'dark' => (them
  * ""); Intl rejects it with a RangeError, so it falls back to `en`.
  */
 export function intlLocaleOf(locale: string | undefined): string {
+  return languageTagOf(locale ?? 'en') ?? 'en';
+}
+
+/**
+ * A language tag as Intl reads it, or undefined for anything else (`pt_BR`, an empty string, a key of a words
+ * table that is no tag): the resolver and the root read the keys of a words table through it, so a key answers
+ * the language it is asked for by, or it is skipped; the language itself goes through `intlLocaleOf`, which
+ * falls back to `en`.
+ */
+export function languageTagOf(key: string): string | undefined {
   try {
-    return Intl.getCanonicalLocales(locale ?? 'en')[0] ?? 'en';
+    return Intl.getCanonicalLocales(key)[0];
   } catch {
-    return 'en';
+    return undefined;
   }
 }
+
+/**
+ * The words a widget draws or speaks, in the language the widget's `locale` names. The words land in
+ * `WidgetContext.texts`: the resolver takes them from the product's table for the nearest language tag it has
+ * (`de-CH`, then its script form, then `de`), then from the product's own `en` words, then from this built-in
+ * English, one key at a time, so a table with one word changes one word.
+ */
+export interface WidgetTexts {
+  empty: string;
+  cannotBeShown: string;
+  showData: string;
+  showChart: string;
+  dataOf: (title: string) => string;
+  /** The accessible names of the grid's row colour meanings. */
+  rowMeaning: Record<'success' | 'warning' | 'error' | 'info', string>;
+  /** The accessible name of a chart or a grid when the cell gives none. */
+  chart: string;
+  table: string;
+  /**
+   * The column headings of a chart's text alternative and data view where the configuration names none: the series
+   * of a scatter point, the x and y of a point when the axis has no label, and the label and value of a pie slice.
+   */
+  columns: Record<'series' | 'x' | 'y' | 'label' | 'value' | 'size', string>;
+  /** The accessible names of the metric_card trend icon: an increase, a decrease, no change. */
+  trend: Record<'up' | 'down' | 'flat', string>;
+  /** The default headings of a ranked_list_card's two value columns, when the render names neither. */
+  ranked: { value: string; secondary: string };
+  /**
+   * A progress_list_card bar: the phrase between its current and target value, built from both as written (a
+   * language may put the word anywhere between them, or inflect it), the name of a goal when the render gives
+   * none, and the note on a goal outside the bar, whose mark stands at the bar's nearer end.
+   */
+  progress: { reached: (current: string, target: string) => string; goal: string; goalOutside: string };
+  /**
+   * A radial_progress ring: its accessible name, the phrase between its current and target value, built from both
+   * as written, the name of a goal when the render gives none, the note on a current value above the target, and
+   * the note on a goal outside the ring, whose tick stands at the ring's nearer end.
+   */
+  radial: { name: string; reached: (current: string, target: string) => string; goal: string; overTarget: string; goalOutside: string };
+  /**
+   * A metric_card reference: its name when the render gives none, and the accessible name of its difference. With
+   * `reference_display` `change`, a change of a percent value in percentage points: `points` as shown (the number
+   * comes formatted and signed), and `pointsSpoken` as a screen reader says it. A table that gives `points` and no
+   * `pointsSpoken` gives its `points` for both, so the two never mix languages.
+   */
+  metric: {
+    reference: string;
+    difference: (reference: string) => string;
+    points: (points: string) => string;
+    pointsSpoken: (points: string) => string;
+  };
+  /** The pie_chart total, in the text alternative when the render gives no centre caption. */
+  pie: { total: string };
+  /**
+   * A funnel_chart: the heading of the conversion column in its text alternative and data view, and the phrase
+   * after a stage's conversion in its tooltip, built from the conversion as written.
+   */
+  funnel: { conversion: string; ofPrevious: (share: string) => string };
+  /** A radar_chart: the heading of the axis column in its text alternative and data view. */
+  radar: { axis: string };
+  /**
+   * A treemap_chart: the headings of the group column and (with show_share) the share column in its text alternative
+   * and data view, the name of the group the items without one go under, the phrase after a tile's share in its
+   * tooltip, built from the share as written, and the note on the items below 0 the treemap draws no tile for. The
+   * note takes the raw count and the count as written, so the wording picks its plural form by the raw count.
+   */
+  treemap: { group: string; share: string; other: string; ofTotal: (share: string) => string; belowZero: (count: number, shown: string) => string };
+  /**
+   * A waterfall_chart: the headings of the change and running total columns in its text alternative and data view,
+   * and the names of its three bar tones in its legend, an increase, a decrease and a total.
+   */
+  waterfall: { change: string; running: string; increase: string; decrease: string; total: string };
+  /**
+   * An activity_feed: the accessible name of its list when the cell gives none, the Show more button that reveals the
+   * next page of items, and the name of each shared tone an item's mark stands for, which the row writes in text so the
+   * tone never rides on colour alone. A toned markdown_card reads the same tone names before its body.
+   */
+  feed: { name: string; showMore: string; tone: Record<'neutral' | 'success' | 'warning' | 'danger' | 'info', string> };
+  /** The accessible note of a link that opens in a new tab. */
+  link: { newTab: string };
+  /**
+   * The grid: the name of its search box, and its name when the rows are only part of the full result; the text
+   * shown when a search keeps no row; the note that the rows are only part of the full result, with the row count
+   * shown and the full one as written and both again as raw numbers, so the wording picks its plural form by the
+   * raw ones; and the text alternative of a sparkline cell, which names its first, last, lowest and highest values.
+   * Every formatted number comes already written in the widget's language. The last five keys are the words of the
+   * kit's DataGrid the two grids hand over as their `messages`: the name of every sortable header button, the two
+   * names of the row toggle of a data view, and the two lines of a failed load.
+   */
+  grid: {
+    search: string;
+    searchPartial: string;
+    noMatch: string;
+    partial: (rows: { shown: string; total: string; shownCount: number; totalCount: number }) => string;
+    sparkline: (values: { first: string; last: string; min: string; max: string }) => string;
+    changeSorting: (column: string) => string;
+    expandRow: string;
+    collapseRow: string;
+    loadError: string;
+    loadErrorBody: string;
+  };
+  /**
+   * The words of the kit's pager: its accessible name alone and with the grid's name, the name of the page size
+   * picker, the spoken name of a page button, and the position line with and without the row count, which take the
+   * raw numbers so the wording picks its plural form. There are no keys for the previous and next buttons: the
+   * visible "Previous" and "Next" of the kit's pager cannot be replaced, and their spoken names must hold the
+   * visible ones, so both stay the kit's English. The kit's spinner says "Loading" while a grid or a data view
+   * loads, and the kit's `messages` have no key for it, so that word stays the kit's English too.
+   */
+  pager: {
+    name: string;
+    nameFor: (grid: string) => string;
+    pageSize: string;
+    goTo: (page: number) => string;
+    position: (page: number, pages: number, rows: number) => string;
+    positionShort: (page: number, pages: number) => string;
+  };
+}
+
+type KindOf<T> = T extends string ? 'string' : T extends (...args: never[]) => string ? 'function' : { [K in keyof T]: KindOf<T[K]> };
+
+/**
+ * The kind of every word of {@link WidgetTexts}, key by key and at every depth: `string` where a string is
+ * wanted, `function` where a function is wanted, and a group of the same where the key holds a group. The root
+ * checks a publication of widget texts against it, one console line per wrong key; the dashboard package does not
+ * import the widgets package, so the kinds stand here, beside the interface they mirror. The literal is checked
+ * against the interface both ways: a key added to or taken from `WidgetTexts` alone fails the type check.
+ */
+export const WIDGET_TEXT_KINDS = {
+  empty: 'string',
+  cannotBeShown: 'string',
+  showData: 'string',
+  showChart: 'string',
+  dataOf: 'function',
+  rowMeaning: { success: 'string', warning: 'string', error: 'string', info: 'string' },
+  chart: 'string',
+  table: 'string',
+  columns: { series: 'string', x: 'string', y: 'string', label: 'string', value: 'string', size: 'string' },
+  trend: { up: 'string', down: 'string', flat: 'string' },
+  ranked: { value: 'string', secondary: 'string' },
+  progress: { reached: 'function', goal: 'string', goalOutside: 'string' },
+  radial: { name: 'string', reached: 'function', goal: 'string', overTarget: 'string', goalOutside: 'string' },
+  metric: { reference: 'string', difference: 'function', points: 'function', pointsSpoken: 'function' },
+  pie: { total: 'string' },
+  funnel: { conversion: 'string', ofPrevious: 'function' },
+  radar: { axis: 'string' },
+  treemap: { group: 'string', share: 'string', other: 'string', ofTotal: 'function', belowZero: 'function' },
+  waterfall: { change: 'string', running: 'string', increase: 'string', decrease: 'string', total: 'string' },
+  feed: { name: 'string', showMore: 'string', tone: { neutral: 'string', success: 'string', warning: 'string', danger: 'string', info: 'string' } },
+  link: { newTab: 'string' },
+  grid: {
+    search: 'string',
+    searchPartial: 'string',
+    noMatch: 'string',
+    partial: 'function',
+    sparkline: 'function',
+    changeSorting: 'function',
+    expandRow: 'string',
+    collapseRow: 'string',
+    loadError: 'string',
+    loadErrorBody: 'string',
+  },
+  pager: { name: 'string', nameFor: 'function', pageSize: 'string', goTo: 'function', position: 'function', positionShort: 'function' },
+} as const satisfies KindOf<WidgetTexts>;
+
+/**
+ * The part of one key a product may give: a word or a function whole, a group key by key, at every depth. The
+ * resolver reads a custom widget's own words by it too, so a table's entry and a part of the catalog's words are
+ * typed the same way in both packages.
+ */
+export type PartOf<T> = T extends string | ((...args: never[]) => string) ? T : { [K in keyof T]?: PartOf<T[K]> };
+
+/** What a product gives: any part of it, at every depth (one tone of `feed.tone` alone, for one). A word left out falls through to the next table, key by key. */
+export type WidgetTextsPart = { [K in keyof WidgetTexts]?: PartOf<WidgetTexts[K]> };
+
+/** The product's words by language tag. The keys are read as the language is, so `pt-br` and `pt-BR` are one tag. */
+export type WidgetTextsByLanguage = Readonly<Record<string, WidgetTextsPart>>;
 
 /** The served GTS file: the types and the instances (manifests, entries, dashboards) the root registers at runtime. */
 export interface ServedFile {

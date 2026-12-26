@@ -58,7 +58,7 @@ export function ProgressListCard({
         // One missing side shows as a plain hyphen, so the row keeps saying which side it lacks; with both sides missing it shows no values.
         const current = formatValue(row.current, value_format, locale);
         const target = formatValue(row.target, value_format, locale);
-        const valueText = current === '' && target === '' ? '' : `${current || '-'} ${texts.progress.of} ${target || '-'}`;
+        const valueText = current === '' && target === '' ? '' : texts.progress.reached(current || '-', target || '-');
         const goal = typeof row.goal === 'number' ? { value: row.goal, ...goalOf(row.goal, row.target) } : null;
         // The goal, with its name, is in the bar's value text and the mark's tooltip; a goal outside the bar says so.
         const goalText = goal ? `${render.goal_label ?? texts.progress.goal}: ${formatValue(goal.value, value_format, locale)}${goal.outside ? `, ${texts.progress.goalOutside}` : ''}` : '';

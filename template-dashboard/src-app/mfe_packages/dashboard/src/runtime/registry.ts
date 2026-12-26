@@ -137,8 +137,10 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 }
 
-/** What the root observes of the domain: a mount settling, an unmount of an extension it did not ask to leave, and a widget's `pick_mark`. */
+/** What the root observes of the domain: an unmount beginning, a mount settling, an unmount of an extension it did not ask to leave, and a widget's `pick_mark`. */
 export interface DomainEvents {
+  /** The domain has begun to unmount the extension: its `unmount_ext` reached the domain's own handler. */
+  unmounting(extensionId: string): void;
   mounted(extensionId: string, error?: unknown): void;
   unmounted(extensionId: string): void;
   /** A widget extension sent `pick_mark` to the domain: the payload as it carried it, its `extension` naming the sender. */
@@ -180,6 +182,10 @@ class WidgetsDomain extends ExtensionDomainImplementation {
     ctx.registerHandler(
       ctx.typeSystem.resolveUnmountExtActionId(),
       ActionHandler.fromFunction(async (_type, payload) => {
+        // Reported, and the unmount started, before the first `await` of this
+        // handler, so no cell can look between the call that begins an unmount
+        // and the root taking the id as no longer mounted.
+        events.unmounting((payload as ActionPayload).subject);
         await this.strategy.unmount(payload as ActionPayload);
         events.unmounted((payload as ActionPayload).subject);
       }),

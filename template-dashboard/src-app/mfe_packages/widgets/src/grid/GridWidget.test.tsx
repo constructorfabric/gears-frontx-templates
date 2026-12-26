@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
-import { DEFAULT_WIDGET_TEXTS } from '../states';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import { GridWidget } from './GridWidget';
 
 const RENDER: GridRender = {
@@ -28,6 +28,8 @@ const DATA: GridData = {
 
 const bodyRows = () => screen.getAllByRole('row').filter((row) => within(row).queryAllByRole('cell').length > 0);
 const firstCells = () => bodyRows().map((row) => within(row).getAllByRole('cell')[0].textContent);
+/** The kit names every member header with its column id, in the grouped grid too; read by id, not in drawn order. */
+const headerMarks = () => ['col_0', 'col_1', 'col_2'].map((id) => `${id}=${document.querySelector(`th[data-column-id="${id}"]`)?.getAttribute('aria-sort')}`);
 
 describe('GridWidget', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -79,6 +81,55 @@ describe('GridWidget', () => {
     await screen.findByText('11');
     await user.click(screen.getAllByRole('button', { name: /sorting of 'Total'/ })[1]);
     await vi.waitFor(() => expect(screen.getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
+  });
+
+  it.each([
+    ['one sentence for every column', () => 'Sortierung ändern', 'Sortierung ändern'],
+    ['one sentence per case of the title', (column: string) => `Sortierung ändern: ${column.toLowerCase()}`, 'Sortierung ändern: total'],
+  ] as const)('marks the sorted header when changeSorting gives %s', async (_name, changeSorting, sentence) => {
+    // A product's `changeSorting` may name two different titles with one sentence: the second button sorts the
+    // second column, and its header is the one the kit marks.
+    const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting } };
+    render(<GridWidget payload={{ render: { columns: [{ key: 'a', title: 'Total' }, { key: 'b', title: 'TOTAL' }] }, data: { rows: [[11, 21], [13, 22]] } }} texts={texts} />);
+    await screen.findByText('11');
+    const buttons = screen.getAllByRole('button', { name: sentence });
+    expect(buttons).toHaveLength(2);
+    await userEvent.setup().click(buttons[1]);
+    await vi.waitFor(() => expect(screen.getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
+  });
+
+  it('marks the sorted header when a group is followed by an ungrouped column and one sentence names every sort button', async () => {
+    const user = userEvent.setup();
+    // One sentence for every column: only the column a header belongs to can tell it apart from the others.
+    const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting: () => 'Sortierung ändern' } };
+    render(
+      <GridWidget
+        payload={{
+          render: { columns: [{ key: 'a', title: 'A' }, { key: 'b', title: 'B' }, { key: 'c', title: 'C' }], column_groups: [{ title: 'G', members: ['a', 'b'] }] },
+          data: { rows: [[11, 21, 31], [13, 22, 32]] },
+        }}
+        texts={texts}
+      />,
+    );
+    await screen.findByText('11');
+    // The kit draws the ungrouped column into the first header row and the members into the second, so the page does
+    // not draw the headers in column order: the sorted column's own header is marked, whatever the rows are.
+    const sortColumn = (at: number) => user.click(document.querySelector<HTMLElement>(`th[data-column-id="col_${at}"] button`)!);
+    await sortColumn(0);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=descending', 'col_1=none', 'col_2=none']));
+    await sortColumn(2);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=none', 'col_1=none', 'col_2=descending']));
+    await sortColumn(1);
+    await vi.waitFor(() => expect(headerMarks()).toEqual(['col_0=none', 'col_1=descending', 'col_2=none']));
+  });
+
+  it('marks the sorted one of two columns of one title when the first cannot be sorted', async () => {
+    const user = userEvent.setup();
+    render(<GridWidget payload={{ render: { columns: [{ key: 'a', title: 'Total', sortable: false }, { key: 'b', title: 'Total' }] }, data: { rows: [[11, 12], [13, 14]] } }} />);
+    await screen.findByText('11');
+    expect(screen.getAllByRole('button', { name: /sorting of 'Total'/ })).toHaveLength(1);
+    await user.click(screen.getAllByRole('button', { name: /sorting of 'Total'/ })[0]);
+    await vi.waitFor(() => expect(screen.getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual([null, 'descending']));
   });
 
   it('accepts column keys that the kit would not take as column ids', async () => {
@@ -151,6 +202,47 @@ describe('GridWidget', () => {
     await vi.waitFor(() => expect(firstCells()).toEqual(['1,234.5']));
     rerender(<GridWidget payload={payload} locale="de" />);
     await vi.waitFor(() => expect(firstCells()).toEqual(['1.234,5']));
+  });
+
+  it('takes the new words when other texts arrive while it is drawn and sorted, and keeps the aria-sort', async () => {
+    const user = userEvent.setup();
+    const german: WidgetTexts = {
+      ...DEFAULT_WIDGET_TEXTS,
+      grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting: (column) => `Sortierung von '${column}' aendern` },
+      pager: { ...DEFAULT_WIDGET_TEXTS.pager, nameFor: (grid) => `${grid}: Seiten`, pageSize: 'Zeilen pro Seite' },
+    };
+    const payload = { render: { columns: [{ key: 'n', title: 'N' }], page_sizes: [2, 4] }, data: { rows: [['a'], ['b'], ['c']] } };
+    const { rerender } = render(<GridWidget payload={payload} label="Runs" locale="en" />);
+    await screen.findByText('a');
+    await user.click(screen.getAllByRole('button', { name: /sorting of 'N'/ })[0]);
+    await vi.waitFor(() => expect(firstCells()).toEqual(['c', 'b']));
+    rerender(<GridWidget payload={payload} label="Runs" locale="de" texts={german} />);
+    // The header buttons and the pager speak the new words, and the sorted column keeps its aria-sort.
+    await vi.waitFor(() => expect(screen.getAllByRole('button', { name: "Sortierung von 'N' aendern" }).length).toBeGreaterThan(0));
+    expect(screen.getByRole('navigation', { name: 'Runs: Seiten' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Zeilen pro Seite' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /N/ }).getAttribute('aria-sort')).toBe('descending');
+    expect(firstCells()).toEqual(['c', 'b']);
+  });
+
+  it('takes the new words inside the cells when only the texts change', async () => {
+    const german: WidgetTexts = {
+      ...DEFAULT_WIDGET_TEXTS,
+      rowMeaning: { ...DEFAULT_WIDGET_TEXTS.rowMeaning, success: 'Erfolg' },
+      link: { newTab: 'oeffnet in einem neuen Tab' },
+    };
+    const payload = {
+      render: { columns: [{ key: 'name', title: 'Name' }, { key: 'state', title: 'State' }, { key: 'link', title: 'Link' }], row_color: 'state' },
+      data: { rows: [['Zeile', 'success', { text: 'Bericht', href: 'https://example.org/r' }]] },
+    };
+    // The same payload and locale, only the texts object changes: the coloured row speaks its colour's name
+    // inside the cell, and the link to another origin says that it opens in a new tab, both in the new words.
+    const { rerender } = render(<GridWidget payload={payload} locale="en" />);
+    expect(await screen.findByRole('link', { name: 'Bericht (opens in a new tab)' })).toBeTruthy();
+    expect(bodyRows()[0].textContent).toContain('Success: Zeile');
+    rerender(<GridWidget payload={payload} locale="en" texts={german} />);
+    expect(await screen.findByRole('link', { name: 'Bericht (oeffnet in einem neuen Tab)' })).toBeTruthy();
+    expect(bodyRows()[0].textContent).toContain('Erfolg: Zeile');
   });
 
   it('writes the number cells by value_format and finds a row by the text its cell shows', async () => {
@@ -581,7 +673,7 @@ describe('GridWidget', () => {
     });
 
     it('writes the counts for the host language and takes its words from the texts', async () => {
-      const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, searchPartial: 'Gezeigte Zeilen durchsuchen', partial: ({ shown, total }: { shown: string; total: string }) => `${shown} von ${total} Zeilen` } };
+      const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, searchPartial: 'Gezeigte Zeilen durchsuchen', partial: ({ shown, total }: { shown: string; total: string; shownCount: number; totalCount: number }) => `${shown} von ${total} Zeilen` } };
       render(<GridWidget payload={partial(1200, true)} locale="de" texts={texts} />);
       expect(await screen.findByText('3 von 1.200 Zeilen')).toBeTruthy();
       expect(screen.getByRole('searchbox', { name: 'Gezeigte Zeilen durchsuchen' })).toBeTruthy();
@@ -591,16 +683,6 @@ describe('GridWidget', () => {
       render(<GridWidget payload={{ render: RENDER, data: { rows: [], total_rows: 1200 } }} />);
       expect(screen.getByText('No data to show')).toBeTruthy();
       expect(screen.queryByText(/^Loaded/)).toBeNull();
-    });
-
-    it('takes the English note and box name when the texts carry neither, or a blank box name', async () => {
-      const { searchPartial: _name, partial: _note, ...grid } = DEFAULT_WIDGET_TEXTS.grid;
-      const { unmount } = render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid }} />);
-      expect(await screen.findByText(NOTE)).toBeTruthy();
-      expect(screen.getByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
-      unmount();
-      render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid: { ...grid, searchPartial: ' ' } }} />);
-      expect(await screen.findByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
     });
 
     it('fails the cell, naming no data, when total_rows is below the rows delivered', () => {

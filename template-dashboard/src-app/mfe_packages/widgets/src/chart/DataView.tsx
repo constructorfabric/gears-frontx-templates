@@ -11,8 +11,9 @@ import {
 } from '@gears-frontx/ui-kit';
 
 import { sortRows } from '../grid/gridModel';
-import { useAriaSort } from '../grid/useAriaSort';
+import { useGridMessages } from '../grid/gridMessages';
 import { useDataVersion } from '../grid/useDataVersion';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import styles from '../widgets.module.css';
 
 type Value = string | number | null;
@@ -86,6 +87,7 @@ export function DataView({
   label,
   format,
   locale,
+  texts = DEFAULT_WIDGET_TEXTS,
   container,
 }: {
   table: ValuesTable;
@@ -97,6 +99,7 @@ export function DataView({
   /** Formats a value of the column at this index, in the delivered row at this index. */
   format: (value: Value, column: number, row: number) => string;
   locale: string;
+  texts?: WidgetTexts;
   container?: HTMLElement | ShadowRoot | null;
 }) {
   const name = `data-view-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -109,7 +112,6 @@ export function DataView({
   const headings = useMemo(() => table.columns, [headingsKey]);
   const rowsKey = version ?? JSON.stringify(table.rows);
   const stable = useMemo(() => table, [rowsKey]);
-  const [order, setOrder] = useState<{ column: string; direction: 'asc' | 'desc' } | undefined>(undefined);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const dataVersion = useDataVersion(stable);
   const ids = useMemo(() => stable.columns.map((_, index) => `field_${index}`), [stable]);
@@ -142,7 +144,6 @@ export function DataView({
       }
       const items: Item[] = stable.rows.map((values, index) => ({ id: index + 1, values }));
       const first = context.order?.[0];
-      setOrder(first);
       const column = first ? ids.indexOf(first.column) : -1;
       const results = first && column >= 0 ? sortRows(items, (item) => item.values[column] ?? null, first.direction, locale) : items;
       return { results, total: results.length };
@@ -162,14 +163,11 @@ export function DataView({
       if (current) scrollPickedRow(current.closest('td') ?? current);
     });
   }, [root]);
-  const sortedIndex = order ? ids.indexOf(order.column) : -1;
-  const sortedLabel = sortedIndex >= 0 ? headings[sortedIndex] : undefined;
-  // An x label may equal a series name: count the same-labelled columns before the sorted one.
-  const occurrence = headings.slice(0, Math.max(sortedIndex, 0)).filter((title) => title === sortedLabel).length;
-  useAriaSort(root, sortedLabel, order?.direction, occurrence);
+  // The kit's words, from the same texts: their identity holds while the texts object does.
+  const messages = useGridMessages(texts);
   return (
     <div ref={setRoot} className={styles.grid} style={{ '--data-grid-table-min-inline-size': `${stable.columns.length * COLUMN_FLOOR + OPEN_BUTTON_WIDTH}px` } as CSSProperties}>
-      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
+      <DataGrid<Item> key={dataVersion} name={name} label={label} load={load} columns={columns} messages={messages} persistent="memory" stickyHeader portalContainer={container ?? undefined}>
         <DataGridOrderPlugin />
         <DataGridTableTreePlugin<Item> expandable={isDataRow} />
         {pickedId > 0 ? <OpenPicked id={pickedId} onShown={showPicked} /> : null}

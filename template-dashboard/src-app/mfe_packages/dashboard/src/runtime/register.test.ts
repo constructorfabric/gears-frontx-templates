@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Dashboard, DashboardRequest, ServedFile } from '../contract';
 import { BUNDLE_TYPES, IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
-import { STAND_IN, STAND_IN_TYPE_ID } from '../gts';
+import { BUNDLE_SCHEMAS, STAND_IN, STAND_IN_TYPE_ID } from '../gts';
 import { createMockHost, DEMO_DASHBOARD_ID, DEMO_SERVED_FILE as DEMO_WITHOUT_BUNDLES } from '../mock/mockHost';
 import { DASHBOARD_TYPE_ID } from '../contract';
 import { composeServedFile } from './served';
@@ -1198,6 +1198,42 @@ describe('the served file in parts', () => {
       expect(failedSlots(loadedFile)).toEqual([]);
     });
 
+    it('leaves out a part that names the base file\'s entry by gtsId, with and without an id beside it, and keeps the served entry', () => {
+      // The store reads `gtsId` before `id`, so both records name the served entry, and the part may replace
+      // neither: the check reads the same id the store writes under, whatever field of the two carries it. The
+      // base file brings the pie entry, the pie part serves its cells without it, and the pie cells keep working.
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const base = { ...DEMO_WITHOUT_BUNDLES, instances: [...DEMO_WITHOUT_BUNDLES.instances, entry] };
+      const withoutEntry = { ...pie, instances: pie.instances.filter((instance) => instance.id !== PIE_ENTRY) };
+      const byGtsId = { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions };
+      const withId = { ...byGtsId, id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.otherwise.v1' };
+      for (const instance of [byGtsId, withId]) {
+        const loadedFile = loadedParts([base, otherPart(), withoutEntry, { types: [], instances: [instance] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`part number 4 of the answer \\(the served file is number 1\\) is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} is already registered otherwise$`)),
+        ]);
+        expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
+        // The served entry keeps serving: no cell of the demo dashboard fails.
+        expect(failedSlots(loadedFile)).toEqual([]);
+      }
+    });
+
+    it('leaves out a part that names an entry a healthy part registered by gtsId, with and without an id beside it', () => {
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const byGtsId = { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions };
+      const withId = { ...byGtsId, id: 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.test.mfe.otherwise.v1' };
+      for (const instance of [byGtsId, withId]) {
+        const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), pie, { types: [], instances: [instance] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`part number 4 of the answer \\(the served file is number 1\\) is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} is already registered otherwise$`)),
+        ]);
+        expect(loadedFile.outcome.ok && recordedIds(loadedFile)).toEqual([]);
+        expect(failedSlots(loadedFile)).toEqual([]);
+      }
+    });
+
     it('leaves out a part that brings one manifest, entry or dashboard id twice with other content, and takes one that brings it twice alike', () => {
       const pie = bundlePart('pie_chart');
       const manifest = pie.instances.find((instance) => instance.id === PIE_MANIFEST)!;
@@ -1214,9 +1250,94 @@ describe('the served file in parts', () => {
       }
     });
 
+    it('leaves out a part that names one instance by id and by gtsId with the same value and other content', () => {
+      // One record of the part names the entry by `id`, the other by `gtsId` with the same value: the store writes
+      // both under one id, so the second otherwise is the part's failure, as for two records named by `id`.
+      const pie = bundlePart('pie_chart');
+      const entry = pie.instances.find((instance) => instance.id === PIE_ENTRY)!;
+      const loadedFile = loadedParts([
+        DEMO_WITHOUT_BUNDLES,
+        otherPart(),
+        { ...pie, instances: [...pie.instances, { gtsId: PIE_ENTRY, requiredProperties: [], actions: entry.actions, domainActions: entry.domainActions }] },
+      ]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(new RegExp(`pie_chart.* is left out: its instance ${PIE_ENTRY.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`))]);
+      expect(failedSlots(loadedFile)).toEqual(pieSlots());
+    });
+
+    it('leaves out a part that brings one type id twice with other content, and takes one that brings it twice alike', () => {
+      const pie = bundlePart('pie_chart');
+      const type = pieType();
+      const twice = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, types: [...pie.types, { ...type, description: 'otherwise' }] }]);
+      expect(twice.lines).toEqual([expect.stringMatching(new RegExp(`pie_chart.* is left out: its type ${PIE.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`))]);
+      expect(failedSlots(twice)).toEqual(pieSlots());
+      const alike = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { ...pie, types: [...pie.types, Object.fromEntries(Object.entries(type).reverse())] }]);
+      expect(alike.lines).toEqual([]);
+      expect(failedSlots(alike)).toEqual([]);
+    });
+
+    // The store reads the id of a type definition the way it reads the id of an instance, from any of its id fields.
+    it('leaves out a part that carries a bundle base, whatever field the store reads its id from', () => {
+      const base = BUNDLE_SCHEMAS[0]! as Record<string, unknown>;
+      const id = String(base.$id).replace(/^gts:\/\//, '');
+      const { $id: _drop, ...withoutId } = base;
+      const byField = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', 'id'].map((field) => ({ ...withoutId, [field]: ` gts://${id}` }));
+      for (const named of byField) {
+        const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [named], instances: [] }]);
+        expect(loadedFile.lines).toEqual([
+          expect.stringMatching(new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} equals a bundle base$`)),
+        ]);
+        expect(loadedFile.outcome.ok).toBe(true);
+      }
+    });
+
+    it('leaves out a part that defines one type id twice with other content, once by $id and once by gtsId', () => {
+      const id = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.test.widget_data.shared.v1~';
+      const parent = { $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' };
+      const first = { $id: `gts://${id}`, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent] };
+      const { $id: _drop, ...withoutId } = first;
+      const second = { ...withoutId, gtsId: id, required: ['value'] };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [first, second], instances: [] }]);
+      expect(loadedFile.lines).toEqual([
+        expect.stringMatching(new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} comes twice, the second otherwise$`)),
+      ]);
+    });
+
+    it('records the source of a type that registered under gtsId, and names it in the line of the part left out for it', () => {
+      const id = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.test.widget_data.shared.v1~';
+      const parent = { $ref: 'gts://gts.frontx.dashboard.widget_data.widget_data.v1~' };
+      const first = { gtsId: id, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent] };
+      const changed = { $id: `gts://${id}`, $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', allOf: [parent], required: ['value'] };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [first], instances: [] }, { types: [changed], instances: [] }]);
+      expect(loadedFile.lines).toEqual([
+        expect.stringMatching(
+          new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} is already defined otherwise by the widget part number 3 of the answer \\(the served file is number 1\\)$`),
+        ),
+      ]);
+    });
+
+    it('leaves an entry that comes twice with a $schema to the registry, and does not call it a type', () => {
+      const entry = { id: badInstance.id, $schema: 'https://json-schema.org/draft/2020-12/schema' };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [], instances: [entry, { ...entry, actions: 7 }] }]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(/is left out: the registry rejected it: .* as a type identifier/)]);
+    });
+
+    it('leaves two definitions that no field names to the registry, so the part line names its own reason, not a repeated id', () => {
+      const unnamed = (description: string) => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', description });
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [unnamed('one'), unnamed('two')], instances: [] }]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(/is left out: the registry rejected it: /)]);
+    });
+
     it('fails every dashboard when the base file brings one dashboard id twice with other content', () => {
       const { outcome } = loadedParts([{ ...DEMO_WITHOUT_BUNDLES, instances: [...DEMO_WITHOUT_BUNDLES.instances, { ...demoDashboard(), title: 'Otherwise' }] }, IN_BUNDLE_PARTS]);
       expect(outcome).toMatchObject({ ok: false, problem: expect.stringMatching(/^the served file: its dashboard .* comes twice, the second otherwise$/) });
+    });
+
+    it('fails every dashboard when the base file, joined or in parts, brings one type id twice with other content', () => {
+      // The demo base file carries no types of its own, so the base brings the pie bundle's type twice.
+      const base = { ...DEMO_WITHOUT_BUNDLES, types: [pieType(), { ...pieType(), description: 'otherwise' }] };
+      const problem = expect.stringMatching(/^the served file: its type .* comes twice, the second otherwise$/);
+      expect(loadedParts([base, IN_BUNDLE_PARTS]).outcome).toMatchObject({ ok: false, problem });
+      expect(loadedParts([composeServedFile(base, IN_BUNDLE_PARTS)]).outcome).toMatchObject({ ok: false, problem });
     });
 
     it('leaves two records with no id to the registry, so the part line names its own reason, not a repeated id', () => {

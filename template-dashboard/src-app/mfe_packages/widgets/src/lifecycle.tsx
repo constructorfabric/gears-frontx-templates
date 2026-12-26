@@ -11,14 +11,22 @@ import {
   PICK_MARK_ACTION_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
+  WIDGET_TEXTS_PROPERTY_ID,
   WIDGETS_DOMAIN_ID,
   type MarkPick,
   type OverlayContainerValue,
   type RenderWidgetPayload,
+  type WidgetTexts,
+  type WidgetTextsByLanguage,
+  type WidgetTextsValue,
 } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown } from './states';
+import { resolveTexts } from './texts';
 import styles from './widgets.module.css';
+
+// A custom bundle imports `createWidgetLifecycle` from this entry; the package root would bring every catalog widget.
+export { textsOf } from './texts';
 
 /*
  * The MFE lifecycle every catalog widget entry shares (widget contract
@@ -34,11 +42,18 @@ export interface WidgetContext {
   /** The host language. */
   locale: string;
   /**
+   * The words the widget draws or speaks, in the language `locale` names: the product's table for the nearest tag
+   * it has, then the product's own `en` words, then the built-in English, key by key. A custom widget with words of
+   * its own resolves them from its own table with `textsOf` instead.
+   */
+  texts: WidgetTexts;
+  /**
    * The element kit overlays (Dialog, Tooltip, Select, Popover, DropdownMenu)
    * open in, carrying the kit theme scope and the language. Without a host
    * overlay container it sits inside this widget's shadow root; with one, in a
-   * shadow root of its own inside the host's element, which holds copies of the
-   * widget's stylesheets. Either way the overlay keeps the widget's styles.
+   * shadow root of its own inside the host's element, whose sheets follow this
+   * widget's own while the widget is mounted. Either way the overlay keeps the
+   * widget's styles.
    */
   container: HTMLElement | null;
   /**
@@ -85,7 +100,7 @@ class Store<T> {
  * Contains a widget that throws while drawing: its area shows the widget's own cannot-be-shown state and the
  * cell frame stays (widget contract FEATURE, widget-author obligations). A new payload draws again.
  */
-class DrawingBoundary extends Component<{ payload: unknown; children: ReactNode }, { failed: string | null; payload?: unknown }> {
+class DrawingBoundary extends Component<{ payload: unknown; texts: WidgetTexts; children: ReactNode }, { failed: string | null; payload?: unknown }> {
   state: { failed: string | null; payload?: unknown } = { failed: null };
   // The text is taken once, safely: any thrown value, undefined or one whose toString throws, still shows the state.
   static getDerivedStateFromError(failed: unknown) {
@@ -101,7 +116,7 @@ class DrawingBoundary extends Component<{ payload: unknown; children: ReactNode 
     return props.payload === state.payload ? null : { failed: null, payload: props.payload };
   }
   render() {
-    if (this.state.failed !== null) return <WidgetCannotBeShown texts={DEFAULT_WIDGET_TEXTS} problem={`drawing failed: ${this.state.failed}`} />;
+    if (this.state.failed !== null) return <WidgetCannotBeShown texts={this.props.texts} problem={`drawing failed: ${this.state.failed}`} />;
     return this.props.children;
   }
 }
@@ -128,10 +143,32 @@ const elementOf = (value: unknown, own: Document): HTMLElement | null => {
 };
 
 /**
+ * The product's words as the shared property carries them: the `table` of the holder the root publishes
+ * (`WidgetTextsValue` in the contract), or none for anything else (a bare table, a holder whose `table` throws or
+ * holds something else). The shape is read, not the holder's class: the root's class is not this bundle's.
+ */
+const tableOf = (value: unknown): WidgetTextsByLanguage => {
+  // Every read is inside the try: a proxy can throw on the field or on the check of its kind.
+  try {
+    const table = typeof value === 'object' && value !== null ? (value as Partial<WidgetTextsValue>).table : undefined;
+    return typeof table === 'object' && table !== null ? (table as WidgetTextsByLanguage) : {};
+  } catch {
+    return {};
+  }
+};
+
+/** The direct children of the widget root whose copy the overlay layer keeps: its stylesheets. */
+const OVERLAY_SHEET_SELECTOR = 'style, link[rel="stylesheet"]';
+
+/**
  * A shadow root inside the host's overlay container for this widget's overlays, or null without a container. It
- * holds copies of the stylesheets of the widget's own shadow root (the kit tokens, the kit component CSS and the
- * widget CSS the bundle brings), so an overlay drawn there is styled as inside the widget, and the page's styles stay
- * out. It is removed when the widget unmounts or the host names another container.
+ * copies the stylesheets of the widget's own shadow root (the kit tokens, the kit component CSS and the widget CSS
+ * the bundle brings), so an overlay drawn there is styled as inside the widget, and the page's styles stay out.
+ * The copies follow the widget's own sheets while the widget is mounted: a sheet that arrives or leaves takes its
+ * copy with it, and a sheet whose text or attributes change gets a new copy, so no copy outlives its original. What
+ * is not followed, as before: the list of `adoptedStyleSheets`, which is taken once, and the rules a sheet adds
+ * with `insertRule` after it is copied. The layer is removed when the widget unmounts or the host names another
+ * container.
  */
 function useOverlayRoot(outside: HTMLElement | null, styled: Element | ShadowRoot): ShadowRoot | null {
   const [overlayRoot, setOverlayRoot] = useState<ShadowRoot | null>(null);
@@ -141,11 +178,50 @@ function useOverlayRoot(outside: HTMLElement | null, styled: Element | ShadowRoo
     const host = outside.ownerDocument.createElement('div');
     host.dataset.widgetOverlays = '';
     const shadow = host.attachShadow({ mode: 'open' });
-    for (const sheet of Array.from(styled.children)) if (sheet.matches('style, link[rel="stylesheet"]')) shadow.append(sheet.cloneNode(true));
     if ('adoptedStyleSheets' in styled) shadow.adoptedStyleSheets = [...styled.adoptedStyleSheets];
+    // The layer's copy of each sheet, by that sheet.
+    const copies = new Map<Element, Element>();
+    // Brings the copies to the sheets the root holds now. The state is read from the root, not from the records one
+    // by one: a sheet can change and leave in one task, and then the records and the state differ. The copy of an
+    // unchanged original stays the same node and is not moved: inserting a link again loads it again, and an open
+    // overlay would lose its styles until it does.
+    const reconcile = () => {
+      const sheets = Array.from(styled.children).filter((child) => child.matches(OVERLAY_SHEET_SELECTOR));
+      for (const [sheet, copy] of copies) {
+        if (sheets.includes(sheet)) continue;
+        copy.remove();
+        copies.delete(sheet);
+      }
+      // From the last to the first, so each new copy goes right before the copy of the sheet that follows it.
+      let next: Element | null = null;
+      for (const sheet of sheets.reverse()) {
+        const held = copies.get(sheet);
+        if (held?.isEqualNode(sheet)) {
+          next = held;
+          continue;
+        }
+        const copy = sheet.cloneNode(true) as Element;
+        if (held) held.replaceWith(copy);
+        else shadow.insertBefore(copy, next);
+        copies.set(sheet, copy);
+        observer.observe(sheet, { attributes: true, childList: true, characterData: true, subtree: true });
+        next = copy;
+      }
+    };
+    // One observer for the mount: it watches the direct children of the root, so it sees a sheet that arrives or
+    // leaves, and each sheet itself, so it sees its attributes and its text change. Drawing the widget touches
+    // neither, so it does not wake it.
+    const observer = new MutationObserver(reconcile);
+    // The first copies and the start of the watching are one synchronous block, and both before the layer is
+    // attached, so no change of the root can fall between them.
+    reconcile();
+    observer.observe(styled, { childList: true });
     outside.append(host);
     setOverlayRoot(shadow);
-    return () => host.remove();
+    return () => {
+      observer.disconnect();
+      host.remove();
+    };
   }, [outside, styled]);
   return overlayRoot;
 }
@@ -154,6 +230,7 @@ function WidgetHost({
   payload,
   theme,
   language,
+  widgetTexts,
   overlayContainer,
   styled,
   render,
@@ -164,6 +241,7 @@ function WidgetHost({
   payload: Store<RenderWidgetPayload | undefined>;
   theme: Store<string | undefined>;
   language: Store<string | undefined>;
+  widgetTexts: Store<WidgetTextsByLanguage>;
   overlayContainer: Store<HTMLElement | null>;
   styled: Element | ShadowRoot;
   render: WidgetRenderer;
@@ -175,6 +253,9 @@ function WidgetHost({
   const current = useSyncExternalStore(payload.subscribe, payload.get);
   const scope = kitScopeOf(useSyncExternalStore(theme.subscribe, theme.get));
   const locale = intlLocaleOf(useSyncExternalStore(language.subscribe, language.get));
+  // The words follow the language and the product's table: a new one of either resolves a new object (the same
+  // language and table resolve the same one) and draws the same payload again, with no request and no new payload.
+  const texts = resolveTexts(locale, useSyncExternalStore(widgetTexts.subscribe, widgetTexts.get), DEFAULT_WIDGET_TEXTS);
   const overlayRoot = useOverlayRoot(useSyncExternalStore(overlayContainer.subscribe, overlayContainer.get), styled);
   const [overlays, setOverlays] = useState<HTMLElement | null>(null);
   // Kit overlays open in this layer, in the theme scope and the language. Each overlay gets it as an explicit
@@ -210,8 +291,8 @@ function WidgetHost({
   return (
     <div data-theme={scope} lang={locale} className={styles.widgetRoot}>
       {current ? (
-        <DrawingBoundary payload={current}>
-          <Drawn render={render} payload={current} context={{ locale, container: overlays, pickMark }} />
+        <DrawingBoundary payload={current} texts={texts}>
+          <Drawn render={render} payload={current} context={{ locale, texts, container: overlays, pickMark }} />
         </DrawingBoundary>
       ) : null}
       {overlayRoot ? createPortal(layer, overlayRoot) : layer}
@@ -224,6 +305,9 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   const payload = new Store<RenderWidgetPayload | undefined>(undefined);
   const theme = new Store<string | undefined>(undefined);
   const language = new Store<string | undefined>(undefined);
+  // The product's words by language tag, beside the stores for the theme and the language. Empty until the shared
+  // property gives the holder of a table, so every widget speaks the built-in English before that.
+  const widgetTexts = new Store<WidgetTextsByLanguage>({});
   const overlayContainer = new Store<HTMLElement | null>(null);
   // The generated extension id the runtime hands at mount, or undefined when the mount carries none: a `pick_mark`
   // payload names it as the sender.
@@ -252,6 +336,8 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       theme.set(bridge.getProperty(THEME_PROPERTY_ID)?.value as string | undefined);
       language.set(bridge.getProperty(LANGUAGE_PROPERTY_ID)?.value as string | undefined);
       overlayContainer.set(elementOf(bridge.getProperty(OVERLAY_CONTAINER_PROPERTY_ID)?.value, container.ownerDocument));
+      // The product's words, when the domain shares the property: an older root gives none, and the built-in English stands.
+      widgetTexts.set(tableOf(bridge.getProperty(WIDGET_TEXTS_PROPERTY_ID)?.value));
       // A mount after a failed one comes with no unmount between them: drop the earlier subscriptions and React root first.
       // The earlier mount's token goes before its root, so a pick its widget makes in an effect cleanup sends nothing.
       mounted = undefined;
@@ -262,6 +348,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         bridge.subscribeToProperty(THEME_PROPERTY_ID, (property) => theme.set(property.value as string)),
         bridge.subscribeToProperty(LANGUAGE_PROPERTY_ID, (property) => language.set(property.value as string)),
         bridge.subscribeToProperty(OVERLAY_CONTAINER_PROPERTY_ID, (property) => overlayContainer.set(elementOf(property.value, container.ownerDocument))),
+        bridge.subscribeToProperty(WIDGET_TEXTS_PROPERTY_ID, (property) => widgetTexts.set(tableOf(property.value))),
       ];
       // `:scope` matches nothing on a shadow root, so the root's own children are looked at instead.
       if (!Array.from(container.children).some((child) => child.matches('style[data-kit-tokens]'))) {
@@ -274,7 +361,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       mounted = token;
       root = createRoot(container);
       root.render(
-        <WidgetHost payload={payload} theme={theme} language={language} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} live={() => mounted === token} />,
+        <WidgetHost payload={payload} theme={theme} language={language} widgetTexts={widgetTexts} overlayContainer={overlayContainer} styled={container} render={render} bridge={bridge} extension={extension} live={() => mounted === token} />,
       );
     },
     unmount() {
@@ -287,8 +374,11 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
       unsubscribe = [];
       root?.unmount();
       root = undefined;
-      // The lifecycle lives for the page's life: it keeps no host element after the widget leaves.
+      // The lifecycle lives for the page's life: it keeps no host element and none of the product's words after
+      // the widget leaves. Both stores are emptied after the root is gone, so the widget is never drawn once more,
+      // in the built-in English or otherwise, and a later mount reads the bridge's values again.
       overlayContainer.set(null);
+      widgetTexts.set({});
     },
   };
 }

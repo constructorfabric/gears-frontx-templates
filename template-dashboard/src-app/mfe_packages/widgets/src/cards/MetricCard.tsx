@@ -51,7 +51,7 @@ const variantOf = (direction: Trend['direction'], better: MetricCardRender['bett
   return (direction === 'up') === (better !== 'lower') ? 'success' : 'danger';
 };
 
-/** The direction icon with its accessible name (English, gears-frontx-templates#105), beside the change it stands for. */
+/** The direction icon with its accessible name from `texts.trend`, beside the change it stands for. */
 function TrendBadge({ trend, better, texts, locale }: { trend: Trend; better: MetricCardRender['better']; texts: WidgetTexts; locale: string }) {
   const Icon = ICON[trend.direction];
   const variant = variantOf(trend.direction, better);
@@ -164,9 +164,8 @@ function ReferenceChange({ value, reference, render, valueFormat, texts, locale 
   if (valueFormat?.value_type === 'percent') {
     const points = pointsOf(value - reference, valueFormat, locale);
     if (points) {
-      const visible = texts.metric.points ?? DEFAULT_WIDGET_TEXTS.metric.points;
-      // Without its own spoken form, a host that words the points has them read as shown, never in English.
-      const said = texts.metric.pointsSpoken ?? texts.metric.points ?? DEFAULT_WIDGET_TEXTS.metric.pointsSpoken;
+      const visible = texts.metric.points;
+      const said = texts.metric.pointsSpoken;
       [shown, spoken, zero] = [visible(points.text), said(points.text), points.zero];
     }
   } else if (reference !== 0) {

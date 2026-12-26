@@ -1213,6 +1213,23 @@ describe('pie_chart', () => {
     expect(await within(region).findByText('South', { selector: '[aria-current="true"]' })).toBeTruthy();
   });
 
+  it('gives the data view the words of the texts, when the data button is pressed', async () => {
+    const user = userEvent.setup();
+    const german: WidgetTexts = {
+      ...DEFAULT_WIDGET_TEXTS,
+      showData: 'Daten zeigen',
+      dataOf: (title) => `Daten von ${title}`,
+      columns: { ...DEFAULT_WIDGET_TEXTS.columns, label: 'Name', value: 'Wert' },
+      grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting: (column) => `Sortierung von '${column}' aendern` },
+    };
+    render(<PieChart payload={{ render: { drill_down: true }, data: { slices: [{ label: 'Offen', value: 3 }, { label: 'Bestanden', value: 1 }] } }} locale="de" texts={german} label="Verteilung" />);
+    await user.click(screen.getByRole('button', { name: 'Daten zeigen' }));
+    const region = await screen.findByRole('region', { name: 'Daten von Verteilung' });
+    // The sort buttons carry the sentence the texts give, in the German words: the data view is drawn with the same texts.
+    expect(within(region).getByRole('button', { name: "Sortierung von 'Wert' aendern" })).toBeTruthy();
+    expect(within(region).getByRole('button', { name: "Sortierung von 'Name' aendern" })).toBeTruthy();
+  });
+
   // drill_down "host" (widget contract FEATURE, "Host pick of a mark"): the slice hands its pick to the host.
   it('sends one pick of the clicked slice to the host, and draws no data view of its own', async () => {
     const user = userEvent.setup();
@@ -1613,7 +1630,7 @@ describe('funnel_chart', () => {
   });
 
   it('takes its conversion heading and tooltip words from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', columns: { ...DEFAULT_WIDGET_TEXTS.columns, label: 'Stufe', value: 'Wert' }, funnel: { conversion: 'Umwandlung', ofPrevious: 'der vorigen Stufe' } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', columns: { ...DEFAULT_WIDGET_TEXTS.columns, label: 'Stufe', value: 'Wert' }, funnel: { conversion: 'Umwandlung', ofPrevious: (share) => `${share} der vorigen Stufe` } };
     const { container } = render(<FunnelChart payload={{ render: {}, data: { stages: STAGES } }} texts={texts} />);
     expect(within(alternative('Diagramm')).getAllByRole('columnheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['Stufe', 'Wert', 'Umwandlung']);
     expect(container.querySelector('[data-stage="1"]')?.getAttribute('title')).toBe('Reviewed: 150, 75% der vorigen Stufe');
@@ -2974,7 +2991,7 @@ describe('treemap_chart', () => {
   });
 
   it('takes the group heading, the Other group and the share words from the texts', () => {
-    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit', belowZeroOne: (count) => `${count} Wert unter 0 wird nicht gezeigt`, belowZeroMany: (count) => `${count} Werte unter 0 werden nicht gezeigt` } };
+    const texts: WidgetTexts = { ...DEFAULT_WIDGET_TEXTS, chart: 'Diagramm', treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: (share) => `${share} von der Gesamtzeit`, belowZero: (count, shown) => (count === 1 ? `${shown} Wert unter 0 wird nicht gezeigt` : `${shown} Werte unter 0 werden nicht gezeigt`) } };
     const { container } = render(
       <TreemapChart
         payload={{
@@ -2987,14 +3004,6 @@ describe('treemap_chart', () => {
     expect(within(alternative('Diagramm')).getAllByRole('columnheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['Label', 'Gruppe', 'Value', 'Anteil']);
     expect(heads(container).map((head) => head.textContent)).toEqual(['Rest, 3 75%', 'Web, 1 25%']);
     expect(tiles(container).at(0)?.getAttribute('aria-label')).toBe('a: 3, Rest, 75% von der Gesamtzeit');
-  });
-
-  it('falls back to the default below-0 note when the host texts predate the note callbacks', () => {
-    // A host that wrote its texts out in full before the note existed has no callback in its object at all. The
-    // widget uses its own English wording then, instead of failing to draw the negative values at all.
-    const older = { ...DEFAULT_WIDGET_TEXTS, treemap: { group: 'Gruppe', share: 'Anteil', other: 'Rest', ofTotal: 'von der Gesamtzeit' } } as unknown as WidgetTexts;
-    render(<TreemapChart payload={{ render: {}, data: { items: [{ label: 'credit', value: -5, group: null }] } }} label="Commits" texts={older} />);
-    expect(screen.getAllByText('1 item below 0 is not shown')).toHaveLength(2);
   });
 
   it('opens the data view from the button and from a tile with drill_down', async () => {

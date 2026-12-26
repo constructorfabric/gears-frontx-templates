@@ -27,7 +27,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpt
 import { ToneBadge } from '../tones';
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import styles from '../widgets.module.css';
-import { useAriaSort } from './useAriaSort';
+import { useGridMessages } from './gridMessages';
 import { useDataVersion } from './useDataVersion';
 import { DEFAULT_PAGE_SIZES, checkGrid, isLink, isSortable, pinnedCount, searchRows, shownTextOf, sortRows, valueFormatOf } from './gridModel';
 
@@ -47,7 +47,6 @@ const FLEXIBLE_COLUMN_FLOOR = 160;
  * group title and their values break apart; with it the table scrolls sideways instead.
  */
 const tableFloorOf = (columns: GridColumn[]) => columns.reduce((sum, column) => sum + (column.width ?? FLEXIBLE_COLUMN_FLOOR), 0);
-type Order = DataGridLoadContext['order'];
 
 const ROW_COLORS = {
   success: { icon: CircleCheckIcon },
@@ -76,8 +75,7 @@ interface SearchApi extends DataGridPluginApi {
 /** The search box: a named search field in the grid's toolbar, its query applied as it is typed. */
 function SearchBox() {
   const texts = useContext(GridTexts);
-  const partial = texts.grid.searchPartial?.trim() ? texts.grid.searchPartial : DEFAULT_WIDGET_TEXTS.grid.searchPartial;
-  const name = useContext(GridNote) === null ? texts.grid.search : partial;
+  const name = useContext(GridNote) === null ? texts.grid.search : texts.grid.searchPartial;
   const search = useDataGrid().getPlugin<SearchApi>('gridSearch')!;
   const [value, setValue] = useState(search.query);
   return (
@@ -236,8 +234,6 @@ export function GridWidget({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.table);
   const name = `grid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [order, setOrder] = useState<Order>(undefined);
   // The finite-number walk reads the whole payload: once per payload, not on every sort, page or search keystroke.
   const problem = useMemo(() => (data ? (nonFiniteProblemOf('grid', payload) ?? checkGrid(render, data)) : 'grid: no data'), [payload, data, render]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -314,7 +310,6 @@ export function GridWidget({
       // @cpt-end:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-search-do
       // @cpt-begin:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-sort-do
       const first = context.order?.[0];
-      setOrder(context.order);
       const column = first ? indexOfColumnId(first.column) : -1;
       // A badge column sorts by the text its badges show, so a number in it sorts among the strings. A badge with no
       // visible character draws nothing, so it sorts with the nulls.
@@ -335,26 +330,20 @@ export function GridWidget({
     [rows, locale, sizes, render, value_format],
   );
 
-  const headingOf = (column: GridColumn) => column.title ?? column.key;
-  // A sort kept from earlier data may name a column the new render no longer has.
-  const orderedAt = order?.[0] ? indexOfColumnId(order[0].column) : -1;
-  const sortedAt = orderedAt < render.columns.length ? orderedAt : -1;
-  const sortedHeading = sortedAt >= 0 ? headingOf(render.columns[sortedAt]) : undefined;
-  // Two columns may share a title: count the same-titled sortable columns before the sorted one.
-  const occurrence = render.columns.slice(0, Math.max(sortedAt, 0)).filter((column) => isSortable(column) && headingOf(column) === sortedHeading).length;
-  useAriaSort(root, sortedHeading, order?.[0]?.direction, occurrence);
+  // The kit's words, from the same texts: their identity holds while the texts object does.
+  const messages = useGridMessages(texts);
 
   if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
   if (rows.length === 0) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
   const excluded = render.columns.flatMap((column, index) => (isSortable(column) ? [] : [columnId(index)]));
   const total = data?.total_rows ?? 0;
-  const note = total > rows.length ? (texts.grid.partial ?? DEFAULT_WIDGET_TEXTS.grid.partial)({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale) }) : null;
+  const note = total > rows.length ? texts.grid.partial({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale), shownCount: rows.length, totalCount: total }) : null;
   return (
-    <div ref={setRoot} className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
+    <div className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
       {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. The kit's slot store never unregisters a slot, so the note going away needs its own remount, or the toolbar keeps the note's empty slot and its gap. */}
       <GridTexts.Provider value={texts}>
         <GridNote.Provider value={note}>
-          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}:${note !== null}`} name={name} label={label} load={load} columns={columns} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
+          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}:${note !== null}`} name={name} label={label} load={load} columns={columns} messages={messages} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
             {render.search ? <GridSearchPlugin /> : null}
             {note === null ? null : <GridNotePlugin />}
             {/* No pager while every delivered row fits the smallest page size. The flag is not the kit's own single-page rule: that rule also hides the pager when a larger page size shows every row, which would leave the viewer no way back to a smaller one. */}

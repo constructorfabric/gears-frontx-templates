@@ -70,7 +70,7 @@ Chosen option: "The ui-kit DataGrid", because it is the product's own grid, buil
 
 **Presentation features keyed by column.** Frozen leading columns are pinned with the kit's `sticky` column flag and stay visible during horizontal scroll; a group is pinned as a whole, so a frozen count that ends inside a group pins the whole group. Grouped column headings are kit column groups. Column alignment and row colouring are classes on the column's cells: row colouring is keyed by a column whose value names a ui-kit row-colour meaning, takes the kit token of that meaning, which adapts to the light or dark scope, and shows an icon with an accessible name in the row's first cell, so meaning is never conveyed by colour alone (`cpt-frontx-dashboard-fr-accessibility`). A cell shows its value as text; a column may ask for one line per cell, and then a long value ends in an ellipsis and keeps its full text as the cell's title. A value delivered as a link shows as a kit `Link` that opens in a new tab with no opener, and only for `http`, `https` and same-site relative targets (a target starting with `//` or `\\` is another site); any other target shows the link text as plain text.
 
-**Sort state for assistive technology.** The kit grid names each sortable header as a button and does not set `aria-sort`. The grid widget sets `aria-sort` on the header cell of the active sort column and `none` on the other sortable headers.
+**Sort state for assistive technology.** The kit grid names each sortable header as a button and sets `aria-sort` on every sortable header cell: the sorted one carries its direction and the other sortable ones carry `none`, and a header that cannot be sorted carries no `aria-sort`. The widget adds no `aria-sort` of its own.
 
 **Grid checks.** The widget type's schema closes its presentation fields (`unevaluatedProperties: false`), so a misspelled field fails validation and the widget gets the cannot-be-shown state ([ADR-0003](0003-shared-data-types-and-schemas-v1.md)). [ADR-0009](0009-subject-agnostic-widget-catalog-v1.md) owns the row cap of 500: it counts every row the transform delivers, not the rows on one page. The page size is a separate render choice, decided in the widget catalog. Grid columns are keyed by position: data rows stay positional arrays, `render.columns[i]` describes position `i` and has a required `key` (unique, `^[a-z][a-z0-9_]{0,63}$`), and `column_groups[].members` and `row_color` refer to column keys. The consistency checks are based on keys: there is exactly one column per data position, group members are columns, groups are contiguous, there are no repeats inside a group, no column belongs to two groups, and `row_color` names a column. A failure of a consistency check gives the cannot-be-shown state.
 
@@ -86,8 +86,7 @@ Chosen option: "The ui-kit DataGrid", because it is the product's own grid, buil
 * Bad, because the DataGrid does not virtualize rows: a page of 500 rows puts 500 rows in the DOM. Mitigation: the grid pages client-side, one page at a time, the first page size is small, and the large-table figure is confirmed by measurement.
 * Bad, because the kit grid has no column resizing, so the viewer cannot change a column's width.
 * Bad, because the kit's sort cycle includes a third click that returns to the delivered order, which the widget follows rather than defines.
-* Bad, because the kit grid sets no `aria-sort`, so the widget adds it on the header cells. Mitigation: it lives in the one grid component every grid configuration shares. It finds the sorted header by the kit's English sort-button name, so a kit change to that message drops `aria-sort` to `none` on every header. Mitigation: the grid tests check `aria-sort` and catch it on a kit bump.
-* Bad, because the kit DataGrid has no i18n layer: its pager, sort-button names and order menu stay in English in a dashboard whose host language is another, as the widget's own wordings are (gears-frontx-templates#105), while its numbers and dates follow the host locale. Mitigation: none in the template; it waits for localizable kit messages.
+* Bad, because the kit DataGrid reads its words from its own English defaults, so its pager and sort-button names stay in kit English unless the widget hands it a `messages` object. Mitigation: the widget builds `messages` from the product's widget texts, the same table as its own words, so the pager and sort-button names follow the host language. Three words stay kit English whatever the table gives: the visible "Previous" and "Next" of the pager, which the kit offers no way to replace, and their spoken names, which must hold the visible ones; and the "Loading" of the kit's spinner, spoken while a grid or a data view loads, which the kit's `messages` have no key for.
 
 ### Confirmation
 
@@ -114,8 +113,8 @@ The kit's grid on its `Table`, fed by a `load` callback, extended by plugins.
 * Good, because column groups, pinned columns, the pager, header sorting and an empty-state slot are built in.
 * Good, because the `load` contract lets the widget answer every sort and page from memory.
 * Good, because it adds no library beyond ui-kit, which the template already shares.
+* Good, because it marks the sorted header itself: it sets `aria-sort` on every sortable header cell, `none` on the other sortable ones, and nothing on a header that cannot be sorted (kit 0.7.1).
 * Bad, because it has no row virtualization and no column resizing.
-* Bad, because it sets no `aria-sort`.
 
 ### The ui-kit DataTable
 
@@ -152,8 +151,9 @@ The widget renders the kit's `Table` from its configuration and its page of rows
 ## More Information
 
 * Changed 2026-12-01, gears-frontx-templates#133: the grid no longer always pages; the pager shows only while the delivered rows do not fit the smallest page size, as the PRD requires. This changes the grid's behaviour for every host: before, the widget passed no `autoHide` to the kit pager, whose default shows the pager always; now the widget sets `autoHide` when every delivered row fits the smallest page size, and keeps the pager when the rows do not fit it, also on a larger page size that shows all rows, so the viewer can go back to a smaller one.
+* Changed 2026-12-25: the kit grid sets `aria-sort` from 0.7.1, so the widget no longer adds it and keeps no sort-state code of its own; the review trigger that watched for this is met and gone.
 * Evolution path: the grid widget keeps the DataGrid behind its own `render` schema. If the kit grid changes, only the widget changes, and grid configurations stay the same.
-* Review trigger: a page of up to the row cap does not meet the large-table figure, which would call for virtualization; the row cap is raised; the kit grid gains column resizing, `aria-sort` or localizable messages, which the widget then uses instead of its own.
+* Review trigger: a page of up to the row cap does not meet the large-table figure, which would call for virtualization; the row cap is raised; the kit grid gains column resizing, or a way to replace the three words that stay its English, which the widget then uses instead of its own.
 * Row order is the delivered order of the rows until the viewer sorts. Grouped column headings only label contiguous columns in the header.
 * Scope: the `grid` widget type and the data view of the chart widgets. Does not change other widget types or the binding runner.
 * Checklist applicability: ARCH applicable; PERF applicable (per-instance evaluation cost, a page of up to the row cap without virtualization); SEC applicable (cells show untrusted API values as text, and links only for `http`, `https` and relative targets); REL N/A because the template is source code with no service, no availability target and no runbook (DESIGN section 4.2); DATA N/A (the grid reads its data and persists nothing); INT applicable (the ui-kit DataGrid and its `load` contract; the render and data contract is owned by ADR-0009); OPS N/A because the template is source code with no service, no availability target and no runbook (DESIGN section 4.2); MAINT applicable (the kit owns the grid; the widget owns its `load`, its sort function and its checks); TEST applicable; COMPL applicable (ui-kit is Apache-2.0 and its TanStack core MIT); UX applicable (the viewer sorts and pages; no migration, because v1 has no prior users; changes are communicated in release notes; the author guides of DESIGN section 5 document the grid); BIZ N/A.
@@ -167,6 +167,6 @@ This decision directly addresses the following requirements or design elements:
 
 * `cpt-frontx-dashboard-fr-grid-sort-page` — the grid sorts and pages client-side over the rows the transform delivered, never sends a request, and renders one page at a time.
 * `cpt-frontx-dashboard-nfr-large-table` - the grid pages one page at a time, and a page of up to the row cap is measured against the large-table figure.
-* `cpt-frontx-dashboard-fr-accessibility` - the grid uses the kit table semantics, adds `aria-sort`, and no row meaning rests on colour alone.
+* `cpt-frontx-dashboard-fr-accessibility` - the grid uses the kit table semantics with the kit's `aria-sort`, and no row meaning rests on colour alone.
 * `cpt-frontx-dashboard-nfr-bundle-budget` - the grid adds no library beyond ui-kit, a shared dependency whose source text is fetched once.
 * `cpt-frontx-dashboard-fr-widget-catalog` - the `grid` widget type uses this component.

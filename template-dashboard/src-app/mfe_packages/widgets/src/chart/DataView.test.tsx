@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_WIDGET_TEXTS } from '../states';
 import { DataView } from './DataView';
 
 const TABLE = { columns: ['day', 'Orders', 'Target'], rows: [['Mon', 12, 10], ['Tue', 7, 10], ['Wed', null, 10]] };
@@ -92,6 +93,25 @@ describe('DataView', () => {
     await within(region).findByText('a');
     await user.click(within(region).getAllByRole('button', { name: /sorting of 'Orders'/ })[1]);
     await vi.waitFor(() => expect(within(region).getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']));
+  });
+
+  it.each([
+    ['one sentence for every column', () => 'Sortierung ändern', 'Sortierung ändern'],
+    ['one sentence per case of the heading', (column: string) => `Sortierung ändern: ${column.toLowerCase()}`, 'Sortierung ändern: total'],
+  ] as const)('marks the sorted header when changeSorting gives %s', async (_name, changeSorting, sentence) => {
+    // A product's `changeSorting` may name two different headings with one sentence: the second button sorts the
+    // second column, and its header is the one the kit marks.
+    const texts = { ...DEFAULT_WIDGET_TEXTS, grid: { ...DEFAULT_WIDGET_TEXTS.grid, changeSorting } };
+    const { container } = render(
+      <DataView table={{ columns: ['Total', 'TOTAL'], rows: [[11, 21], [13, 22]] }} label="Data of Orders" format={format} locale="en" texts={texts} />,
+    );
+    await within(container).findByText('11');
+    const buttons = within(container).getAllByRole('button', { name: sentence });
+    expect(buttons).toHaveLength(2);
+    await userEvent.setup().click(buttons[1]);
+    await vi.waitFor(() =>
+      expect(within(container).getAllByRole('columnheader').map((header) => header.getAttribute('aria-sort'))).toEqual(['none', 'descending']),
+    );
   });
 
   it('marks the sorted header with aria-sort', async () => {

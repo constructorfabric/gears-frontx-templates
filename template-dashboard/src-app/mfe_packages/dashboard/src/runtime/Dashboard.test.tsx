@@ -2318,6 +2318,51 @@ describe('refresh and dispose of the root', () => {
     expect(errors.mock.calls.filter(([line]) => String(line).includes('is left out') || String(line).includes('cannot be shown'))).toEqual([]);
   }, 15_000);
 
+  it('loads a file whose part brings one type id twice otherwise with the part left out, takes the same file again on refresh, and shows the cell from a repaired part', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const withTwiceType = (parts: unknown[]) =>
+      (parts as { types: Record<string, unknown>[] }[]).map((part) =>
+        part.types.some((type) => String(type.$id) === `gts://${METRIC_TYPE}`)
+          ? { ...part, types: part.types.flatMap((type) => (String(type.$id) === `gts://${METRIC_TYPE}` ? [type, { ...type, description: 'otherwise' }] : [type])) }
+          : part,
+      );
+    const broken = withTwiceType(partsOf([7]));
+    const answers: unknown[] = [broken, broken, partsOf([9]), broken];
+    const { host } = editingHost(async () => answers.shift());
+    const { counts, entries: withCounts } = counting();
+    const root = new DashboardRoot({ host, entries: withCounts, origin: 'http://localhost' });
+    const { container } = render(<Dashboard root={root} dashboardId={EDITED_ID} theme="light" language="en" />);
+    // The part's own line, not a cell line that quotes it: the part line starts with the part name.
+    const leftOut = () => errors.mock.calls.map(([line]) => String(line)).filter((line) => /^\[dashboard\] the widget part .* is left out: its type .* comes twice/.test(line));
+    await waitFor(() => expect(leftOut()).toEqual([expect.stringMatching(/metric_card\.v1\" is left out: its type .*metric_card\.v1~ comes twice, the second otherwise$/)]), { timeout: 5000 });
+    expect(values(container)).toEqual([]);
+    await waitFor(() => expect(screen.getAllByText('This widget cannot be shown')).toHaveLength(1), { timeout: 5000 });
+    // The refresh of the same file reads it again: the part is left out as before, and the refresh does not fail.
+    await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
+    expect(leftOut()).toHaveLength(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(counts.unmounted).toBe(0);
+    expect(values(container)).toEqual([]);
+    expect(root.version).toBe(1);
+    // The repaired part registers, and the cell it serves mounts.
+    await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
+    await waitFor(() => expect(values(container)).toEqual(['value 9']), { timeout: 5000 });
+    expect(root.version).toBe(2);
+    // A part that brings its held type first and the other content second is refused: the type the root holds
+    // changes, which only a new dashboard root can take.
+    await act(async () =>
+      expect(await root.refresh()).toEqual({
+        ok: false,
+        problem: expect.stringMatching(new RegExp(`^the widget part ".*metric_card\\.v1.*": its type ${METRIC_TYPE.replace(/[.~]/g, '\\$&')} is already defined otherwise, and a type changes only in a new dashboard root$`)),
+      }),
+    );
+    expect(refreshLines(errors)).toHaveLength(1);
+    expect(root.version).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(counts.unmounted).toBe(0);
+    expect(values(container)).toEqual(['value 9']);
+  }, 15_000);
+
   /** A part with no manifest that brings the metric widget type otherwise: the metric part brought it first. */
   const CLASHING = { types: [{ ...BUNDLE_TYPES.metric_card.find((type) => String(type.$id) === `gts://${METRIC_TYPE}`)!, description: 'otherwise' }], instances: [] };
   const MARKDOWN_TYPES = (BUNDLE_TYPES.markdown_card ?? []).map((type) => String(type.$id).replace(/^gts:\/\//, ''));

@@ -10,7 +10,7 @@ import widgetData from './widget_data.v1.schema.json';
 import widgetExt from './widget_ext.v1.schema.json';
 import widget from './widget.v1.schema.json';
 import widgetsDomain from './widgets_domain.v1.json';
-import { ENTRY_MF_TYPE_ID, LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, THEME_PROPERTY_ID } from '../contract';
+import { ENTRY_MF_TYPE_ID, LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, THEME_PROPERTY_ID, WIDGET_TEXTS_PROPERTY_ID } from '../contract';
 
 /**
  * The bundle schemas the dashboard root registers at start, before it loads
@@ -40,7 +40,10 @@ export const WIDGETS_DOMAIN = widgetsDomain;
  * container's value is a holder of a page element (`OverlayContainerValue` in
  * the contract) or null; a page element is no JSON value, so its type leaves
  * the value open and each widget takes only an element of its own document
- * from the holder. The type store does read the value on every publish: it
+ * from the holder. The widget texts' value is a holder of the product's table
+ * (`WidgetTextsValue` in the contract) for the same reason: a table carries
+ * the product's functions, which the walk below would reach and a copy would
+ * break. The type store does read the value on every publish: it
  * walks the own enumerable fields of every nested object for references,
  * copies them, and compares the copy with the value before, which stops at 64
  * levels. An element a page framework rendered carries fields that lead into
@@ -51,6 +54,7 @@ export const WIDGETS_DOMAIN = widgetsDomain;
 export const SHARED_PROPERTY_SCHEMAS: ReadonlyArray<Record<string, unknown>> = [
   ...[THEME_PROPERTY_ID, LANGUAGE_PROPERTY_ID].map((id) => ({ id, value: { type: 'string', minLength: 1 } })),
   { id: OVERLAY_CONTAINER_PROPERTY_ID, value: {} },
+  { id: WIDGET_TEXTS_PROPERTY_ID, value: {} },
 ].map(({ id, value }) => ({
   $id: `gts://${id}`,
   $schema: 'https://json-schema.org/draft/2020-12/schema',

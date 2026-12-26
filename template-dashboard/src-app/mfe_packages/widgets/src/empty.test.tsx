@@ -3,8 +3,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { MetricCard } from './cards/MetricCard';
 import type { WidgetRenderer } from './lifecycle';
-import { ACTIVITY_FEED_SAMPLE, PROGRESS_LIST_CARD_SAMPLE, RANKED_LIST_CARD_SAMPLE } from './samples';
-import type { WidgetTexts } from './states';
+import { EMPTY } from './spoken';
+import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from './states';
 
 /*
  * The host-set empty text: every data widget bundle, drawn through its own renderer, shows the payload's
@@ -22,24 +22,6 @@ const dataWidgetBundles = Object.entries(sources)
   .map(([file]) => bundleOf(file))
   .sort();
 
-/** One payload per data widget bundle whose data meets the widget's empty condition. */
-const EMPTY: Record<string, { render: object; data: object }> = {
-  metric_card: { render: {}, data: { value: null } },
-  summary_card: { render: {}, data: { rows: [] } },
-  ranked_list_card: { render: RANKED_LIST_CARD_SAMPLE.render, data: { rows: [] } },
-  progress_list_card: { render: PROGRESS_LIST_CARD_SAMPLE.render, data: { rows: [] } },
-  radial_progress: { render: {}, data: { current: null, target: 10 } },
-  grid: { render: { columns: [{ key: 'name', title: 'Name' }] }, data: { rows: [] } },
-  cartesian_chart: { render: {}, data: { series: [] } },
-  pie_chart: { render: {}, data: { slices: [] } },
-  radar_chart: { render: {}, data: { points: ['Mon', 'Tue', 'Wed'].map((axis) => ({ axis, series: null, value: null })) } },
-  treemap_chart: { render: {}, data: { items: [{ label: 'a', value: 0, group: null }] } },
-  waterfall_chart: { render: {}, data: { steps: [{ label: 'a', value: null }, { label: 'b', value: null }] } },
-  activity_feed: { render: ACTIVITY_FEED_SAMPLE.render, data: { items: [] } },
-  funnel_chart: { render: {}, data: { stages: [{ label: 'a', value: null }] } },
-  heatmap: { render: {}, data: { rows: [] } },
-};
-
 const drawOf = (bundle: string) => renderers[`../bundles/${bundle}/lifecycle.tsx`];
 const TEXT = 'Nothing for this period yet.';
 
@@ -52,7 +34,7 @@ describe('the host-set empty text', () => {
 
   it.each(dataWidgetBundles)('of %s shows the payload empty_text in place of its own text, its own text without one or with one of nothing visible', (bundle) => {
     const draw = drawOf(bundle);
-    const context = { locale: 'en', container: null };
+    const context = { locale: 'en', texts: DEFAULT_WIDGET_TEXTS, container: null };
     const first = render(<>{draw({ ...EMPTY[bundle], empty_text: TEXT } as never, context)}</>);
     expect(screen.getByText(TEXT)).toBeTruthy();
     expect(screen.queryByText('No data to show')).toBeNull();
@@ -79,17 +61,29 @@ describe('the host-set empty text', () => {
       columns: { series: 'x', x: 'x', y: 'x', label: 'x', value: 'x', size: 'x' },
       trend: { up: 'x', down: 'x', flat: 'x' },
       ranked: { value: 'x', secondary: 'x' },
-      progress: { of: 'x', goal: 'x', goalOutside: 'x' },
-      radial: { name: 'x', of: 'x', goal: 'x', overTarget: 'x', goalOutside: 'x' },
-      metric: { reference: 'x', difference: (reference) => reference },
+      progress: { reached: (current, target) => `${current} x ${target}`, goal: 'x', goalOutside: 'x' },
+      radial: { name: 'x', reached: (current, target) => `${current} x ${target}`, goal: 'x', overTarget: 'x', goalOutside: 'x' },
+      metric: { reference: 'x', difference: (reference) => reference, points: (points) => points, pointsSpoken: (points) => points },
       pie: { total: 'x' },
-      funnel: { conversion: 'x', ofPrevious: 'x' },
+      funnel: { conversion: 'x', ofPrevious: (share) => share },
       radar: { axis: 'x' },
-      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: 'x' },
+      treemap: { group: 'x', share: 'x', other: 'x', ofTotal: (share) => share, belowZero: (count, shown) => `${count} x ${shown}` },
       waterfall: { change: 'x', running: 'x', increase: 'x', decrease: 'x', total: 'x' },
       feed: { name: 'x', showMore: 'x', tone: { neutral: 'x', success: 'x', warning: 'x', danger: 'x', info: 'x' } },
       link: { newTab: 'x' },
-      grid: { search: 'x', noMatch: 'x', sparkline: () => 'x' },
+      grid: {
+        search: 'x',
+        searchPartial: 'x',
+        noMatch: 'x',
+        partial: ({ shown, total }) => `${shown} x ${total}`,
+        sparkline: () => 'x',
+        changeSorting: (column) => column,
+        expandRow: 'x',
+        collapseRow: 'x',
+        loadError: 'x',
+        loadErrorBody: 'x',
+      },
+      pager: { name: 'x', nameFor: (grid) => grid, pageSize: 'x', goTo: (page) => `${page}`, position: (page, pages, rows) => `${page} x ${pages} x ${rows}`, positionShort: (page, pages) => `${page} x ${pages}` },
     };
     render(<MetricCard payload={{ render: { null_value: 'dash' }, data: { value: null } }} texts={full} />);
     expect(screen.getByText('Leer')).toBeTruthy();
@@ -167,7 +161,7 @@ describe('a null metric with null_value dash', () => {
 
     it.each(dataWidgetBundles)('of %s is as wide as its cell', (bundle) => {
       const draw = drawOf(bundle);
-      const context = { locale: 'en', container: null };
+      const context = { locale: 'en', texts: DEFAULT_WIDGET_TEXTS, container: null };
       const { container } = render(<>{draw({ ...EMPTY[bundle] } as never, context)}</>);
       // The empty box itself, not the widget root: a treemap with no value above 0 keeps its data view, so its empty
       // state stands inside the chart the shell draws rather than at the root of the widget.
