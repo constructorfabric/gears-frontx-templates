@@ -1315,6 +1315,12 @@ describe('the served file in parts', () => {
       ]);
     });
 
+    it('leaves an entry that comes twice with a $schema to the registry, and does not call it a type', () => {
+      const entry = { id: badInstance.id, $schema: 'https://json-schema.org/draft/2020-12/schema' };
+      const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [], instances: [entry, { ...entry, actions: 7 }] }]);
+      expect(loadedFile.lines).toEqual([expect.stringMatching(/is left out: the registry rejected it: .* as a type identifier/)]);
+    });
+
     it('leaves two definitions that no field names to the registry, so the part line names its own reason, not a repeated id', () => {
       const unnamed = (description: string) => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', description });
       const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [unnamed('one'), unnamed('two')], instances: [] }]);

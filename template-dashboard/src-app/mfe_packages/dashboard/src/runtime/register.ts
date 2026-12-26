@@ -205,11 +205,11 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
   }
   // Two definitions under one type id in the same part would register once, the store keeping the first, and a later
   // read of the same file would be refused for the second; alike ones are fine, keys in any order. Only a repeated
-  // id is compared, so a type whose id names nothing fails at the registry, not here.
+  // id is compared, so a type whose id names no type fails at the registry, not here.
   const seenTypes = new Map<string, Record<string, unknown>>();
   for (const schema of definitions) {
     const id = idOf(schema);
-    if (!id) continue;
+    if (!id.endsWith('~')) continue;
     const was = seenTypes.get(id);
     if (was !== undefined && canonical(was) !== canonical(schema)) return `its type ${id} comes twice, the second otherwise`;
     seenTypes.set(id, schema);

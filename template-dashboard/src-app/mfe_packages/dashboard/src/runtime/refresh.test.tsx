@@ -387,8 +387,8 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()], manifest('alpha')), part([changedTheme(), A(2)], entry('alpha'))])] },
   { name: 'q4 a definition in the instances list that carries the id of a served entry names no id, so the cell keeps the line of the left-out part', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
     files: () => { const carrier = () => part([A(), changedTheme()], manifest('alpha'), entry('alpha')); const named_ = () => part([A()]); const typed = () => part([], { ...schemaType('gamma', 1), id: entryIdOf('alpha') }); return [file(['alpha'], [carrier(), named_(), typed()]), file(['alpha'], [carrier(), named_(), typed()])]; } },
-  // r) the changed type names its id in a field other than a plain `$id`: the store reads the id of a type
-  //    definition the way it reads the id of an instance, so the change is seen and the refresh is refused.
+  // r) the store reads the id of a type definition the way it reads the id of an instance: a type named in a field
+  //    other than a plain `$id` counts like any other (r1 to r9), and an entry that carries a `$schema` is no type.
   { name: 'r1 the refreshed type names its id by $id with a blank before it, in the types list of its part', verdict: 'refused',
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [named('alpha', renamed('$id'))])] },
   { name: 'r2 as r1, the type stands in the instances list of the part', verdict: 'refused',
@@ -407,7 +407,7 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', renamed('gtsId', 1))]), file(['alpha'], [named('alpha', renamed('gtsId', 1)), part([renamed('gtsId')])])] },
   { name: 'r9 a cell whose type a left-out part names by gtsId fails with the line of that part', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
     files: () => { const answer = () => file(['alpha'], [part([], manifest('alpha'), entry('alpha')), part([renamed('gtsId'), changedTheme()])]); return [answer(), answer()]; } },
-  { name: 'r10 an entry that gains a $schema is no changed type, so its part is left out for its own reason and refuses nothing', verdict: 'ok',
+  { name: 'r10 an entry that gains a $schema is no changed type, so it refuses nothing', verdict: 'ok',
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()], manifest('alpha'), { ...entry('alpha'), $schema: A().$schema })])] },
   { name: 'r11 an entry of the base file that gains a $schema refuses the refresh with the reason of the registry', verdict: 'refused', problem: /the GTS library does not read '.*' as a type identifier/,
     files: () => { const base = (extra: Json) => part([A()], manifest('alpha'), { ...entry('alpha'), ...extra }); return [file(['alpha'], [], { base: base({}) }), file(['alpha'], [], { base: base({ $schema: A().$schema }) })]; } },
