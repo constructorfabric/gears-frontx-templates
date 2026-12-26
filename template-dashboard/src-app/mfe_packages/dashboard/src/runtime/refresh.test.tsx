@@ -118,12 +118,12 @@ const brokenEntry = (): Json => ({ id: entryIdOf('broken'), actions: 7 });
 
 const A = (version = 1) => type('alpha', version);
 const B = (version = 1) => type('beta', version);
-/** The alpha type of version 2 with its id in one field the store reads: `$id` with a blank before it, `gtsId`, or
- * `id`, and no `$id` where one of the two other fields carries it. */
-const renamed = (field: '$id' | 'gtsId' | 'id'): Json => {
+/** The alpha type with its id in one field the store reads: `$id` with a blank before it, `gtsId`, or `id`, and no
+ * `$id` where one of the two other fields carries it. */
+const renamed = (field: '$id' | 'gtsId' | 'id', version = 2): Json => {
   const id = typeIdOf('alpha');
-  const { $id: _drop, ...withoutId } = A(2);
-  if (field === '$id') return { ...A(2), $id: ` gts://${id}` };
+  const { $id: _drop, ...withoutId } = A(version);
+  if (field === '$id') return { ...withoutId, $id: ` gts://${id}` };
   if (field === 'gtsId') return { ...withoutId, gtsId: `gts://${id}` };
   return { ...withoutId, id };
 };
@@ -403,6 +403,14 @@ const CASES: Case[] = [
     files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([], renamed('id'), manifest('alpha'), entry('alpha'))])] },
   { name: 'r7 the base file changes a type its first answer brought, named by gtsId', verdict: 'refused', problem: HELD_PROBLEM(typeIdOf('alpha')),
     files: () => [file(['alpha'], [], { base: part([A()]) }), file(['alpha'], [], { base: part([renamed('gtsId')]) })] },
+  { name: 'r8 a type named by gtsId counts as brought, so a changed one in another part refuses nothing', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', renamed('gtsId', 1))]), file(['alpha'], [named('alpha', renamed('gtsId', 1)), part([renamed('gtsId')])])] },
+  { name: 'r9 a cell whose type a left-out part names by gtsId fails with the line of that part', verdict: 'ok', loadFailures: [LEFT_OUT_LINE],
+    files: () => { const answer = () => file(['alpha'], [part([], manifest('alpha'), entry('alpha')), part([renamed('gtsId'), changedTheme()])]); return [answer(), answer()]; } },
+  { name: 'r10 an entry that gains a $schema is no changed type, so its part is left out for its own reason and refuses nothing', verdict: 'ok',
+    files: () => [file(['alpha'], [named('alpha', A())]), file(['alpha'], [part([A()], manifest('alpha'), { ...entry('alpha'), $schema: A().$schema })])] },
+  { name: 'r11 an entry of the base file that gains a $schema refuses the refresh with the reason of the registry', verdict: 'refused', problem: /the GTS library does not read '.*' as a type identifier/,
+    files: () => { const base = (extra: Json) => part([A()], manifest('alpha'), { ...entry('alpha'), ...extra }); return [file(['alpha'], [], { base: base({}) }), file(['alpha'], [], { base: base({ $schema: A().$schema }) })]; } },
 ];
 
 interface Run {
