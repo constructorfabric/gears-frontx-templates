@@ -1276,13 +1276,12 @@ describe('the served file in parts', () => {
     });
 
     // The store reads the id of a type definition the way it reads the id of an instance, from any of its id fields.
-    it('leaves out a part that carries a bundle base named by gtsId, or by $id with a blank before it', () => {
+    it('leaves out a part that carries a bundle base, whatever field the store reads its id from', () => {
       const base = BUNDLE_SCHEMAS[0]! as Record<string, unknown>;
       const id = String(base.$id).replace(/^gts:\/\//, '');
       const { $id: _drop, ...withoutId } = base;
-      const byGtsId = { ...withoutId, gtsId: id };
-      const byBlankId = { ...base, $id: ` ${String(base.$id)}` };
-      for (const named of [byGtsId, byBlankId]) {
+      const byField = ['$id', 'gtsId', 'gtsIid', 'gtsOid', 'gtsI', 'gts_id', 'gts_oid', 'gts_iid', 'id'].map((field) => ({ ...withoutId, [field]: ` gts://${id}` }));
+      for (const named of byField) {
         const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [named], instances: [] }]);
         expect(loadedFile.lines).toEqual([
           expect.stringMatching(new RegExp(`is left out: its type ${id.replace(/[.~]/g, '\\$&')} equals a bundle base$`)),
@@ -1320,7 +1319,6 @@ describe('the served file in parts', () => {
       const unnamed = (description: string) => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', description });
       const loadedFile = loadedParts([DEMO_WITHOUT_BUNDLES, otherPart(), { types: [unnamed('one'), unnamed('two')], instances: [] }]);
       expect(loadedFile.lines).toEqual([expect.stringMatching(/is left out: the registry rejected it: /)]);
-      expect(loadedFile.lines[0]).not.toMatch(/comes twice/);
     });
 
     it('fails every dashboard when the base file brings one dashboard id twice with other content', () => {

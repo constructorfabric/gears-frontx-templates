@@ -45,6 +45,10 @@ const idOf = (record: Record<string, unknown>) => {
   return '';
 };
 
+/** The definition the store holds under a type id. An instance id, which ends in no `~`, names no definition: an entry
+ * that carries a `$schema` by mistake is refused by the registry with its own reason, not taken for a changed type. */
+const heldType = (types: TypeSystemPlugin, id: string) => (id.endsWith('~') ? types.getSchema(id) : undefined);
+
 /** Step 1. Returns the ids of the bundle schemas, which a served type must not reuse. */
 export function registerBundle(types: TypeSystemPlugin): Set<string> {
   for (const schema of BUNDLE_SCHEMAS) types.registerSchema(schema);
@@ -150,7 +154,7 @@ function registerPart(types: TypeSystemPlugin, part: unknown, bundleIds: Readonl
       // types of the part are compared, not only up to the first that differs, because a dry run judges every
       // conflict. The store keeps the first definition of a type and ignores a different one; a part that brings one
       // is left out, with the name of the source that registered the type first.
-      const was = types.getSchema(id);
+      const was = heldType(types, id);
       if (was && canonical(was) !== canonical(schema) && !otherwise.includes(id)) otherwise.push(id);
     }
   }
@@ -250,7 +254,7 @@ export function baseTypeChanged(types: TypeSystemPlugin, fresh: TypeSystemPlugin
   if (!isObject(base)) return undefined;
   for (const schema of splitServed(base as Partial<ServedFile>).definitions) {
     const id = idOf(schema);
-    const was = types.getSchema(id);
+    const was = heldType(types, id);
     if (was && !fresh.getSchema(id) && canonical(was) !== canonical(schema)) return `its type ${id} is already defined otherwise, and a type changes only in a new dashboard root`;
   }
   return undefined;
