@@ -295,7 +295,7 @@ export function languageTagOf(key: string): string | undefined {
   }
 }
 
-/*
+/**
  * The words a widget draws or speaks, in the language the widget's `locale` names. The words land in
  * `WidgetContext.texts`: the resolver takes them from the product's table for the nearest language tag it has
  * (`de-CH`, then its script form, then `de`), then from the product's own `en` words, then from this built-in
@@ -413,6 +413,8 @@ export interface WidgetTexts {
   };
 }
 
+type KindOf<T> = T extends string ? 'string' : T extends (...args: never[]) => string ? 'function' : { [K in keyof T]: KindOf<T[K]> };
+
 /**
  * The kind of every word of {@link WidgetTexts}, key by key and at every depth: `string` where a string is
  * wanted, `function` where a function is wanted, and a group of the same where the key holds a group. The root
@@ -420,7 +422,6 @@ export interface WidgetTexts {
  * import the widgets package, so the kinds stand here, beside the interface they mirror. The literal is checked
  * against the interface both ways: a key added to or taken from `WidgetTexts` alone fails the type check.
  */
-type KindOf<T> = T extends string ? 'string' : T extends (...args: never[]) => string ? 'function' : { [K in keyof T]: KindOf<T[K]> };
 export const WIDGET_TEXT_KINDS = {
   empty: 'string',
   cannotBeShown: 'string',
