@@ -1164,14 +1164,33 @@ describe(I18nRegistryImpl, () => {
     expect(wordsAtNotification).toEqual(['common:title', 'Bonjour']);
   });
 
-  it('ends the hold when the current load fails, though a load from an earlier stay in the language never settles', async () => {
+  it('ends the hold when the current load fails, though a load from an earlier stay in the language is open, and shows what that one brings', async () => {
     const { registry, german, reads } = await returnToGermanWithFirstLoadOpen();
 
     german[1].fail();
     await settle();
-
     expect(registry.t('common:greeting')).toBe('Hello');
     expect(reads).toEqual(['Hello']);
+
+    german[0].arrive();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Hallo');
+    expect(reads).toEqual(['Hello', 'Hallo']);
+  });
+
+  it('keeps the older words when the same language is chosen again and that load fails while the first is only slow', async () => {
+    const { registry, german } = createWithGatedGerman();
+    await registry.setLanguage(Language.French);
+    void registry.setLanguage(Language.German);
+    void registry.setLanguage(Language.German);
+
+    german[1].fail();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+
+    german[0].arrive();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Hallo');
   });
 
   it('keeps the hold when a load from an earlier stay in the language fails while the current one is under way', async () => {
@@ -1186,18 +1205,6 @@ describe(I18nRegistryImpl, () => {
     await settle();
     expect(registry.t('common:greeting')).toBe('Hallo');
     expect(reads).toEqual(['Hallo']);
-  });
-
-  it('shows the dictionary a load from an earlier stay in the language brings after the current load failed', async () => {
-    const { registry, german, reads } = await returnToGermanWithFirstLoadOpen();
-
-    german[1].fail();
-    await settle();
-    german[0].arrive();
-    await settle();
-
-    expect(reads).toEqual(['Hello', 'Hallo']);
-    expect(registry.t('common:greeting')).toBe('Hallo');
   });
 
   it('leaves no count behind when a subscriber changes the language during the notification of a change', async () => {

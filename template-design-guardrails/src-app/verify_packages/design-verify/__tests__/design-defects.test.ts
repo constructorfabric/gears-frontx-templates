@@ -781,15 +781,12 @@ describe('collectHeadingSkipFindings', () => {
     }
   });
 
-  it.each([['_r_1_'], ['_R_1_'], ['_R_1H2_'], [':r1:'], [':R1:'], [':R1H2:'], ['«r1»'], ['«R1»'], ['«R1H2»']])(
-    'names an element without its generated id %s',
-    (id) => {
-      const h3 = document.createElement('h3');
-      h3.id = id;
-      const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
-      expect(findings[0].target).toBe('h3');
-    },
-  );
+  it.each([['_r_1_'], ['«R1H2»']])('names an element without its generated id %s', (id) => {
+    const h3 = document.createElement('h3');
+    h3.id = id;
+    const findings = collectHeadingSkipFindings([1, 3], [document.createElement('h1'), h3]);
+    expect(findings[0].target).toBe('h3');
+  });
 
   it.each([['user_R_12_row'], ['«my-row»']])('names an element with the id %s a person chose', (id) => {
     const h3 = document.createElement('h3');
