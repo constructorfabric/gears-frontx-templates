@@ -61,9 +61,10 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
   with one hint that says the place and the form that is read (`; if this is
   a nested rule, start its selector with &, as in "& .b"`); write the nested
   selector with `&`. A `@value` that is no CSS value is a parse error too,
-  except a media condition with no colour (`@value small: (max-width: 599px);`),
-  which is passed over, also when it ends after `and`; one with an unclosed
-  bracket or in outer brackets (`((width > 1px) and (color))`) stays an error.
+  except a media condition with no colour and no `var()`
+  (`@value small: (max-width: 599px);`), which is passed over, also when it
+  ends after `and`; one with an unclosed bracket or in outer brackets
+  (`((width > 1px) and (color))`) stays an error.
   It follows symbolic links.
   It lists as `SKIPPED`: an entry that cannot be read (a broken link, no access) unless
   an exclude glob covers it, since what it points to is unknown; a link
