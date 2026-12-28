@@ -144,8 +144,9 @@ async function activateMenu(session, label) {
   );
   // The test id comes back whole, so no item's id reads as a reason.
   const answer = String(click.value);
-  if (click.error === undefined && answer.startsWith('menu-item-')) return { extensionId: answer.slice('menu-item-'.length) };
-  if (click.error === undefined && answer === '') return { extensionId: null };
+  if (click.error === undefined && (answer === '' || answer.startsWith('menu-item-'))) {
+    return { extensionId: answer.slice('menu-item-'.length) || null };
+  }
   return { error: `menu item "${label}" could not be clicked: ${click.error ?? answer}` };
 }
 
@@ -783,9 +784,11 @@ export async function main(argv = process.argv.slice(2)) {
       const reusesPage = pageKey === currentKey;
       let clicked = reusesPage;
       const address = menuMode ? config.url : joinUrl(config.url, route);
-      let request = menuMode
-        ? menuRequest(null, route)
-        : { ...screenRequest(route), route: label, path: new URL(address).pathname };
+      // The root of --url may go on to the app's first page, so its path is
+      // not held against the page.
+      const { pathname } = new URL(address);
+      const expectedPath = pathname === new URL(joinUrl(config.url, '/')).pathname ? undefined : pathname;
+      let request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label, path: expectedPath };
       if (reusesPage) request = pageRequest;
       // The state's console window starts before its own page load, so lines
       // printed while the page loads are in it. A width that reuses the
