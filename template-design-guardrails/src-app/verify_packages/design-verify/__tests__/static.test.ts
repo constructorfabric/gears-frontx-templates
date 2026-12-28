@@ -1282,11 +1282,21 @@ describe('a string that is never closed', () => {
     // The quote of `'abc\'` is escaped, so the string runs to the end of the
     // file and never closes, like a plain unclosed one.
     [".a { content: 'abc\\'", 'src/Broken.module.css:1:15: unclosed string'],
+    // A quote with nothing behind it opens the string and cannot close it too.
+    ['.a { content: "', 'src/Broken.module.css:1:15: unclosed string'],
+    [".a { content: '", 'src/Broken.module.css:1:15: unclosed string'],
+    ['@value a: "', 'src/Broken.module.css:1:11: unclosed string'],
   ])('reports %s once, at the quote', async (css, entry) => {
     const { code, findings, report } = await check(project({ 'src/Broken.module.css': css }));
     expect(report.parseErrors).toEqual([entry]);
     expect(findings).toEqual([]);
     expect(code).toBe(2);
+  });
+
+  it.each([['.a { content: ""; }'], ['.a { content: ""'], ['@value a: ""']])('reads the empty string of %s as closed', async (css) => {
+    const { code, report } = await check(project({ 'src/Ok.module.css': css }));
+    expect(report.parseErrors).toEqual([]);
+    expect(code).toBe(0);
   });
 
   // The entry names the first construct that opens: the `(` opened before the
