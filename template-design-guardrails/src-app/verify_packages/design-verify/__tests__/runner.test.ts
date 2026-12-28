@@ -1168,6 +1168,16 @@ describe('config', () => {
     });
   });
 
+  it('refuses a full address in --routes, which would be opened as a path under --url', () => {
+    const message = '--routes takes paths under --url, not full addresses: put the address into --url';
+    for (const value of ['http://h/x', 'HTTPS://u:MADEUP@h/x', '/,http:/h/x']) {
+      expect(parseArgs(['--routes', value]).errors, value).toEqual([message]);
+    }
+    for (const value of ['/x?next=http://h/', '//h/x', 'https']) {
+      expect(parseArgs(['--routes', value]).errors, value).toEqual([]);
+    }
+  });
+
   // The person's word that this project's pages have no screen container on
   // purpose; off by default, and the usage text is where a person meets it.
   it('parses --no-shell as an off-by-default flag and documents it', () => {
