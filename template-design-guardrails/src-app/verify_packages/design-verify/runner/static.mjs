@@ -349,6 +349,9 @@ const ORIGIN_CHANNELS = {
   color: ['r', 'g', 'b', 'x', 'y', 'z'],
 };
 
+/** A name as the browser reads it: CSS escapes decoded, in lower case. @param {{name: string}} node */
+const plainName = (node) => csstree.ident.decode(node.name).toLowerCase();
+
 /**
  * Whether every colour channel (the values before the `/` that starts alpha)
  * reads an origin channel keyword or a `var()`, alone or inside `calc()`.
@@ -365,11 +368,11 @@ function readsOriginChannels(fnName, channels) {
     colour.every((channel) => {
       let reads = false;
       csstree.walk(channel, function enter(node) {
-        if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+        if (node.type === 'Function' && plainName(node) === 'var') {
           reads = true;
           return csstree.walk.skip;
         }
-        if (node.type === 'Identifier' && keywords.has(node.name.toLowerCase())) reads = true;
+        if (node.type === 'Identifier' && keywords.has(plainName(node))) reads = true;
         return undefined;
       });
       return reads;
@@ -385,15 +388,15 @@ function readsOriginChannels(fnName, channels) {
 function isColorLiteral(ctx, node) {
   if (node.type === 'Hash') return true;
   if (node.type === 'Function') {
-    const name = csstree.ident.decode(node.name).toLowerCase();
+    const name = plainName(node);
     if (!ctx.colorFunctions.has(name)) return false;
     const [first, origin, ...channels] = node.children.toArray().filter((n) => n.type !== 'WhiteSpace');
-    const relative = first?.type === 'Identifier' && first.name.toLowerCase() === 'from';
+    const relative = first?.type === 'Identifier' && plainName(first) === 'from';
     if (!relative || origin === undefined) return true;
     return isColorLiteral(ctx, origin) || !readsOriginChannels(name, channels);
   }
   if (node.type === 'Identifier') {
-    const name = csstree.ident.decode(node.name).toLowerCase();
+    const name = plainName(node);
     if (ctx.allowed.has(name)) return false;
     return csstree.lexer.matchType('named-color', name).matched !== null;
   }

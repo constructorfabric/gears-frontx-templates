@@ -1212,6 +1212,8 @@ describe('a @value definition whose value is no CSS value', () => {
     ['(min-width: calc(40em + 1px))'],
     // `landscape` is the name of another @value.
     ['(max-width: 599px) and landscape'],
+    // Relative to a token, written with CSS escapes.
+    ['(brand: \\72 gb(fr\\6f m v\\61 r(--brand) \\72  g b))'],
   ])('passes over the media condition %s and still reads what follows', async (condition) => {
     const { code, findings, report } = await check(project({ 'src/Ok.module.css': `@value mq: ${condition};\n${RULE}` }));
     expect(report.parseErrors).toEqual([]);
