@@ -716,6 +716,7 @@ describe('the shell transition tokens', () => {
         'src/Orders.module.css': [
           '.a { transition-delay: var(--x, var(--transition-slow)); }',
           '.b { --own: var(--transition-fast); }',
+          '.c { color: rgb(fr\\6f m currentColor v\\61 r(--transition-fast, 1) g b); }',
           '.c { --transition-easing: var(--ease-standard); }',
         ].join('\n'),
         'src/Orders.tsx': [
@@ -731,6 +732,7 @@ describe('the shell transition tokens', () => {
     expect(found(findings)).toEqual([
       'shell-token var(--transition-slow) in transition-delay',
       'shell-token var(--transition-fast) in --own',
+      'shell-token var(--transition-fast) in color',
       'shell-token --transition-easing declared',
       'shell-token var(--transition-base) in transition',
       'shell-token --transition-slow declared',

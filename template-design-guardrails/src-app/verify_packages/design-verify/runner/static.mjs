@@ -277,7 +277,7 @@ function varFallbackNodes(node) {
  */
 function walkOutsideVar(value, enter) {
   csstree.walk(value, function visit(node) {
-    if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+    if (node.type === 'Function' && plainName(node) === 'var') {
       for (const fallback of varFallbackNodes(node)) csstree.walk(fallback, visit);
       return csstree.walk.skip;
     }
@@ -515,7 +515,7 @@ export function literalsInValue(ctx, rawProperty, value, useSites) {
       );
     };
     let size = sizeOf(nodes);
-    if (size?.type === 'Function' && size.name.toLowerCase() === 'var') {
+    if (size?.type === 'Function' && plainName(size) === 'var') {
       size = sizeOf(varFallbackNodes(size));
     }
     if (!size) return out;
@@ -589,7 +589,7 @@ function isColourOnlyValue(ctx, value) {
   let colour = false;
   let other = false;
   csstree.walk(value, function enter(node) {
-    if (node.type === 'Function' && node.name.toLowerCase() === 'var') return csstree.walk.skip;
+    if (node.type === 'Function' && plainName(node) === 'var') return csstree.walk.skip;
     if (isColorLiteral(ctx, node)) {
       colour = true;
       return csstree.walk.skip;
@@ -710,7 +710,7 @@ export function shellTokenUses(ctx, property, value) {
   csstree.walk(value, function enter(node) {
     // A plain walk, not the var()-skipping one: a use hides behind no
     // indirection, and a fallback can hold one of its own.
-    if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+    if (node.type === 'Function' && plainName(node) === 'var') {
       const name = node.children.first?.type === 'Identifier' ? node.children.first.name : undefined;
       if (name && ctx.shellTokens.has(name)) out.push({ found: `var(${name}) in ${property}`, loc: node.loc?.start });
     }
@@ -742,7 +742,7 @@ function useSiteProperties(ast) {
     enter(decl) {
       if (decl.value.type !== 'Value') return;
       csstree.walk(decl.value, function enter(node) {
-        if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+        if (node.type === 'Function' && plainName(node) === 'var') {
           const name = node.children.first?.type === 'Identifier' ? node.children.first.name : undefined;
           if (name?.startsWith('--')) record(name, decl.property);
           return csstree.walk.skip;
@@ -1247,7 +1247,7 @@ export function checkScript(ctx, ts, text, file) {
         // A reference is CSS, not a token to regex: parsed with css-tree the
         // way the CSS path parses one, so whitespace inside the parentheses
         // (`var( --x)`) hides nothing.
-        if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+        if (node.type === 'Function' && plainName(node) === 'var') {
           const name = node.children.first?.type === 'Identifier' ? node.children.first.name : undefined;
           if (name?.startsWith('--')) {
             const set = varUseSites.get(name) ?? new Set();
