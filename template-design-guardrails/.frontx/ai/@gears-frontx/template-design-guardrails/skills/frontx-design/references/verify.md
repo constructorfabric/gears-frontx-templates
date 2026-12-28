@@ -60,7 +60,9 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
   without `&` (`.a { .b { color: red } }`) is a parse error at the selector,
   with one hint that says the place and the form that is read (`; if this is
   a nested rule, start its selector with &, as in "& .b"`); write the nested
-  selector with `&`. It follows symbolic links. It lists as
+  selector with `&`. A `@value` that is no CSS value is a parse error too,
+  except a media condition (`@value small: (max-width: 599px);`), which is
+  passed over. It follows symbolic links. It lists as
   `SKIPPED`: an entry that cannot be read (a broken link, no access) unless
   an exclude glob covers it, since what it points to is unknown; a link
   cycle or a directory it cannot list, unless excluded; a file the globs
