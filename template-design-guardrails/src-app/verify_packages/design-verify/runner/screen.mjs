@@ -334,6 +334,7 @@ export const SCREEN_STATE_EXPRESSION = `(() => {
     failed,
     mounted,
     search: location.search,
+    pathname: location.pathname,
     anyShadowRoot: Array.from(document.querySelectorAll('*')).some((el) => el.shadowRoot !== undefined && el.shadowRoot !== null),
     shell: bootFallbackElement !== null,
     bootFallback,
@@ -377,6 +378,16 @@ export function screenRequest(route) {
  */
 export function menuRequest(extensionId, label = '') {
   return { mode: 'menu', extensionId, label };
+}
+
+/** A path without the marks that make no other page: a `/` at its end, an escape of a plain character. @param {string} path */
+function plainPath(path) {
+  const bare = path.replace(/\/+$/, '');
+  try {
+    return decodeURI(bare);
+  } catch {
+    return bare;
+  }
 }
 
 /** The screen name the page's own query names, or null. @param {string} search */
@@ -499,7 +510,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  * then the wait holds the page to the container.
  *
  * @param {{container: boolean, failed: {extensionId: string, stage: string, message: string} | null,
- *   mounted: string | null, search: string, anyShadowRoot: boolean,
+ *   mounted: string | null, search: string, pathname?: string, anyShadowRoot: boolean,
  *   shell?: boolean, bootFallback?: string | null, busy?: string | null, empty?: string | null,
  *   modalLayer?: boolean, consoleLines?: string[]}} read
  *   `shell`: whether the page holds the shell's boot fallback element;
@@ -510,7 +521,7 @@ export const NO_SHELL_GRACE_MS = 5_000;
  *   item at all, else null; `modalLayer`: whether the shell's modal layer
  *   stands open over the page (`role="dialog"` on the element that carries
  *   `data-modal-layer`)
- * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean}
+ * @param {{mode: 'route', route: string, screen: string | null, isRoot: boolean, path?: string}
  *   | {mode: 'menu', extensionId: string | null, label?: string}} request
  * @param {{withoutContainerMs?: number, containerSeen?: boolean, acceptAfterMs?: number,
  *   shell?: boolean, noShell?: boolean}} [wait]
@@ -589,6 +600,17 @@ export function screenVerdict(read, request, wait = {}) {
       if (shell && !wait.noShell) return { status: 'waiting', shellNoContainer: true };
       const without = wait.withoutContainerMs ?? 0;
       if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
+      // Without the shell only the path says which page this is. The root may
+      // go on to the app's first page.
+      if (!request.isRoot && request.path !== undefined && plainPath(read.pathname) !== plainPath(request.path)) {
+        const [opened, asked] = [read.pathname, request.path].map(withoutAddressSecrets);
+        return {
+          status: 'failed',
+          message:
+            `the page opened "${opened}", not "${asked}": ` +
+            'name the path that opens in --routes if that page is the one to measure',
+        };
+      }
       return { status: 'open', noShell: true };
     }
     // A menu request with an extension id is judged by the shell's container,

@@ -186,6 +186,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   that saw it, or an earlier read of the same page load - fails at once
   (exit 2) with the message that `--no-shell` does not apply to that page
   and has to be dropped.
+- A page without the shell says which page it is by its path alone. When a
+  route other than `/` went on to another path (`/settings` to `/sign-in`), the
+  state is an environment failure (exit 2) that names the path that opened; to
+  measure that page, name its path in `--routes`. A `/` at the end, the query
+  and the fragment make no difference.
 - A page load whose wait ends at the deadline is not repeated in the run: the
   other widths of its route and theme are recorded as `not measured: the page
   load for this route and theme failed: ...`, with the console lines of that
@@ -351,8 +356,10 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   environment failure naming that screen, never clean; the address counts as
   the shell's own word on which screen is mounted, so an app that rewrites it
   through `history`, or runs without the shell's router, can show another
-  screen under it unseen; a page without the shell does not say which page it
-  is, so a route that redirects is measured under the name asked for.
+  screen under it unseen, and while the app itself goes from one screen to the
+  next the address can name the new one with the old one still mounted; on a
+  page without the shell the route `/` may go on to any page, which is measured
+  under the name `/`.
 - One refused browser command (the browser answers a command with
   "Inspected target navigated or closed" because the page navigated or
   closed while it was addressed) costs the one state it hit, not the run:
@@ -562,7 +569,9 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 
 - Exit 0: nothing gates. Exit 1: a finding gates; with `--baseline` only a
   finding the baseline lacks (a new one, or more of one) gates, and the
-  findings it already had stay advisory. Exit 2: environment unavailable, an
+  findings it already had stay advisory. A finding on an id from React's
+  `useId` stays the same one from run to run, but not behind an
+  `identifierPrefix` that ends in a letter or digit. Exit 2: environment unavailable, an
   input the run cannot honour (a bad flag, an unreadable baseline, a waiver
   file with an error, a source file that does not parse), or a screenshot
   asked for and not written; the gate fails on it too, since an unchecked
