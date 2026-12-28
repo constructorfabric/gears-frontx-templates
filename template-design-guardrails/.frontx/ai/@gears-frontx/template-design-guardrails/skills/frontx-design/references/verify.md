@@ -345,7 +345,10 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   placeholder that comes and goes entirely while the sweep runs is not seen;
   a busy part inside a screen that shows anything else does not stop
   the check; a screen that stays wholly busy for good fails as an
-  environment failure naming that screen, never clean.
+  environment failure naming that screen, never clean; the address counts as
+  the shell's own word on which screen is mounted, so an app that rewrites it
+  through `history`, or runs without the shell's router, can show another
+  screen under it unseen.
 - One refused browser command (the browser answers a command with
   "Inspected target navigated or closed" because the page navigated or
   closed while it was addressed) costs the one state it hit, not the run:
