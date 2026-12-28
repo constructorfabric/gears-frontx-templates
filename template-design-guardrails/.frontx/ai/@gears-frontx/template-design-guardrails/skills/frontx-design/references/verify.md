@@ -182,6 +182,13 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   that saw it, or an earlier read of the same page load - fails at once
   (exit 2) with the message that `--no-shell` does not apply to that page
   and has to be dropped.
+- A page load whose wait ends at the deadline is not repeated in the run: the
+  other widths of its route and theme are recorded as `not measured: the page
+  load for this route and theme failed: ...`, with the console lines of that
+  load. So a page that only needed longer for its first load (a cold dev
+  server), or that opens only at another width (with `--screenshots` the
+  picture leaves the page at the width of the failed state), is not measured
+  at the other widths of this run. The exit code is 2 either way: run again.
 - What the runner prints and stores carries no login or token of its own
   inputs, as `new URL()` reads them: `--url` and `--cdp-url` show without
   query and fragment, and one that holds a login, cannot be read or does not

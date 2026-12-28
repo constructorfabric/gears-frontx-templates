@@ -1526,6 +1526,85 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(fs.existsSync(path.join(dirs.at(-1) as string, 'findings.json'))).toBe(true);
   });
 
+  // One wait is enough for a page whose screen never opens: the other widths
+  // of its route and theme are recorded without a load of their own.
+  describe('a page load whose screen never opens', () => {
+    type State = { route: string; theme: string; width: number; environmentError?: string; appliedTheme?: string; consoleLines: string[] };
+    const NOT_MEASURED = 'not measured: the page load for this route and theme failed: ';
+    const MODES: Array<[string, string[], string]> = [
+      ['a route', ['--routes', '/?screen=orders'], 'no screen opened at "/?screen=orders" within 1ms'],
+      ['a menu item', ['--menu', 'Orders'], 'menu item "Orders" was clicked but no screen mounted within 1ms'],
+    ];
+
+    it.each(MODES)('is waited for once per theme (%s)', async (_mode, screen, message) => {
+      const { code, calls, states, logged } = await run(
+        [...screen, '--themes', 'light,dark', '--widths', '1440,768,390'],
+        (load) => ({ mounted: null, prints: `TypeError: page ${load}` }),
+      );
+      expect(code).toBe(2);
+      // One load navigates to the address twice.
+      expect(calls.loads).toBe(4);
+      expect(states.map((s: State) => [s.theme, s.width, s.environmentError])).toEqual([
+        ['light', 1440, message], ['light', 768, NOT_MEASURED + message], ['light', 390, NOT_MEASURED + message],
+        ['dark', 1440, message], ['dark', 768, NOT_MEASURED + message], ['dark', 390, NOT_MEASURED + message],
+      ]);
+      for (const [index, state] of (states as State[]).entries()) {
+        const [first, second] = index < 3 ? [1, 2] : [3, 4];
+        expect(state.appliedTheme).toBe(state.theme);
+        expect(state.consoleLines).toEqual([
+          `error: load ${first} broke`, `error: TypeError: page ${first}`, 'log: [design-defects] clean',
+          `error: load ${second} broke`, `error: TypeError: page ${second}`, 'log: [design-defects] clean',
+        ]);
+        expect(logged).toContain(
+          `${state.theme} ${state.width}px - ENVIRONMENT: ${state.environmentError} - page errors: ` +
+            `error: TypeError: page ${first} | ` +
+            `error: load ${second} broke | error: TypeError: page ${second}`,
+        );
+      }
+    });
+
+    it.each(MODES)('is loaded again at every width when the page says at once that it failed (%s)', async (_mode, screen) => {
+      const failed = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
+      const { calls, states } = await run([...screen, '--widths', '1440,768,390'], () => ({ mounted: null, failed }));
+      expect(calls.loads).toBe(6);
+      expect(states.map((s: State) => s.environmentError)).toEqual(
+        Array(3).fill('screen failed to load (bootstrap): the mark'),
+      );
+    });
+
+    it.each(MODES)('is no rule for a deadline behind the width: the next width loads again (%s)', async (_mode, screen, message) => {
+      const { calls, states } = await run([...screen, '--widths', '1440,768,390'], (load, width) => ({
+        mounted: load <= 2 && width === 768 ? null : 'orders',
+      }));
+      expect(calls).toMatchObject({ loads: 4, sweeps: [1440, 390] });
+      expect(states.map((s: State) => s.environmentError)).toEqual([undefined, message, undefined]);
+    });
+
+    it('costs no other route, and not its own route asked for again later', async () => {
+      const { calls, states } = await run(
+        ['--routes', '/?screen=orders,/?screen=tasks,/?screen=orders', '--widths', '1440,768'],
+        (load) => ({ mounted: load <= 2 ? null : load <= 4 ? 'tasks' : 'orders' }),
+      );
+      expect(calls).toMatchObject({ loads: 6, sweeps: [1440, 768, 1440, 768] });
+      expect(states.map((s: State) => s.environmentError === undefined)).toEqual([false, false, true, true, true, true]);
+    });
+
+    // The connection is lost in the read of the applied theme, behind the
+    // deadline: the next state says so and ends the run.
+    it('makes up no record once the connection to the browser is gone', async () => {
+      const { code, calls, states } = await run(
+        ['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440,768,390'],
+        () => ({ mounted: null, dieExpression: 'data-theme-id' }),
+      );
+      expect(code).toBe(2);
+      expect(calls.loads).toBe(2);
+      expect(states.map((s: State) => [s.width, s.environmentError])).toEqual([
+        [1440, 'no screen opened at "/?screen=orders" within 1ms'],
+        [768, expect.stringContaining('connection to the browser was lost')],
+      ]);
+    });
+  });
+
   // A token in the query of `--url` is the runner's own input: with `--menu`,
   // which opens the address as given, it reaches no printed line, no
   // findings.json value and no written file name. The navigation itself uses
@@ -2135,8 +2214,8 @@ describe('cli main: the state loop over a scripted page', () => {
       const quoted = ["'", '"', '`'].map((quote) => `GET ${quote}/api?q=${value}${quote} failed`);
       const bare = [`GET /api?q=${value} failed`, `at ?q=${value}`, `{"url":"/api?q=${value}"}`];
       const login = 'to //u:MADEUP@h/x now';
-      // The first width fails behind the first two loads, the second behind its own two.
-      const { logged, raw } = await run(['--routes', '/?screen=orders', '--widths', '1440,768'], (load) => ({
+      // The first route fails behind the first two loads, the second behind its own two.
+      const { logged, raw } = await run(['--routes', '/?screen=orders,/?screen=tasks', '--widths', '1440'], (load) => ({
         mounted: null, prints: load <= 2 ? quoted : [login, ...bare],
       }));
       expect(logged).toContain("page errors: error: GET '/api[cut] | error: GET \"/api[cut] | error: GET `/api[cut]");
