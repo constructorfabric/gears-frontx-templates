@@ -286,7 +286,8 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   at boot and on every later apply, next to the `data-theme` appearance (see
   "Theme id stamp" below when the app lacks it). Every state, the `DESIGN.md` contrast
   states included, is measured only when `data-theme-id` equals the requested
-  id. Another id (an id the app has not registered: `--themes drakula` boots
+  id. A sweep reads it before and after, so a theme that changes and comes
+  back in between is not seen. Another id (an id the app has not registered: `--themes drakula` boots
   `default`; a `--theme-key` the app never reads) is an environment failure
   for that state (the run exits 2), naming the requested theme, the
   `data-theme-id` and `data-theme` the page shows and the stored id, never a
