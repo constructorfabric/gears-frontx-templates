@@ -138,7 +138,7 @@ export function splitSweep(entries, gateFor) {
  *   sweep: {value?: any, error?: string}, gateFor: (id: string | undefined) => string,
  *   waivers: import('./waivers.mjs').Waiver[],
  *   coversState: (waiver: import('./waivers.mjs').Waiver, state: StateResult) => boolean}} input
- *   `applied`: the page's appliedThemeExpression result, read before the sweep
+ *   `applied`: the page's appliedThemeExpression result, read around the sweep
  */
 export function sweepState(record, { applied, themeKey, sweep, gateFor, waivers, coversState }) {
   if (applied.value) record.appliedTheme = applied.value.id ?? null;

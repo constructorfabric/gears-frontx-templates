@@ -50,7 +50,7 @@ import {
   sweepState,
   withShownTargets,
 } from './report.mjs';
-import { appliedThemeExpression, themeSeedExpression } from './theme.mjs';
+import { appliedThemeExpression, themeMismatch, themeSeedExpression } from './theme.mjs';
 import { ContractError, designMdParser, isEntryPoint, projectRoot, readSkillJson } from './skill.mjs';
 import { contrastPairs, contrastState, contrastThemeTracker, ContrastInputError, probeExpression } from './contrast.mjs';
 import { coversRendered, loadWaivers, readFailure, waiverReport, WaiverError } from './waivers.mjs';
@@ -135,12 +135,14 @@ async function activateMenu(session, label) {
       // on the element the test id names, so it is read there and not from
       // the click target.
       const target = el.querySelector('button,a') ?? el;
+      // The browser fires no click on it.
+      if (target.matches(':disabled')) return 'disabled';
       target.click();
       const testId = el.getAttribute('data-testid') ?? '';
       return testId.startsWith('menu-item-') ? testId.slice('menu-item-'.length) : '';
     })()`,
   );
-  if (click.error !== undefined || click.value === 'not-found') {
+  if (click.error !== undefined || click.value === 'not-found' || click.value === 'disabled') {
     return { error: `menu item "${label}" could not be clicked: ${click.error ?? click.value}` };
   }
   return { extensionId: click.value === '' ? null : String(click.value) };
@@ -1026,6 +1028,11 @@ export async function main(argv = process.argv.slice(2)) {
         // A sweep that itself failed on a page whose screen is open keeps
         // today's error.
         if (result.rejected !== undefined) throw result.rejected;
+        // The theme can change while the page is swept: one that was right before
+        // is read again, and the reading that names another theme stands.
+        if (themeMismatch(theme, applied, config.themeKey) === undefined) {
+          applied = await session.evaluate(appliedThemeExpression(config.themeKey));
+        }
         sweepState(record, {
           applied,
           themeKey: config.themeKey,
