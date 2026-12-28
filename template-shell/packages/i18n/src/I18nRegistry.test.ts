@@ -16,6 +16,56 @@ const settle = () =>
     setTimeout(resolve, 0);
   });
 
+/**
+ * A registry whose English and French load at once, while each German load
+ * waits in `german` for the test to settle it. `reads` holds the word every
+ * notification saw.
+ */
+const createWithGatedGerman = () => {
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warnSpy.mockRestore());
+  const registry = createI18nRegistry({
+    defaultLanguage: Language.English,
+    fallbackLanguage: Language.English,
+  });
+  const german: { arrive: () => void; fail: () => void }[] = [];
+  const reads: string[] = [];
+  registry.subscribe(() => {
+    reads.push(registry.t('common:greeting'));
+  });
+  registry.registerLoader('common', async (language: Language | string) => {
+    if (language === Language.German) {
+      return new Promise<TranslationDictionary>((resolve, reject) => {
+        german.push({
+          arrive: () => resolve({ greeting: 'Hallo' }),
+          fail: () => reject(new Error('german dictionary is down')),
+        });
+      });
+    }
+    return { greeting: language === Language.French ? 'Bonjour' : 'Hello' };
+  });
+  return { registry, german, reads };
+};
+
+/**
+ * German twice, with English and French between: the first German load is
+ * still open when the second one starts, and French is held on screen.
+ */
+const returnToGermanWithFirstLoadOpen = async () => {
+  const setup = createWithGatedGerman();
+  await setup.registry.setLanguage(Language.English);
+  void setup.registry.setLanguage(Language.German);
+  await settle();
+  await setup.registry.setLanguage(Language.English);
+  await setup.registry.setLanguage(Language.French);
+  void setup.registry.setLanguage(Language.German);
+  await settle();
+  expect(setup.german).toHaveLength(2);
+  expect(setup.registry.t('common:greeting')).toBe('Bonjour');
+  setup.reads.length = 0;
+  return setup;
+};
+
 describe(I18nRegistryImpl, () => {
   it('translates with interpolation, fallback language, and RTL document attributes', async () => {
     expect.assertions(3);
@@ -1112,5 +1162,101 @@ describe(I18nRegistryImpl, () => {
     // through `register`: the new words are there only at the second.
     expect(subscriber).toHaveBeenCalledTimes(2);
     expect(wordsAtNotification).toEqual(['common:title', 'Bonjour']);
+  });
+
+  it('ends the hold when the current load fails, though a load from an earlier stay in the language never settles', async () => {
+    const { registry, german, reads } = await returnToGermanWithFirstLoadOpen();
+
+    german[1].fail();
+    await settle();
+
+    expect(registry.t('common:greeting')).toBe('Hello');
+    expect(reads).toEqual(['Hello']);
+  });
+
+  it('keeps the hold when a load from an earlier stay in the language fails while the current one is under way', async () => {
+    const { registry, german, reads } = await returnToGermanWithFirstLoadOpen();
+
+    german[0].fail();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+    expect(reads).toEqual([]);
+
+    german[1].arrive();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Hallo');
+    expect(reads).toEqual(['Hallo']);
+  });
+
+  it('shows the dictionary a load from an earlier stay in the language brings after the current load failed', async () => {
+    const { registry, german, reads } = await returnToGermanWithFirstLoadOpen();
+
+    german[1].fail();
+    await settle();
+    german[0].arrive();
+    await settle();
+
+    expect(reads).toEqual(['Hello', 'Hallo']);
+    expect(registry.t('common:greeting')).toBe('Hallo');
+  });
+
+  it('leaves no count behind when a subscriber changes the language during the notification of a change', async () => {
+    const { registry, german, reads } = createWithGatedGerman();
+    await registry.setLanguage(Language.English);
+
+    // The subscriber answers the change to German with French, so the first
+    // German load starts under French and never settles.
+    const unsubscribe = registry.subscribe(() => {
+      if (registry.getLanguage() === Language.German) {
+        void registry.setLanguage(Language.French);
+      }
+    });
+    void registry.setLanguage(Language.German);
+    await settle();
+    unsubscribe();
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+
+    void registry.setLanguage(Language.German);
+    await settle();
+    expect(german).toHaveLength(2);
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+    reads.length = 0;
+
+    german[1].fail();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Hello');
+    expect(reads).toEqual(['Hello']);
+  });
+
+  it('keeps the hold until both loads fail when a subscriber switches away and back during the notification', async () => {
+    const { registry, german, reads } = createWithGatedGerman();
+    await registry.setLanguage(Language.English);
+    await registry.setLanguage(Language.French);
+
+    // The subscriber leaves German and returns to it once, so two German
+    // loads run in the same stay: its own and the one of the outer change.
+    let switched = false;
+    registry.subscribe(() => {
+      if (!switched && registry.getLanguage() === Language.German) {
+        switched = true;
+        void registry.setLanguage(Language.French);
+        void registry.setLanguage(Language.German);
+      }
+    });
+    void registry.setLanguage(Language.German);
+    await settle();
+    expect(german).toHaveLength(2);
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+    reads.length = 0;
+
+    german[0].fail();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Bonjour');
+    expect(reads).toEqual([]);
+
+    german[1].fail();
+    await settle();
+    expect(registry.t('common:greeting')).toBe('Hello');
+    expect(reads).toEqual(['Hello']);
   });
 });
