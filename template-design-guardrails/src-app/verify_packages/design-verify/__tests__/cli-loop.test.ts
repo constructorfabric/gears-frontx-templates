@@ -704,7 +704,7 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(calls.sweeps).toEqual([]);
     expect(states[0].environmentError).toBe(
-      'the page opened "/sign-in", not "/settings": name the path that opens in --routes if that page is the one to measure',
+      'the page opened "/sign-in", not "/settings": if that page is the one to measure, name it in --routes by its path under --url',
     );
   });
 
@@ -714,6 +714,17 @@ describe('cli main: the state loop over a scripted page', () => {
     }));
     expect(code).toBe(2);
     expect(states[0].environmentError).toContain('the page opened "/sign-in", not "/settings"');
+  });
+
+  it.each([
+    ['a path above the base of --url', '/..', '/sign-in', 'http://app.test/app/child', '"/sign-in", not "/app/"'],
+    ['an encoded percent that turns plain', '/100%25', '/100%', undefined, '"/100%", not "/100%25"'],
+    ['an encoded slash that turns plain', '/a%2Fb', '/a/b', undefined, '"/a/b", not "/a%2Fb"'],
+  ])('fails a page without the shell: %s', async (_what, route, pathname, base, named) => {
+    const { code, calls, states } = await run(['--routes', route, ...short], () => ({ ...bare, pathname }), null, undefined, ...(base ? [base] : []));
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toContain(named);
   });
 
   it('names no login a path holds in that failure', async () => {
@@ -729,7 +740,8 @@ describe('cli main: the state loop over a scripted page', () => {
     ['a route under a base path', '/settings', '/app/settings', 'http://app.test/app'],
     ['a percent-encoded path', '/caf%c3%a9 bar', '/caf%C3%A9%20bar', undefined],
     ['an encoded character the page writes plain', '/%7Eme', '/~me', undefined],
-    ['a path with a broken escape', '/100%', '/100%', undefined],
+    ['a path with a broken escape', '/%7Ename%', '/~name%', undefined],
+    ['the root with a query under a base path', '/?tab=1', '/app/home', 'http://app.test/app/'],
     ['a query the page drops', '/settings?tab=1#top', '/settings', undefined],
   ])('measures a page without the shell: %s', async (_what, route, pathname, base) => {
     const { code, calls, states } = await run(['--routes', route, ...short], () => ({ ...bare, pathname }), null, undefined, ...(base ? [base] : []));
@@ -987,6 +999,18 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(states[0].environmentError).toBe('menu item "Orders" could not be clicked: disabled');
     expect(calls.sweeps).toEqual([]);
+  });
+
+  it('reads a menu item whose test id names no screen as one without an id', async () => {
+    const item = clickEl('button', { text: 'Orders', testId: 'menu-item-' });
+    const { code, calls } = await run(
+      ['--menu', 'Orders', '--widths', '1440', '--sweep-timeout-ms', '1200'],
+      () => ({ container: false, mounted: null }),
+      null,
+      clickPageOf(item),
+    );
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
   });
 
   // The id is the item's own, whatever it says.

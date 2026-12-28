@@ -189,7 +189,7 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 - A page without the shell says which page it is by its path alone. When a
   route other than `/` went on to another path (`/settings` to `/sign-in`), the
   state is an environment failure (exit 2) that names the path that opened; to
-  measure that page, name its path in `--routes`. A `/` at the end, the query
+  measure that page, name it in `--routes` by its path under `--url`. A `/` at the end, the query
   and the fragment make no difference.
 - A page load whose wait ends at the deadline is not repeated in the run: the
   other widths of its route and theme are recorded as `not measured: the page

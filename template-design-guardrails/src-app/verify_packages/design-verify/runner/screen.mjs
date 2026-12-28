@@ -382,12 +382,10 @@ export function menuRequest(extensionId, label = '') {
 
 /** A path without the marks that make no other page: a `/` at its end, an escape of a plain character. @param {string} path */
 function plainPath(path) {
-  const bare = path.replace(/\/+$/, '');
-  try {
-    return decodeURI(bare);
-  } catch {
-    return bare;
-  }
+  return path.replace(/\/+$/, '').replace(/%[0-9a-f]{2}/gi, (escape) => {
+    const character = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /[\w.~-]/.test(character) ? character : escape.toUpperCase();
+  });
 }
 
 /** The screen name the page's own query names, or null. @param {string} search */
@@ -600,15 +598,14 @@ export function screenVerdict(read, request, wait = {}) {
       if (shell && !wait.noShell) return { status: 'waiting', shellNoContainer: true };
       const without = wait.withoutContainerMs ?? 0;
       if (without < (wait.acceptAfterMs ?? NO_SHELL_GRACE_MS)) return { status: 'waiting' };
-      // Without the shell only the path says which page this is. The root may
-      // go on to the app's first page.
-      if (!request.isRoot && request.path !== undefined && plainPath(read.pathname) !== plainPath(request.path)) {
+      // Without the shell only the path says which page this is.
+      if (request.path !== undefined && plainPath(read.pathname) !== plainPath(request.path)) {
         const [opened, asked] = [read.pathname, request.path].map(withoutAddressSecrets);
         return {
           status: 'failed',
           message:
             `the page opened "${opened}", not "${asked}": ` +
-            'name the path that opens in --routes if that page is the one to measure',
+            'if that page is the one to measure, name it in --routes by its path under --url',
         };
       }
       return { status: 'open', noShell: true };
