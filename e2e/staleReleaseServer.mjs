@@ -204,7 +204,13 @@ export async function startStaleReleaseServer({ root, port, mode = 'strict' }) {
       if (off) state.forced404.delete(needle);
       else state.forced404.add(needle);
     },
-    close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
+    // The browser opens connections ahead of its requests; close() waits for
+    // one that carried none for good.
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve(undefined));
+        server.closeAllConnections();
+      }),
   };
 }
 
