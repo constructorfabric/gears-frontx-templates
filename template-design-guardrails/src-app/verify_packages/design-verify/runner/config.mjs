@@ -205,7 +205,7 @@ export function parseArgs(argv) {
   }
   if (config.routes.length === 0) errors.push('--routes resolved to an empty list');
   // As a path under --url it opens another page than the one it names.
-  if (config.routes.some((route) => /^https?:/i.test(route))) {
+  if (config.routes.some((route) => URL.canParse(route) && /^https?:$/.test(new URL(route).protocol))) {
     errors.push('--routes takes paths under --url, not full addresses: put the address into --url');
   }
   if (config.themes.length === 0) errors.push('--themes resolved to an empty list');
