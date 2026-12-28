@@ -313,19 +313,25 @@ function parseValue(text, options = {}) {
   return null;
 }
 
-/** Whether the text is a media query list without a colour; css-tree throws or only reports an error. */
+/**
+ * Whether the text is a media query list without a colour. css-tree throws on
+ * some errors, only reports others, and reads a list cut short ("... and")
+ * without a word: the grammar is asked too.
+ */
 function isMediaCondition(ctx, text) {
   let read = true;
   try {
     const list = csstree.parse(text, {
       context: 'mediaQueryList',
-      // Without it the fallback of a var() is one Raw node.
-      parseCustomProperty: true,
       onParseError: () => {
         read = false;
       },
     });
-    return read && csstree.find(list, (node) => isColorLiteral(ctx, node)) === null;
+    return (
+      read &&
+      csstree.lexer.matchAtrulePrelude('media', list).error === null &&
+      csstree.find(list, (node) => isColorLiteral(ctx, node)) === null
+    );
   } catch {
     return false;
   }
