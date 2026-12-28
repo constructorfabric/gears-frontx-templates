@@ -48,6 +48,8 @@ import { SUPPORTED_LANGUAGES } from './languages';
 // I18n Registry Implementation
 // ============================================================================
 
+type PendingLoads = Map<string, Map<Language, number>>;
+
 /**
  * I18n Registry Implementation
  *
@@ -68,13 +70,11 @@ export class I18nRegistryImpl implements II18nRegistry {
   private loaders: Map<string, TranslationLoader> = new Map();
 
   /**
-   * Dictionaries still loading: namespace -> language -> how many loads of
-   * that pair are under way. While a namespace has a load of the current
-   * language under way and no dictionary of that language yet, `t` keeps
-   * answering with the language the namespace last showed instead of falling
-   * through to the fallback.
+   * Loads under way: namespace -> language -> how many were started since the
+   * language last changed. Each change starts an empty map; an older load
+   * keeps counting in the map it started with.
    */
-  private pendingLoads: Map<string, Map<Language, number>> = new Map();
+  private pendingLoads: PendingLoads = new Map();
 
   /**
    * The language each namespace last showed: namespace -> language. Written
@@ -384,14 +384,12 @@ export class I18nRegistryImpl implements II18nRegistry {
    *
    * A real language change notifies the subscribers once, after the current
    * language and the document's lang and dir attributes are set, even when no
-   * translations load for it: what reads the language (a header control, the
-   * menu) re-renders with it and does not wait for the dictionaries. Setting
-   * the language that is already current notifies nothing for the change; a
-   * dictionary the load brings in still notifies through `register` as usual.
-   * The language and the direction of the document change at once, the text
-   * when the dictionary has loaded: the namespaces the load is about to fetch
-   * count as loading before the notification, so `t` keeps answering with the
-   * words the namespace was showing instead of falling to the fallback.
+   * translations load for it. Setting the language that is already current
+   * notifies nothing for the change; a dictionary the load brings in still
+   * notifies through `register`. The text changes when the dictionary has
+   * loaded: until then `t` keeps answering with the words the namespace was
+   * showing. A load that never settles, with no failure after it, keeps those
+   * words, since nothing tells it from a slow one.
    */
   async setLanguage(language: Language): Promise<void> {
     const changed = this.currentLanguage !== language;
@@ -413,15 +411,19 @@ export class I18nRegistryImpl implements II18nRegistry {
       });
     }
 
+    if (changed) {
+      this.pendingLoads = new Map();
+    }
+
     // Mark every namespace the load below is about to fetch before the early
     // notification: a subscriber that reads `t` during it must see those
-    // namespaces as loading. The list is computed once for both the taking
-    // and the giving back of the counts, so the two always match: a loader a
-    // subscriber registers during the notification joins the load itself and
-    // carries its own count alone.
+    // namespaces as loading. The list and the map are taken once, so the
+    // counts given back match even when a subscriber registers a loader or
+    // changes the language during the notification.
     const namespaces = this.eagerNamespaces();
+    const pendingLoads = this.pendingLoads;
     namespaces.forEach((namespace) => {
-      this.beginPendingLoad(namespace, language);
+      this.beginPendingLoad(pendingLoads, namespace, language);
     });
 
     if (changed) {
@@ -434,7 +436,7 @@ export class I18nRegistryImpl implements II18nRegistry {
     // `loadLanguage` as the last load of its namespace and ends the hold with
     // a notification.
     namespaces.forEach((namespace) => {
-      this.endPendingLoad(namespace, language);
+      this.endPendingLoad(pendingLoads, namespace, language);
     });
     const loading = this.loadLanguage(language);
 
@@ -542,28 +544,32 @@ export class I18nRegistryImpl implements II18nRegistry {
   }
 
   /**
-   * Count one more load of a namespace's dictionary for a language. Only
-   * `loadNamespace` counts: once when its load starts, once when it settles,
-   * so a count taken over a load that has not started yet always comes back.
-   * Loads of the same pair may overlap; the hold ends only when the count of
-   * the pair is gone.
+   * Count one more load of a namespace's dictionary for a language in the
+   * given map. Loads of the same pair may overlap.
    */
-  private beginPendingLoad(namespace: string, language: Language): void {
-    let byLanguage = this.pendingLoads.get(namespace);
+  private beginPendingLoad(
+    pendingLoads: PendingLoads,
+    namespace: string,
+    language: Language
+  ): void {
+    let byLanguage = pendingLoads.get(namespace);
     if (!byLanguage) {
       byLanguage = new Map();
-      this.pendingLoads.set(namespace, byLanguage);
+      pendingLoads.set(namespace, byLanguage);
     }
     byLanguage.set(language, (byLanguage.get(language) ?? 0) + 1);
   }
 
   /**
-   * Drop one load of a namespace's dictionary for a language. True when the
-   * dropped load was the last one of that pair under way, false when the pair
-   * was already clear or another load of it is still going.
+   * Drop one load of a namespace's dictionary for a language from the given
+   * map. True when it was the last one of that pair there.
    */
-  private endPendingLoad(namespace: string, language: Language): boolean {
-    const byLanguage = this.pendingLoads.get(namespace);
+  private endPendingLoad(
+    pendingLoads: PendingLoads,
+    namespace: string,
+    language: Language
+  ): boolean {
+    const byLanguage = pendingLoads.get(namespace);
     const count = byLanguage?.get(language) ?? 0;
     if (count > 1 && byLanguage) {
       byLanguage.set(language, count - 1);
@@ -572,7 +578,7 @@ export class I18nRegistryImpl implements II18nRegistry {
     if (count === 1 && byLanguage) {
       byLanguage.delete(language);
       if (byLanguage.size === 0) {
-        this.pendingLoads.delete(namespace);
+        pendingLoads.delete(namespace);
       }
       return true;
     }
@@ -592,8 +598,7 @@ export class I18nRegistryImpl implements II18nRegistry {
   /**
    * Load translations for a specific namespace.
    *
-   * The load counts itself for the whole time it runs: one count when it
-   * starts, one when it settles, whatever else starts or ends in between.
+   * The load counts itself in and out of the map that stands when it starts.
    */
   private async loadNamespace(namespace: string, language: Language): Promise<void> {
     const loader = this.loaders.get(namespace);
@@ -601,7 +606,8 @@ export class I18nRegistryImpl implements II18nRegistry {
       return;
     }
 
-    this.beginPendingLoad(namespace, language);
+    const pendingLoads = this.pendingLoads;
+    this.beginPendingLoad(pendingLoads, namespace, language);
     let failed = false;
     try {
       const translations = await loader(language);
@@ -610,18 +616,16 @@ export class I18nRegistryImpl implements II18nRegistry {
       failed = true;
       console.warn(`Failed to load translations for ${namespace}/${language}:`, error);
     } finally {
-      const wasLastLoad = this.endPendingLoad(namespace, language);
-      // A failed load of the current language takes the remembered words off
-      // the screen and tells the subscribers, so the fallback answers instead.
-      // It does so only when there was something to take off: the namespace
-      // remembered a language, no other load of the pair is under way, the
-      // language is still current, and no dictionary of it has arrived all
-      // the same. A failed load on the first start remembers nothing and
-      // notifies no one; a failure while another load of the pair runs, or of
-      // a language that is no longer current, changes nothing.
+      const wasLastLoad = this.endPendingLoad(pendingLoads, namespace, language);
+      // The last load of the current language to fail takes the remembered
+      // words off the screen and tells the subscribers, so the fallback
+      // answers instead. It changes nothing when the language has changed
+      // since the load started, a dictionary has arrived all the same, or the
+      // namespace remembers no language, as on the first start.
       if (
         failed &&
         wasLastLoad &&
+        pendingLoads === this.pendingLoads &&
         language === this.currentLanguage &&
         !this.dictionaries.get(namespace)?.has(language) &&
         this.lastShownLanguages.delete(namespace)
