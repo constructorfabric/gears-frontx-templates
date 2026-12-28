@@ -276,7 +276,7 @@ components:
 
 # FrontX design guardrails
 
-Template version: `0.1.0-alpha.15`\
+Template version: `0.1.0-alpha.16`\
 UI base: `@gears-frontx/ui-kit`  
 Scope: interface generation and advisory design review
 
