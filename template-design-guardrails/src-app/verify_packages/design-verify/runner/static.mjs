@@ -313,19 +313,22 @@ function parseValue(text, options = {}) {
   return null;
 }
 
-/** Whether the text is a media query list without a colour; css-tree throws or only reports an error. */
+/**
+ * Whether the text is a media query list without a colour and without a
+ * var(), which no browser reads there; css-tree throws or only reports an
+ * error.
+ */
 function isMediaCondition(ctx, text) {
   let read = true;
   try {
     const list = csstree.parse(text, {
       context: 'mediaQueryList',
-      // Without it the fallback of a var() is one Raw node.
-      parseCustomProperty: true,
       onParseError: () => {
         read = false;
       },
     });
-    return read && csstree.find(list, (node) => isColorLiteral(ctx, node)) === null;
+    const isVar = (node) => node.type === 'Function' && plainName(node) === 'var';
+    return read && csstree.find(list, (node) => isVar(node) || isColorLiteral(ctx, node)) === null;
   } catch {
     return false;
   }

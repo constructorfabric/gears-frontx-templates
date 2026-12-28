@@ -716,7 +716,7 @@ describe('the shell transition tokens', () => {
         'src/Orders.module.css': [
           '.a { transition-delay: var(--x, var(--transition-slow)); }',
           '.b { --own: var(--transition-fast); }',
-          '.c { color: rgb(fr\\6f m currentColor v\\61 r(--transition-fast, 1) g b); }',
+          '.c { color: \\72 gb(fr\\6f m currentColor v\\61 r(--transition-fast, 1) \\67  b); }',
           '.c { --transition-easing: var(--ease-standard); }',
         ].join('\n'),
         'src/Orders.tsx': [
@@ -1195,6 +1195,11 @@ describe('a @value definition whose value is no CSS value', () => {
     ['@value c: (brand: \\72 gb(255 0 0));', '@value c: (brand: \\72 gb(255 0 0))'],
     ['@value c: (min-width: 1px) or (color: hsl(1 2% 3%));', '@value c: (min-width: 1px) or (color: hsl(1 2% 3%))'],
     ['@value c: (brand: var(--x, #ff0000));', '@value c: (brand: var(--x, #ff0000))'],
+    // No browser reads a var() in a media condition.
+    ['@value c: (min-width: var(--transition-fast));', '@value c: (min-width: var(--transition-fast))'],
+    ['@value c: (min-width: var(--x, 1px));', '@value c: (min-width: var(--x, 1px))'],
+    ['@value c: (min-width: v\\61 r(--x));', '@value c: (min-width: v\\61 r(--x))'],
+    ['@value c: (min-width: calc(var(--x) * 2));', '@value c: (min-width: calc(var(--x) * 2))'],
     // A value with `!important` and a stray closing bracket are refused too.
     ['@value a: #fff !important;', '@value a: #fff !important'],
     ['@value a: 8px);', '@value a: 8px)'],
@@ -1214,8 +1219,6 @@ describe('a @value definition whose value is no CSS value', () => {
     ['(min-width: calc(40em + 1px))'],
     // `landscape` is the name of another @value.
     ['(max-width: 599px) and landscape'],
-    // Relative to a token, written with CSS escapes.
-    ['(brand: \\72 gb(fr\\6f m v\\61 r(--brand) \\72  g b))'],
   ])('passes over the media condition %s and still reads what follows', async (condition) => {
     const { code, findings, report } = await check(project({ 'src/Ok.module.css': `@value mq: ${condition};\n${RULE}` }));
     expect(report.parseErrors).toEqual([]);
