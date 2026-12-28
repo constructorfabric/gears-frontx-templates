@@ -146,8 +146,7 @@ async function activateMenu(session, label) {
  * open or failed verdict. A read that fails says nothing about the screen, so
  * it counts as waiting and is tried again until the deadline; the timeout
  * message then carries the last read error. A timeout is a failure like any
- * other: the state was never shown what was asked for, so it is never
- * reported as a pass.
+ * other, never a pass, and `timedOut` marks it.
  *
  * A page that lost the container race - the shell still behind its start or
  * sign-in state - is waited for like any other: an address that names a
@@ -188,7 +187,7 @@ async function activateMenu(session, label) {
  *   the page was accepted without it and `shellSeen` once a read saw the
  *   shell's boot fallback element; `noShell`: the run's --no-shell, the
  *   person's word that this project's pages have no screen container
- * @returns {Promise<ReturnType<typeof screenVerdict>>}
+ * @returns {Promise<ReturnType<typeof screenVerdict> & {timedOut?: true}>}
  */
 export async function waitForScreen(session, request, { timeoutMs, label, pageShell, consoleLines, noShell }) {
   const windowLines = consoleLines ?? (() => session.consoleLines);
@@ -294,7 +293,7 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
             : `no screen opened at "${request.route}" within ${timeoutMs}ms`) +
           (error === undefined ? '' : `: ${error}`);
       }
-      return { status: 'failed', message };
+      return { status: 'failed', timedOut: true, message };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -580,6 +579,13 @@ export async function main(argv = process.argv.slice(2)) {
      * acceptance ends when the container shows.
      */
     let pageShell = { containerSeen: false, noShell: false, shellSeen: false };
+    /**
+     * The last page load when its wait ran out of time: what the other widths
+     * of its route and theme are recorded with instead of a load of their own.
+     *
+     * @type {{pageKey: string, evidence: Partial<StateRecord>, stored: string[], printed: string[]} | null}
+     */
+    let timedOutLoad = null;
 
     /**
      * Finishes one sweep state: stores the console window it covers, takes
@@ -753,6 +759,14 @@ export async function main(argv = process.argv.slice(2)) {
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route: label, theme, width };
+      // With the connection gone the state goes on into its load, which ends
+      // the run.
+      if (timedOutLoad?.pageKey === pageKey && !session.closed) {
+        const { evidence, stored, printed } = timedOutLoad;
+        await finishState(Object.assign(record, evidence), () => stored, () => printed);
+        continue;
+      }
+      timedOutLoad = null;
       // A width that reuses the loaded page is judged by the request its load
       // answered. Otherwise the request starts from the route as given and
       // carries the label, so no message names a token; in menu mode it names
@@ -852,7 +866,15 @@ export async function main(argv = process.argv.slice(2)) {
             record.environmentError = verdict.message;
             currentKey = '';
             await noteAppliedTheme(record);
-            await finishState(record, windowLines, causeLines);
+            const stored = windowLines();
+            await finishState(record, () => stored, causeLines);
+            if (verdict.timedOut) {
+              const evidence = {
+                environmentError: `not measured: the page load for this route and theme failed: ${verdict.message}`,
+                appliedTheme: record.appliedTheme,
+              };
+              timedOutLoad = { pageKey, evidence, stored, printed: causeLines() };
+            }
             continue;
           }
           // The page of this route and theme is loaded and shows what was

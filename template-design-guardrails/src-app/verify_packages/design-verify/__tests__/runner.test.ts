@@ -4449,6 +4449,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     const waited = waitForScreen(session, request, { timeoutMs: 1000 });
     const settled = expect(waited).resolves.toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/?screen=orders" within 1000ms',
     });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -4525,6 +4526,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message:
         'this page belongs to this shell, but the shell drew no screen container within 20000ms; ' +
         '--no-shell measures a page that has no screen container on purpose',
@@ -4573,6 +4575,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 60_000 });
     const settled = expect(waited).resolves.toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/" within 60000ms',
     });
     await vi.advanceTimersByTimeAsync(60_000);
@@ -4654,6 +4657,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'screen "orders" is still loading: all of its content still reports aria-busy="true" after 1000ms',
     });
 
@@ -4683,6 +4687,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'screen "orders" is mounted and shows nothing after 1000ms',
     });
   });
@@ -4721,6 +4726,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/?screen=orders" within 1000ms: the page went away',
     });
   });
@@ -4739,6 +4745,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/" within 1000ms: the page went away',
     });
   });
@@ -4769,6 +4776,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     await waited;
     expect(verdict).toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'screen "orders" is still loading: all of its content still reports aria-busy="true" after 1000ms',
     });
   });
@@ -4834,6 +4842,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     });
     const widthSettled = expect(width).resolves.toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/" within 60000ms',
     });
     await vi.advanceTimersByTimeAsync(60_000);
@@ -4920,6 +4929,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
     const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 });
     const settled = expect(waited).resolves.toEqual({
       status: 'failed',
+      timedOut: true,
       message: 'no screen opened at "/?screen=orders" within 1000ms',
     });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -4942,6 +4952,7 @@ describe('the sweep checks a width runs on the loaded page', () => {
       const waited = waitForScreen(session as never, request, { timeoutMs: 500 });
       const settled = expect(waited).resolves.toEqual({
         status: 'failed',
+        timedOut: true,
         message: `no screen opened at "/?screen=orders" within 500ms: ${error}`,
       });
       await vi.advanceTimersByTimeAsync(500);
