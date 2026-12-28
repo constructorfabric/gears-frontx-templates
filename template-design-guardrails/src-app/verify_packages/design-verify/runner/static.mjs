@@ -296,8 +296,7 @@ function walkOutsideVar(value, enter) {
  * hides. A @value with an unclosed bracket never reaches this parse: the
  * at-rule prelude scan reports it first. When both modes refuse the value,
  * null: in a style object the value is skipped (a broken value there never
- * stops the run), in a @value definition the refusal is the parse error at
- * the place of the at-rule.
+ * stops the run), in a @value definition checkCss judges it.
  *
  * @param {string} text
  * @param {{positions?: boolean}} [options]
@@ -312,6 +311,22 @@ function parseValue(text, options = {}) {
     }
   }
   return null;
+}
+
+/** Whether css-tree reads the text as a media query list: it throws on some errors and only reports others. */
+function isMediaCondition(text) {
+  let read = true;
+  try {
+    csstree.parse(text, {
+      context: 'mediaQueryList',
+      onParseError: () => {
+        read = false;
+      },
+    });
+  } catch {
+    return false;
+  }
+  return read;
 }
 
 /**
@@ -989,27 +1004,23 @@ function nestedRuleHint(text, blocks, offset) {
  *   whose kind another file names.
  *
  * The parse errors carry what css-tree reports as it parses, and what this
- * read refuses on its own: an at-rule prelude with a bracket, a bad url that
- * swallowed something of the file, a comment or a string never closed, a
- * comment, a string or a url never closed outside a prelude, and a `@value`
- * definition whose value is no CSS value. Each of the first five takes the
- * whole rest of the file into one raw token, so nothing after it is read - a
- * stylesheet not read to its end is not clean. A definition that holds no CSS
- * value - a selector, a media condition, a value with `!important`, or a
- * value a lost `;` glued the next at-rule or rule to - is one parse error at
- * the place of the at-rule and the run ends with exit code 2; the file after
- * it is read whole. Nothing after the first never-closed construct is read,
- * so
- * no css-tree error from inside the unread part reports; an error that stands
- * before that place stays.
+ * read refuses on its own. An at-rule prelude with a bracket, a bad url that
+ * swallowed something of the file, a comment or a string never closed, and a
+ * comment, a string or a url never closed outside a prelude each take the
+ * rest of the file into one raw token: nothing after the first of them is
+ * read, so no css-tree error from there reports; an error before it stays. A
+ * `@value` definition whose value is neither a CSS value nor a media condition
+ * (a selector, a value with `!important`, or one a lost `;` glued the next
+ * rule to) is one parse error at the place of the at-rule, and the file after
+ * it is read whole. A parse error ends the run with exit code 2.
  */
 export function checkCss(ctx, text, file, useSites) {
   const findings = [];
   // css-tree's own parse errors, in file order; emitted below, once this read
   // has said whether anything after a place went unread.
   const cssErrors = [];
-  // The `@value` definitions whose value is no CSS value: one parse error per
-  // definition, at the place of the at-rule, and the file after it is read on.
+  // The refused `@value` definitions: one parse error for each, at the place
+  // of the at-rule, and the file after it is read on.
   const valueErrors = [];
   // The file's one entry: the first construct the tokenizer never closes, by
   // its place in the file, whichever scan found it. Everything after it is
@@ -1086,10 +1097,10 @@ export function checkCss(ctx, text, file, useSites) {
       // are bare identifiers, so the use sites are read under both spellings.
       const value = parseValue(def.value, { positions: true });
       if (!value) {
-        // The value of the definition is no CSS value: one parse error at the
-        // place of the at-rule, and the file after it is read whole. The
-        // message quotes the at-rule as written, so the text to correct is
-        // the one the file holds.
+        // A media condition holds no literal this check reads. One with a
+        // block is a lost `;` that glued a selector to it.
+        if (!rule.block && isMediaCondition(def.value)) return;
+        // Quoted as written: the text to correct is the one the file holds.
         valueErrors.push({
           ...rule.loc.start,
           message: `the value of "${valueAtRuleAsWritten(rule)}" is not a CSS value`,

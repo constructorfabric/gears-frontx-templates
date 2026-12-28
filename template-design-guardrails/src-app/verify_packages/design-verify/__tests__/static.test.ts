@@ -947,6 +947,7 @@ describe('an at-rule prelude that is never closed', () => {
 
   it.each([
     ['@value overlay: rgb(0 0 0 / 50%;', 'src/Broken.module.css:1:20: unclosed ('],
+    ['@value small: (max-width: 599px;', 'src/Broken.module.css:1:15: unclosed ('],
     ['@value bad: [8px;', 'src/Broken.module.css:1:13: unclosed ['],
     ['@value bad: calc(1px + [2px);', 'src/Broken.module.css:1:17: unclosed ('],
     ['@value bad: rgb(0, [0);', 'src/Broken.module.css:1:16: unclosed ('],
@@ -1165,12 +1166,11 @@ describe('a @value definition whose value reads', () => {
   });
 });
 
-// A @value definition whose value css-tree does not read as a CSS value is a
-// parse error at the place of the at-rule, not a silent skip: the definition
-// is gone from the report either way, so the run says so and ends with the
-// input-error exit code. The message quotes the at-rule as written, white
-// space runs as one space, cut at 80 characters with `...`. The rest of the
-// file is still read - the rule after the definition reports.
+// A @value definition whose value is no CSS value and no media condition is a
+// parse error at the place of the at-rule, not a silent skip, and the run ends
+// with the input-error exit code. The message quotes the at-rule as written,
+// white space runs as one space, cut at 80 characters with `...`. The rest of
+// the file is still read - the rule after the definition reports.
 describe('a @value definition whose value is no CSS value', () => {
   const RULE = '.a { color: #fff; padding: 64px; }';
 
@@ -1183,9 +1183,10 @@ describe('a @value definition whose value is no CSS value', () => {
     // written is no CSS value. The quote is `@value` and the raw prelude,
     // the definition as the read saw it.
     ['@value a: #fff', '@value a: #fff .a'],
-    // A selector and a media condition are no CSS value.
+    // A selector is no CSS value.
     ['@value sel: .foo > .bar;', '@value sel: .foo > .bar'],
-    ['@value mq: (min-width: 600px);', '@value mq: (min-width: 600px)'],
+    // No media condition: a feature holds no colour.
+    ['@value c: (brand: #ff0000);', '@value c: (brand: #ff0000)'],
     // A value with `!important` and a stray closing bracket are refused too.
     ['@value a: #fff !important;', '@value a: #fff !important'],
     ['@value a: 8px);', '@value a: 8px)'],
@@ -1193,6 +1194,34 @@ describe('a @value definition whose value is no CSS value', () => {
     const { code, findings, report } = await check(project({ 'src/Broken.module.css': `${prelude}\n${RULE}` }));
     expect(report.parseErrors).toEqual([`src/Broken.module.css:1:1: the value of "${written}" is not a CSS value`]);
     expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(2);
+  });
+
+  // A media condition is no CSS value either, but ordinary CSS Modules text.
+  it.each([
+    ['(min-width: 600px)'],
+    ['(max-width: 599px)'],
+    ['screen and (min-width: 40em)'],
+    ['(400px <= width <= 700px)'],
+  ])('passes over the media condition %s and still reads what follows', async (condition) => {
+    const { code, findings, report } = await check(project({ 'src/Ok.module.css': `@value mq: ${condition};\n${RULE}` }));
+    expect(report.parseErrors).toEqual([]);
+    expect(found(findings)).toEqual(['color #fff in color', 'spacing 64px in padding']);
+    expect(code).toBe(0);
+  });
+
+  // Without its `;` the condition takes in the text up to the next `;` or `{`.
+  it.each([
+    ['a rule with an element selector', 'button { color: #fff }', 'button'],
+    ['a rule with a class selector', '.a { color: #fff }', '.a'],
+    ['another @value', '@value b: #000;', '@value b: #000'],
+    ['an @media rule', '@media (min-width: 40em) { .a { color: #fff } }', '@media (min-width: 40em)'],
+    ['a declaration', 'color: #fff;', 'color: #fff'],
+  ])('reports a media condition without its ; before %s', async (_what, next, glued) => {
+    const { code, report } = await check(project({ 'src/Broken.module.css': `@value small: (max-width: 599px)\n${next}` }));
+    expect(report.parseErrors[0]).toBe(
+      `src/Broken.module.css:1:1: the value of "@value small: (max-width: 599px) ${glued}" is not a CSS value`,
+    );
     expect(code).toBe(2);
   });
 
@@ -1245,7 +1274,7 @@ describe('a @value definition whose value is no CSS value', () => {
 });
 
 // A prelude whose brackets close is no defect, whatever the value parses to
-// afterwards: the rules after it are read. A value both parse modes refuse is
+// afterwards: the rules after it are read. A value css-tree refuses is
 // a parse error ('a @value definition whose value is no CSS value' above). A
 // bad url that ends in its own `)` and holds no `;`, `{` or `}` before it
 // swallowed nothing of the file, so the file after it is read; a url that
