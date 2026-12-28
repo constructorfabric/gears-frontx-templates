@@ -232,6 +232,12 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   tag, and only then is it cut like any text from outside, its selector
   included. The text of a boot fallback is stored and printed as the page shows
   it, an address in it included.
+- Two more forms are not cut. A login with a double quote inside it stays whole
+  in text from outside (`http://user:pa"ss@host/x`). A value behind a `;` in
+  the path of an address (`/app;jsessionid=SECRET`) stays in text from outside,
+  in the label of a route (`--routes "/a;jsessionid=SECRET"`), so in
+  `findings.json` and in the name of the screenshot file, and in `--url`, which
+  is printed whole.
 - The selector of a finding (`target`) can quote an attribute of the page.
   Each quoted value in it loses the logins of its addresses and what follows
   the address, and a value that lost anything ends in a mark like the one of a
