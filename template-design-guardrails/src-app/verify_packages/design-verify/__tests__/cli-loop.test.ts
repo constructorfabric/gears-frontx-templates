@@ -1013,6 +1013,63 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[1].environmentError).toBe('menu item "Orders" was clicked but no screen mounted within 1ms');
   });
 
+  // A sweep the browser refused on a width that reuses the menu page is the
+  // error of that command: the page's request is the clicked item's, so the
+  // cause read cannot answer that the label is no menu item of the shell -
+  // the item was clicked and measured one width before.
+  it('names the refused sweep of a width that reuses the menu page', async () => {
+    const { code, calls, states } = await run(
+      ['--menu', 'Orders', '--widths', '1440,768'],
+      (_load, width, at) => ({
+        mounted: 'orders',
+        failExpression: width === 768 && at.refused === 0 ? '__frontxDesignDefects' : undefined,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBeUndefined();
+    expect(states[1].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+  });
+
+  // A command refused before the click answered (the theme seed here) is its
+  // own error too: the label was not looked up yet, so the page names no
+  // request the cause could be read against, and nothing on it is a failure
+  // of the state.
+  it('names the refused command of the state that loads the menu page, before the click', async () => {
+    const { code, calls, states } = await run(
+      ['--menu', 'Orders', '--widths', '1440'],
+      (_load, _width, at) => ({
+        mounted: 'orders',
+        failExpression: at.refused === 0 ? 'localStorage.setItem' : undefined,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
+  });
+
+  // A failure mark the reused page carries from the refused command on is the
+  // cause: the mark names the clicked item, so it counts only when the cause
+  // is read against the request the click answered, and it wins over the
+  // command's error.
+  it('names the mark a reused menu page carries over the refused command', async () => {
+    const { code, calls, states } = await run(
+      ['--menu', 'Orders', '--widths', '1440,768'],
+      (_load, width, at) => ({
+        mounted: 'orders',
+        refuseThemeReadAt: at.themeReads === 1 ? 1 : undefined,
+        failed: width === 768 && at.refused > 0 ? { extensionId: 'orders', stage: 'bootstrap', message: 'the mark' } : null,
+      }),
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    // The theme read is refused right before the sweep, so only the first
+    // width is measured.
+    expect(calls.sweeps).toEqual([1440]);
+    expect(states[0].environmentError).toBeUndefined();
+    expect(states[1].environmentError).toBe('screen failed to load (bootstrap, orders): the mark');
+  });
+
   // A width whose load failed never reaches the loop's own setWidth, so the
   // shot's own width call is the one that changes the width: it gives the
   // layout the settle the run was given, or the picture lands on a layout
