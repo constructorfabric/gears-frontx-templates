@@ -313,20 +313,22 @@ function parseValue(text, options = {}) {
   return null;
 }
 
-/** Whether css-tree reads the text as a media query list: it throws on some errors and only reports others. */
-function isMediaCondition(text) {
+/** Whether the text is a media query list without a colour; css-tree throws or only reports an error. */
+function isMediaCondition(ctx, text) {
   let read = true;
   try {
-    csstree.parse(text, {
+    const list = csstree.parse(text, {
       context: 'mediaQueryList',
+      // Without it the fallback of a var() is one Raw node.
+      parseCustomProperty: true,
       onParseError: () => {
         read = false;
       },
     });
+    return read && csstree.find(list, (node) => isColorLiteral(ctx, node)) === null;
   } catch {
     return false;
   }
-  return read;
 }
 
 /**
@@ -1097,9 +1099,9 @@ export function checkCss(ctx, text, file, useSites) {
       // are bare identifiers, so the use sites are read under both spellings.
       const value = parseValue(def.value, { positions: true });
       if (!value) {
-        // A media condition holds no literal this check reads. One with a
-        // block is a lost `;` that glued a selector to it.
-        if (!rule.block && isMediaCondition(def.value)) return;
+        // A media condition is passed over. One with a block is a lost `;`
+        // that glued a selector to it.
+        if (!rule.block && isMediaCondition(ctx, def.value)) return;
         // Quoted as written: the text to correct is the one the file holds.
         valueErrors.push({
           ...rule.loc.start,
