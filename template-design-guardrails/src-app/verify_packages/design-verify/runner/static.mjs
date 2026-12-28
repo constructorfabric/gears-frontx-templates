@@ -385,7 +385,7 @@ function readsOriginChannels(fnName, channels) {
 function isColorLiteral(ctx, node) {
   if (node.type === 'Hash') return true;
   if (node.type === 'Function') {
-    const name = node.name.toLowerCase();
+    const name = csstree.ident.decode(node.name).toLowerCase();
     if (!ctx.colorFunctions.has(name)) return false;
     const [first, origin, ...channels] = node.children.toArray().filter((n) => n.type !== 'WhiteSpace');
     const relative = first?.type === 'Identifier' && first.name.toLowerCase() === 'from';
@@ -393,7 +393,7 @@ function isColorLiteral(ctx, node) {
     return isColorLiteral(ctx, origin) || !readsOriginChannels(name, channels);
   }
   if (node.type === 'Identifier') {
-    const name = node.name.toLowerCase();
+    const name = csstree.ident.decode(node.name).toLowerCase();
     if (ctx.allowed.has(name)) return false;
     return csstree.lexer.matchType('named-color', name).matched !== null;
   }
