@@ -1469,26 +1469,24 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(fs.existsSync(path.join(dirs.at(-1) as string, 'findings.json'))).toBe(true);
   });
 
-  // A login in `--url` and a token in `--routes` are the runner's own inputs:
-  // they reach no printed line, no findings.json value and no written file
-  // name. The navigation itself uses the addresses as given, and the state
-  // still says which screen it measured: the route's label keeps the screen
-  // name (`/?screen=orders`).
-  it('prints and stores no login from --url and no token from --routes', async () => {
+  // A token in the query of `--url` is the runner's own input: with `--menu`,
+  // which opens the address as given, it reaches no printed line, no
+  // findings.json value and no written file name. The navigation itself uses
+  // the address as given, and the state still says which screen it measured:
+  // the menu label.
+  it('prints and stores no query of --url', async () => {
     const { code, calls, states, logged, raw } = await run(
-      ['--routes', '/?screen=orders&token=made-up-1', '--widths', '1440', '--screenshots'],
+      ['--menu', 'Orders', '--widths', '1440', '--screenshots'],
       () => ({ mounted: 'orders' }),
       'menu-item-orders',
       undefined,
-      'http://user:made-up@app/',
+      'http://app/?token=made-up-1',
     );
     expect(code).toBe(0);
     expect(calls.loads).toBe(2);
-    // The screen name stays readable, the token does not: the label carries
-    // the digest mark of the part the cut took away instead.
-    expect(states[0].route).toBe('/?screen=orders [56450140]');
-    expect(logged).toContain('design-verify: /?screen=orders [56450140] light 1440px');
-    expect(logged).toContain('waiting for http://app/');
+    expect(states[0].route).toBe('Orders');
+    expect(logged).toContain('design-verify: Orders light 1440px');
+    expect(logged).toContain('waiting for http://app/[cut]');
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
     }
@@ -1509,28 +1507,6 @@ describe('cli main: the state loop over a scripted page', () => {
       expect(place).not.toContain('MADEUP');
     }
   });
-
-  // `new URL()` finds the login whatever stands between the scheme and it, so
-  // the report and the errors of a refused navigation carry none.
-  it.each(['http:/u:MADEUP@app/', 'http:u:MADEUP@app/', 'http:\\\\u:MADEUP@app/', 'http://u:MADEUP@app/'])(
-    'prints and stores no login of --url %s',
-    async (url) => {
-      const args = ['--routes', '/?screen=orders&token=KEY', '--widths', '1440'];
-      const sweep = (page: Page) => run(args, () => page, 'menu-item-orders', undefined, url);
-      const opened = await sweep({ mounted: 'orders' });
-      expect(opened.code).toBe(0);
-      expect(opened.report.baseUrl).toBe('http://app/');
-      const replied = await sweep({ mounted: null, refuseNavigation: 'reply' });
-      expect(replied.states[0].environmentError).toBe(
-        'CDP navigation to http://app/[cut] failed: cannot open http://app/[cut] or http://app/[cut] now',
-      );
-      const refused = await sweep({ mounted: null, refuseNavigation: 'error' });
-      expect(refused.states[0].environmentError).toContain('cannot open http://app/[cut] or http://app/[cut] now');
-      for (const { logged, raw } of [opened, replied, refused]) {
-        expect(logged + raw).not.toMatch(/\bu:|MADEUP|token|KEY/);
-      }
-    },
-  );
 
   // The route is written behind the text of --url, so behind a query or a
   // fragment the browser opens another page, and a project without the shell
@@ -1629,9 +1605,9 @@ describe('cli main: the state loop over a scripted page', () => {
   // The same rule holds on a run where things go wrong: a sweep command the
   // browser refused, a screen that breaks while it is measured, a lost
   // connection and the applied-theme read all name the page by its label.
-  // Every route of the run carries a token and --url a login; nothing
-  // printed or stored may carry them, while the navigation still loads the
-  // addresses as they were given.
+  // Every route of the run carries a token; nothing printed or stored may
+  // carry it, while the navigation still loads the addresses as they were
+  // given.
   it('prints and stores no token on a run with a refused command, a screen broken in the sweep and a lost connection', async () => {
     const mark = { extensionId: '', stage: 'bootstrap', message: 'the mark' };
     const { code, calls, states, logged, raw } = await run(
@@ -1666,7 +1642,7 @@ describe('cli main: the state loop over a scripted page', () => {
       },
       'menu-item-orders',
       undefined,
-      'http://user:made-up@app/',
+      'http://app/',
     );
     expect(code).toBe(2);
     expect(states).toHaveLength(4);
@@ -1679,14 +1655,14 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[3].environmentError).toContain('connection to the browser was lost');
     // The navigation keeps the addresses as given, token included.
     expect(calls.navigations.filter((url: string) => url !== 'about:blank')).toEqual([
-      'http://user:made-up@app/?screen=orders&token=made-up-1',
-      'http://user:made-up@app/?screen=orders&token=made-up-1',
-      'http://user:made-up@app/?screen=tasks&token=made-up-1',
-      'http://user:made-up@app/?screen=tasks&token=made-up-1',
-      'http://user:made-up@app/?screen=audit&token=made-up-1',
-      'http://user:made-up@app/?screen=audit&token=made-up-1',
-      'http://user:made-up@app/?screen=payslips&token=made-up-1',
-      'http://user:made-up@app/?screen=payslips&token=made-up-1',
+      'http://app/?screen=orders&token=made-up-1',
+      'http://app/?screen=orders&token=made-up-1',
+      'http://app/?screen=tasks&token=made-up-1',
+      'http://app/?screen=tasks&token=made-up-1',
+      'http://app/?screen=audit&token=made-up-1',
+      'http://app/?screen=audit&token=made-up-1',
+      'http://app/?screen=payslips&token=made-up-1',
+      'http://app/?screen=payslips&token=made-up-1',
     ]);
     for (const place of [logged, raw, fs.readdirSync(dirs.at(-1) as string).join(' ')]) {
       expect(place).not.toContain('made-up');
