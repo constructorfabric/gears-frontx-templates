@@ -405,50 +405,71 @@ describe('cli main: inputs checked before any browser work', () => {
     }
   }
 
-  it.each(LOGIN_FORMS)('prints no login or query of --url %s while it waits and when it gives up', async (form) => {
-    const url = `${form}127.0.0.1:8900/?token=KEY`;
-    const shown = 'http://127.0.0.1:8900/[cut]';
-    const refusal = `Request cannot be constructed from a URL that includes credentials: ${shown}`;
-    const attached = await runCli({}, ['--url', url, '--menu', 'Orders', '--server-timeout-ms', '0']);
-    expect(attached.logged).toContain(`waiting for ${shown} (max 0ms)`);
-    expect(String(attached.thrown)).toBe(`Error: app URL never became reachable within 0ms: ${shown} (${refusal})`);
-    const started = await runCli({}, ['--url', url, '--menu', 'Orders', '--server-timeout-ms', '0', '--start-server', 'sleep 5']);
-    expect(started.code).toBe(2);
-    expect(started.errors).toContain(`app URL never became reachable within 0ms: ${shown} (${refusal})`);
-    expectNoSecret([attached.logged, attached.errors, String(attached.thrown), started.logged, started.errors].join('\n'));
-  });
-
-  it.each(LOGIN_FORMS)('prints no login or query of --url %s that already answers', async (form) => {
-    const result = await withFetch(
-      async () => ({}),
-      () => runCli({}, ['--url', `${form}127.0.0.1:8900/?token=KEY`, '--menu', 'Orders', '--start-server', 'exit 0']),
-    );
+  // fetch refuses an address with a login, so no run could reach it.
+  it.each(LOGIN_FORMS)('refuses a login of --url %s before any request', async (form) => {
+    const request = vi.fn(async () => { throw new TypeError('no answer'); });
+    const result = await withFetch(request, () =>
+      runCli({}, ['--url', `${form}127.0.0.1:8900/?token=KEY`, '--server-timeout-ms', '0']));
     expect(result.code).toBe(2);
-    expect(result.errors).toContain('design-verify: http://127.0.0.1:8900/[cut] already answers');
-    expectNoSecret(result.logged + result.errors);
+    expect(result.errors).toBe('design-verify: --url: a login in the address is not supported\nrun with --help for usage');
+    expect(result.logged).toBe('');
+    expect(request).not.toHaveBeenCalled();
+    expectNoSecret(result.errors);
   });
 
-  it.each(LOGIN_FORMS)('prints no login or query of --cdp-url %s in the errors of the attach', async (form) => {
-    const args = ['--url', 'http://127.0.0.1:8901/', '--cdp-url', `${form}127.0.0.1:8900/?token=KEY`];
-    const real = fetch;
-    const app = (cdp: (url: string) => Promise<unknown>) => async (url: string) =>
-      url === 'http://127.0.0.1:8901/' ? {} : cdp(url);
-    // The runtime itself refuses an address with a login and quotes it.
-    const quoted = await withFetch(app((url) => real(url, { method: 'PUT' })), () => runCli({}, args));
-    expect(String(quoted.thrown)).toBe(
-      'Error: Request cannot be constructed from a URL that includes credentials: http://127.0.0.1:8900/[cut]',
+  it.each(LOGIN_FORMS)('refuses a login of --cdp-url %s before any request', async (form) => {
+    const request = vi.fn(async () => { throw new TypeError('no answer'); });
+    const result = await withFetch(request, () =>
+      runCli({}, ['--url', 'http://127.0.0.1:8901/', '--cdp-url', `${form}127.0.0.1:8900/?token=KEY`]));
+    expect(result.code).toBe(2);
+    expect(result.errors).toBe('design-verify: --cdp-url: a login in the address is not supported\nrun with --help for usage');
+    expect(result.logged).toBe('');
+    expect(request).not.toHaveBeenCalled();
+    expectNoSecret(result.errors);
+  });
+
+  // A `//u:p@x` behind the host is a path to `new URL()`, so the address is
+  // taken (with --menu, which opens it as given): the run waits for it, and
+  // prints and stores neither the login look nor the query.
+  it('takes an address whose login look sits behind the host, and prints no query of it', async () => {
+    const request = vi.fn(async () => { throw new TypeError('no answer'); });
+    const attached = await withFetch(request, () => runCli({}, [
+      '--url', 'http://127.0.0.1:8900//u:MADEUP@x/?token=KEY', '--menu', 'Orders', '--server-timeout-ms', '0',
+    ]));
+    expect(request).toHaveBeenCalled();
+    expect(attached.logged).toContain('waiting for http://127.0.0.1:8900//x/[cut] (max 0ms)');
+    expect(String(attached.thrown)).toBe(
+      'Error: app URL never became reachable within 0ms: http://127.0.0.1:8900//x/[cut] (no answer)',
     );
-    // An error can also quote the address the way `new URL()` writes it.
-    const written = await withFetch(
-      app(async (url) => { throw new TypeError(`no answer from ${new URL(url).href} at all`); }),
-      () => runCli({}, args),
-    );
+    expectNoSecret([attached.logged, attached.errors, String(attached.thrown)].join('\n'));
+  });
+
+  // Only a user name or a password makes a login.
+  it.each(['http://h/@scope/x', 'http://@h/', 'http://:@h/', 'http://h//u:p@x/'])('takes %s as --url and as --cdp-url', (address) => {
+    const { config, errors } = parseArgs(['--url', address, '--cdp-url', address]);
+    expect(errors).toEqual([]);
+    expect([config.url, config.cdpUrl]).toEqual([address, address]);
+  });
+
+  // An error quotes the address as given or the way `new URL()` writes it.
+  it('prints no query of --url or --cdp-url, however an error quotes it', async () => {
+    const given = 'http:127.0.0.1:8900/?token=KEY';
+    const answers = await withFetch(async () => ({}), () =>
+      runCli({}, ['--url', given, '--menu', 'Orders', '--start-server', 'exit 0']));
+    expect(answers.code).toBe(2);
+    expect(answers.errors).toContain('design-verify: http://127.0.0.1:8900/[cut] already answers');
+    const attach = (cdp: (url: string) => Promise<unknown>) =>
+      withFetch(
+        async (url) => (url === 'http://127.0.0.1:8901/' ? {} : cdp(url)),
+        () => runCli({}, ['--url', 'http://127.0.0.1:8901/', '--cdp-url', given]),
+      );
+    const written = await attach(async (url) => { throw new TypeError(`no answer from ${new URL(url).href} at all`); });
     expect(String(written.thrown)).toBe('Error: no answer from http://127.0.0.1:8900/[cut] at all');
-    const refused = await withFetch(app(async () => ({ ok: false, status: 403 })), () => runCli({}, args));
+    const refused = await attach(async () => ({ ok: false, status: 403 }));
     expect(String(refused.thrown)).toBe(
       'Error: CDP endpoint refused new target: HTTP 403 from http://127.0.0.1:8900/[cut]',
     );
-    for (const { logged, errors, thrown } of [quoted, written, refused]) expectNoSecret(logged + errors + String(thrown));
+    for (const { logged, errors, thrown } of [answers, written, refused]) expectNoSecret(logged + errors + String(thrown));
   });
 
   // The browser names the WebSocket address, so nothing refused it before.

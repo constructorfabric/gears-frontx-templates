@@ -184,17 +184,17 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   and has to be dropped.
 - What the runner prints and stores carries no login or token of its own
   inputs, as `new URL()` reads them: `--url` and `--cdp-url` show without
-  login, query and fragment, and one that cannot be read or does not start
-  with `http://` or `https://` (`localhost:5173`) stops the run with exit 2,
-  its value not printed. So does a `--url` with a `?` or `#` unless
+  query and fragment, and one that holds a login, cannot be read or does not
+  start with `http://` or `https://` (`localhost:5173`) stops the run with
+  exit 2, its value not printed. So does a `--url` with a `?` or `#` unless
   `--menu` is given: a route is written behind it, and the browser would open
   another page. Put the query into `--routes` (`/?token=x&screen=orders`).
   A `//user:password@` inside the path of an address is
   cut like a login, in a route's label and in the error of a failed navigation.
   A login behind an odd run of three or more slashes (`///`, `/////`) stays
   (`///user:password@host/x` in a route, in text from outside, in the path of
-  an address), except where `new URL()` reads it as the login of the whole
-  address: in `--url`, `--cdp-url` and an address attribute of a selector
+  an address), except in an address attribute of a selector, where `new URL()`
+  reads it as the login of the whole address
   (`https:///user:password@host/x`). Behind two, four or six slashes it is cut.
   A route is known by its label: the path without a login, `?screen=<name>`
   when the query names a screen, and ` [xxxxxxxx]` when anything was cut

@@ -75,6 +75,17 @@ const isHttpAddress = (address) =>
   URL.canParse(address) && ['http:', 'https:'].includes(new URL(address).protocol);
 
 /**
+ * Whether `new URL()` reads a login in the address (`http:/u:p@h/` holds one,
+ * `http://h/@scope/x` does not).
+ *
+ * @param {string} address
+ */
+const hasLogin = (address) => {
+  const { username, password } = new URL(address);
+  return username !== '' || password !== '';
+};
+
+/**
  * @param {string[]} argv raw args after the script name
  * @returns {{config: typeof DEFAULTS & {help: boolean}, errors: string[]}}
  */
@@ -110,9 +121,13 @@ export function parseArgs(argv) {
     // Chrome of the run's own.
     if ((flag === '--url' || (flag === '--cdp-url' && value !== '')) && !isHttpAddress(value)) {
       errors.push(
-        `${flag} is not an address that can be read: it has to start with http:// or https://, like http://localhost:5173/, ` +
-          'with any "/", "?" or "#" of a login percent-encoded',
+        `${flag} is not an address that can be read: it has to start with http:// or https://, like http://localhost:5173/`,
       );
+      continue;
+    }
+    // fetch refuses an address with a login, so no run could reach it.
+    if ((flag === '--url' || (flag === '--cdp-url' && value !== '')) && hasLogin(value)) {
+      errors.push(`${flag}: a login in the address is not supported`);
       continue;
     }
     switch (flag) {
