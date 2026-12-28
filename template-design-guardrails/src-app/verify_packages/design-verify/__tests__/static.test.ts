@@ -1189,6 +1189,8 @@ describe('a @value definition whose value is no CSS value', () => {
     ['@value c: (brand: #ff0000);', '@value c: (brand: #ff0000)'],
     ['@value c: (brand: rgb(255 0 0));', '@value c: (brand: rgb(255 0 0))'],
     ['@value c: (brand: RED);', '@value c: (brand: RED)'],
+    ['@value c: (brand: r\\65 d);', '@value c: (brand: r\\65 d)'],
+    ['@value c: (brand: \\72 gb(255 0 0));', '@value c: (brand: \\72 gb(255 0 0))'],
     ['@value c: (min-width: 1px) or (color: hsl(1 2% 3%));', '@value c: (min-width: 1px) or (color: hsl(1 2% 3%))'],
     ['@value c: (brand: var(--x, #ff0000));', '@value c: (brand: var(--x, #ff0000))'],
     // A value with `!important` and a stray closing bracket are refused too.
