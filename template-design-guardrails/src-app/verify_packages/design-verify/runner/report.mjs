@@ -275,8 +275,9 @@ const reactId = (gap) => `(?:r${gap}${BASE_32}|R${gap}${BASE_32}(?:H${BASE_32})?
  * change on every run and name nothing a person can act on, so the diff
  * replaces each with one placeholder; the report keeps the id as seen. The
  * underscore form never follows a letter or digit: `user_r_12_row` is an id a
- * person chose, and one made with React's `identifierPrefix` reads as such. The
- * colon form has no such anchor, so `:root:` reads as generated.
+ * person chose, and one behind a React `identifierPrefix` that ends in a
+ * letter or digit reads as such too. The colon form has no such anchor, so
+ * `:root:` reads as generated.
  * src/designDefects.ts carries the same definition, held equal by a test: the
  * page bundle it runs in cannot import this module.
  */
