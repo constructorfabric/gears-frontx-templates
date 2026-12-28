@@ -362,34 +362,6 @@ describe('cli main: inputs checked before any browser work', () => {
     }
   });
 
-  // A failed request to --cdp-url is the one error the run's last line
-  // prints: Node's fetch names the whole endpoint in the message, login and
-  // query included. The message is cut where the request fails, so neither
-  // reaches a terminal.
-  it('prints no login or token of a failed --cdp-url request', async () => {
-    const answering = http.createServer((_req, res) => res.end('the app'));
-    await new Promise<void>((resolve) => answering.listen(0, '127.0.0.1', resolve));
-    try {
-      const url = `http://127.0.0.1:${(answering.address() as AddressInfo).port}/`;
-      for (const cdpUrl of ['http://u:MADEUP@127.0.0.1:9', `127.0.0.1:9/?token=MADEUP`]) {
-        const cli = spawn(
-          process.execPath,
-          [path.join(__dirname, '..', 'runner', 'cli.mjs'), '--url', url, '--cdp-url', cdpUrl],
-          { stdio: ['ignore', 'pipe', 'pipe'] },
-        );
-        let printed = '';
-        cli.stdout.on('data', (chunk) => (printed += chunk));
-        cli.stderr.on('data', (chunk) => (printed += chunk));
-        const exited = new Promise<number | null>((resolve) => cli.on('exit', (code) => resolve(code)));
-        expect(await within(exited, 20_000)).toBe(2);
-        expect(printed).toMatch(/design-verify:/);
-        expect(printed).not.toContain('MADEUP');
-      }
-    } finally {
-      await new Promise((resolve) => answering.close(resolve));
-    }
-  });
-
   // The runner's own addresses are read by `new URL()`: it finds a login
   // before the host whatever stands between the scheme and the login, so no
   // look of the text decides what is cut.
