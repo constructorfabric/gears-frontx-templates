@@ -570,8 +570,8 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 - Exit 0: nothing gates. Exit 1: a finding gates; with `--baseline` only a
   finding the baseline lacks (a new one, or more of one) gates, and the
   findings it already had stay advisory. A finding on an id from React's
-  `useId` stays the same one from run to run, but not behind an
-  `identifierPrefix` that ends in a letter or digit. Exit 2: environment unavailable, an
+  `useId` stays the same one from run to run, but as a rule not when the app
+  sets an `identifierPrefix`. Exit 2: environment unavailable, an
   input the run cannot honour (a bad flag, an unreadable baseline, a waiver
   file with an error, a source file that does not parse), or a screenshot
   asked for and not written; the gate fails on it too, since an unchecked
