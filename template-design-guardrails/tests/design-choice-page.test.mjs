@@ -2659,6 +2659,21 @@ describe('the checks of the target, the record against its page, and the transfo
       }
     });
 
+    // A state can be named with the word ("None selected"): the list it opens is no "none".
+    it('holds States to build whose first state starts with none as the states it names, not as none', () => {
+      const value = 'None selected (toolbar hidden), loading, empty';
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', value));
+      expect(recordFindings(dir)).toEqual([]);
+      const gone = withoutSection('states');
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'States to build', value));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field']);
+      for (const none of ['none', 'None.', 'none - static page']) {
+        writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'States to build', none));
+        expect(recordFindings(gone), none).toEqual(['CHOICE.md: [choice] "States to build" is "none"; when the page has no States section write "none: <reason>", why it has none']);
+      }
+    });
+
     it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
       const dir = copyOf('team-tasks/r2');
       writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', NONE_REASON));

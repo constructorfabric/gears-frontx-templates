@@ -2031,6 +2031,20 @@ describe('the States to build and Data fields of a selected record against the p
     }
   });
 
+  // A state can be named with the word ("None selected"): the list it opens is no "none".
+  it('holds States to build whose first state starts with none as the states it names, not as none', () => {
+    const page = copyOf();
+    const value = 'None selected (toolbar hidden), loading, empty';
+    writeFileSync(choice(page, 'r2'), set(donor, 'States to build', value));
+    expect(recordFindings(page)).toEqual([]);
+    withoutSection(page, 'states');
+    expect(recordFindings(page)).toEqual(['r2/CHOICE.md: [choice] "States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field']);
+    for (const none of ['none', 'None.', 'none - static page']) {
+      writeFileSync(choice(page, 'r2'), set(donor, 'States to build', none));
+      expect(recordFindings(page), none).toEqual(['r2/CHOICE.md: [choice] "States to build" is "none"; when the page has no States section write "none: <reason>", why it has none']);
+    }
+  });
+
   it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
     const page = copyOf();
     select(page);
