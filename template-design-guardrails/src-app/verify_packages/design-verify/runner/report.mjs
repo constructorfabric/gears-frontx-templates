@@ -264,21 +264,24 @@ function stateLabel(state) {
   return `${state.route} ${state.theme}` + (width === null ? '' : ` ${width}px`);
 }
 
+const BASE_32 = '[0-9a-v]+';
+/** @param {string} gap what stands between the letter and the number */
+const reactId = (gap) => `(?:r${gap}${BASE_32}|R${gap}${BASE_32}(?:H${BASE_32})?)`;
+
 /**
- * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
- * CSS-escaped colon form wherever a selector carries them) change on every
- * run and name nothing a person can act on, so the diff replaces each with
- * one placeholder before comparing; the report keeps the id as seen. A
- * generated token never follows a letter or digit, so an id a person chose
- * that only carries one in its middle (`user_r_12_row`) is no generated id.
- * The colon form has no such anchor: `:root:` is `:r` + `oot` + `:` with
- * `oot` a body React's base-32 counter can spell, so it reads as generated
- * whatever rule still accepts `:r1:`. src/designDefects.ts carries the same
- * definition and leaves such an id out of its targets altogether; the copies
- * are held equal by a test, since the page bundle the checker runs in cannot
- * import this module.
+ * The ids React's useId generates: `r` and a base-32 counter, or, for one made
+ * on the server, `R`, a base-32 tree place and sometimes `H` and a base-32
+ * number, written `_r_1_`, `:r1:` (`\:r1\:` in a selector) or `«r1»`. They
+ * change on every run and name nothing a person can act on, so the diff
+ * replaces each with one placeholder; the report keeps the id as seen. The
+ * underscore form never follows a letter or digit: `user_r_12_row` is an id a
+ * person chose. The colon form has no such anchor, so `:root:` reads as
+ * generated. src/designDefects.ts carries the same definition, held equal by a
+ * test: the page bundle it runs in cannot import this module.
  */
-export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
+export const GENERATED_ID_PATTERN = new RegExp(
+  [`(?<![A-Za-z0-9])_${reactId('_')}_`, `\\\\:${reactId('')}\\\\:`, `:${reactId('')}:`, `«${reactId('')}»`].join('|'),
+);
 
 const GENERATED_ID_PATTERN_GLOBAL = new RegExp(GENERATED_ID_PATTERN.source, 'g');
 const GENERATED_ID_PLACEHOLDER = '<generated-id>';
@@ -292,7 +295,7 @@ const GENERATED_ID_PLACEHOLDER = '<generated-id>';
 // included, so every part of a comma-joined selector list is judged by the
 // same rule. The part is matched first and tested after, so
 // the scan stays linear in the length of the target.
-const HASH_ID_PART = /#(?:[\w:-]|\\:)+(?=[.\s>+~[:,]|$)/g;
+const HASH_ID_PART = /#(?:[\w:«»-]|\\:)+(?=[.\s>+~[:,]|$)/g;
 const ID_NAME_CHARACTER = /[A-Za-z0-9_-]/;
 /** A tag name starts at the target's start or after one of these. */
 const TAG_BOUNDARY = /[\s>+~,]/;

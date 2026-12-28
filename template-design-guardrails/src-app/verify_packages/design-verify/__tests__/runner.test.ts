@@ -2110,6 +2110,35 @@ describe('report', () => {
     expect(diff.carriedOver).toBe(1);
   });
 
+  // Every form React writes an id in: `r` and a counter, or, for an id made on
+  // the server, `R`, a tree place and sometimes `H` and a number.
+  it.each([
+    ['_r_1_', '_r_2_'],
+    ['_R_1_', '_R_2_'],
+    ['_R_1H2_', '_R_5_'],
+    [':r1:', ':r2:'],
+    [':R1:', ':R2:'],
+    [':R1H2:', ':R5:'],
+    ['\\:r1\\:', '\\:r2\\:'],
+    ['\\:R1\\:', '\\:R2\\:'],
+    ['\\:R1H2\\:', '\\:R5\\:'],
+    ['«r1»', '«r2»'],
+    ['«R1»', '«R2»'],
+    ['«R1H2»', '«R5»'],
+  ])('compares %s and %s as one generated id', (before, after) => {
+    for (const id of [before, after]) {
+      expect(normalizeGeneratedIds(`div#${id}`)).toBe('div');
+      expect(normalizeGeneratedIds(`div#base-${id}-panel.card > p`)).toBe('div.card > p');
+      expect(normalizeGeneratedIds(`#${id}`)).toBe('#<generated-id>');
+      expect(normalizeGeneratedIds(`#base-${id}-panel > p`)).toBe('#base-<generated-id>-panel > p');
+    }
+  });
+
+  it.each([['user_r_12_row'], ['user_R_12_row'], ['user_R_1H2_row'], ['«my-row»']])('keeps the id %s a person chose', (id) => {
+    expect(normalizeGeneratedIds(`div#${id}`)).toBe(`div#${id}`);
+    expect(normalizeGeneratedIds(`#${id} > p`)).toBe(`#${id} > p`);
+  });
+
   // A comma ends an `#id` part like any other selector boundary: a target
   // that is a comma-joined selector list normalizes each part by the same
   // rule, so two runs that differ only in the generated ids read as one

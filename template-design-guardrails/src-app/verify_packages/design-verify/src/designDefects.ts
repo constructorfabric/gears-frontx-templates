@@ -1315,20 +1315,23 @@ function collectSectionGapFindings(
   return findings;
 }
 
+const BASE_32 = '[0-9a-v]+';
+const reactId = (gap: string) => `(?:r${gap}${BASE_32}|R${gap}${BASE_32}(?:H${BASE_32})?)`;
+
 /**
- * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
- * CSS-escaped colon form wherever a selector carries them) change on every
- * run and name nothing about the element, so they stay out of the targets
- * the checker reports. A generated token never follows a letter or digit, so
- * an id a person chose that only carries one in its middle (`user_r_12_row`)
- * keeps its name. The colon form has no such anchor: `:root:` is `:r` +
- * `oot` + `:` with `oot` a body React's base-32 counter can spell, so it
- * reads as generated whatever rule still accepts `:r1:`. The report layer
- * (runner/report.mjs) carries the same definition to normalize targets in
- * the baseline diff; the copies are held equal by a test, since this file
- * runs in the page bundle and cannot import that module.
+ * The ids React's useId generates: `r` and a base-32 counter, or, for one made
+ * on the server, `R`, a base-32 tree place and sometimes `H` and a base-32
+ * number, written `_r_1_`, `:r1:` (`\:r1\:` in a selector) or `«r1»`. They
+ * change on every run and name nothing about the element, so they stay out of
+ * the targets. The underscore form never follows a letter or digit:
+ * `user_r_12_row` is an id a person chose. The colon form has no such anchor,
+ * so `:root:` reads as generated. runner/report.mjs carries the same
+ * definition for the baseline diff, held equal by a test: this file runs in
+ * the page bundle and cannot import that module.
  */
-export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
+export const GENERATED_ID_PATTERN = new RegExp(
+  [`(?<![A-Za-z0-9])_${reactId('_')}_`, `\\\\:${reactId('')}\\\\:`, `:${reactId('')}:`, `«${reactId('')}»`].join('|'),
+);
 
 /** Best-effort CSS-path-ish locator for console output. */
 function describeElement(el: Element): string {
