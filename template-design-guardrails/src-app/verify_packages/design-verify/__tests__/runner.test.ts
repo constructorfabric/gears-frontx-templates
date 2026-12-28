@@ -1173,7 +1173,7 @@ describe('config', () => {
     for (const value of ['http://h/x', 'HTTPS://u:MADEUP@h/x', '/,http:/h/x', 'ht\ttps://h/x', 'http://h:99999/x']) {
       expect(parseArgs(['--routes', value]).errors, value).toEqual([message]);
     }
-    for (const value of ['/x?next=http://h/', '//h/x', 'https']) {
+    for (const value of ['/x?next=http://h/', '//h/x', 'https', 'ht\u0085tps:guide']) {
       expect(parseArgs(['--routes', value]).errors, value).toEqual([]);
     }
   });
