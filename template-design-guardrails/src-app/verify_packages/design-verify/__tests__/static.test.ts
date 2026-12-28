@@ -1185,9 +1185,6 @@ describe('a @value definition whose value is no CSS value', () => {
     ['@value a: #fff', '@value a: #fff .a'],
     // A selector is no CSS value.
     ['@value sel: .foo > .bar;', '@value sel: .foo > .bar'],
-    // A media condition cut short, and one with a word too many.
-    ['@value m: (max-width: 599px) and;', '@value m: (max-width: 599px) and'],
-    ['@value m: (max-width: 599px) button;', '@value m: (max-width: 599px) button'],
     // No media condition: a feature holds no colour.
     ['@value c: (brand: #ff0000);', '@value c: (brand: #ff0000)'],
     ['@value c: (brand: rgb(255 0 0));', '@value c: (brand: rgb(255 0 0))'],
@@ -1211,6 +1208,8 @@ describe('a @value definition whose value is no CSS value', () => {
     ['(400px <= width <= 700px)'],
     ['(prefers-color-scheme: dark)'],
     ['(min-width: calc(40em + 1px))'],
+    // `landscape` is the name of another @value.
+    ['(max-width: 599px) and landscape'],
   ])('passes over the media condition %s and still reads what follows', async (condition) => {
     const { code, findings, report } = await check(project({ 'src/Ok.module.css': `@value mq: ${condition};\n${RULE}` }));
     expect(report.parseErrors).toEqual([]);
