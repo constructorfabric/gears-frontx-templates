@@ -709,20 +709,43 @@ export async function main(argv = process.argv.slice(2)) {
     };
 
     /**
+     * The page's own failure while no menu click answered: a failure mark with
+     * no id, or a visible boot fallback. No other mark counts: the item was
+     * not looked up yet.
+     *
+     * @param {{failed?: {extensionId?: string} | null, bootFallback?: string | null} | undefined} value
+     * @param {string} route
+     * @param {() => string[]} lines
+     * @returns {string | undefined} the failure's message, when there is one
+     */
+    const ownFailureCause = (value, route, lines) => {
+      const mark = value?.failed;
+      const own = (mark != null && (mark.extensionId ?? '') === '') || value?.bootFallback != null;
+      if (!own) return undefined;
+      const verdict = screenVerdict({ ...value, consoleLines: lines() }, menuRequest(null, route));
+      return verdict.status === 'failed' ? verdict.message : undefined;
+    };
+
+    /**
      * What the page itself says went wrong, read when a command of a state
      * was rejected: the same verdict the state's screen is judged by, when
      * the page answers and carries a failure. A rejection names the command;
-     * the page's own failure is the cause a person can act on. The read can
-     * fail the same way the command did, and then it says nothing.
+     * the page's own failure is the cause a person can act on, and before the
+     * click answered only its own one is (ownFailureCause). The read can fail
+     * the same way the command did, and then it says nothing.
      *
      * @param {Parameters<typeof screenVerdict>[1]} request
      * @param {() => string[]} causeLines
+     * @param {boolean} clicked whether the request is the clicked item's
      * @returns {Promise<string | undefined>}
      */
-    const pageCause = async (request, causeLines) => {
+    const pageCause = async (request, causeLines, clicked) => {
       try {
         const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
         if (read.error !== undefined) return undefined;
+        if (request.mode === 'menu' && !clicked) {
+          return ownFailureCause(read.value, request.label, causeLines);
+        }
         const verdict = screenVerdict({ ...read.value, consoleLines: causeLines() }, request);
         return verdict.status === 'failed' ? verdict.message : undefined;
       } catch {
@@ -767,17 +790,18 @@ export async function main(argv = process.argv.slice(2)) {
       const pageKey = JSON.stringify([route, theme]);
       /** @type {StateRecord} */
       const record = { route: label, theme, width };
-      // The request this state is judged by, read by the catch too: the
-      // address or menu label as the person gave it, or the clicked item once
-      // the activation answered. The request carries the label, so the wait's
-      // messages name no token; the screen name and the root decision come
-      // from the route as given.
+      // A width that reuses the loaded page is judged by the request its load
+      // answered. Otherwise the request starts from the route as given and
+      // carries the label, so no message names a token; in menu mode it names
+      // the item only once the click answered (`clicked`, read by the catch).
+      const reusesPage = pageKey === currentKey;
+      let clicked = reusesPage;
       let request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label };
+      if (reusesPage) request = pageRequest;
       // The state's console window starts before its own page load, so lines
       // printed while the page loads are in it. A width that reuses the
       // loaded page covers the load's window and its own lines only
       // (consoleWindow): the other widths' sweep lines are their evidence.
-      const reusesPage = pageKey === currentKey;
       const ownFrom = session.consoleLines.length;
       const windowLines = () =>
         consoleWindow(session.consoleLines, reusesPage, pageFromIndex, pageUntilIndex, ownFrom);
@@ -793,12 +817,6 @@ export async function main(argv = process.argv.slice(2)) {
         if (!reusesPage) {
           // A new page load: the waits start over on what the shell has shown.
           pageShell = { containerSeen: false, noShell: false, shellSeen: false };
-          // The address as the person gave it, read before any navigation: the
-          // router rewrites the page's address once a screen opens. The
-          // request carries the label, so the wait's messages name no token;
-          // the screen name and the root decision come from the route as
-          // given.
-          request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label };
           const address = menuMode ? config.url : joinUrl(config.url, route);
           await loadAddress(session, address);
           // The app restores its theme from localStorage at boot, so store it on
@@ -846,25 +864,11 @@ export async function main(argv = process.argv.slice(2)) {
             if (activation.error) {
               // The item is not there, so no click opened anything; but the
               // page's own failure is still this state's failure, not the
-              // activation's: the shell's mark for an unknown screen (an empty
-              // id), and the boot fallback's when the app did not start - the
-              // item is gone with the rest of the app. Anything else would
-              // only restate the activation error more vaguely.
+              // activation's (ownFailureCause). Anything else would only
+              // restate the activation error more vaguely.
               const read = await session.evaluate(SCREEN_STATE_EXPRESSION);
-              let marked;
-              if (read.error === undefined) {
-                const value = read.value ?? {};
-                const mark = value.failed;
-                const ownFailure =
-                  (mark != null && (mark.extensionId ?? '') === '') || value.bootFallback != null;
-                if (ownFailure) {
-                  const verdict = screenVerdict(
-                    { ...value, consoleLines: windowLines() },
-                    menuRequest(null, route),
-                  );
-                  if (verdict.status === 'failed') marked = verdict.message;
-                }
-              }
+              const marked =
+                read.error === undefined ? ownFailureCause(read.value, route, windowLines) : undefined;
               record.environmentError = marked ?? activation.error;
               currentKey = '';
               await noteAppliedTheme(record);
@@ -872,6 +876,7 @@ export async function main(argv = process.argv.slice(2)) {
               continue;
             }
             request = menuRequest(activation.extensionId, route);
+            clicked = true;
           }
           const verdict = await waitForScreen(session, request, {
             consoleLines: causeLines,
@@ -1052,7 +1057,7 @@ export async function main(argv = process.argv.slice(2)) {
           await finishState(record, windowLines, causeLines);
           connectionLost = true;
         } else {
-          record.environmentError = (await pageCause(request, causeLines)) ?? commandMessage(error);
+          record.environmentError = (await pageCause(request, causeLines, clicked)) ?? commandMessage(error);
           currentKey = '';
           await noteAppliedTheme(record);
           await finishState(record, windowLines, causeLines);
