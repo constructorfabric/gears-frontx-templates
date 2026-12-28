@@ -23,11 +23,11 @@ const METRIC = String(BUNDLE_TYPES.metric_card!.at(-1)!.$id).replace('gts://', '
 const MOUNT_FAILURE = 'mount_ext failed: earlier work on this extension did not finish within 30000 ms';
 const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** How one mount and its unmount run: a number of ms, or `never` for one that never settles. */
-type Ends = number | 'never';
-/** A plan may reject its unmount once its time passed (`unmountFails`), as a widget whose unmount fails does. */
-type Plan = { mount: Ends; unmount: Ends; unmountFails?: boolean };
-const runOf = (ends: Ends) => (ends === 'never' ? new Promise<void>(() => undefined) : later(ends));
+/** How one mount and its unmount run: a number of ms, `now` for one that takes no timer, or `never` for one that never settles. */
+type Ends = number | 'now' | 'never';
+/** A plan may reject its unmount once its time passed (`unmountFails`), as a widget whose unmount fails does, or refuse its `render_widget`. */
+type Plan = { mount: Ends; unmount: Ends; unmountFails?: boolean; refusesRender?: boolean };
+const runOf = (ends: Ends) => (ends === 'never' ? new Promise<void>(() => undefined) : ends === 'now' ? undefined : later(ends));
 
 describe('a cell waits until the registry finished what the root began for its extension', () => {
   let root: DashboardRoot;
@@ -49,7 +49,10 @@ describe('a cell waits until the registry finished what the root began for its e
         started += 1;
         await runOf(plan.mount);
         output = container.appendChild(document.createElement('output'));
-        bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => void (output!.textContent = 'drawn')));
+        bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => {
+          if (plan.refusesRender) throw new Error('refused');
+          output!.textContent = 'drawn';
+        }));
       },
       async unmount() {
         await runOf(plan.unmount);
@@ -466,5 +469,64 @@ describe('a cell waits until the registry finished what the root began for its e
     expect(second.failures).toEqual([]);
     // The domain emits `mounted` only after a mount of its own ran, so one mount is one event.
     expect(started).toBe(1);
+  });
+
+  /** Runs one pair of cells of a new widget per moment: the first leaves `leaveAt` microtasks after its start, the second starts `after` later. */
+  const pairs = async () => {
+    const seen: { at: string; first: Cell; second: Cell; mounts: number }[] = [];
+    for (let leaveAt = 0; leaveAt < 40; leaveAt += 1)
+      for (const after of [0, 1]) {
+        const widget = widgetOf();
+        const before = started;
+        const first = start(widget, 'one');
+        for (let step = 0; step < leaveAt; step += 1) await Promise.resolve();
+        first.leave();
+        if (after) await Promise.resolve();
+        const second = start(widget, 'two');
+        await vi.advanceTimersByTimeAsync(1_000);
+        seen.push({ at: `left after ${leaveAt} microtasks, second ${after} later`, first, second, mounts: started - before });
+      }
+    // The moments reach from before the first mount ended to after its unmount began.
+    expect(seen[0]!.mounts).toBe(1);
+    expect(seen.at(-1)!.mounts).toBe(2);
+    return seen;
+  };
+
+  it('draws the second cell whenever the first left around the end of its mount, at every step of it', async () => {
+    plans = [{ mount: 'now', unmount: 'now' }];
+    const seen = await pairs();
+    expect(seen.filter(({ second }) => !second.drawn()).map(({ at, second }) => `${at}: ${second.states.join(',')}`)).toEqual([]);
+    expect(seen.flatMap(({ second }) => second.failures)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows no failure and writes no line for the leave a second cell of the id replaced during the mount', async () => {
+    plans = [{ mount: 100, unmount: 0 }];
+    const others = (['warn', 'info', 'log', 'debug'] as const).map((level) => vi.spyOn(console, level).mockClear().mockImplementation(() => undefined));
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(50);
+    first.leave();
+    await vi.advanceTimersByTimeAsync(10);
+    const second = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(31_000);
+    // One mount: the unmount of the first cell never ran.
+    expect(started).toBe(1);
+    expect(second.drawn()).toBe(true);
+    for (const cell of [first, second]) {
+      expect(cell.states).not.toContain('cannot-be-shown');
+      expect(cell.failures).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+    for (const other of others) expect(other).not.toHaveBeenCalled();
+  });
+
+  it('fails the second cell when its render_widget falls back, whenever the first left before its own', async () => {
+    plans = [{ mount: 'now', unmount: 'now', refusesRender: true }];
+    // A first cell that was placed sent a `render_widget` of its own, whose fallback is another race.
+    const seen = (await pairs()).filter(({ first }) => !first.container);
+    expect(seen.length).toBeGreaterThan(0);
+    const wrong = seen.filter(({ second }) => second.states.at(-1) !== 'cannot-be-shown' || second.failures.map(({ kind }) => kind).join() !== 'render_widget');
+    expect(wrong.map(({ at, second }) => `${at}: ${second.states.join(',')} / ${second.failures.map(({ kind }) => kind).join()}`)).toEqual([]);
   });
 });

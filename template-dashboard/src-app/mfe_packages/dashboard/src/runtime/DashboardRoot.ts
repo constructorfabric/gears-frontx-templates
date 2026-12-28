@@ -1139,11 +1139,13 @@ export class DashboardRoot {
         waiters.add(waiter);
       });
       registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
-      // The domain settles the `mount_ext` of an extension it has mounted already with no second `mounted` event
-      // (another cell of this root mounted it, and extension ids do not depend on the dashboard), so this cell takes
-      // its mount as ended at once. An id whose unmount has begun is out of `mountedExtensions`: its cell waits for
-      // its own `mounted` event like any first mount.
-      if (this.mountedExtensions.has(id) && !this.leaving.has(id)) for (const waiter of [...waiters]) waiter();
+      // The domain sends no second `mounted` event for an extension it has mounted, so the mount ends here at once.
+      // An unmount that has begun took the id out of the set; one that still waits is replaced by this `mount_ext`
+      // and never runs, so its leave ends too.
+      if (this.mountedExtensions.has(id)) {
+        this.leaving.delete(id);
+        for (const waiter of [...waiters]) waiter();
+      }
       // The binding runs while the widget mounts; the root sends nothing before both have finished.
       latest = start(current);
       try {
