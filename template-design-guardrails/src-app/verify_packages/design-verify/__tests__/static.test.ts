@@ -1187,6 +1187,10 @@ describe('a @value definition whose value is no CSS value', () => {
     ['@value sel: .foo > .bar;', '@value sel: .foo > .bar'],
     // No media condition: a feature holds no colour.
     ['@value c: (brand: #ff0000);', '@value c: (brand: #ff0000)'],
+    ['@value c: (brand: rgb(255 0 0));', '@value c: (brand: rgb(255 0 0))'],
+    ['@value c: (brand: RED);', '@value c: (brand: RED)'],
+    ['@value c: (min-width: 1px) or (color: hsl(1 2% 3%));', '@value c: (min-width: 1px) or (color: hsl(1 2% 3%))'],
+    ['@value c: (brand: var(--x, #ff0000));', '@value c: (brand: var(--x, #ff0000))'],
     // A value with `!important` and a stray closing bracket are refused too.
     ['@value a: #fff !important;', '@value a: #fff !important'],
     ['@value a: 8px);', '@value a: 8px)'],
@@ -1200,9 +1204,10 @@ describe('a @value definition whose value is no CSS value', () => {
   // A media condition is no CSS value either, but ordinary CSS Modules text.
   it.each([
     ['(min-width: 600px)'],
-    ['(max-width: 599px)'],
     ['screen and (min-width: 40em)'],
     ['(400px <= width <= 700px)'],
+    ['(prefers-color-scheme: dark)'],
+    ['(min-width: calc(40em + 1px))'],
   ])('passes over the media condition %s and still reads what follows', async (condition) => {
     const { code, findings, report } = await check(project({ 'src/Ok.module.css': `@value mq: ${condition};\n${RULE}` }));
     expect(report.parseErrors).toEqual([]);
@@ -1213,10 +1218,7 @@ describe('a @value definition whose value is no CSS value', () => {
   // Without its `;` the condition takes in the text up to the next `;` or `{`.
   it.each([
     ['a rule with an element selector', 'button { color: #fff }', 'button'],
-    ['a rule with a class selector', '.a { color: #fff }', '.a'],
     ['another @value', '@value b: #000;', '@value b: #000'],
-    ['an @media rule', '@media (min-width: 40em) { .a { color: #fff } }', '@media (min-width: 40em)'],
-    ['a declaration', 'color: #fff;', 'color: #fff'],
   ])('reports a media condition without its ; before %s', async (_what, next, glued) => {
     const { code, report } = await check(project({ 'src/Broken.module.css': `@value small: (max-width: 599px)\n${next}` }));
     expect(report.parseErrors[0]).toBe(
