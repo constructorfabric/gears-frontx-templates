@@ -96,10 +96,12 @@ export const UIKitElementsScreen: React.FC<UIKitElementsScreenProps> = ({ bridge
   const [activeElement, setActiveElement] = useState<string | undefined>();
   const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: 'default' });
   const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
-  useHostDirection(containerRef, language);
 
   // Load translations
-  const { t, loading: translationsLoading } = useScreenTranslations(languageModules, bridge);
+  const { t, loading: translationsLoading, language: languageOnScreen } = useScreenTranslations(languageModules, bridge);
+  // The direction follows the language of the dictionary on screen, which the
+  // translations hook reports, not the language the host asked for.
+  useHostDirection(containerRef, languageOnScreen);
 
   /*
    * Track which element is in view, for the menu's active highlight.

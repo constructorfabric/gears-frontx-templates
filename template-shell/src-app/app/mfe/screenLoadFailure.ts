@@ -41,9 +41,15 @@ function createScreenLoadFailureStore() {
     current: (): ScreenLoadFailure | undefined => failure,
     /** The current visit: a history step starts a new one (`leave`). */
     visit: (): number => visit,
-    /** Report a failed mount started during `startedIn`; a mount from a visit the user already left reports nothing. */
-    report: (extensionId: string, history: MountHistoryIntent, startedIn: number = visit): void => {
-      if (startedIn === visit) set({ extensionId, history });
+    /**
+     * Report a failed mount started during `startedIn`; a mount from a visit
+     * the user already left reports nothing. Returns whether the failure was
+     * taken, so the caller can print its cause beside the report.
+     */
+    report: (extensionId: string, history: MountHistoryIntent, startedIn: number = visit): boolean => {
+      if (startedIn !== visit) return false;
+      set({ extensionId, history });
+      return true;
     },
     /** A history step left the current address: drop its failure and any report still on its way. */
     leave: (): void => {

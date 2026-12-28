@@ -152,13 +152,22 @@ describe('_blank-mfe scaffold.json', () => {
     expect(titleSubstitution.find).toBeUndefined();
 
     const matched = titleSubstitution.files.flatMap((entry) => resolveEntry(entry));
-    expect(matched.length).toBeGreaterThanOrEqual(36);
+    expect(matched).toEqual([path.join(SCAFFOLD_DIR, 'src/screens/home/i18n/en.json')]);
     for (const file of matched) {
       const parsed = JSON.parse(readFileSync(file, 'utf8'));
       expect(typeof parsed[titleSubstitution.jsonKey], `${file} carries no title key`).toBe(
         'string'
       );
     }
+  });
+
+  it('ships exactly one locale file, en.json', () => {
+    // A new package starts with English only: another language is added by
+    // hand when a person asks for it, so the scaffold carries no other
+    // locale file for the screen.
+    expect(readdirSync(path.join(SCAFFOLD_DIR, 'src/screens/home/i18n')).sort()).toEqual([
+      'en.json',
+    ]);
   });
 
   it('mfe.json still declares the scaffold as a template example', () => {
@@ -213,6 +222,29 @@ describe('_blank-mfe scaffold.json', () => {
       expect(listing.map(({ name }) => name)).toEqual([expect.stringContaining(named)]);
     }
   );
+
+  // The step names each case of HomeScreen.test.tsx as replaced or kept, so a
+  // case the file gains, loses or renames has to be renamed in the skill too:
+  // a person following the list must find exactly the cases the file has.
+  it('lists exactly the cases HomeScreen.test.tsx has, as replaced or kept', () => {
+    const step = skillSteps.find(({ text }) => text.includes('- `HomeScreen.test.tsx`: '));
+    // Say which link broke instead of letting `step.text` throw a TypeError.
+    expect(step, 'no skill step lists the HomeScreen.test.tsx cases').toBeDefined();
+    // A name is wrapped over several lines like the rest of the skill text,
+    // so each bullet is unwrapped to one line before its quoted names are read.
+    const unwrap = (text) => text.replace(/\n\s+/g, ' ');
+    const bullets = step.text
+      .split(/\n\s+- /)
+      .map(unwrap)
+      .filter((bullet) => bullet.startsWith('`HomeScreen.test.tsx`: '));
+    const named = bullets.flatMap((bullet) => [...bullet.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+    // The sentences after the list quote a case name again when they say what
+    // it reads, so the comparison is over the names named, not their count.
+    const file = readFileSync(path.join(SCAFFOLD_DIR, 'src/screens/home/HomeScreen.test.tsx'), 'utf8');
+    const cases = [...file.matchAll(/\bit(?:\.each\([^)]*\))?\(\s*'([^']+)'/g)].map((match) => match[1]);
+    expect(cases.length).toBeGreaterThan(0);
+    expect([...new Set(named)].sort()).toEqual([...new Set(cases)].sort());
+  });
 });
 
 describe('the "Create the package" step of the add-mfe-package skill', () => {

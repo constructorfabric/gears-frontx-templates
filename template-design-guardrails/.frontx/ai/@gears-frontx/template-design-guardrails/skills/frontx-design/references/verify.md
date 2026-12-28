@@ -38,13 +38,29 @@ npm run verify:static --workspace=@gears-frontx/design-verify -- \
     `oklch(from var(--p) l c calc(h + 30))`, `rgb(from var(--p) r g b / 50%)`.
     These are findings: `rgb(from var(--x) 255 0 0)`,
     `rgb(from var(--x) 255 0 0 / alpha)`, `hwb(from var(--p) 0 0% 0% / alpha)`;
+  - SYS-002 also reports the shell's own transition tokens
+    (`--transition-fast`, `--transition-base`, `--transition-slow`,
+    `--transition-slower`, `--transition-easing`, the names live in
+    `rules/static-check.json`): a `var(--transition-*)` in a CSS value or in
+    a script style - behind another `var()`'s fallback, in a custom
+    property's value and in the string value of a style-object property, an
+    inline `style={{ ... }}` included - and a declaration of one of the names
+    in a screen's own file. They are the shell themes' chrome, not for
+    screens: use the kit's `--duration-*` and `--ease-*` tokens. Files under
+    `src-app/app/` are the shell's own and are exempt from this rule only;
+    every other rule still reads them;
   - SYS-001: a native element or role the kit ships a component for, and an
     `<a>` with `onClick` and no link target.
 - What counts and what to use instead is data: `rules/static-check.json`.
 - It writes `design-verify-report/static-findings.json`. `--baseline`,
   `--fail-on-findings` and the exit codes work as in the browser runner
   ("Gate a build"); a source file that does not parse is exit 2, and so is
-  a `--src` that selects no file. It follows symbolic links. It lists as
+  a `--src` that selects no file. One limit of the CSS read: css-tree reads
+  a nested rule only when its selector starts with `&`, so valid nested CSS
+  without `&` (`.a { .b { color: red } }`) is a parse error at the selector,
+  with one hint that says the place and the form that is read (`; if this is
+  a nested rule, start its selector with &, as in "& .b"`); write the nested
+  selector with `&`. It follows symbolic links. It lists as
   `SKIPPED`: an entry that cannot be read (a broken link, no access) unless
   an exclude glob covers it, since what it points to is unknown; a link
   cycle or a directory it cannot list, unless excluded; a file the globs
@@ -106,7 +122,12 @@ The one exit 2 that is not a relay-and-stop is the `--start-server` refusal
 above, when the address already answers: it carries its own remedy. The
 same exit code fires when a screenshot asked for with `--screenshots` could
 not be captured or written (listed as `SCREENSHOT <route> <theme> <width>px`):
-that screen is not verified until the capture succeeds.
+that screen is not verified until the capture succeeds. The runner waits for
+each page it opens to be committed by the browser (the reply to a navigation
+only says the navigation started, and chrome-headless-shell loses the next
+command's reply when it is sent during the commit); "the browser did not open
+the page within N ms" is such an exit 2, and it names a browser that never
+brought the page up, not a broken app.
 
 The shell logs the checker's status in dev; trust the lines:
 
@@ -134,8 +155,106 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
 - Navigation flag: reach each screen by its menu label (`--menu "A,B"`, the
   user's path) or by its composed address (`--routes "/?screen=orders"`).
   Never pass the bare route value (`/orders`) or an address that names no
-  registered screen: the shell leaves the content area empty and the sweep
-  reads as clean.
+  registered screen: the shell leaves the content area empty and the runner
+  reports an environment failure (exit 2). A label is matched first against
+  the shell's own menu items (the `menu-item-` test ids, on the element the
+  click target sits in), and only on a page that carries no match there - a
+  project without this shell - against the first `li`, `button` or `a` with
+  that text, whose `menu-item-` ancestor counts as the shell's item: on a
+  page of the shell, a label that names no menu item is an environment
+  failure, never a measurement of whatever screen is already open.
+- A page the app never started is never measured: when the shell's boot
+  fallback overlay (the "This page could not be loaded." screen of
+  `template-shell/index.html`) is on the page, the state is an environment
+  failure that quotes its text, and the app's own console error is printed
+  next to it. A page that carries the shell's markup but has drawn no screen
+  container yet is waited for like any other: a slow start or sign-in is
+  given the whole wait, and a container that arrives in time is judged by the
+  normal rules. One that never draws the container is a failure at the
+  deadline of the wait: it belongs to this shell, and a page of this shell is
+  never read as a project without one. Only `--no-shell` changes that: pass
+  it when this project's pages have no screen container on purpose (the
+  project removed the shell's screen container by design), and an address
+  without a screen name is measured as it is once the wait has sat out the
+  grace (5 s, at most the wait's deadline). The flag silences nothing else:
+  a visible boot fallback and a screen's own failure mark still fail and are
+  named first, and a page that has the shell's screen container - the read
+  that saw it, or an earlier read of the same page load - fails at once
+  (exit 2) with the message that `--no-shell` does not apply to that page
+  and has to be dropped.
+- What the runner prints and stores carries no login or token of its own
+  inputs, as `new URL()` reads them: `--url` and `--cdp-url` show without
+  login, query and fragment, and one that cannot be read or does not start
+  with `http://` or `https://` (`localhost:5173`) stops the run with exit 2,
+  its value not printed. A `//user:password@` inside the path of an address is
+  cut like a login, in a route's label and in the error of a failed navigation.
+  A login behind an odd run of three or more slashes (`///`, `/////`) stays
+  (`///user:password@host/x` in a route, in text from outside, in the path of
+  an address), except where `new URL()` reads it as the login of the whole
+  address: in `--url`, `--cdp-url` and an address attribute of a selector
+  (`https:///user:password@host/x`). Behind two, four or six slashes it is cut.
+  A route is known by its label: the path without a login, `?screen=<name>`
+  when the query names a screen, and ` [xxxxxxxx]` when anything was cut
+  (`/?screen=orders&token=x` is `/?screen=orders [7f72dc2b]`). The mark is the
+  first 8 hex digits of the SHA256 hash of the exact text that was cut, so two
+  routes that differ only there keep two labels, whatever the order of
+  `--routes`. It holds no value, but a short guessable value can be confirmed
+  against it. A route written with a backslash (`/\user:password@host/x`), or
+  with a dot segment that, once resolved, puts the login behind a `//`
+  (`//./user:password@host/x`, `//x/../user:password@host/y`), shows the login
+  in its label; the error of a failed navigation cuts it. Text from outside
+  keeps `https://./user:password@host/x` as well. Two routes whose logins are
+  split differently between the same hosts (`//a@h//b@h` and `//a@b@h//h`)
+  share one label. A `--menu` name is no route and stays as it is.
+  `findings.json` says `"routeForm": "label"`. A `--baseline` without that
+  field holds its routes as they were given and they are labelled once, when
+  it is read; a menu run keeps the names of an old report that shares one with
+  its `--menu`. Any other `routeForm` stops the run with exit 2.
+- Text from outside (console lines, page and browser errors, server output,
+  the start command) loses, in each line, the logins of its addresses and
+  everything from its first query or fragment to the end of the line, and
+  shows `[cut]` there: `GET /api/find?name="x y" failed` is
+  `GET /api/find[cut]`. The price: the words behind the address and the stack
+  position on that line are lost, and a value with a raw line break is cut
+  only up to the break. A list of entries without its `?` goes from its first
+  entry (`see a=1&b=2` is `see [cut]`); a lone `name=value` is an ordinary word
+  and stays, and so does a bare list whose later entries have no `=`
+  (`token=x&flag`). The navigation uses every address as given, and the
+  cause of a failed screen is found in the lines as the page printed them.
+  The value of a sweep that returns something other than a list is stored and
+  printed whole. The error of the runner's own sweep call (`sweep threw: ...`)
+  is cut like any text from outside, not as a selector, so
+  `a[href="reset?abc"]` quoted in it stays. Of the server's last output only
+  the end is kept. A `[design-defects]` line cut at its start may have lost its
+  tag, and only then is it cut like any text from outside, its selector
+  included. The text of a boot fallback is stored and printed as the page shows
+  it, an address in it included.
+- The selector of a finding (`target`) can quote an attribute of the page.
+  Each quoted value in it loses the logins of its addresses and what follows
+  the address, and a value that lost anything ends in a mark like the one of a
+  route's label (`form[action="/f?token=x"]` is
+  `form[action="/f [23af5e1e]"]`). This mark is not of the exact text: it is of
+  the cut text with its generated ids replaced and its pieces kept apart. Two
+  elements whose cut text still differs then stay two findings, but the same
+  login cut at another place between the same hosts gives the same mark
+  (`[data-x="//a@h //h"]` and `[data-x="//h //a@h"]`). An address attribute (a
+  name with `href`, `src`, `url` or `uri` in it, or `action`, `formaction`,
+  `poster`, `cite`, `data`) is cut from its first `?` or `#`; any other
+  attribute is cut like text from outside. `$=` in such an attribute holds only
+  the end of an address, without its `//`, so there what stands before the last
+  `@` ahead of the first `/` goes as a login, the start of an ordinary name
+  included (`a[href$="me@h.co"]` shows `h.co` and the mark), but not in a
+  `mailto:` address, a name that starts with its `@` and a picture for a dense
+  screen (`logo@2x.png`). From `https://TOKEN:x@h/` the selector keeps only
+  `TOKEN/`, in which nothing tells the login from a path, so it stays. A
+  selector whose quote never closes shows nothing behind that quote but the
+  mark. A `--baseline` is read the same way, so a report with whole selectors
+  still compares. The page's own `[design-defects]` lines are shown the same way
+  wherever the runner stores or prints them, and are then cut like any text from
+  outside. Three things stay: a whole value that is a bare `#` or `#` and a plain name
+  (`a[href="#"]`, `a[href$="#main"]`), even where the page's address had more
+  before it; ids, classes and attribute names; and a value with no address in
+  it (`[data-token="abc"]`).
 - Themes: the runner stores each theme id where the shell restores it at boot
   (`localStorage` key `frontx:theme`, a raw id; `--theme-key` for an app
   that reads another key; Studio's key is refused there) and in FrontX
@@ -152,7 +271,11 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   for that state (the run exits 2), naming the requested theme, the
   `data-theme-id` and `data-theme` the page shows and the stored id, never a
   clean state. A page with no `data-theme-id` cannot confirm its theme and
-  fails the same way, with a message that the app must stamp it.
+  fails the same way, with a message that the app must stamp it. A state
+  that failed for any other reason still names the theme its page was in
+  (`appliedTheme`), read the way the sweep reads it, while the page can say
+  it; a page that cannot be read for it leaves the field out, and the
+  state's own error is all it says.
 - Checks the sweep could not decide sit in each state's `needsReview` list;
   a state with any is not clean.
 - `--design-md DESIGN.md` also measures the text contrast of the `DESIGN.md`
@@ -161,6 +284,63 @@ npm run verify:ui --workspace=@gears-frontx/design-verify -- \
   not depend on the width, so that state is keyed by theme alone (the width
   it was probed at is `probedWidth`), and a baseline from a run with other
   `--widths` still matches it.
+- A screen counts as shown when it holds at least one visible item that
+  stands outside every `aria-busy="true"` element of the screen: text, an
+  empty element with a box of its own, an element with a box that draws by
+  itself (svg, canvas, img and the like, or a shadow host) or paints a
+  computed `background-image`, or text of a `::before` or `::after`. A
+  background or a shadow host around a busy part is the placeholder's own
+  surface and does not count; a background colour alone never does. One rule
+  decides that any of these, a dialog included, is drawn: its computed
+  `visibility` is `visible` and its `display` is not `none`, for a pseudo
+  element beside the visibility of its element. A visible child in a hidden
+  element counts, the alternative text of a `content` value (`"" / "alt"`)
+  does not, and opacity is not read, so a screen that fades in is there.
+  Nothing inside style, link, script, template or meta is an item, and an
+  element with children never counts by its own box alone. The screen is
+  loading while it holds visible items and every one of them sits inside busy
+  elements, and empty when it holds none; both wait, and at the deadline they
+  fail with different words that name the screen. When the screen itself holds no
+  visible item outside a busy element, its content is asked in the page's
+  dialogs too: a `[role="dialog"]`, `[role="alertdialog"]` or open `dialog`
+  in the document, its shadow root included, outside the screen container,
+  the boot fallback and the shell's own modal layer. One visible item outside
+  a busy element in such a dialog shows the screen; only busy items in the
+  screen and its dialogs leave it loading. The screen must also hold while it
+  is measured: after the sweep, and after the
+  `DESIGN.md` contrast probe, the runner reads the page once more, and a
+  screen that no longer shows makes the measurement an environment failure
+  of that width with the page's cause - the sweep's findings are not stored
+  and the next width loads the page again. A screen that shows its loading
+  placeholder again after the sweep is swept once more; one that loses the
+  screen a second time is a failure that says the screen did not stay open
+  while it was measured. A theme whose probe page broke is probed by its
+  next page, and a theme with no page left to probe it is named in the
+  report as one whose probe did not hold - never a silent pass. The rule has
+  limits a person should know: a placeholder without `aria-busy="true"`
+  counts as shown; an empty element that has a box of its own counts as
+  shown; a screen under `content-visibility: hidden` or
+  `hidden="until-found"` counts as shown; a screen that draws nothing itself
+  and only opens the shell's modal extension reads as showing nothing, and so
+  does one whose only content is a pseudo element of a `display: contents`
+  element; a
+  placeholder that comes and goes entirely while the sweep runs is not seen;
+  a busy part inside a screen that shows anything else does not stop
+  the check; a screen that stays wholly busy for good fails as an
+  environment failure naming that screen, never clean.
+- One refused browser command (the browser answers a command with
+  "Inspected target navigated or closed" because the page navigated or
+  closed while it was addressed) costs the one state it hit, not the run:
+  the state is an environment failure named by the page when the page can
+  still say what happened and by the command's own error when it cannot,
+  the states measured before it stay in the report, and the next state
+  loads its page again and is measured. A theme whose probe command was
+  refused is given back to the next page of that theme, like a probe whose
+  page broke. A connection the browser dropped (a closed socket, a command
+  that is never answered) cannot be measured around: the state it hit is an
+  environment failure that says the connection to the browser was lost, the
+  states behind it are not made up, and the run still writes
+  `findings.json` and the summary, and exits 2.
 - The runner does not switch data states. States behind user actions or
   mocks (`references/state-completeness.md`) need the manual protocol; name
   them unverified if neither path reached them.
@@ -310,7 +490,9 @@ names), and so does the review (`references/review.md`):
   root). The static check matches `source`. The render runner matches
   `route` in a `--routes` run and `menu` in a `--menu` run, so an entry with
   both matches in either; give `source` too to waive one screen in both
-  checks.
+  checks. `route` may hold the route as it was given or the printed label
+  (see the navigation flag above); a bare address that no route of the run
+  carries (`/both` where the run asked for `/both?view=a`) names no state.
 - `until` (optional): the last day the entry holds. After it the entry waives
   nothing and the report lists it as expired.
 - A covered finding moves to `waived` with the entry's index and reason; it
@@ -332,7 +514,10 @@ names), and so does the review (`references/review.md`):
     finding matched. Remove it or correct its screen, since the deviation it
     names is gone or the screen is wrong.
 - Add an entry only when the person accepts the deviation and gives the
-  reason, never to make a check pass.
+  reason, never to make a check pass. The review writes no file: a review
+  that ends in an accepted deviation returns the proposed entry in the form
+  above, and the one who builds the change writes it into the file
+  (`references/review.md`).
 
 ## Gate a build
 

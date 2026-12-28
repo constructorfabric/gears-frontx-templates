@@ -2655,22 +2655,18 @@ describe.skipIf(REAL_SCAFFOLD_DIR === undefined)('the real _blank-mfe scaffold',
     ]);
     expect(after).toEqual(filesSnapshot);
 
-    // All 36 locale files of each package carry the title and share the key set.
+    // A new package starts with English only: the scaffold ships exactly
+    // en.json, and it carries the title.
     for (const [packageDir, title] of [
       [filesDir, 'Files'],
       [settingsDir, 'Settings'],
     ] as const) {
       const localeDir = join(packageDir, 'src/screens/home/i18n');
-      const localeFiles = readdirSync(localeDir).sort();
-      expect(localeFiles).toHaveLength(36);
-      const keysOf = (name: string): string[] =>
-        Object.keys(JSON.parse(readFileSync(join(localeDir, name), 'utf8')) as Record<string, unknown>);
-      const referenceKeys = keysOf('en.json');
-      for (const name of localeFiles) {
-        const parsed = JSON.parse(readFileSync(join(localeDir, name), 'utf8')) as Record<string, unknown>;
-        expect(parsed.title, `${packageDir}/${name} carries no title`).toBe(title);
-        expect(keysOf(name)).toEqual(referenceKeys);
-      }
+      expect(readdirSync(localeDir).sort()).toEqual(['en.json']);
+      const parsed = JSON.parse(
+        readFileSync(join(localeDir, 'en.json'), 'utf8')
+      ) as Record<string, unknown>;
+      expect(parsed.title).toBe(title);
     }
   }
 

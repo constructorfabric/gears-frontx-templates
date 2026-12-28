@@ -5,7 +5,7 @@ This is a template for creating new FrontX Microfrontend packages. It provides a
 - Shadow DOM isolation
 - Bridge communication with the host
 - Theme and language property subscriptions
-- MFE-local i18n with 36 language files
+- MFE-local i18n starting from one English file
 - A kit-styled screen component (`@gears-frontx/ui-kit`, styled from its design tokens)
 - TypeScript strict mode
 - Module Federation setup
@@ -44,9 +44,13 @@ Edit the created package's `src/screens/home/HomeScreen.tsx`:
 ### Update Translations
 
 Edit the i18n files in `src/screens/home/i18n/` of the created package:
-- The `title` key already carries the screen title the command wrote, in every language file
-- Replace the `empty_state` placeholder text for all 36 language files
-- Add any additional translation keys your screen needs
+- A new screen has `en.json` only; the `title` key already carries the screen
+  title the command wrote
+- Another language is added only when the person asks for it, as
+  `src/screens/<screen>/i18n/<code>.json` with the same keys as `en.json`
+- A language without a file shows English, left to right
+- Add any additional translation keys your screen needs to every file the
+  screen carries
 - Ensure all keys used in `t()` calls exist in the translation files
 
 ## Project Structure
@@ -77,10 +81,8 @@ _blank-mfe/
         └── home/
             ├── HomeScreen.tsx        # Screen component
             ├── HomeScreen.module.css # Screen-local styles on kit tokens
-            └── i18n/                 # 36 language files
-                ├── en.json
-                ├── es.json
-                └── ... (34 more)
+            └── i18n/                 # Locale files of the screen, en.json first
+                └── en.json
 ```
 
 Every source file has its test beside it (`*.test.ts`, `*.test.tsx`).

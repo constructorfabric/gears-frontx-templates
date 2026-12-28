@@ -44,6 +44,17 @@
  * a definition also names the theme folder, `src-app/app/themes/`, where a
  * project declares the steps the kit lacks.
  *
+ * An at-rule prelude the CSS tokenizer never closes - a bracket (a function
+ * token opens one too), a bad url that swallowed something of the file (one
+ * that never reaches its `)`, or one that holds a `;`, a `{` or a `}` before
+ * the `)` it ends in), a comment or a string without its close - takes the
+ * whole rest of the file into the raw prelude, so nothing after it is read: a
+ * parse error at the place of the bracket itself, and the same for a comment
+ * or a string never closed outside a prelude.
+ * Nothing after the first such construct is read, so no css-tree error from
+ * inside the unread part reports; an error that stands before that place
+ * stays. An unread file is not clean.
+ *
  * Files under `src-app/app/themes/` are the project's own token declarations
  * (its extra steps and page surface, references/theme.md): their literal
  * checks never run, whatever `--src` names, so a declared step is not a
@@ -148,6 +159,13 @@ const ALWAYS_EXCLUDED = new Set(['node_modules', '.git']);
  * in a screen is.
  */
 const THEME_DIR = 'src-app/app/themes/';
+/**
+ * The shell's own source, root-relative: chrome the shell ships, screens
+ * excluded. Files under it are exempt from the shell-token rule only (a
+ * `--transition-*` there is the shell using its own tokens); every other
+ * rule keeps reading them.
+ */
+const SHELL_APP_DIR = 'src-app/app/';
 const SHOWN_TOKENS = 6;
 
 /**
@@ -205,6 +223,7 @@ export function checkContext(rules, front) {
     timeUnits: new Set(literals.timeUnits),
     easingKeywords: new Set(literals.easings.keywords),
     easingFunctions: new Set(literals.easings.functions),
+    shellTokens: new Set(literals.shellTokens?.names ?? []),
   };
 }
 
@@ -264,6 +283,35 @@ function walkOutsideVar(value, enter) {
     }
     return enter(node);
   });
+}
+
+/**
+ * One value parsed the way every value read here parses: custom property
+ * parsing on, like every CSS parse here, so a var() fallback comes back as a
+ * Value node the walks can read, not one Raw node that hides its literals and
+ * its var() reads. With the option on css-tree also refuses balanced content
+ * of a fallback, such as `{a:b}`, `a:b`, `@a`, `.a > b` or
+ * `(min-width: 1px)`, which the default mode keeps as one Raw node: the
+ * default mode's parse then stands in, and only the fallback's own content
+ * hides. A @value with an unclosed bracket never reaches this parse: the
+ * at-rule prelude scan reports it first. When both modes refuse the value,
+ * null: in a style object the value is skipped (a broken value there never
+ * stops the run), in a @value definition the refusal is the parse error at
+ * the place of the at-rule.
+ *
+ * @param {string} text
+ * @param {{positions?: boolean}} [options]
+ * @returns {any | null} a css-tree Value node, or null when both modes refuse
+ */
+function parseValue(text, options = {}) {
+  for (const parseCustomProperty of [true, false]) {
+    try {
+      return csstree.parse(text, { context: 'value', ...options, parseCustomProperty });
+    } catch {
+      // the other mode's parse, or null when both refuse the value
+    }
+  }
+  return null;
 }
 
 /**
@@ -571,6 +619,87 @@ const VALUE_KEYWORDS = new Set([
 ]);
 
 /**
+ * The fix of a shell-token finding: the kit's motion tokens, which is what a
+ * screen times and eases with, listed from the DESIGN.md motion group the
+ * same way a literal kind's fix lists its tokens.
+ *
+ * @param {ReturnType<typeof checkContext>} ctx
+ */
+function shellTokenFix(ctx) {
+  const shown = (tokens) =>
+    tokens.slice(0, SHOWN_TOKENS).map((t) => `var(${t})`).join(', ') +
+    (tokens.length - SHOWN_TOKENS > 0 ? ` and ${tokens.length - SHOWN_TOKENS} more there` : '');
+  return (
+    `the shell's --transition-* tokens are the shell's own chrome and are not for screens: ` +
+    `use the kit's motion tokens from DESIGN.md motion - ${shown(ctx.tokens.get('duration')?.tokens ?? [])} ` +
+    `for durations, ${shown(ctx.tokens.get('easing')?.tokens ?? [])} for easing`
+  );
+}
+
+/** @param {ReturnType<typeof checkContext>} ctx @param {string} found */
+function shellTokenFinding(ctx, found) {
+  return {
+    gate: ctx.rules.literals.shellTokens.gate,
+    kind: ctx.rules.literals.shellTokens.kind,
+    found,
+    fix: shellTokenFix(ctx),
+  };
+}
+
+/**
+ * The findings of one file with the shell's own source exempted from the
+ * shell-token rule: files under the shell's app directory are the chrome the
+ * shell ships, and a `--transition-*` there is the shell using its own
+ * tokens. Only that rule's findings go, whatever other rules said; and a
+ * rules file that carries no shell-token rule exempts nothing, so the
+ * exemption never hangs on the rule being there.
+ *
+ * @param {string} file root-relative path of the file the findings come from
+ * @param {Array<{kind: string}>} findings the file's findings
+ * @param {{literals: {shellTokens?: {kind: string}}}} rules rules/static-check.json
+ * @returns {Array<{kind: string}>}
+ */
+function withoutShellTokenFindings(file, findings, rules) {
+  if (!file.startsWith(SHELL_APP_DIR)) return findings;
+  const kind = rules.literals.shellTokens?.kind;
+  return kind === undefined ? findings : findings.filter((finding) => finding.kind !== kind);
+}
+
+/**
+ * The uses and declarations of the shell's own transition tokens in one
+ * declaration value, a CSS Modules `@value` definition's value included
+ * (names: rules/static-check.json, `shellTokens`). The
+ * names are the shell themes' chrome: a screen reads the kit's motion
+ * tokens, so every `var(--transition-*)` a value holds - behind another
+ * `var()`'s fallback included - reports, and so does a declaration of one of
+ * the names (`--transition-base: ...`), which would shadow the shell's own
+ * token. A name that only contains a shell name (`--transition-delay-own`)
+ * is the screen's own token and matches nothing.
+ *
+ * @param {ReturnType<typeof checkContext>} ctx
+ * @param {string} property
+ * @param {any} value a css-tree Value node
+ * @returns {Array<{found: string, loc?: {line: number, column: number}}>}
+ */
+export function shellTokenUses(ctx, property, value) {
+  if (ctx.shellTokens.size === 0) return [];
+  const out = [];
+  if (property.startsWith('--') && ctx.shellTokens.has(property)) {
+    out.push({ found: `${property} declared`, loc: value.loc?.start });
+  }
+  csstree.walk(value, function enter(node) {
+    // A plain walk, not the var()-skipping one: a use hides behind no
+    // indirection, and a fallback can hold one of its own.
+    if (node.type === 'Function' && node.name.toLowerCase() === 'var') {
+      const name = node.children.first?.type === 'Identifier' ? node.children.first.name : undefined;
+      if (name && ctx.shellTokens.has(name)) out.push({ found: `var(${name}) in ${property}`, loc: node.loc?.start });
+    }
+    return undefined;
+  });
+  return out;
+}
+
+/**
  * Where each local definition's references read in, for the kind a silent
  * name does not give: `var(--x)` under a declaration's property, and a bare
  * identifier reference of a CSS Modules `@value`. Only real properties count
@@ -611,6 +740,245 @@ function useSiteProperties(ast) {
   return sites;
 }
 
+/** The CSS token types the bracket, comment and string scans read. */
+const TOKEN_TYPE = csstree.tokenTypes;
+/** Which bracket each opening token opens; a function token opens one too. */
+const OPENED = new Map([
+  [TOKEN_TYPE.Function, '('],
+  [TOKEN_TYPE.LeftParenthesis, '('],
+  [TOKEN_TYPE.LeftSquareBracket, '['],
+  [TOKEN_TYPE.LeftCurlyBracket, '{'],
+]);
+/** Which opening bracket each closing token closes, and no other kind. */
+const CLOSED_BY = new Map([
+  [TOKEN_TYPE.RightParenthesis, '('],
+  [TOKEN_TYPE.RightSquareBracket, '['],
+  [TOKEN_TYPE.RightCurlyBracket, '{'],
+]);
+
+/** Whether the comment token from start to end is closed by its last two characters. */
+function closedComment(text, start, end) {
+  // The close cannot be the comment's own opening `*`: in `/*/` the only `*`
+  // opens the comment and cannot close it too, so the shortest closed
+  // comment is four characters.
+  return end - start > 3 && text.charCodeAt(end - 1) === 0x2f && text.charCodeAt(end - 2) === 0x2a;
+}
+
+/**
+ * Whether the string token from start to end is closed by its final quote: an
+ * odd run of backslashes right before it escapes the quote, so the string the
+ * tokenizer read to the end of the text stays unclosed.
+ */
+function closedString(text, start, end) {
+  const quote = text.charCodeAt(start);
+  if (text.charCodeAt(end - 1) !== quote) return false;
+  let slashes = 0;
+  for (let i = end - 2; i >= start && text.charCodeAt(i) === 0x5c /* \ */; i -= 1) slashes += 1;
+  return slashes % 2 === 0;
+}
+
+/**
+ * Whether the url token from start to end is closed by its final `)`: a `)`
+ * after an odd run of backslashes is an escaped one (`url(foo\)`) and the
+ * token the tokenizer read to the end of the text stays unclosed, though it
+ * ends in a `)` all the same.
+ */
+function closedUrl(text, start, end) {
+  if (text.charCodeAt(end - 1) !== 0x29 /* ) */) return false;
+  let slashes = 0;
+  for (let i = end - 2; i >= start && text.charCodeAt(i) === 0x5c /* \ */; i -= 1) slashes += 1;
+  return slashes % 2 === 0;
+}
+
+/**
+ * What a bad url token that swallowed something of the file says, or null
+ * when it swallowed nothing: one that never reaches its `)` took the rest of
+ * the text into itself (`unclosed url`); one that ends in its own `)` while
+ * holding a `;`, a `{` or a `}` crossed a declaration end or a block on the
+ * way, and whether it swallowed anything the read needed is not told by the
+ * shape (`url(data:image/svg+xml;utf8,<svg xmlns='x'/>)` holds a `;` and
+ * swallowed nothing past its own `)`) - so both report, and only the text
+ * differs (`bad url, quote it or close it`). A bad url that ends in its own
+ * `)` and holds none of those (`url(foo bar)`, a space in the address) is the
+ * tokenizer closing the token at the `)` of the source itself: nothing of the
+ * file is inside it, so nothing after it is lost and it names no unread file.
+ *
+ * @param {string} text the raw prelude
+ * @param {number} start the token's first offset
+ * @param {number} end the token's end offset, exclusive
+ * @returns {string | null}
+ */
+function badUrlMessage(text, start, end) {
+  if (text.charCodeAt(end - 1) !== 0x29 /* ) */) return 'unclosed url';
+  for (let i = start; i < end - 1; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x3b /* ; */ || c === 0x7b /* { */ || c === 0x7d /* } */) return 'bad url, quote it or close it';
+  }
+  return null;
+}
+
+/**
+ * The first construct a raw at-rule prelude never closes, by the CSS
+ * tokenizer: `(` (a function token opens one too), `[`, `{`. A closing
+ * bracket of another kind does not close it (`rgb(0, [0)` closes neither), so
+ * the earliest bracket still open at the end is the first never closed. A bad
+ * url that swallowed something of the file, a comment without its close and a
+ * string without its close count the same way: the tokenizer reads all three
+ * to the end of the text. A bad url that ends in its own `)` and holds no
+ * `;`, `{` or `}` before it (`url(foo bar)`) swallowed nothing and closes.
+ * Brackets inside strings, comments and complete `url()` tokens, and escaped
+ * ones, never reach this scan - the tokenizer reads all of them, no pattern
+ * of our own.
+ *
+ * The construct with the smaller offset is the one returned: a bracket opened
+ * after a url that swallowed its way to a later `)` stands inside what that
+ * url took, so the url is the first construct the prelude never closes.
+ *
+ * @param {string} text the raw prelude
+ * @returns {{offset: number, message: string} | null} the offset of the
+ *   bracket itself (of the token that never closes, for a url, a comment or a
+ *   string) and the message the parse error carries, or null when nothing in
+ *   the prelude stays open
+ */
+function firstNeverClosed(text) {
+  const open = [];
+  let tail;
+  csstree.tokenize(text, (type, start, end) => {
+    const opened = OPENED.get(type);
+    if (opened) {
+      // The bracket itself: a function token holds it as its last character.
+      open.push({ bracket: opened, message: `unclosed ${opened}`, offset: type === TOKEN_TYPE.Function ? end - 1 : start });
+      return;
+    }
+    const closedBy = CLOSED_BY.get(type);
+    if (closedBy && open.at(-1)?.bracket === closedBy) open.pop();
+    if (type === TOKEN_TYPE.Url) {
+      // A url token the tokenizer accepted ends at its unescaped `)`.
+      if (!closedUrl(text, start, end) && tail === undefined) tail = { offset: start, message: 'unclosed url' };
+    } else if (type === TOKEN_TYPE.BadUrl) {
+      const message = badUrlMessage(text, start, end);
+      if (tail === undefined && message !== null) tail = { offset: start, message };
+    } else if (type === TOKEN_TYPE.Comment && !closedComment(text, start, end) && tail === undefined) {
+      tail = { offset: start, message: 'unclosed comment' };
+    } else if (type === TOKEN_TYPE.String && !closedString(text, start, end) && tail === undefined) {
+      tail = { offset: start, message: 'unclosed string' };
+    }
+  });
+  const bracket = open[0];
+  if (bracket && tail) return bracket.offset <= tail.offset ? bracket : tail;
+  return bracket ?? tail ?? null;
+}
+
+/**
+ * The first comment, string or url token a stylesheet never closes, outside
+ * the at-rule preludes their own scan read: a comment, a string or a url
+ * inside a prelude is that prelude's construct. Brackets are not this scan's
+ * defect - at the top level they are the rules' own blocks - and an unclosed
+ * comment, string or url takes the whole rest of the file into one token, so
+ * at most one is found.
+ *
+ * @param {string} text the whole stylesheet
+ * @param {Array<[number, number]>} preludes the file offsets of the raw
+ *   at-rule preludes the at-rule scan read
+ * @returns {{offset: number, message: string} | null}
+ */
+function unclosedTokenOutside(text, preludes) {
+  let found;
+  csstree.tokenize(text, (type, start, end) => {
+    if (found !== undefined) return;
+    const message =
+      type === TOKEN_TYPE.Comment && !closedComment(text, start, end)
+        ? 'unclosed comment'
+        : type === TOKEN_TYPE.String && !closedString(text, start, end)
+          ? 'unclosed string'
+          : type === TOKEN_TYPE.Url && !closedUrl(text, start, end)
+            ? 'unclosed url'
+            : null;
+    if (message === null) return;
+    if (preludes.some(([from, to]) => start >= from && start < to)) return;
+    found = { offset: start, message };
+  });
+  return found;
+}
+
+/**
+ * The 1-based line and column of an offset in the file text: the place a
+ * parse error names. The line ends are the CSS ones, the mapping css-tree
+ * itself uses for the errors it reports: `\n`, `\r` and `\f` each end one
+ * line, and `\r\n` ends one line, not two.
+ *
+ * @param {string} text the whole stylesheet
+ * @param {number} offset
+ * @returns {{line: number, column: number}}
+ */
+function lineColumnAt(text, offset) {
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0; i < offset; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a /* \n */ || code === 0x0c /* \f */ || code === 0x0d /* \r */) {
+      // A `\r\n` pair is one line end: step over its `\n`.
+      if (code === 0x0d && text.charCodeAt(i + 1) === 0x0a) i += 1;
+      line += 1;
+      lineStart = i + 1;
+    }
+  }
+  return { line, column: offset - lineStart + 1 };
+}
+
+/**
+ * The `@value` at-rule as written: `@value` and its raw prelude, the
+ * definition as the read saw it, white space runs as one space, cut at 80
+ * characters with `...`. This is the text a `@value` parse error quotes, so
+ * the person reading the report sees the definition the file holds, however
+ * the value was written.
+ *
+ * @param {any} rule a css-tree Atrule node of a `@value`, parsed with positions
+ * @returns {string}
+ */
+function valueAtRuleAsWritten(rule) {
+  const written = `@value ${rule.prelude.value}`.replace(/\s+/g, ' ').trim();
+  return written.length > 80 ? `${written.slice(0, 77)}...` : written;
+}
+
+/** The one hint a nested-rule place carries: no selector is built for it. */
+const NESTED_RULE_HINT = '; if this is a nested rule, start its selector with &, as in "& .b"';
+
+/**
+ * The hint a css-tree parse error carries when the piece it stands at reads
+ * as a nested rule: css-tree reads a nested rule only when its selector
+ * starts with `&`, so a bare selector followed by `{` directly inside a
+ * rule's block is left unread and the error stands at its first word. The
+ * hint is one constant sentence: it says where the error stands and names
+ * the form that is read, and builds no selector out of the file, since a
+ * piece taken apart around comments, white space or a declaration's own
+ * words is no selector at all.
+ *
+ * The hint stands only where the unread piece really could be a nested rule:
+ * the error must stand directly inside a rule's block, and a `{` must come
+ * before the next `;` or `}` ends the piece. An error inside an at-rule's
+ * block, or one with no `{` before the next `;` or `}` (a missing colon), is
+ * no nested-rule place, and the message stays as css-tree gave it.
+ *
+ * @param {string} text the whole stylesheet
+ * @param {Array<{from: number, to: number, rule: boolean}>} blocks the file
+ *   offsets of every parsed rule and at-rule block
+ * @param {number} offset the error's own file offset
+ * @returns {string} the hint, or an empty string
+ */
+function nestedRuleHint(text, blocks, offset) {
+  const block = blocks
+    .filter((b) => b.rule && offset > b.from && offset < b.to)
+    .reduce((inner, b) => (inner === null || b.to - b.from < inner.to - inner.from ? b : inner), null);
+  if (!block) return '';
+  for (let i = offset; i < block.to; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 0x7b /* { */) return NESTED_RULE_HINT;
+    if (c === 0x3b /* ; */ || c === 0x7d /* } */) return '';
+  }
+  return '';
+}
+
 /**
  * @param {ReturnType<typeof checkContext>} ctx
  * @param {string} text
@@ -620,17 +988,49 @@ function useSiteProperties(ast) {
  *   is read from it as is. Omitted, the table is built for this file alone -
  *   the shape a direct call gets, and the shape that misses a definition
  *   whose kind another file names.
+ *
+ * The parse errors carry what css-tree reports as it parses, and what this
+ * read refuses on its own: an at-rule prelude with a bracket, a bad url that
+ * swallowed something of the file, a comment or a string never closed, a
+ * comment, a string or a url never closed outside a prelude, and a `@value`
+ * definition whose value is no CSS value. Each of the first five takes the
+ * whole rest of the file into one raw token, so nothing after it is read - a
+ * stylesheet not read to its end is not clean. A definition that holds no CSS
+ * value - a selector, a media condition, a value with `!important`, or a
+ * value a lost `;` glued the next at-rule or rule to - is one parse error at
+ * the place of the at-rule and the run ends with exit code 2; the file after
+ * it is read whole. Nothing after the first never-closed construct is read,
+ * so
+ * no css-tree error from inside the unread part reports; an error that stands
+ * before that place stays.
  */
 export function checkCss(ctx, text, file, useSites) {
   const findings = [];
-  const parseErrors = [];
+  // css-tree's own parse errors, in file order; emitted below, once this read
+  // has said whether anything after a place went unread.
+  const cssErrors = [];
+  // The `@value` definitions whose value is no CSS value: one parse error per
+  // definition, at the place of the at-rule, and the file after it is read on.
+  const valueErrors = [];
+  // The file's one entry: the first construct the tokenizer never closes, by
+  // its place in the file, whichever scan found it. Everything after it is
+  // unread, so css-tree's errors from inside the unread part are read out of
+  // raw content and are not real.
+  let unread;
+  /** @param {number} offset absolute file offset of the construct's own start */
+  const unreadAt = (offset, message) => {
+    if (unread && unread.offset <= offset) return;
+    const at = lineColumnAt(text, offset);
+    unread = { offset, at, message: `${file}:${at.line}:${at.column}: ${message}` };
+  };
+  const preludes = [];
   const ast = csstree.parse(text, {
     positions: true,
     filename: file,
     parseCustomProperty: true,
     // Preludes stay raw: css-tree has no grammar for `@value name: value`.
     parseAtrulePrelude: false,
-    onParseError: (error) => parseErrors.push(`${file}:${error.line}:${error.column}: ${error.message}`),
+    onParseError: (error) => cssErrors.push(error),
   });
   const sites = useSites ?? useSiteProperties(ast);
   csstree.walk(ast, {
@@ -646,18 +1046,57 @@ export function checkCss(ctx, text, file, useSites) {
           column: at.column,
         });
       }
+      for (const hit of shellTokenUses(ctx, decl.property, decl.value)) {
+        const at = hit.loc ?? decl.loc.start;
+        findings.push({
+          ...shellTokenFinding(ctx, hit.found),
+          file,
+          line: at.line,
+          column: at.column,
+        });
+      }
     },
   });
   csstree.walk(ast, {
     visit: 'Atrule',
     enter(rule) {
-      if (rule.name.toLowerCase() !== 'value' || !rule.prelude) return;
+      // Every at-rule prelude: css-tree has no grammar for `@value name:
+      // value`, so preludes stay raw, and a prelude with a bracket, a bad url
+      // that swallowed something of the file, a comment or a string never
+      // closed takes the whole rest of the file into itself - nothing after
+      // it is read, and a stylesheet not read to its end is not clean. One
+      // parse error at the place of the bracket itself, and the prelude is
+      // read no further.
+      if (rule.prelude?.type !== 'Raw') return;
+      const start = rule.prelude.loc.start.offset;
+      preludes.push([start, rule.prelude.loc.end.offset]);
+      const unclosed = firstNeverClosed(rule.prelude.value);
+      if (unclosed) {
+        unreadAt(start + unclosed.offset, unclosed.message);
+        return;
+      }
+      if (rule.name.toLowerCase() !== 'value') return;
+      // The import form, an empty definition and a prelude whose name cannot
+      // be told hold nothing to check: null says nothing, as in
+      // valueDefinition.
       const def = valueDefinition(rule.prelude.value);
       if (!def) return;
       // Read as a local custom property definition: by name and shape, like
-      // `--name: value` in a declaration. Its references are bare
-      // identifiers, so the use sites are read under both spellings.
-      const value = csstree.parse(def.value, { context: 'value', positions: true });
+      // `--name: value` in a declaration, and through the same declaration
+      // loops (the literal kinds and the shell-token rule). Its references
+      // are bare identifiers, so the use sites are read under both spellings.
+      const value = parseValue(def.value, { positions: true });
+      if (!value) {
+        // The value of the definition is no CSS value: one parse error at the
+        // place of the at-rule, and the file after it is read whole. The
+        // message quotes the at-rule as written, so the text to correct is
+        // the one the file holds.
+        valueErrors.push({
+          ...rule.loc.start,
+          message: `the value of "${valueAtRuleAsWritten(rule)}" is not a CSS value`,
+        });
+        return;
+      }
       const useSites = new Set([...(sites.get(`--${def.name}`) ?? []), ...(sites.get(def.name) ?? [])]);
       for (const hit of literalsInValue(ctx, `--${def.name}`, value, useSites)) {
         findings.push({
@@ -667,8 +1106,55 @@ export function checkCss(ctx, text, file, useSites) {
           column: rule.loc.start.column,
         });
       }
+      for (const hit of shellTokenUses(ctx, `@value ${def.name}`, value)) {
+        findings.push({
+          ...shellTokenFinding(ctx, hit.found),
+          file,
+          line: rule.loc.start.line,
+          column: rule.loc.start.column,
+        });
+      }
     },
   });
+  // A comment, a string or a url never closed outside every prelude is the
+  // same kind of unread file: the whole rest of the stylesheet sits inside
+  // that one token, so nothing after it is read either.
+  const unclosed = unclosedTokenOutside(text, preludes);
+  if (unclosed) unreadAt(unclosed.offset, unclosed.message);
+  // The unread part begins where the first construct never closed opens:
+  // nothing after that place is read, so a css-tree error from inside the
+  // unread part does not follow the entry, while an error that stands before
+  // the place stays. In file order, the css-tree errors and the @value ones
+  // this read added, then the entry for the place the read stopped, which
+  // stands after every error kept.
+  const readable = (error) =>
+    !unread || error.line < unread.at.line || (error.line === unread.at.line && error.column < unread.at.column);
+  // The blocks of the parsed tree, for the nested-rule hint: a bare selector
+  // followed by `{` is left unread inside a rule's block, and the block the
+  // error stands in tells that place from a value's or an at-rule's own.
+  const blocks = [];
+  csstree.walk(ast, {
+    visit: 'Rule',
+    enter(rule) {
+      if (rule.block?.loc) blocks.push({ from: rule.block.loc.start.offset, to: rule.block.loc.end.offset, rule: true });
+    },
+  });
+  csstree.walk(ast, {
+    visit: 'Atrule',
+    enter(rule) {
+      if (rule.block?.loc) blocks.push({ from: rule.block.loc.start.offset, to: rule.block.loc.end.offset, rule: false });
+    },
+  });
+  const parseErrors = cssErrors
+    .concat(valueErrors)
+    .filter(readable)
+    .sort((a, b) => a.line - b.line || a.column - b.column)
+    .map((error) =>
+      error.offset === undefined
+        ? `${file}:${error.line}:${error.column}: ${error.message}`
+        : `${file}:${error.line}:${error.column}: ${error.message}${nestedRuleHint(text, blocks, error.offset)}`,
+    );
+  if (unread) parseErrors.push(unread.message);
   return { findings, parseErrors };
 }
 
@@ -739,12 +1225,8 @@ export function checkScript(ctx, ts, text, file) {
       if (!key) continue;
       const text = literalText(prop.initializer);
       if (text === undefined) continue;
-      let value;
-      try {
-        value = csstree.parse(text, { context: 'value' });
-      } catch {
-        continue;
-      }
+      const value = parseValue(text);
+      if (!value) continue;
       const property = cssProperty(key).toLowerCase();
       csstree.walk(value, function enter(node) {
         // A reference is CSS, not a token to regex: parsed with css-tree the
@@ -780,14 +1262,15 @@ export function checkScript(ctx, ts, text, file) {
       const init = prop.initializer;
       const text = literalText(init);
       if (text !== undefined) {
-        let value;
-        try {
-          value = csstree.parse(text, { context: 'value' });
-        } catch {
-          continue;
-        }
+        const value = parseValue(text);
+        if (!value) continue;
         for (const hit of literalsInValue(ctx, property, value, varUseSites.get(property.toLowerCase()))) {
           findings.push({ ...literalFinding(ctx, hit.kind, hit.found, property), ...at(init) });
+        }
+        for (const hit of shellTokenUses(ctx, property, value)) {
+          // The script path has no CSS positions (the value is parsed
+          // without them): the style value's own position stands in.
+          findings.push({ ...shellTokenFinding(ctx, hit.found), ...at(init) });
         }
         continue;
       }
@@ -1300,7 +1783,10 @@ async function run(argv, io) {
         result = { findings: result.findings.filter((finding) => finding.kind === 'element'), parseErrors: result.parseErrors };
       }
     }
-    findings.push(...result.findings);
+    // The shell's own source uses its own --transition-* tokens: exempt from
+    // the shell-token rule only, which this finding kind carries. Every
+    // other rule keeps reading these files.
+    findings.push(...withoutShellTokenFindings(file, result.findings, rules));
     parseErrors.push(...result.parseErrors);
   }
 

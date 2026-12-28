@@ -33,7 +33,7 @@ const FRAME_3 = /      <li class="story-frame"><figure class="drawing" id="draw-
 describe('the invitation example', () => {
   it('has every optional part', () => {
     const { parts } = check.checkPage(page);
-    expect(parts).toEqual({ guarantees: true, flow: true, storyboard: true, cue: true });
+    expect(parts).toEqual({ guarantees: true, flow: true, storyboard: true, cue: true, states: true, data: true });
   });
 });
 

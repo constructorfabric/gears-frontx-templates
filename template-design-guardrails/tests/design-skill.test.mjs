@@ -154,6 +154,84 @@ describe('gate ids cited in prose', () => {
   });
 });
 
+describe('who writes a waiver accepted in a review', () => {
+  const review = readText(path.join(skill, 'references/review.md')).replaceAll(/\s+/g, ' ');
+  const verify = readText(path.join(skill, 'references/verify.md')).replaceAll(/\s+/g, ' ');
+
+  // Sentences end at a dot or a semicolon followed by space; a dot inside a
+  // name (`review.md`, `design-waivers.json`) never stands before a space.
+  const sentences = (text) => text.split(/(?<=[.;])\s/);
+  const inOneSentence = (text, ...parts) => sentences(text).some((s) => parts.every((p) => s.includes(p)));
+
+  // The review writes no file: an accepted deviation comes back as a proposed
+  // entry, and the builder's hand puts it in. Each file must say so in one
+  // sentence, beside the file the entry or the rule lives in, so dropping the
+  // writing or turning it around leaves no sentence that holds all of it.
+  it('review.md hands the proposed entry for design-waivers.json to the one who builds the change, in one sentence', () => {
+    expect(inOneSentence(
+      review,
+      'proposed entry',
+      '`design-waivers.json`',
+      'the one who builds the change writes it into the file',
+    )).toBe(true);
+  });
+
+  it('verify.md sends the writer of the entry to the one who builds the change, in one sentence', () => {
+    expect(inOneSentence(
+      verify,
+      'proposed entry',
+      'references/review.md',
+      'the one who builds the change writes it into the file',
+    )).toBe(true);
+  });
+});
+
+describe('one place for a SHOULD deviation', () => {
+  const design = readText(path.join(template, 'DESIGN.md')).replaceAll(/\s+/g, ' ');
+  const handoff = readText(path.join(skill, 'templates/handoff.md'));
+
+  // A reason nothing reads back is no record: the SHOULD paragraph names the
+  // two places a deviation reaches (the waiver file a gate reads, the closing
+  // handoff otherwise, repeated in the commit message) and says the handoff
+  // line waives nothing.
+  it('the SHOULD paragraph names design-waivers.json, the handoff and the commit message, and the handoff line waives no gate', () => {
+    expect(design).toContain('**SHOULD** deviations need a recorded reason');
+    expect(design).toContain('`design-waivers.json`');
+    expect(design).toContain('`templates/handoff.md`');
+    expect(design).toContain('message of the commit');
+    expect(design).toContain('That line never waives a gate');
+  });
+
+  it('the handoff template holds the SHOULD deviation line', () => {
+    expect(handoff).toContain('- SHOULD deviation:');
+    expect(handoff).toContain('only if no `with-reason` gate covers the deviation');
+  });
+
+  // foundations.md routes the meaning of the requirement words to this
+  // definition, so the SHOULD entry cannot leave the place of the reason
+  // unstated: the waiver file a gate reads, the closing handoff otherwise,
+  // and the commit message that repeats the handoff line without waiving
+  // anything.
+  it('the normative SHOULD definition names all three records of a reason', () => {
+    const should = readJson('rules/design-contract.json').normativeLanguage.SHOULD;
+    expect(should).toContain('design-waivers.json');
+    expect(should).toContain('handoff');
+    expect(should).toContain('repeated in the message of the commit that makes the change');
+    expect(should).toContain('That line never waives a gate');
+  });
+});
+
+describe('DESIGN.md names its release', () => {
+  const designRaw = readText(path.join(template, 'DESIGN.md'));
+  const manifest = JSON.parse(readText(path.join(template, 'frontx-template.json')));
+
+  // DESIGN.md is the entry point people and agents read first, so the release
+  // line at its head must move with the manifest that ships it.
+  it('the Template version line names the version frontx-template.json carries', () => {
+    expect(designRaw).toContain(`Template version: \`${manifest.version}\``);
+  });
+});
+
 describe('the SKILL.md map', () => {
   const named = new Set(skillMd.match(SKILL_PATH) ?? []);
 

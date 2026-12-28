@@ -1,14 +1,15 @@
 /**
  * useHostDirection Hook
  *
- * Keeps the Shadow DOM host's text direction (`dir`) in sync with the active
- * language:
+ * Keeps the Shadow DOM host's text direction (`dir`) in sync with the language
+ * on screen:
  *
  * 1. An effect keyed by `language` (rather than logic inside a bridge
  *    subscription callback) also covers the initial language, which never
  *    fires a callback.
- * 2. A DOM host mutation has to wait for commit, so this lives in an effect
- *    rather than the render body.
+ * 2. The `dir` write runs in a layout effect, so it lands before the browser
+ *    paints the commit that changed the language: no frame is painted with
+ *    new words and the old direction.
  * 3. Outside a Shadow DOM the hook is a no-op.
  *
  * `_blank-mfe` carries a copy of this module at the same path, for the same
@@ -18,12 +19,12 @@
  * Usage in screen component:
  * ```tsx
  * const containerRef = useRef<HTMLDivElement>(null);
- * const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
+ * const { t, language } = useScreenTranslations(languageModules, bridge);
  * useHostDirection(containerRef, language);
  * ```
  */
 
-import { useEffect, type RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from 'react';
 
 const RTL_LANGUAGES: readonly string[] = ['ar', 'he', 'fa', 'ur'];
 
@@ -36,16 +37,17 @@ function isRtlLanguage(language: string): boolean {
 }
 
 /**
- * Hook syncing the Shadow DOM host element's `dir` attribute to the language.
+ * Hook syncing the Shadow DOM host element's `dir` attribute to the language
+ * on screen, the one `useScreenTranslations` reports.
  *
  * @param containerRef - Ref to any element rendered inside the MFE's shadow root
- * @param language - Active language code (e.g. 'en', 'ar', 'ar-EG')
+ * @param language - Language code of the dictionary on screen (e.g. 'en', 'ar', 'ar-EG')
  */
 export function useHostDirection(
   containerRef: RefObject<HTMLElement | null>,
   language: string
 ): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rootNode = containerRef.current?.getRootNode();
     if (rootNode && 'host' in rootNode) {
       // The `in` check narrows Node only to Node & Record<'host', unknown>,

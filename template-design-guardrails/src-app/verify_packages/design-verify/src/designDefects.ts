@@ -1315,9 +1315,24 @@ function collectSectionGapFindings(
   return findings;
 }
 
+/**
+ * The ids React generates for useId (`_r_<base32>_`, `:r<base32>:` and the
+ * CSS-escaped colon form wherever a selector carries them) change on every
+ * run and name nothing about the element, so they stay out of the targets
+ * the checker reports. A generated token never follows a letter or digit, so
+ * an id a person chose that only carries one in its middle (`user_r_12_row`)
+ * keeps its name. The colon form has no such anchor: `:root:` is `:r` +
+ * `oot` + `:` with `oot` a body React's base-32 counter can spell, so it
+ * reads as generated whatever rule still accepts `:r1:`. The report layer
+ * (runner/report.mjs) carries the same definition to normalize targets in
+ * the baseline diff; the copies are held equal by a test, since this file
+ * runs in the page bundle and cannot import that module.
+ */
+export const GENERATED_ID_PATTERN = /(?<![A-Za-z0-9])_r_[0-9a-v]+_|\\:r[0-9a-v]+\\:|:r[0-9a-v]+:/;
+
 /** Best-effort CSS-path-ish locator for console output. */
 function describeElement(el: Element): string {
-  const id = el.id ? `#${el.id}` : '';
+  const id = el.id && !GENERATED_ID_PATTERN.test(el.id) ? `#${el.id}` : '';
   const cls = el.classList.length > 0 ? `.${Array.from(el.classList).slice(0, 2).join('.')}` : '';
   return `${el.tagName.toLowerCase()}${id}${cls}`;
 }

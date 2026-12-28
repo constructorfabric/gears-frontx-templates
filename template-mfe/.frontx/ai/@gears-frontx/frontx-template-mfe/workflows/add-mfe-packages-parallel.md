@@ -84,7 +84,7 @@ in the `frontx-design` skill when the guardrails bundle governs).
    closing pass, not one per package. Reach each screen by its menu label
    (`--menu "A,B"`) or its composed address (`--routes "/?screen=orders"`),
    never by the bare route value (`/orders`), which leaves the content area
-   empty and reads as clean.
+   empty and is reported as an environment failure (exit 2).
 4. Review the new screens against each other: parallel agents never saw each
    other's output, so cross-screen consistency (shared terminology, matching
    list/detail conventions, consistent density and action placement) is the

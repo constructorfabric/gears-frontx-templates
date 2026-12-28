@@ -278,6 +278,72 @@ describe('react hook coverage', () => {
     expect(result.current.isLoaded).toBe(true);
   });
 
+  it('useScreenTranslations never leaves the old language on screen while a new language load is slow', async () => {
+    const { app, i18nRegistry } = createApp();
+    const translations = {
+      en: vi.fn(async () => ({ default: { title: 'Hello' } })),
+      // A French dictionary that never arrives
+      fr: vi.fn(
+        () => new Promise<{ default: { title: string } }>(() => {})
+      ),
+    } as unknown as TranslationMap;
+    const { result } = renderHook(
+      () => useScreenTranslations('demo', 'slow', translations),
+      { wrapper: createWrapper(app) }
+    );
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    // The language changes before the French dictionary arrives: the gate
+    // closes at once, so the screen cannot keep rendering the English words
+    // as if they were French.
+    act(() => {
+      i18nRegistry.notify('fr');
+    });
+    expect(result.current.isLoaded).toBe(false);
+    expect(result.current.error).toBeNull();
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.isLoaded).toBe(false);
+  });
+
+  it('useScreenTranslations never leaves the old language on screen when a new language load fails', async () => {
+    const { app, i18nRegistry } = createApp();
+    let rejectFrench: (error: Error) => void = () => {};
+    const translations = {
+      en: vi.fn(async () => ({ default: { title: 'Hello' } })),
+      fr: vi.fn(
+        () =>
+          new Promise<{ default: { title: string } }>((_resolve, reject) => {
+            rejectFrench = reject;
+          })
+      ),
+    } as unknown as TranslationMap;
+    const { result } = renderHook(
+      () => useScreenTranslations('demo', 'failing', translations),
+      { wrapper: createWrapper(app) }
+    );
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    act(() => {
+      i18nRegistry.notify('fr');
+    });
+    expect(result.current.isLoaded).toBe(false);
+
+    await act(async () => {
+      rejectFrench(new Error('french dictionary is down'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The load failed: the gate stays closed and the error is reported, so
+    // neither the old language nor a raw key reaches the screen.
+    expect(result.current.isLoaded).toBe(false);
+    expect(result.current.error?.message).toBe('french dictionary is down');
+  });
+
   it('useAppDispatch returns the Redux store dispatch function', () => {
     const { app, store } = createApp();
     const { result } = renderHook(() => useAppDispatch(), {

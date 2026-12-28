@@ -4,6 +4,13 @@
 what the app looks like, which rules bind it and where the detail lives. Any
 agent can read it as a plain file, with or without this skill.
 
+`DESIGN.md` is written by hand. `scripts/check-design-md.mjs` compares its
+token names and kit version with the installed kit ("Check it"). There is no
+generator, because the choice of components and the rules are decisions, not
+data of the kit. The template's own repository runs the check in CI; a project
+that installs the template runs the command of "Check it" itself, or adds it
+to its own CI.
+
 ## Format
 
 Two parts:
@@ -130,9 +137,10 @@ kit version it cannot find (no kit `package.json`, or one with no `version`,
 and no `--kit-version`). It never reads token values.
 
 After a kit upgrade it reports the version first: add or drop the names it
-reports and set `version` to the new kit version. CI runs it on the shipped
-`DESIGN.md` in a shell composed with the kit version the shell pins, so a kit
-bump fails until both are updated.
+reports and set `version` to the new kit version. The template's own repository
+runs the check in CI on the shipped `DESIGN.md`, in a shell composed with the
+kit version the shell pins, so a kit bump there fails until both are updated; a
+project runs the command above itself, or adds it to its own CI.
 
 ## Measure its contrast
 

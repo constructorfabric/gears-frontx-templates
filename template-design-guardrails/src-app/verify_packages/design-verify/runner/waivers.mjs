@@ -18,6 +18,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { routeLabel } from './config.mjs';
 
 export const WAIVERS_FILE = 'design-waivers.json';
 
@@ -27,6 +28,19 @@ export class WaiverError extends Error {}
 const ENTRY_KEYS = new Set(['gate', 'screen', 'reason', 'until']);
 const SCREEN_KEYS = new Set(['route', 'menu', 'source']);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Why a JSON file could not be read, without the text the parser's own
+ * message quotes from it: that text can hold a route with its query.
+ *
+ * @param {unknown} error what reading or parsing the file threw
+ * @returns {string}
+ */
+export function readFailure(error) {
+  if (!(error instanceof SyntaxError)) return error instanceof Error ? error.message : String(error);
+  const [at = ''] = /\bat position \d+(?: \(line \d+ column \d+\))?$/.exec(error.message) ?? [];
+  return `it is not valid JSON${at && ` ${at}`}`;
+}
 
 /** @param {string} value */
 function isDate(value) {
@@ -38,8 +52,10 @@ function isDate(value) {
 
 /**
  * @typedef {{index: number, gate: string,
- *   screen: {route?: string, menu?: string, source?: string},
+ *   screen: {route?: string, menu?: string, source?: string}, label?: string,
  *   reason: string, until?: string, expired: boolean, used: number}} Waiver
+ *   `label`: the label of `screen.route` (runner/config.mjs routeLabel),
+ *   decided once here, when the file is read
  */
 
 /**
@@ -81,7 +97,8 @@ export function parseWaivers(json, registry, { file, today }) {
       if (typeof screen[key] !== 'string' || screen[key].trim() === '') throw at(`screen.${key} must be a non-empty string`);
       // --routes and --menu values are trimmed, so a padded one could never match.
       if (key !== 'source' && screen[key] !== screen[key].trim()) {
-        throw at(`screen.${key} ${JSON.stringify(screen[key])} has leading or trailing whitespace`);
+        const shown = key === 'route' ? routeLabel(screen[key]) : screen[key];
+        throw at(`screen.${key} ${JSON.stringify(shown)} has leading or trailing whitespace`);
       }
     }
     if (entry.until !== undefined && (typeof entry.until !== 'string' || !isDate(entry.until))) {
@@ -91,6 +108,7 @@ export function parseWaivers(json, registry, { file, today }) {
       index,
       gate: gate.id,
       screen: { ...screen },
+      ...(screen.route === undefined ? {} : { label: routeLabel(screen.route) }),
       reason: entry.reason,
       ...(entry.until === undefined ? {} : { until: entry.until }),
       // `until` is the last day the waiver holds.
@@ -117,7 +135,7 @@ export function loadWaivers(given, root, registry, today = new Date().toISOStrin
   try {
     json = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
-    throw new WaiverError(`${file} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    throw new WaiverError(`${file} could not be read: ${readFailure(error)}`);
   }
   return { file, waivers: parseWaivers(json, registry, { file, today }) };
 }
@@ -155,14 +173,30 @@ export function coversSource(waiver, finding) {
 }
 
 /**
- * The render runner's screen selector: the exact `--routes` entry, or the
- * exact `--menu` label in menu mode. An entry with both keys matches in
+ * The name a waiver's screen has in a run. A route entry holds the route as
+ * it was given or the label a run printed: its own value is the name when it
+ * is a label of the run, its label otherwise. A menu name stands as it is.
+ *
+ * @param {Waiver} waiver
+ * @param {'route' | 'menu'} mode
+ * @param {...Set<string> | undefined} screens the run's screens, the ones that decide first
+ * @returns {string | undefined}
+ */
+function screenName(waiver, mode, ...screens) {
+  const names = mode === 'menu' ? [waiver.screen.menu] : [waiver.screen.route, waiver.label];
+  return names.find((name) => screens[0]?.has(name)) ?? names.find((name) => screens[1]?.has(name)) ?? names.at(-1);
+}
+
+/**
+ * The render runner's screen selector: a `--routes` entry by its label, or
+ * the exact `--menu` name in menu mode. An entry with both keys matches in
  * either mode.
  *
  * @param {'route' | 'menu'} mode
  */
 export function coversRendered(mode) {
-  return (waiver, state) => waiver.screen[mode] !== undefined && waiver.screen[mode] === state.route;
+  return (waiver, state) =>
+    waiver.screen[mode] !== undefined && screenName(waiver, mode, new Set([state.route])) === state.route;
 }
 
 /**
@@ -173,8 +207,8 @@ export function coversRendered(mode) {
  *
  * @param {Waiver} waiver
  * @param {{mode: 'source' | 'route' | 'menu', exercised: Set<string>, requested?: Set<string>}} run
- *   `exercised`: the files read, or the routes or menu labels with a measured
- *   state; `requested`: the routes or menu labels the run was asked to sweep
+ *   `exercised`: the files read, or the labels of the routes or menu entries
+ *   with a measured state; `requested`: the labels the run was asked to sweep
  */
 export function unexercised(waiver, { mode, exercised, requested }) {
   const value = waiver.screen[mode];
@@ -189,9 +223,10 @@ export function unexercised(waiver, { mode, exercised, requested }) {
       ? undefined
       : `needs a file matching ${value} under --src; none of the files read matches`;
   }
-  if (exercised.has(value)) return undefined;
-  if (requested?.has(value)) return `needs a measured state of ${value}; each one had an environment failure`;
-  return `needs ${mode === 'menu' ? '--menu' : '--routes'} ${value}`;
+  const name = screenName(waiver, mode, exercised, requested);
+  if (exercised.has(name)) return undefined;
+  if (requested?.has(name)) return `needs a measured state of ${name}; each one had an environment failure`;
+  return `needs ${mode === 'menu' ? '--menu' : '--routes'} ${name}`;
 }
 
 /**
@@ -212,17 +247,24 @@ export function unexercised(waiver, { mode, exercised, requested }) {
  * @param {{mode: 'source' | 'route' | 'menu', gates: Iterable<string>,
  *   exercised: Iterable<string>, requested?: Iterable<string>}} runner
  *   the screen key this run matches, every gate the runner can report (from
- *   its rules data), and the screens the run exercised and was asked for
- *   (see unexercised)
+ *   its rules data), and the labels of the screens the run exercised and was
+ *   asked for (see unexercised)
  */
 export function waiverReport(loaded, { mode, gates, exercised, requested }) {
   if (!loaded.file) return undefined;
   const reported = new Set(gates);
-  const run = { mode, exercised: new Set(exercised), ...(requested ? { requested: new Set(requested) } : {}) };
+  const run = {
+    mode,
+    exercised: new Set(exercised),
+    ...(requested ? { requested: new Set(requested) } : {}),
+  };
+  // A route is named by its label, as the states are; the rest stays as the
+  // file gives it.
+  const labels = mode === 'route' ? [run.exercised, run.requested] : [];
   const describe = (w) => ({
     index: w.index,
     gate: w.gate,
-    screen: w.screen,
+    screen: { ...w.screen, ...(w.label === undefined ? {} : { route: screenName(w, 'route', ...labels) }) },
     reason: w.reason,
     ...(w.until ? { until: w.until, expired: w.expired } : {}),
   });

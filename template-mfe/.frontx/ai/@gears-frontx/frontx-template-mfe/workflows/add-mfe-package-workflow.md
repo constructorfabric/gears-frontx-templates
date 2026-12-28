@@ -54,8 +54,11 @@ each step names the concrete command or file template-mfe ships.
      generation: follow them. If none is
      installed, state in the plan that the screen is generated without a
      design contract.
-   - Update `src/screens/home/i18n/*.json` (or rename the directory) with real copy
-     for every locale the template ships.
+   - Update `src/screens/home/i18n/en.json` (or rename the directory) with real
+     copy. A new screen has `en.json` only: another language is added only when
+     the person asks for it, as `src/screens/<screen>/i18n/<code>.json` with the
+     same keys as `en.json`, and a language without a file shows English, left
+     to right.
    - Keep `src/lifecycle.tsx` extending `ThemeAwareReactLifecycle`; keep `init.ts`'s
      plugin chain (`effects()`, `queryCacheShared()`, `mock()`) unless the new MFE has
      a documented reason to diverge.
@@ -124,7 +127,8 @@ each step names the concrete command or file template-mfe ships.
      (`--routes "/?screen=<slug>"`, the route without its leading slash: for
      the slug `files` with the route `/files` the address is `/?screen=files`,
      never `/?screen=/files`), never by the bare route value, which
-     leaves the content area empty and reads as clean, and review the screenshots it
+     leaves the content area empty and is reported as an environment failure
+     (exit 2), and review the screenshots it
      produces: the same closing pass `add-mfe-packages-parallel.md` requires. When no such bundle is installed, complete a manual visual
      review instead — look at the rendered screen at its target widths and
      themes and check layout alignment, overflow, and each visual state —

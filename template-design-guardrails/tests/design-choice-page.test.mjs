@@ -2473,17 +2473,19 @@ describe('the checks of the target, the record against its page, and the transfo
     expect(check.checkTarget(path.join(linkedPage, 'r1/proposal.html'))).toEqual([`proposal.html: [record] the path to it passes through a symbolic link (${ends(linkedPage)}), which the check does not follow; give its real path`]);
   });
 
-  it('refuses none for Route, Regions, Blocks and States to build once selected, and keeps it for Kit gaps', () => {
-    // r2 with its selected record (CHOICE.selected.md) checks clean; then the four fields say none.
+  it('refuses none for Route, Regions and Blocks once selected, keeps it for Kit gaps, and names the States section on a none for States to build', () => {
+    // r2 with its selected record (CHOICE.selected.md) checks clean; then the fields say none.
     const dir = copyOf('team-tasks/r2');
     const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
     writeFileSync(path.join(dir, 'CHOICE.md'), selected);
     expect(check.checkTarget(dir)).toEqual([]);
     let text = selected;
-    for (const label of ['Route', 'Regions', 'Blocks', 'States to build']) text = text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: none`);
+    for (const label of ['Route', 'Regions', 'Blocks']) text = text.replace(new RegExp(`^- ${label}: .*$`, 'm'), `- ${label}: none`);
     expect(text).toContain('- Kit gaps: none');
     writeFileSync(path.join(dir, 'CHOICE.md'), text);
-    expect(check.checkTarget(dir)).toEqual(['Route', 'Regions', 'Blocks', 'States to build'].map((label) => `CHOICE.md: [choice] "${label}" cannot be "none" once selected: the build of the chosen page needs it`));
+    expect(check.checkTarget(dir)).toEqual(['Route', 'Regions', 'Blocks'].map((label) => `CHOICE.md: [choice] "${label}" cannot be "none" once selected: the build of the chosen page needs it`));
+    writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', 'none'));
+    expect(check.checkTarget(dir)).toEqual(['CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)']);
   });
 
   it('refuses a transform whose arguments are not its count of numbers, and takes valid ones', () => {
@@ -2540,7 +2542,7 @@ describe('the checks of the target, the record against its page, and the transfo
     for (const [label, value, want] of [
       ['Selected on', 'soon', `"Selected on" must be a date, YYYY-MM-DD, ${when}`],
       ['Route', 'none', `"Route" cannot be "none" ${when}: the build of the chosen page needs it`],
-      ['States to build', 'none', `"States to build" cannot be "none" ${when}: the build of the chosen page needs it`],
+      ['States to build', 'none', `"States to build" is "none" ${when}, but the page has a States section; list every state it draws (a state the data cannot produce stays out)`],
       ["Person's words", 'ok', `"Person's words" must be the person's reply quoted word for word, in double quotes, ${when}`],
       ['Chosen', 'none yet', `"Chosen" must be filled ${when}`],
       ['Chosen', 'z', 'Chosen "z" is not one of design'],
@@ -2601,7 +2603,7 @@ describe('the checks of the target, the record against its page, and the transfo
       [selected, 'Regions', 'none', '"Regions" cannot be "none" once selected: the build of the chosen page needs it'],
       [selected, 'Blocks', 'none', '"Blocks" cannot be "none" once selected: the build of the chosen page needs it'],
       [selected, 'Navigation place', 'none', null],
-      [selected, 'Data fields', 'none', null],
+      [selected, 'Data fields', 'none', '"Data fields" is "none" once selected, but the page has a Data section; name every field it lists'],
       [feedback, "Person's words", 'none yet', `"Person's words" must be the person's reply quoted word for word, in double quotes, in a revision replaced after feedback`],
       [feedback, 'Chosen', 'design', null],
       [feedback, 'Answers', '1 answered', null],
@@ -2612,6 +2614,98 @@ describe('the checks of the target, the record against its page, and the transfo
       writeFileSync(file, text);
       expect(check.checkTarget(path.join(page, 'r2')), `${label}: ${value}`).toEqual(want ? [`CHOICE.md: [choice] ${want}`] : []);
     }
+  });
+
+  // States to build and Data fields say where their content comes from: the page's States and Data sections. A
+  // selected record is held against the page; a record not selected yet keeps its rules (references/record.md,
+  // "Record the answer").
+  describe('the States to build and Data fields of a selected record against the page', () => {
+    const selected = readText(path.join(proposals, 'team-tasks/CHOICE.selected.md'));
+    const NONE_REASON = 'none: the page has no loading, empty or error state';
+    /** A copy of the r2 revision folder whose page has lost the section of the given id, its cue entry with it. */
+    const withoutSection = (id) => {
+      const dir = copyOf('team-tasks/r2');
+      const file = path.join(dir, 'proposal.html');
+      writeFileSync(file, readText(file)
+        .replace(new RegExp(`\\n<section class="sec" id="${id}">[\\s\\S]*?\\n</section>`), '')
+        .replace(`<li><a href="#${id}">`, '<li data-gone>'));
+      return dir;
+    };
+    const recordFindings = (dir) => check.checkTarget(dir).filter((l) => l.includes('States to build') || l.includes('Data fields'));
+
+    it('holds a filled States to build against the page: with no States section on it the list comes from nowhere', () => {
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), selected);
+      expect(recordFindings(dir)).toEqual([]);
+      const gone = withoutSection('states');
+      writeFileSync(path.join(gone, 'CHOICE.md'), selected);
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "States to build" lists states, but the page has no States section they could come from; add the section to the page or correct the field']);
+    });
+
+    it('asks for the reason on a bare none, and takes "none: <reason>" when the page has no States section', () => {
+      const gone = withoutSection('states');
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'States to build', 'none'));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "States to build" is "none"; when the page has no States section write "none: <reason>", why it has none']);
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'States to build', NONE_REASON));
+      expect(recordFindings(gone)).toEqual([]);
+    });
+
+    it('holds "none", with or without a reason, against a page that has a States section', () => {
+      const dir = copyOf('team-tasks/r2');
+      const finding = 'CHOICE.md: [choice] "States to build" is "none" once selected, but the page has a States section; list every state it draws (a state the data cannot produce stays out)';
+      for (const value of ['none', NONE_REASON]) {
+        writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', value));
+        expect(recordFindings(dir), value).toEqual([finding]);
+      }
+    });
+
+    it('holds "none: <reason>" against no page at all too: a chosen page needs its states, reason or not', () => {
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'States to build', NONE_REASON));
+      rmSync(path.join(dir, 'proposal.html'));
+      expect(recordFindings(dir)).toEqual(['CHOICE.md: [choice] "States to build" cannot be "none" once selected: the build of the chosen page needs it']);
+    });
+
+    it('holds Data fields against the page the same way: no Data section, no fields the list could come from', () => {
+      const gone = withoutSection('data');
+      writeFileSync(path.join(gone, 'CHOICE.md'), selected);
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', 'none'));
+      expect(recordFindings(gone)).toEqual([]);
+    });
+
+    // An answer that only starts with "none" names fields ("None of these exist today: title, owner; ..."), so it is
+    // a filled list, never "none": held against the page both ways, and "none: <reason>" stays the none it is.
+    it('holds a Data fields answer that only starts with none as the fields it names, not as none', () => {
+      const value = 'None of these exist today: title, owner; needs a new data request, to be agreed';
+      const dir = copyOf('team-tasks/r2');
+      writeFileSync(path.join(dir, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(dir)).toEqual([]);
+      const gone = withoutSection('data');
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', 'none: the page shows no data'));
+      expect(recordFindings(gone)).toEqual([]);
+    });
+
+    // A none is the word at the start that no other word follows: the text ends, or white space and then punctuation.
+    // "None of these exist today: ..." stays the filled list it names.
+    it('takes a none answer with punctuation as none', () => {
+      const gone = withoutSection('data');
+      for (const value of ['None.', 'none (static page)', 'none - static page']) {
+        writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+        expect(recordFindings(gone), value).toEqual([]);
+      }
+      const value = 'None of these exist today: title, owner';
+      writeFileSync(path.join(gone, 'CHOICE.md'), setField(selected, 'Data fields', value));
+      expect(recordFindings(gone)).toEqual(['CHOICE.md: [choice] "Data fields" lists fields, but the page has no Data section they could come from; add the section to the page or correct the field']);
+    });
+
+    it('keeps the rules of a record not selected yet: the awaiting record is clean without both sections', () => {
+      const gone = withoutSection('states');
+      writeFileSync(path.join(gone, 'proposal.html'), readText(path.join(gone, 'proposal.html')).replace(new RegExp(`\\n<section class="sec" id="data">[\\s\\S]*?\\n</section>`), '').replace('<li><a href="#data">', '<li data-gone>'));
+      expect(recordFindings(gone)).toEqual([]);
+    });
   });
 
   it('names a revision before this one that is not replaced, except while it is still selected and this one awaits selection', () => {

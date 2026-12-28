@@ -61,10 +61,12 @@ export const HelloWorldScreen: React.FC<HelloWorldScreenProps> = ({ bridge }) =>
   const containerRef = useRef<HTMLDivElement>(null);
   const theme = useSharedProperty(FRONTX_SHARED_PROPERTY_THEME, { bridge, fallback: 'default' });
   const language = useSharedProperty(FRONTX_SHARED_PROPERTY_LANGUAGE, { bridge, fallback: 'en' });
-  useHostDirection(containerRef, language);
 
   // Load translations using the shared hook
-  const { t, loading } = useScreenTranslations(languageModules, bridge);
+  const { t, loading, language: languageOnScreen } = useScreenTranslations(languageModules, bridge);
+  // The direction follows the language of the dictionary on screen, which the
+  // translations hook reports, not the language the host asked for.
+  useHostDirection(containerRef, languageOnScreen);
 
   // Navigate to Theme Screen. Dispatch is acceptance-only: it returns void
   // and never throws, so there is nothing to await or catch here.

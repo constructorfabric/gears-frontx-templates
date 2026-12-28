@@ -22,6 +22,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { SettingsScreen } from './SettingsScreen';
 
 /*
+ * The English dictionary is paid here, at import time, so the first load of
+ * the test below resolves it from the module cache. Left cold, the hook's
+ * dynamic import through the screen's glob waits on a first Vite transform
+ * of the file, which under a full suite's load can spend the whole one
+ * second the first waitFor holds, and the case fails on a dictionary that
+ * was only slow to arrive, not missing.
+ */
+await import('./i18n/en.json');
+
+/*
  * The German module is held in flight on purpose. A warm module cache can
  * settle the import inside the act flush, and the hold assertions would then
  * run after the switch has finished, testing nothing. Everything else stays
