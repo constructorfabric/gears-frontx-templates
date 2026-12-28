@@ -1613,6 +1613,35 @@ describe('variables from the host', () => {
     expect(values(view.container)).toEqual(at(7));
   }, 15_000);
 
+  it('draws every widget of a dashboard closed while its widgets mount and opened again at once, and shows no failure on the way', async () => {
+    const lines = (['error', 'warn'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
+    let mounts = 0;
+    const slow = (): MfeEntryLifecycle => {
+      const entry = valueEntry();
+      return { mount: (container, bridge) => ((mounts += 1), settle().then(() => entry.mount(container, bridge))), unmount: (container) => entry.unmount(container) };
+    };
+    const root = new DashboardRoot({ host: countingHost(fileOf()).host, entries: { ...entries, [METRIC]: slow }, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFailure = vi.fn();
+    const shown = <Dashboard root={root} dashboardId={VARIABLES_ID} theme="light" language="en" variables={{ period: '30d' }} onFailure={onFailure} />;
+    const closed = render(shown);
+    await waitFor(() => expect(mounts).toBe(4), { timeout: 5000, interval: 5 });
+    closed.unmount();
+    const { container } = render(shown);
+    let failed = false;
+    const watch = new MutationObserver(() => void (failed ||= container.textContent!.includes(CANNOT)));
+    watch.observe(container, { childList: true, subtree: true, characterData: true });
+    await waitFor(() => expect(values(container)).toEqual(at(30)), { timeout: 5000 });
+    // Longer than an unmount of the closed dashboard would take to follow its mount.
+    await settle(400);
+    watch.disconnect();
+    expect(values(container)).toEqual(at(30));
+    expect(mounts).toBe(4);
+    expect(failed).toBe(false);
+    expect(onFailure).not.toHaveBeenCalled();
+    for (const line of lines) expect(line).not.toHaveBeenCalled();
+  }, 15_000);
+
   /** A metric entry whose render_widget handler rejects after `ms`, and reports each call. */
   const refusingAfter = (ms: number, onCall: () => void = () => undefined): MfeEntryLifecycle => ({
     mount(container, bridge) {
@@ -4719,7 +4748,7 @@ describe('pick_mark from a widget extension', () => {
 });
 
 // The chart bundles of this release on a root of the previous one: that root's widgets domain declares only
-// mount_ext and unmount_ext and handles no pick_mark. The FrontX 0.9.0 runtime checks an entry's domainActions
+// mount_ext and unmount_ext and handles no pick_mark. The FrontX 0.9.2 runtime checks an entry's domainActions
 // against the domain's actions when the extension registers, so a chart entry that declared pick_mark there would
 // fail every cell of its type. The tests run the real registry, the real widget entries and the catalog bundles'
 // own mfe.json entries.
