@@ -139,13 +139,14 @@ async function activateMenu(session, label) {
       if (target.matches(':disabled')) return 'disabled';
       target.click();
       const testId = el.getAttribute('data-testid') ?? '';
-      return testId.startsWith('menu-item-') ? testId.slice('menu-item-'.length) : '';
+      return testId.startsWith('menu-item-') ? testId : '';
     })()`,
   );
-  if (click.error !== undefined || click.value === 'not-found' || click.value === 'disabled') {
-    return { error: `menu item "${label}" could not be clicked: ${click.error ?? click.value}` };
-  }
-  return { extensionId: click.value === '' ? null : String(click.value) };
+  // The test id comes back whole, so no item's id reads as a reason.
+  const answer = String(click.value);
+  if (click.error === undefined && answer.startsWith('menu-item-')) return { extensionId: answer.slice('menu-item-'.length) };
+  if (click.error === undefined && answer === '') return { extensionId: null };
+  return { error: `menu item "${label}" could not be clicked: ${click.error ?? answer}` };
 }
 
 /**

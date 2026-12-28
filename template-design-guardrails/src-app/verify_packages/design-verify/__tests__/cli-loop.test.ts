@@ -944,6 +944,20 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.sweeps).toEqual([]);
   });
 
+  // The id is the item's own, whatever it says.
+  it.each(['disabled', 'not-found'])('clicks a menu item whose id is %s', async (id) => {
+    const item = clickEl('button', { text: 'Orders', testId: `menu-item-${id}` });
+    const { code, calls } = await run(
+      ['--menu', 'Orders', '--widths', '1440'],
+      () => ({ mounted: id }),
+      null,
+      clickPageOf(item),
+    );
+    expect(item.clicked).toBe(true);
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
+  });
+
   // A label that only an element outside the shell's menu carries clicked
   // that element, and whatever the page already shows is not the screen the
   // label stands for: a failure, not a measurement of the open screen.
@@ -1508,7 +1522,7 @@ describe('cli main: the state loop over a scripted page', () => {
 
   it('fails a state whose theme changes while it is swept', async () => {
     const { code, states } = await run(['--routes', '/?screen=orders', '--widths', '1440'], (_load, _width, at) => ({
-      mounted: 'orders', ...(at.themeReads > 1 ? { theme: 'dark' } : {}),
+      mounted: 'orders', ...(at.sweeps > 0 ? { theme: 'dark' } : {}),
     }));
     expect(code).toBe(2);
     expect(states[0].environmentError).toContain('theme not applied: requested "light", the page shows data-theme-id="dark"');
