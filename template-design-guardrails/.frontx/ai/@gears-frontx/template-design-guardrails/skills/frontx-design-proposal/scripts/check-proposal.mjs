@@ -3099,7 +3099,7 @@ export function checkChoice(text, { options = [], pageId, revision, parts = null
     // page (parts.states) and holds the field against it; it cannot prove the list complete, the person who reviews
     // the page does. Without the page the field is only held to the filled-and-never-"none" form.
     const statesFinding = (value, when) => {
-      const none = /^none\b/i.test(value);
+      const none = isNoneAnswer(value);
       if (parts?.states === true) {
         if (none) add(`"States to build" is "none" ${when}, but the page has a States section; list every state it draws (a state the data cannot produce stays out)`, 'States to build');
       } else if (parts?.states === false) {
