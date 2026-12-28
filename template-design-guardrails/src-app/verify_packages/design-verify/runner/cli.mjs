@@ -782,7 +782,10 @@ export async function main(argv = process.argv.slice(2)) {
       // the item only once the click answered (`clicked`, read by the catch).
       const reusesPage = pageKey === currentKey;
       let clicked = reusesPage;
-      let request = menuMode ? menuRequest(null, route) : { ...screenRequest(route), route: label };
+      const address = menuMode ? config.url : joinUrl(config.url, route);
+      let request = menuMode
+        ? menuRequest(null, route)
+        : { ...screenRequest(route), route: label, path: new URL(address).pathname };
       if (reusesPage) request = pageRequest;
       // The state's console window starts before its own page load, so lines
       // printed while the page loads are in it. A width that reuses the
@@ -803,7 +806,6 @@ export async function main(argv = process.argv.slice(2)) {
         if (!reusesPage) {
           // A new page load: the waits start over on what the shell has shown.
           pageShell = { containerSeen: false, noShell: false, shellSeen: false };
-          const address = menuMode ? config.url : joinUrl(config.url, route);
           await loadAddress(session, address);
           // The app restores its theme from localStorage at boot, so store it on
           // the app's origin and load the requested address again for it to take

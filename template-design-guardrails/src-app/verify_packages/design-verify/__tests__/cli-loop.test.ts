@@ -30,6 +30,8 @@ type Page = {
   dieExpression?: string;
   /** What the page answers when the applied theme cannot be read. */
   themeReadError?: string;
+  /** The path the page went on to by itself, in place of the one it was opened at. */
+  pathname?: string;
   /** The applied theme the page names in place of the stored one. */
   theme?: string;
   /** The 0-based count of the data-theme-id read the page refuses like any command. */
@@ -394,7 +396,7 @@ describe('cli main: the state loop over a scripted page', () => {
         if (expression.includes('data-mfe-screen-container')) {
           calls.reads += 1;
           if (calls.firstReadAt === 0) calls.firstReadAt = Date.now();
-          return { container: true, failed: null, search, anyShadowRoot: true, ...page };
+          return { container: true, failed: null, search, pathname: new URL(url).pathname, anyShadowRoot: true, ...page };
         }
         if (expression.includes("'li,button,a'")) {
           if (clickPage) return vm.runInNewContext(expression, clickPage);
@@ -691,6 +693,49 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.firstReadAt > 0).toBe(true);
     expect(calls.sweepAt - calls.firstReadAt).toBeGreaterThanOrEqual(1000);
     expect(states[0].environmentError).toBeUndefined();
+  });
+
+  // A page without the shell says which page it is by its path alone.
+  const bare = { container: false, mounted: null };
+  const short = ['--widths', '1440', '--sweep-timeout-ms', '1200'];
+
+  it('fails a page without the shell that went on to another path', async () => {
+    const { code, calls, states } = await run(['--routes', '/settings', ...short], () => ({ ...bare, pathname: '/sign-in' }));
+    expect(code).toBe(2);
+    expect(calls.sweeps).toEqual([]);
+    expect(states[0].environmentError).toBe(
+      'the page opened "/sign-in", not "/settings": name the path that opens in --routes if that page is the one to measure',
+    );
+  });
+
+  it('fails a page without the shell that goes on to another path while it is swept', async () => {
+    const { code, states } = await run(['--routes', '/settings', ...short], (_load, _width, at) => ({
+      ...bare, ...(at.sweeps > 0 ? { pathname: '/sign-in' } : {}),
+    }));
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toContain('the page opened "/sign-in", not "/settings"');
+  });
+
+  it('names no login a path holds in that failure', async () => {
+    const { states } = await run(['--routes', '/settings', ...short], () => ({ ...bare, pathname: '/go//user:MADEUP@h/x' }));
+    expect(states[0].environmentError).toContain('the page opened "/go//h/x"');
+  });
+
+  it.each([
+    ['the root that goes on to a page', '/', '/home', undefined],
+    ['a slash at the end that the page drops', '/settings/', '/settings', undefined],
+    ['a slash at the end that the page adds', '/settings', '/settings/', undefined],
+    ['the root under a base path', '/', '/app/home', 'http://app.test/app'],
+    ['a route under a base path', '/settings', '/app/settings', 'http://app.test/app'],
+    ['a percent-encoded path', '/caf%c3%a9 bar', '/caf%C3%A9%20bar', undefined],
+    ['an encoded character the page writes plain', '/%7Eme', '/~me', undefined],
+    ['a path with a broken escape', '/100%', '/100%', undefined],
+    ['a query the page drops', '/settings?tab=1#top', '/settings', undefined],
+  ])('measures a page without the shell: %s', async (_what, route, pathname, base) => {
+    const { code, calls, states } = await run(['--routes', route, ...short], () => ({ ...bare, pathname }), null, undefined, ...(base ? [base] : []));
+    expect(states[0].environmentError).toBeUndefined();
+    expect(code).toBe(0);
+    expect(calls.sweeps).toEqual([1440]);
   });
 
   // The shell's boot fallback overlay covers the whole page: the app did not
