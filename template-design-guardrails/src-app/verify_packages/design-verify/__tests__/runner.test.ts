@@ -1170,7 +1170,7 @@ describe('config', () => {
 
   it('refuses a full address in --routes, which would be opened as a path under --url', () => {
     const message = '--routes takes paths under --url, not full addresses: put the address into --url';
-    for (const value of ['http://h/x', 'HTTPS://u:MADEUP@h/x', '/,http:/h/x', 'ht\ttps://h/x']) {
+    for (const value of ['http://h/x', 'HTTPS://u:MADEUP@h/x', '/,http:/h/x', 'ht\ttps://h/x', 'http://h:99999/x']) {
       expect(parseArgs(['--routes', value]).errors, value).toEqual([message]);
     }
     for (const value of ['/x?next=http://h/', '//h/x', 'https']) {
