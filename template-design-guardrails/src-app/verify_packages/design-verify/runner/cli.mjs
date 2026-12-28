@@ -65,9 +65,15 @@ const CHROME_LAUNCH_TIMEOUT_MS = 20_000;
 const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const VERIFY_PKG_FAILURE = /\[verify-packages\].*(none installed|failed to load)/;
 
-/** @param {string} base @param {string} route */
+/**
+ * The base as `new URL()` writes it: a space or a `\` at the end of its text
+ * would open another page.
+ *
+ * @param {string} base
+ * @param {string} route
+ */
 function joinUrl(base, route) {
-  return `${base.replace(/\/$/, '')}/${route.replace(/^\//, '')}`;
+  return `${new URL(base).href.replace(/\/$/, '')}/${route.replace(/^\//, '')}`;
 }
 
 /**

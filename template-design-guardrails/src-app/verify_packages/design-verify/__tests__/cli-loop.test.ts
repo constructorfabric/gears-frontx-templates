@@ -1665,6 +1665,28 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.navigations).toEqual([]);
   });
 
+  // `new URL()` drops white space at the end, tabs and line breaks, and reads
+  // a `\` as a `/`: the page opened is the route under the address it reads.
+  it.each([
+    ['http://app/base'],
+    ['http://app/base/'],
+    ['http://app/base '],
+    ['http://app/ba\nse/\t'],
+    ['http://app/base\\'],
+  ])('opens the route under --url %j', async (url) => {
+    const { code, calls } = await run(
+      ['--routes', '/about', '--widths', '1440'],
+      () => ({ container: false, mounted: null }),
+      'menu-item-orders',
+      undefined,
+      url,
+    );
+    expect(code).toBe(0);
+    expect(calls.navigations.filter((to) => to !== 'about:blank').map((to) => new URL(to).href)).toEqual(
+      Array(2).fill('http://app/base/about'),
+    );
+  });
+
   // What looks like a login in a route is a path to `new URL()`; the label cuts
   // it, so the error of a navigation that failed shows the address cut too.
   const quoted = (shown: string) => `cannot open ${shown} or ${shown} now`;
