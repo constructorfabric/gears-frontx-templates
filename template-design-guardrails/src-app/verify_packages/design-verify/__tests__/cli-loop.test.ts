@@ -1532,6 +1532,27 @@ describe('cli main: the state loop over a scripted page', () => {
     },
   );
 
+  // The route is written behind the text of --url, so behind a query or a
+  // fragment the browser opens another page, and a project without the shell
+  // has nothing on it that tells: the run would report the route as clean.
+  it.each([
+    ['http://app/?tenant=a', []],
+    ['http://app/app?x=1', ['--routes', '/about']],
+    ['http://app/app#x', ['--routes', '/about']],
+  ])('measures no page for --url %s with a route', async (url, routes) => {
+    const { code, calls, logged } = await run(
+      [...routes, '--widths', '1440'],
+      () => ({ container: false, mounted: null }),
+      'menu-item-orders',
+      undefined,
+      url,
+    );
+    expect(code).toBe(2);
+    expect(logged).toContain('--url with a "?" or "#" cannot be joined with a route');
+    expect(logged).not.toContain('tenant');
+    expect(calls.navigations).toEqual([]);
+  });
+
   // What looks like a login in a route is a path to `new URL()`; the label cuts
   // it, so the error of a navigation that failed shows the address cut too.
   const quoted = (shown: string) => `cannot open ${shown} or ${shown} now`;

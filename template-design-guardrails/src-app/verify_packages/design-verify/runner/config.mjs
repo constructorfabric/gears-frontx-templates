@@ -194,6 +194,15 @@ export function parseArgs(argv) {
   // person never asked for, clean: refused like an empty --routes. A run
   // without the flag still walks --routes.
   if (menuGiven && config.menus.length === 0) errors.push('--menu resolved to an empty list');
+  // joinUrl writes the route behind the text of --url, so behind a query or a
+  // fragment it would open another page than the one it reports. Asked of the
+  // text: `new URL()` reads a bare `?` or `#` as none.
+  if (!menuGiven && /[?#]/.test(config.url)) {
+    errors.push(
+      '--url with a "?" or "#" cannot be joined with a route: put that part into --routes, ' +
+        'like "/?token=<value>&screen=<name>"; --menu opens --url as given',
+    );
+  }
   return { config, errors };
 }
 
@@ -202,7 +211,9 @@ width x theme matrix in headless Chrome and emit findings.json.
 
 Usage: node runner/cli.mjs [flags]
 
-  --url <base>              App base URL (default ${DEFAULTS.url})
+  --url <base>              App base URL (default ${DEFAULTS.url}). Without
+                            --menu it holds no "?" or "#": they go into
+                            --routes
   --routes "/?screen=login,/?screen=tasks"
                             Screens to verify by URL navigation, as composed
                             addresses: "/?screen=<name>" names a screen, with

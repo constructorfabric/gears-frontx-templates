@@ -409,10 +409,10 @@ describe('cli main: inputs checked before any browser work', () => {
     const url = `${form}127.0.0.1:8900/?token=KEY`;
     const shown = 'http://127.0.0.1:8900/[cut]';
     const refusal = `Request cannot be constructed from a URL that includes credentials: ${shown}`;
-    const attached = await runCli({}, ['--url', url, '--server-timeout-ms', '0']);
+    const attached = await runCli({}, ['--url', url, '--menu', 'Orders', '--server-timeout-ms', '0']);
     expect(attached.logged).toContain(`waiting for ${shown} (max 0ms)`);
     expect(String(attached.thrown)).toBe(`Error: app URL never became reachable within 0ms: ${shown} (${refusal})`);
-    const started = await runCli({}, ['--url', url, '--server-timeout-ms', '0', '--start-server', 'sleep 5']);
+    const started = await runCli({}, ['--url', url, '--menu', 'Orders', '--server-timeout-ms', '0', '--start-server', 'sleep 5']);
     expect(started.code).toBe(2);
     expect(started.errors).toContain(`app URL never became reachable within 0ms: ${shown} (${refusal})`);
     expectNoSecret([attached.logged, attached.errors, String(attached.thrown), started.logged, started.errors].join('\n'));
@@ -421,7 +421,7 @@ describe('cli main: inputs checked before any browser work', () => {
   it.each(LOGIN_FORMS)('prints no login or query of --url %s that already answers', async (form) => {
     const result = await withFetch(
       async () => ({}),
-      () => runCli({}, ['--url', `${form}127.0.0.1:8900/?token=KEY`, '--start-server', 'exit 0']),
+      () => runCli({}, ['--url', `${form}127.0.0.1:8900/?token=KEY`, '--menu', 'Orders', '--start-server', 'exit 0']),
     );
     expect(result.code).toBe(2);
     expect(result.errors).toContain('design-verify: http://127.0.0.1:8900/[cut] already answers');
@@ -1144,6 +1144,36 @@ describe('config', () => {
       expect(config.menus, value).toEqual([]);
     }
     expect(parseArgs([]).errors).toEqual([]);
+  });
+
+  // The remedy the message names is one that reads its screen name.
+  it('refuses a --url with a query or a fragment unless --menu is given', () => {
+    const message =
+      '--url with a "?" or "#" cannot be joined with a route: put that part into --routes, ' +
+      'like "/?token=<value>&screen=<name>"; --menu opens --url as given';
+    for (const value of ['http://h/?token=x', 'http://h/#/orders', 'http://h/?', 'http://h/#']) {
+      const { errors } = parseArgs(['--url', value]);
+      expect(errors, value).toEqual([message]);
+    }
+    for (const args of [
+      ['--url', 'http://h/?token=x', '--menu', 'Orders'],
+      ['--menu', 'Orders', '--url', 'http://h/?token=x'],
+    ]) {
+      expect(parseArgs(args).errors, String(args)).toEqual([]);
+    }
+    expect(parseArgs(['--url', DEFAULTS.url]).errors).toEqual([]);
+    // An empty --menu keeps its own error alone.
+    expect(parseArgs(['--menu', '', '--url', 'http://h/?token=x']).errors).toEqual([
+      '--menu resolved to an empty list',
+    ]);
+    // The remedy reads its screen name.
+    expect(screenRequest('/?token=x&screen=orders')).toEqual({
+      mode: 'route',
+      route: '/?token=x&screen=orders',
+      screen: 'orders',
+      isRoot: true,
+    });
+    expect(USAGE).toMatch(/--url <base>.*Without\s+--menu it holds no "\?" or "#"/s);
   });
 
   // The person's word that this project's pages have no screen container on
