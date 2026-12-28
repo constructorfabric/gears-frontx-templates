@@ -388,8 +388,8 @@ export class I18nRegistryImpl implements II18nRegistry {
    * notifies nothing for the change; a dictionary the load brings in still
    * notifies through `register`. The text changes when the dictionary has
    * loaded: until then `t` keeps answering with the words the namespace was
-   * showing. A load that never settles, with no failure after it, keeps those
-   * words, since nothing tells it from a slow one.
+   * showing. A load that never settles keeps those words until the language
+   * changes again: nothing tells it from a slow one.
    */
   async setLanguage(language: Language): Promise<void> {
     const changed = this.currentLanguage !== language;
