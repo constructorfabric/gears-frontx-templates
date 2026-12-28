@@ -209,9 +209,9 @@ export function parseArgs(argv) {
   // person never asked for, clean: refused like an empty --routes. A run
   // without the flag still walks --routes.
   if (menuGiven && config.menus.length === 0) errors.push('--menu resolved to an empty list');
-  // joinUrl writes the route behind the text of --url, so behind a query or a
-  // fragment it would open another page than the one it reports. Asked of the
-  // text: `new URL()` reads a bare `?` or `#` as none.
+  // joinUrl writes the route behind --url, so behind a query or a fragment it
+  // would open another page than the one it reports. Asked of the text:
+  // `new URL()` reads a bare `?` or `#` as none.
   if (!menuGiven && /[?#]/.test(config.url)) {
     errors.push(
       '--url with a "?" or "#" cannot be joined with a route: put that part into --routes, ' +
