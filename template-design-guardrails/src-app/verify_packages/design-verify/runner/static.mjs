@@ -765,13 +765,12 @@ function closedComment(text, start, end) {
 }
 
 /**
- * Whether the string token from start to end is closed by its final quote: an
- * odd run of backslashes right before it escapes the quote, so the string the
- * tokenizer read to the end of the text stays unclosed.
+ * Whether the string token from start to end is closed by its final quote: not
+ * by its own opening one, nor by one an odd run of backslashes escapes.
  */
 function closedString(text, start, end) {
   const quote = text.charCodeAt(start);
-  if (text.charCodeAt(end - 1) !== quote) return false;
+  if (end - start < 2 || text.charCodeAt(end - 1) !== quote) return false;
   let slashes = 0;
   for (let i = end - 2; i >= start && text.charCodeAt(i) === 0x5c /* \ */; i -= 1) slashes += 1;
   return slashes % 2 === 0;
