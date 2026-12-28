@@ -30,6 +30,8 @@ type Page = {
   dieExpression?: string;
   /** What the page answers when the applied theme cannot be read. */
   themeReadError?: string;
+  /** The applied theme the page names in place of the stored one. */
+  theme?: string;
   /** The 0-based count of the data-theme-id read the page refuses like any command. */
   refuseThemeReadAt?: number;
   /** The 0-based count of the setWidth command the browser refuses. */
@@ -396,7 +398,7 @@ describe('cli main: the state loop over a scripted page', () => {
         }
         if (expression.includes("'li,button,a'")) {
           if (clickPage) return vm.runInNewContext(expression, clickPage);
-          const item = { textContent: 'Orders', querySelector: () => null, click() {}, getAttribute: () => testId };
+          const item = { textContent: 'Orders', querySelector: () => null, matches: () => false, click() {}, getAttribute: () => testId };
           return vm.runInNewContext(expression, { document: { querySelectorAll: () => (testId === null ? [] : [item]) } });
         }
         if (expression.includes('data-design-md-probe')) {
@@ -412,7 +414,7 @@ describe('cli main: the state loop over a scripted page', () => {
           return undefined;
         }
         if (expression.includes('data-theme-id')) {
-          return { id: loadedAfterSeed ? seeded : null, attribute: null, stored: null };
+          return { id: page.theme ?? (loadedAfterSeed ? seeded : null), attribute: null, stored: null };
         }
         return undefined;
       }
@@ -835,6 +837,7 @@ describe('cli main: the state loop over a scripted page', () => {
     clicked: boolean;
     textContent: string;
     click(): void;
+    matches(selector: string): boolean;
     getAttribute(name: string): string | null;
     querySelector(selector: string): ClickNode | null;
     closest(selector: string): ClickNode | null;
@@ -842,7 +845,7 @@ describe('cli main: the state loop over a scripted page', () => {
 
   function clickEl(
     tag: string,
-    opts: { testId?: string; text?: string } = {},
+    opts: { testId?: string; text?: string; disabled?: boolean } = {},
     children: ClickNode[] = [],
   ): ClickNode {
     const node: ClickNode = {
@@ -856,6 +859,7 @@ describe('cli main: the state loop over a scripted page', () => {
       click() {
         node.clicked = true;
       },
+      matches: (selector: string) => selector === ':disabled' && opts.disabled === true,
       getAttribute: (name: string) => (name === 'data-testid' ? node.testId : null),
       querySelector: (selector: string) => {
         const tags = selector.split(',').map((part) => part.trim());
@@ -923,6 +927,21 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(calls.sweeps).toEqual([1440]);
     expect(item.clicked).toBe(true);
     expect(extra.clicked).toBe(false);
+  });
+
+  // The browser fires no click on it, so the page that stays would be
+  // measured under the item's name.
+  it('fails a menu item that is disabled', async () => {
+    const item = clickEl('button', { text: 'Orders', disabled: true });
+    const { code, calls, states } = await run(
+      ['--menu', 'Orders', '--widths', '1440'],
+      () => ({ container: false, mounted: null }),
+      null,
+      clickPageOf(item),
+    );
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toBe('menu item "Orders" could not be clicked: disabled');
+    expect(calls.sweeps).toEqual([]);
   });
 
   // A label that only an element outside the shell's menu carries clicked
@@ -1057,7 +1076,7 @@ describe('cli main: the state loop over a scripted page', () => {
       ['--menu', 'Orders', '--widths', '1440,768'],
       (_load, width, at) => ({
         mounted: 'orders',
-        refuseThemeReadAt: at.themeReads === 1 ? 1 : undefined,
+        refuseThemeReadAt: at.themeReads === 2 ? 2 : undefined,
         failed: width === 768 && at.refused > 0 ? { extensionId: 'orders', stage: 'bootstrap', message: 'the mark' } : null,
       }),
     );
@@ -1485,6 +1504,15 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(code).toBe(2);
     expect(states[0].environmentError).toBe('CDP -32000: Inspected target navigated or closed');
     expect(states[0].appliedTheme).toBe('light');
+  });
+
+  it('fails a state whose theme changes while it is swept', async () => {
+    const { code, states } = await run(['--routes', '/?screen=orders', '--widths', '1440'], (_load, _width, at) => ({
+      mounted: 'orders', ...(at.themeReads > 1 ? { theme: 'dark' } : {}),
+    }));
+    expect(code).toBe(2);
+    expect(states[0].environmentError).toContain('theme not applied: requested "light", the page shows data-theme-id="dark"');
+    expect(states[0].appliedTheme).toBe('dark');
   });
 
   it('leaves the applied theme out of a state that failed while its page cannot say it', async () => {
@@ -2061,7 +2089,7 @@ describe('cli main: the state loop over a scripted page', () => {
   it('keeps the names of a menu run as they are, from an old baseline too', async () => {
     const names = ["What's new?", 'Orders #1', 'a//b'];
     const items = names.map((textContent) => ({
-      textContent, querySelector: () => null, click() {}, getAttribute: () => 'menu-item-orders',
+      textContent, querySelector: () => null, matches: () => false, click() {}, getAttribute: () => 'menu-item-orders',
     }));
     const sweepMenu = (menus: string[], args: string[] = []) =>
       run(
