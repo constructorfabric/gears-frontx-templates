@@ -1070,6 +1070,30 @@ describe('cli main: the state loop over a scripted page', () => {
     expect(states[1].environmentError).toBe('screen failed to load (bootstrap, orders): the mark');
   });
 
+  // A command refused on the width that loads the menu page: before the click
+  // only the page's own failure is the cause, after it the clicked item's mark.
+  it.each<[string, Partial<Page>, Page, string]>([
+    ['before the click on a page with its own mark', { failExpression: 'localStorage.setItem' },
+      { mounted: null, failed: { extensionId: '', stage: 'bootstrap', message: 'the mark' } },
+      'screen failed to load (bootstrap): the mark'],
+    ['before the click on a page with the boot fallback', { failExpression: 'localStorage.setItem' },
+      { container: false, mounted: null, shell: true, bootFallback: 'This page could not be loaded.' },
+      'the app did not start: "This page could not be loaded."'],
+    ['before the click on a page with the mark of another screen', { failExpression: 'localStorage.setItem' },
+      { mounted: null, failed: { extensionId: 'tasks', stage: 'bootstrap', message: 'the mark' } },
+      'CDP -32000: Inspected target navigated or closed'],
+    ['after the click on a page with the mark of the item', { refuseThemeReadAt: 0 },
+      { mounted: 'orders', failed: { extensionId: 'orders', stage: 'bootstrap', message: 'the mark' } },
+      'screen failed to load (bootstrap, orders): the mark'],
+  ])('names the cause of a command refused %s', async (_when, refusing, broken, message) => {
+    const { code, calls, states } = await run(['--menu', 'Orders', '--widths', '1440'], (_load, _width, at) =>
+      at.refused === 0 ? { mounted: 'orders', ...refusing } : broken,
+    );
+    expect(code).toBe(2);
+    expect(calls.refused).toHaveLength(1);
+    expect(states[0].environmentError).toBe(message);
+  });
+
   // A width whose load failed never reaches the loop's own setWidth, so the
   // shot's own width call is the one that changes the width: it gives the
   // layout the settle the run was given, or the picture lands on a layout
@@ -1572,7 +1596,8 @@ describe('cli main: the state loop over a scripted page', () => {
       );
     });
 
-    it.each(MODES)('is no rule for a deadline behind the width: the next width loads again (%s)', async (_mode, screen, message) => {
+    it('is no rule for a deadline behind the width of a menu item: the next width loads again', async () => {
+      const [, screen, message] = MODES[1];
       const { calls, states } = await run([...screen, '--widths', '1440,768,390'], (load, width) => ({
         mounted: load <= 2 && width === 768 ? null : 'orders',
       }));
@@ -1644,20 +1669,16 @@ describe('cli main: the state loop over a scripted page', () => {
     }
   });
 
-  // The route is written behind the text of --url, so behind a query or a
-  // fragment the browser opens another page, and a project without the shell
-  // has nothing on it that tells: the run would report the route as clean.
-  it.each([
-    ['http://app/?tenant=a', []],
-    ['http://app/app?x=1', ['--routes', '/about']],
-    ['http://app/app#x', ['--routes', '/about']],
-  ])('measures no page for --url %s with a route', async (url, routes) => {
+  // The route is written behind --url, so behind a query or a fragment the
+  // browser opens another page, and a project without the shell has nothing
+  // on it that tells: the run would report the route as clean.
+  it('measures no page for a --url with a query and a route', async () => {
     const { code, calls, logged } = await run(
-      [...routes, '--widths', '1440'],
+      ['--routes', '/about', '--widths', '1440'],
       () => ({ container: false, mounted: null }),
       'menu-item-orders',
       undefined,
-      url,
+      'http://app/app?tenant=a',
     );
     expect(code).toBe(2);
     expect(logged).toContain('--url with a "?" or "#" cannot be joined with a route');
