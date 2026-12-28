@@ -4687,6 +4687,92 @@ describe('the sweep checks a width runs on the loaded page', () => {
     });
   });
 
+  // The deadline names what the LAST read said, whether it answered or
+  // failed: a read that fails after one that explained the wait takes its
+  // own error back, and the older cause is dropped with it.
+  function failingSession(reads: object[], error: string) {
+    const queue = [...reads];
+    return {
+      consoleLines: [],
+      evaluate: async () => {
+        if (queue.length > 0) return { value: queue.shift() };
+        throw new Error(error);
+      },
+    };
+  }
+
+  it.each([
+    [
+      'still loading',
+      { container: true, failed: null, mounted: 'orders', search: '?screen=orders', anyShadowRoot: true, busy: 'orders' },
+    ],
+    [
+      'mounted and shows nothing',
+      { container: true, failed: null, mounted: null, empty: 'orders', search: '?screen=orders', anyShadowRoot: true },
+    ],
+  ])('names the read error at the deadline of a screen last read as %s', async (_what, answer) => {
+    vi.useFakeTimers();
+    const session = failingSession([answer], 'the page went away');
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/?screen=orders" within 1000ms: the page went away',
+    });
+  });
+
+  it('names the read error at the deadline of a shell page that drew no container', async () => {
+    vi.useFakeTimers();
+    const bare = {
+      container: false, failed: null, mounted: null, search: '', anyShadowRoot: false, shell: true, bootFallback: null,
+    };
+    const session = failingSession([bare], 'the page went away');
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, screenRequest('/'), { timeoutMs: 1_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'no screen opened at "/" within 1000ms: the page went away',
+    });
+  });
+
+  // The other way round: a read that fails first and a screen that answers
+  // busy after it are named by what the last read said, without the error.
+  it('names the screen a later read showed, not the error of the read before it', async () => {
+    vi.useFakeTimers();
+    const loading = {
+      container: true, failed: null, mounted: 'orders', search: '?screen=orders', anyShadowRoot: true, busy: 'orders',
+    };
+    let first = true;
+    const session = {
+      consoleLines: [],
+      evaluate: async () => {
+        if (first) {
+          first = false;
+          throw new Error('the page went away');
+        }
+        return { value: loading };
+      },
+    };
+    let verdict: { status: string; message?: string } | undefined;
+    const waited = waitForScreen(session as never, request, { timeoutMs: 1_000 }).then((result) => {
+      verdict = result as { status: string; message?: string };
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await waited;
+    expect(verdict).toEqual({
+      status: 'failed',
+      message: 'screen "orders" is still loading: all of its content still reports aria-busy="true" after 1000ms',
+    });
+  });
+
   // --no-shell measures a page that has no screen container on purpose. A
   // container the page draws anyway - at once, or later than the grace, at
   // another width of the same page - is not what the word describes: the

@@ -200,21 +200,9 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
   let containerSeen = pageShell?.containerSeen === true;
   let shellSeen = pageShell?.shellSeen === true;
   let acceptedWithoutShell = pageShell?.noShell === true;
-  // The last read error is what the timeout names: a read that fails is not a
-  // verdict, and after the deadline it is the only evidence the wait holds.
-  // A screen the last read showed as still loading is what the deadline
-  // names instead: all of its content reporting busy says more than a bare
-  // timeout does. So does one that is mounted and shows nothing - and one
-  // that shows nothing under the shell's open modal dialog names the layer,
-  // since the dialog over the screen is the shell's and no content of the
-  // screen.
-  let lastReadError;
-  let lastBusy;
-  let lastEmpty;
-  let lastEmptyModalLayer = false;
-  // The page belongs to this shell and has drawn no container: the deadline
-  // names the shell, not a bare timeout.
-  let lastShellNoContainer = false;
+  // The deadline names what the last read said: its error, or why its verdict
+  // still waits (busy, empty, no container).
+  let lastRead = {};
   for (;;) {
     let read;
     try {
@@ -235,11 +223,8 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
     // two and turn a page accepted at the grace into a timeout.
     const now = Date.now();
     if (read.error !== undefined) {
-      lastReadError = read.error;
+      lastRead = { error: read.error };
     } else {
-      // A read that came back after a failed one replaces it: the timeout
-      // names an error only while the last read failed.
-      lastReadError = undefined;
       if (read.value?.container) {
         // The shell drew its container: the page is one of this shell from
         // here on, and an acceptance earned before the container came is
@@ -285,53 +270,31 @@ export async function waitForScreen(session, request, { timeoutMs, label, pageSh
         }
         return verdict;
       }
-      // A wait the verdict explains: the screen it names is still loading,
-      // or is mounted and shows nothing. It is what the deadline reports; a
-      // verdict that waits for another reason clears both.
-      lastBusy = verdict.busy;
-      lastEmpty = verdict.empty;
-      lastEmptyModalLayer = verdict.modalLayer === true;
-      lastShellNoContainer = verdict.shellNoContainer === true;
+      lastRead = verdict;
     }
     if (now >= deadline) {
-      if (lastBusy !== undefined) {
-        return {
-          status: 'failed',
-          message:
-            `screen "${lastBusy}" is still loading: all of its content still reports aria-busy="true" ` +
-            `after ${timeoutMs}ms`,
-        };
+      const { error, busy, empty, modalLayer, shellNoContainer } = lastRead;
+      let message;
+      if (busy !== undefined) {
+        message =
+          `screen "${busy}" is still loading: all of its content still reports aria-busy="true" ` +
+          `after ${timeoutMs}ms`;
+      } else if (empty !== undefined) {
+        message =
+          `screen "${empty}" is mounted and shows nothing after ${timeoutMs}ms` +
+          (modalLayer ? '; the shell\'s modal dialog is open over it and is not the screen\'s content' : '');
+      } else if (shellNoContainer) {
+        message =
+          'this page belongs to this shell, but the shell drew no screen container ' +
+          `within ${timeoutMs}ms; --no-shell measures a page that has no screen container on purpose`;
+      } else {
+        message =
+          (request.mode === 'menu'
+            ? `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms`
+            : `no screen opened at "${request.route}" within ${timeoutMs}ms`) +
+          (error === undefined ? '' : `: ${error}`);
       }
-      if (lastEmpty !== undefined) {
-        if (lastEmptyModalLayer) {
-          return {
-            status: 'failed',
-            message:
-              `screen "${lastEmpty}" is mounted and shows nothing after ${timeoutMs}ms; ` +
-              'the shell\'s modal dialog is open over it and is not the screen\'s content',
-          };
-        }
-        return {
-          status: 'failed',
-          message: `screen "${lastEmpty}" is mounted and shows nothing after ${timeoutMs}ms`,
-        };
-      }
-      if (lastShellNoContainer) {
-        return {
-          status: 'failed',
-          message:
-            'this page belongs to this shell, but the shell drew no screen container ' +
-            `within ${timeoutMs}ms; --no-shell measures a page that has no screen container on purpose`,
-        };
-      }
-      const why = lastReadError === undefined ? '' : `: ${lastReadError}`;
-      return {
-        status: 'failed',
-        message:
-          request.mode === 'menu'
-            ? `menu item "${label}" was clicked but no screen mounted within ${timeoutMs}ms${why}`
-            : `no screen opened at "${request.route}" within ${timeoutMs}ms${why}`,
-      };
+      return { status: 'failed', message };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
