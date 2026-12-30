@@ -364,6 +364,8 @@ export class DashboardRoot {
    */
   private readonly mountedExtensions = new Set<string>();
   private file?: Promise<FileOutcome>;
+  /** The controller of the first read of the served file in flight, aborted by a refresh that stored a newer file. */
+  private reading?: AbortController;
   private readonly loads = new Map<string, Promise<LoadOutcome>>();
   /** The generated extensions registered for each dashboard id. */
   private readonly extensions = new Map<string, Set<string>>();
@@ -495,8 +497,10 @@ export class DashboardRoot {
    * reason does not fail the refresh, as on a first load.
    *
    * The last call wins: a call made while another runs aborts the other's file request, and every earlier call
-   * resolves with the outcome of the latest one. After `dispose` it resolves `{ ok: false }` and reads nothing; a call
-   * still in flight when `dispose` runs resolves `{ ok: false }` with the disposed reason and writes no console line.
+   * resolves with the outcome of the latest one. A refresh that reads a new file aborts a first read of the served
+   * file still in flight, so a load waiting on it takes the refreshed file at once; a failed refresh leaves that first
+   * read as it is. After `dispose` it resolves `{ ok: false }` and reads nothing; a call still in flight when `dispose`
+   * runs resolves `{ ok: false }` with the disposed reason and writes no console line.
    */
   refresh(): Promise<RefreshOutcome> {
     if (this.disposed) return Promise.resolve(this.refreshFailed(DISPOSED));
@@ -554,6 +558,7 @@ export class DashboardRoot {
     }
     if (!file.ok) return this.refreshFailed(file.problem);
     this.file = Promise.resolve(file);
+    this.reading?.abort();
     this.serving = file;
     this.loads.clear();
     this.refreshed += 1;
@@ -768,24 +773,33 @@ export class DashboardRoot {
   }
 
   /**
-   * The served file's first read. A refresh that reads a file while this one is in flight takes over: this answer,
-   * or its failure, then registers nothing and gives the file the refresh read, so the store and the loads keep the
-   * newer definitions.
+   * The served file's first read. A refresh that reads a file while this one is in flight takes over: it aborts this
+   * read at once, so this answer or failure registers nothing and the load takes the file the refresh read, and the
+   * store and the loads keep the newer definitions. A failed refresh leaves this read as it is.
    */
   private readFile(): Promise<FileOutcome> {
-    const pending: Promise<FileOutcome> = withTimeout((signal) => this.host.loadFile(signal)).then(
+    const controller = new AbortController();
+    this.reading = controller;
+    const clear = () => {
+      if (this.reading === controller) this.reading = undefined;
+    };
+    const pending: Promise<FileOutcome> = withTimeout((timeout) => untilStopped(controller.signal, 'a refresh took over', timeout, (both) => this.host.loadFile(both))).then(
       (answer) => {
+        clear();
         if (this.file !== pending) return this.newerFile();
         const file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
         if (file.ok) this.serving = file;
         return file;
       },
-      (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${firstLinesOf(error, 2, CANNOT_SHOW)}` } as const) : this.newerFile()),
+      (error) => {
+        clear();
+        return this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${firstLinesOf(error, 2, CANNOT_SHOW)}` } as const) : this.newerFile();
+      },
     );
     return pending;
   }
 
-  /** The file a refresh read after a first read took over, or the disposed reason once `dispose` dropped it. */
+  /** The file a refresh read when this first read was taken over and aborted, or the disposed reason once `dispose` dropped it. */
   private newerFile(): Promise<FileOutcome> | FileOutcome {
     return this.file ?? { ok: false, problem: DISPOSED };
   }

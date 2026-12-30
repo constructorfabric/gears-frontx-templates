@@ -2655,6 +2655,119 @@ describe('refresh and dispose of the root', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it('resolves a load at once with the refreshed dashboard when a refresh replaces a first read that never answers', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    const answers: (() => Promise<unknown>)[] = [() => new Promise(() => undefined), async () => fileOf([12])];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const started = Date.now();
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBeDefined();
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(signals[0].aborted).toBe(true);
+    expect(Date.now()).toBe(started);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('releases a load at once when the host ignores the abort of the first read, and a late answer registers nothing', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let answerFirst!: (file: unknown) => void;
+    const answers: (() => Promise<unknown>)[] = [() => new Promise((resolve) => (answerFirst = resolve)), async () => fileOf([12])];
+    const { host } = editingHost(() => answers.shift()!());
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const oldTypeId = 'gts.frontx.dashboard.widget.widget.v1~frontx.test.widget.old_only.v1~';
+    const oldType = {
+      $id: `gts://${oldTypeId}`,
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      'x-gts-traits': { entry: METRIC },
+      allOf: [{ $ref: 'gts://gts.frontx.dashboard.widget.widget.v1~' }, { type: 'object', properties: { data: { type: 'object' } } }],
+    };
+    const oldFile = { ...fileOf([7]), types: [...DEMO_SERVED_FILE.types, oldType] };
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answerFirst).toBeTypeOf('function');
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    // The host ignores the signal and answers the first request later with older definitions.
+    answerFirst(oldFile);
+    await vi.advanceTimersByTimeAsync(0);
+    // The type that only the late answer brings did not reach the root's store.
+    expect(root.types.getSchema(oldTypeId)).toBeUndefined();
+    const again = await root.load(EDITED_ID);
+    expect(again.ok && again.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(errors).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps a load waiting on the first read when a refresh fails, and gives it the first answer when it comes', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    let answerFirst!: (file: unknown) => void;
+    const answers: (() => Promise<unknown>)[] = [() => new Promise((resolve) => (answerFirst = resolve)), async () => Promise.reject(new Error('offline'))];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answerFirst).toBeTypeOf('function');
+    expect(await root.refresh()).toEqual({ ok: false, problem: expect.stringMatching(/^the served file could not be loaded: .*offline/) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBeUndefined();
+    expect(signals[0].aborted).toBe(false);
+    const lines = () => errors.mock.calls.map(([line]) => String(line));
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toContain('the dashboard definitions cannot be refreshed');
+    answerFirst(fileOf([7]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 7}" }]);
+    expect(lines()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resolves every load that waits on the first read when a refresh replaces it', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    const answers: (() => Promise<unknown>)[] = [() => new Promise(() => undefined), async () => fileOf([12])];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    let edited: LoadOutcome | undefined;
+    let demo: LoadOutcome | undefined;
+    const first = root.load(EDITED_ID);
+    const second = root.load(DEMO_DASHBOARD_ID);
+    void first.then((result) => (edited = result));
+    void second.then((result) => (demo = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(edited!.ok).toBe(true);
+    expect(edited!.ok && edited!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(demo!.ok).toBe(true);
+    expect(demo!.ok ? demo!.dashboard.layout.cells.length : 0).toBeGreaterThan(0);
+    expect(signals[0].aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it('ends a refresh in flight at dispose with the disposed reason and no console line', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let first = true;
