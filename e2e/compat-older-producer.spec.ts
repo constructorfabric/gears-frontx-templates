@@ -91,7 +91,12 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await new Promise((done) => server.close(done));
+  // The browser opens connections ahead of its requests; close() waits for
+  // one that carried none for good.
+  await new Promise((done) => {
+    server.close(done);
+    server.closeAllConnections();
+  });
 });
 
 /** True for the package the older build replaces: the current blank microfrontend. */
