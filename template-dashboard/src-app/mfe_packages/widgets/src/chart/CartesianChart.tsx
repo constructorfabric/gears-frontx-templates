@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useChartWidth, useMargin, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -691,8 +691,7 @@ export function CartesianChart({
   // `decimals` fixes the fraction digits at least as hard as `max_decimals` caps them, so 0 of either promises whole values.
   const wholeTicks = wholeTicksOf(value_format, compoundUnit);
   const [measure, { width, height }] = useElementSize();
-  const chartRef = useRef<HTMLDivElement>(null);
-  const widthOf = useTextWidth(chartRef);
+  const [widthOf, chartRef] = useTextWidth<HTMLDivElement>();
   // The laid-out chart's size and the room its legend takes, as it reports them (`LaidOutChartOf`).
   const [laidOutChart, setLaidOutChart] = useState<{ width: number; height: number; legendRoom: number } | null>(null);
   const reportLaidOutChart = useCallback((next: { width: number; height: number; legendRoom: number }) => {

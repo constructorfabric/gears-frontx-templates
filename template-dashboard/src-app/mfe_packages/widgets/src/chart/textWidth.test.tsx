@@ -1,5 +1,5 @@
-import { act, render } from '@testing-library/react';
-import { useRef, type ReactElement } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Profiler, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CartesianData } from '../types';
@@ -18,6 +18,30 @@ afterEach(() => {
   if (fontsDescriptor) Object.defineProperty(document, 'fonts', fontsDescriptor);
   else delete (document as { fonts?: unknown }).fonts;
 });
+
+const inheritedFont = () => {
+  const real = window.getComputedStyle;
+  const style = { fontStyle: 'normal', fontWeight: '400', fontSize: '12px', fontFamily: 'Narrow, sans-serif' };
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudoElt?: string | null) => {
+    if (element instanceof HTMLElement && element.hasAttribute('data-chart')) return { ...style } as CSSStyleDeclaration;
+    return real.call(window, element, pseudoElt);
+  });
+  return {
+    change(next: Partial<typeof style>) {
+      Object.assign(style, next);
+    },
+  };
+};
+
+const measureByFont = () => {
+  const seen: string[] = [];
+  vi.spyOn(canvasContext(), 'measureText').mockImplementation((text: string) => {
+    const font = canvasContext().font;
+    seen.push(font);
+    return { width: Array.from(text).length * (font.includes('Wide') ? 24 : 6.5) } as TextMetrics;
+  });
+  return { seen };
+};
 
 describe('useTextWidth through the charts', () => {
   const MANY: CartesianData = { series: [{ name: 'Runs', points: Array.from({ length: 200 }, (_, index) => ({ x: `category-${index}`, y: index + 1 })) }] };
@@ -132,6 +156,131 @@ describe('useTextWidth through the charts', () => {
     );
   });
 
+  it('reads the font again when the radar chart comes back from its data view', async () => {
+    const font = inheritedFont();
+    const { seen } = measureByFont();
+    let commits = 0;
+    const { container } = render(
+      <Profiler id="radar" onRender={() => { commits += 1; }}>
+        <RadarChart
+          payload={{
+            render: { drill_down: true },
+            data: {
+              points: [
+                { axis: 'Mon', series: null, value: 1 },
+                { axis: 'Wednesdays', series: null, value: 2 },
+                { axis: 'Fri', series: null, value: 3 },
+              ],
+            },
+          }}
+        />
+      </Profiler>,
+    );
+    const angleTicks = () => container.querySelectorAll('.recharts-polar-angle-axis-tick-value');
+    expect(angleTicks()).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Show data' }));
+    await screen.findByRole('region', { name: 'Data of Chart' });
+    const openedAt = commits;
+    font.change({ fontSize: '24px', fontFamily: 'Wide, sans-serif' });
+    act(() => {});
+    expect(commits, 'the owner does not render from outside while the data view is open').toBe(openedAt);
+    fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
+    await waitFor(() => expect(angleTicks()).toHaveLength(0));
+    expect(seen).toContain('normal 400 24px Wide, sans-serif');
+    expect(container.textContent).toContain('Wednesdays');
+  });
+
+  it('reads the font again when the waterfall chart comes back from its data view', async () => {
+    const font = inheritedFont();
+    const { seen } = measureByFont();
+    let commits = 0;
+    const long = 'Waiting to deploy';
+    const { container } = render(
+      <Profiler id="waterfall" onRender={() => { commits += 1; }}>
+        <WaterfallChart payload={{ render: { drill_down: true }, data: { steps: [{ label: long, value: 4.1 }, { label: long, value: 17 }, { label: long, value: 3.2 }] } }} />
+      </Profiler>,
+    );
+    const xTicks = () => [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(xTicks()).toEqual([long, long, long]);
+    fireEvent.click(screen.getByRole('button', { name: 'Show data' }));
+    await screen.findByRole('region', { name: 'Data of Chart' });
+    const openedAt = commits;
+    font.change({ fontSize: '24px', fontFamily: 'Wide, sans-serif' });
+    act(() => {});
+    expect(commits, 'the owner does not render from outside while the data view is open').toBe(openedAt);
+    fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
+    await waitFor(() => expect(xTicks().some((tick) => tick.endsWith('…'))).toBe(true));
+    expect([...container.querySelectorAll('.recharts-xAxis-tick-labels title')].map((title) => title.textContent)).toContain(long);
+    expect(seen).toContain('normal 400 24px Wide, sans-serif');
+  });
+
+  it('keeps the commit count of a first mount and of going back with an unchanged font', async () => {
+    inheritedFont();
+    const charts = [
+      {
+        name: 'radar',
+        mount: 6,
+        back: 4,
+        chart: (
+          <RadarChart
+            payload={{
+              render: { drill_down: true },
+              data: {
+                points: [
+                  { axis: 'Mon', series: null, value: 1 },
+                  { axis: 'Tue', series: null, value: 2 },
+                  { axis: 'Wed', series: null, value: 3 },
+                ],
+              },
+            }}
+          />
+        ),
+      },
+      {
+        name: 'waterfall',
+        mount: 6,
+        back: 4,
+        chart: (
+          <WaterfallChart
+            payload={{
+              render: { drill_down: true },
+              data: { steps: [{ label: 'First', value: 1 }, { label: 'Second', value: 2 }] },
+            }}
+          />
+        ),
+      },
+      {
+        name: 'cartesian',
+        mount: 7,
+        back: 5,
+        chart: (
+          <CartesianChart
+            payload={{
+              render: { orientation: 'horizontal', drill_down: true, series: [{ name: 'Runs', type: 'bar' }] },
+              data: { series: [{ name: 'Runs', points: [{ x: 'AAAAAAAAAA', y: 1 }, { x: 'BBBBBBBBBB', y: 2 }] }] },
+            }}
+            label="Runs"
+          />
+        ),
+      },
+    ];
+    for (const { name, mount, back, chart } of charts) {
+      let commits = 0;
+      const { unmount } = render(<Profiler id={name} onRender={() => { commits += 1; }}>{chart}</Profiler>);
+      expect(commits, `a first mount of the ${name} chart takes no more commits`).toBeLessThanOrEqual(mount);
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('button', { name: 'Show data' }));
+      await screen.findByRole('region', { name: /^Data of / });
+      await act(async () => {});
+      const beforeBack = commits;
+      fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
+      await screen.findByRole('button', { name: 'Show data' });
+      await act(async () => {});
+      expect(commits - beforeBack, `going back to the ${name} chart with an unchanged font takes no more commits`).toBeLessThanOrEqual(back);
+      unmount();
+    }
+  });
+
   const expectFont = (chart: ReactElement) => {
     const context = canvasContext();
     context.font = '';
@@ -155,10 +304,9 @@ describe('useTextWidth through the charts', () => {
     try {
       const { useTextWidth } = await import('./textWidth');
       function Probe() {
-        const ref = useRef<HTMLDivElement>(null);
-        const widthOf = useTextWidth(ref);
+        const [widthOf, chartRef] = useTextWidth<HTMLDivElement>();
         return (
-          <div ref={ref} data-testid="probe">
+          <div ref={chartRef} data-testid="probe">
             {String(widthOf('NORTH AMERICA WEST'))}
           </div>
         );

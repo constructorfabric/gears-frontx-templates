@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis, useXAxisScale, useYAxisScale, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -236,8 +236,7 @@ export function WaterfallChart({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
-  const chartRef = useRef<HTMLDivElement>(null);
-  const tickWidthOf = useTextWidth(chartRef);
+  const [tickWidthOf, chartRef] = useTextWidth<HTMLDivElement>();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="waterfall_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('waterfall_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;

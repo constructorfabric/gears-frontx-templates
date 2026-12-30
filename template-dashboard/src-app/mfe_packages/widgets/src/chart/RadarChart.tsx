@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Polygon, Radar, RadarChart as RechartsRadarChart, useChartHeight, useChartWidth, usePlotArea, type Coordinate } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -155,8 +154,7 @@ export function RadarChart({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
-  const chartRef = useRef<HTMLDivElement>(null);
-  const widthOf = useTextWidth(chartRef);
+  const [widthOf, chartRef] = useTextWidth<HTMLDivElement>();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="radar_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('radar_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
