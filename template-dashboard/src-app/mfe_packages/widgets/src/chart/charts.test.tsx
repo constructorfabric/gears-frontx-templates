@@ -1838,6 +1838,24 @@ describe('radar_chart', () => {
   const draw = (points: RadarData['points'], options: RadarRender = {}, extra: Extra = {}) =>
     render(<RadarChart payload={{ render: options, data: { points }, ...extra }} label="Commits" />);
   const axisTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-polar-angle-axis-tick-value')].map((tick) => tick.textContent);
+  const axisTickElements = (container: HTMLElement) => [...container.querySelectorAll('.recharts-polar-angle-axis-tick-value')];
+  const capitalWidth = (text: string) => Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0);
+  const stubCapitalWidths = () => {
+    const context = document.createElement('canvas').getContext('2d')!;
+    vi.spyOn(context, 'measureText').mockImplementation((text: string) => ({ width: capitalWidth(text) }) as TextMetrics);
+  };
+  const singleSeries = (axes: string[]) => axes.map((axis, index) => ({ axis, series: null, value: index + 1 }));
+  const drawnBoxOf = (tick: Element, width: number) => {
+    const x = Number(tick.getAttribute('x'));
+    const y = Number(tick.getAttribute('y'));
+    const anchor = tick.getAttribute('text-anchor');
+    // The first tspan's dy marks the sector: 0 at the top, 0.355em beside the circle, 0.71em at the bottom.
+    const dy = Number.parseFloat(tick.querySelector('tspan')?.getAttribute('dy') ?? '0');
+    const left = anchor === 'start' ? x : anchor === 'end' ? x - width : x - width / 2;
+    const right = anchor === 'start' ? x + width : anchor === 'end' ? x : x + width / 2;
+    const [top, bottom] = dy > 0.5 ? [y - 3, y + 12] : dy > 0 ? [y - 7.5, y + 7.5] : [y - 12, y + 3];
+    return { left, right, top, bottom };
+  };
   const polygons = (container: HTMLElement) => [...container.querySelectorAll('.recharts-radar-polygon path')];
   const rowsOf = () => within(alternative('Commits')).getAllByRole('row', { hidden: true }).map((row) => [...row.children].map((cell) => cell.textContent));
   const radiusTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-polar-radius-axis-tick-value')].map((tick) => tick.textContent);
@@ -1955,7 +1973,7 @@ describe('radar_chart', () => {
   });
 
   it('judges the fit of the axis labels by the width of their letters', () => {
-    // Capitals are 9 px wide: WEDNESDAYS measures 90 px, over the 66 px beside the circle.
+    // Capitals are 9 px wide: WEDNESDAYS measures 90 px, and beside the circle its box ends at 311 px, past the chart's 300 px edge.
     const context = document.createElement('canvas').getContext('2d')!;
     vi.spyOn(context, 'measureText').mockImplementation((text: string) => ({ width: Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0) }) as TextMetrics);
     sized(300, 195);
@@ -1965,8 +1983,8 @@ describe('radar_chart', () => {
 
   it('keeps the axis labels of the demo radar on a phone, a chart 316 by 214 px over a bottom legend 28 px high', () => {
     // Seven weekdays and three series: the circle, radius 70.4 px, sits in the middle of the chart, so the labels have
-    // 36.6 px above it, and by this geometry the lowest ones end at about 190.4 px, 2.6 px clear of the legend's entries
-    // at 193 px, in the legend's own top padding (a browser measure of the drawn chart gave about 4 px).
+    // 36.6 px above it, and by this geometry the lowest ones end at about 189.6 px, 3.4 px clear of the legend's entries
+    // at 193 px, inside the 191 px limit after the margin (a browser measure of the drawn chart gave about 4 px).
     const week = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].flatMap((axis) => ['payments-api', 'web-console', 'mobile-app'].map((series, index) => ({ axis, series, value: index + 1 })));
     const rect = Element.prototype.getBoundingClientRect;
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
@@ -1978,8 +1996,8 @@ describe('radar_chart', () => {
 
   it('judges the fit of the axis labels from the plot area the legend leaves, around the circle centred in the whole chart', () => {
     // A 300 by 195 px chart with a legend 40 px high leaves a plot area 290 by 145 px: a circle of radius 58 centred at
-    // 97.5 px from the top of the whole chart. A label needs 80 px above the centre (58 + 22) and, for four axes, 80 px
-    // under it; for three axes the lowest vertex is 29 px under the centre, so 51 px.
+    // 97.5 px from the top of the whole chart. A label above or under the circle needs 80 px above or under the centre
+    // (58 + 8 + 12 + 2); for three axes the lower labels stand beside it, their boxes ending 40.5 px under the centre.
     const twoSeries = (axes: string[]) => axes.flatMap((axis) => [{ axis, series: 'Web', value: 3 }, { axis, series: 'API', value: 2 }]);
     const wide = twoSeries(['Mon', 'Wednesdays', 'Fri', 'Sun']);
     const rect = Element.prototype.getBoundingClientRect;
@@ -2013,6 +2031,118 @@ describe('radar_chart', () => {
     });
     sized(300, 150);
     expect(draw(twoSeries(['Mon', 'Wed', 'Fri']), { legend_position: 'top' }).container.querySelectorAll('.recharts-polar-angle-axis-tick-value')).toHaveLength(0);
+  });
+
+  it('keeps every axis label when the longest one stands where the circle leaves room for it', () => {
+    stubCapitalWidths();
+    sized(460, 280);
+    const names = ['DEPLOY', 'BUILD', 'TEST', 'RELEASE', 'MONITOR', 'OBSERVABILITY'];
+    expect(axisTicks(draw(singleSeries(names)).container)).toEqual(names);
+  });
+
+  it('hides every axis label when the longest one crosses the chart edge on the horizontal', () => {
+    stubCapitalWidths();
+    sized(460, 280);
+    const long = 'OBSERVABILITY';
+    const up = draw(singleSeries([long, 'BUILD', 'TEST', 'DEPLOY'])).container;
+    expect(axisTicks(up)).toEqual([long, 'BUILD', 'TEST', 'DEPLOY']);
+    cleanup();
+    const across = draw(singleSeries(['BUILD', long, 'TEST', 'DEPLOY'])).container;
+    expect(axisTicks(across)).toEqual([]);
+  });
+
+  it('hides every axis label when two of them would cover each other', () => {
+    stubCapitalWidths();
+    sized(460, 200);
+    const names = ['CONFIGURATION', ...Array.from({ length: 11 }, (_, index) => String.fromCharCode(65 + (index % 26)) + String.fromCharCode(65 + ((index + 1) % 26)))];
+    expect(axisTicks(draw(singleSeries(names)).container)).toEqual([]);
+  });
+
+  it('keeps the axis labels of ten axes in a low chart, where a label ends as high as the next one starts', () => {
+    // The circle has a radius of 68 px: the first label and its neighbours stand 14.5 px apart, one line of 14 px.
+    stubCapitalWidths();
+    sized(460, 180);
+    const names = ['DEPLOYMENTS', ...Array.from({ length: 9 }, (_, index) => String.fromCharCode(65 + index).repeat(3))];
+    expect(axisTicks(draw(singleSeries(names)).container)).toEqual(names);
+  });
+
+  it('judges a label beside the circle against the legend on its own side only', () => {
+    // A 500 by 260 px chart with a legend 100 px wide: the 108 px label beside the circle fits on the side without it.
+    stubCapitalWidths();
+    const rect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('recharts-legend-wrapper') ? ({ width: 100, height: 60, top: 0, left: 0, right: 100, bottom: 60, x: 0, y: 0 } as DOMRect) : rect.call(this);
+    });
+    sized(500, 260);
+    const long = 'M'.repeat(12);
+    const drawn = (names: string[], legend_position: 'left' | 'right') => {
+      cleanup();
+      return axisTicks(draw(names.flatMap((axis) => ['Web', 'API'].map((series) => ({ axis, series, value: 2 }))), { legend_position }).container).length;
+    };
+    const onTheRight = ['A', long, 'B', 'C'];
+    const onTheLeft = ['A', 'B', 'C', long];
+    expect([drawn(onTheRight, 'right'), drawn(onTheLeft, 'right')]).toEqual([0, 4]);
+    expect([drawn(onTheRight, 'left'), drawn(onTheLeft, 'left')]).toEqual([4, 0]);
+  });
+
+  it('hides the axis labels of a chart too low for any plot', () => {
+    sized(300, 10);
+    expect(axisTicks(draw(singleSeries(['Mon', 'Tue', 'Wed'])).container)).toEqual([]);
+  });
+
+  it('leaves an axis with an empty name out of the fit of the others', () => {
+    stubCapitalWidths();
+    sized(400, 100);
+    expect(axisTicks(draw(singleSeries(['', 'BB', 'CC'])).container).filter(Boolean)).toEqual(['BB', 'CC']);
+  });
+
+  it('judges the axis labels at the drawn tick places, and hides the first width past the limit', () => {
+    stubCapitalWidths();
+    sized(600, 400);
+    for (let count = 3; count <= 12; count++) {
+      cleanup();
+      const names = Array.from({ length: count }, (_, index) => String.fromCharCode(65 + index).repeat(1 + (index % 4)));
+      const boxes = axisTickElements(draw(singleSeries(names)).container).map((tick) => drawnBoxOf(tick, capitalWidth(tick.textContent ?? '')));
+      expect(boxes).toHaveLength(count);
+      for (const [index, box] of boxes.entries()) {
+        expect(box.left).toBeGreaterThanOrEqual(2);
+        expect(box.right).toBeLessThanOrEqual(600 - 2);
+        expect(box.top).toBeGreaterThanOrEqual(2);
+        expect(box.bottom).toBeLessThanOrEqual(400 - 2);
+        for (const other of boxes.slice(index + 1)) expect(box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom).toBe(false);
+      }
+    }
+    sized(460, 280);
+    for (const [count, right, left] of [
+      [5, 1, 4],
+      [6, 1, 5],
+    ] as const) {
+      for (const [index, side] of [
+        [right, 'right'],
+        [left, 'left'],
+      ] as const) {
+        let widest = 0;
+        let drawn: Element | null = null;
+        for (let length = 1; length <= 40; length++) {
+          cleanup();
+          const names = Array.from({ length: count }, (_, at) => (at === index ? 'M'.repeat(length) : String.fromCharCode(65 + at)));
+          const ticks = axisTickElements(draw(singleSeries(names)).container);
+          if (ticks.length !== count) break;
+          widest = length;
+          drawn = ticks[index];
+        }
+        expect(widest).toBeGreaterThan(0);
+        expect(drawn).not.toBeNull();
+        const next = drawnBoxOf(drawn!, capitalWidth('M'.repeat(widest + 1)));
+        if (side === 'right') {
+          expect(next.right).toBeGreaterThan(460 - 2);
+          expect(next.right - (460 - 2)).toBeLessThanOrEqual(9);
+        } else {
+          expect(next.left).toBeLessThan(2);
+          expect(2 - next.left).toBeLessThanOrEqual(9);
+        }
+      }
+    }
   });
 
   it('fails the cell on a negative value, naming its position and never its value', () => {

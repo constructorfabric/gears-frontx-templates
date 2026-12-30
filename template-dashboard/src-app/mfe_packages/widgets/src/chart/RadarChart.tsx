@@ -31,49 +31,75 @@ const AREA_OPACITY = 0.25;
 // the browser, because the fit of the axis labels is judged from the chart's pixel size as it lays it out.
 const OUTER_SHARE = 0.8;
 const CHART_MARGIN = 5;
-// A label beside the circle starts its tick size (8 px) out of it.
+// A label's point stands its tick size (8 px) out of the circle, the library's tick line length.
 const TICK_SIZE = 8;
-// A label above or under the circle ends one tick text line out of its vertex, its box starting 5 px out.
-const LABEL_REACH = 5 + TICK_TEXT_HEIGHT;
-// The legend padding the kit applies on the side that faces the plot; a label above or under the circle may reach
-// into that padding. It is not a spacing the kit promises: re-check it on a kit change.
-// Beside the circle it may not, on purpose: the side legend is counted from the chart centre to the plot edge with
-// no padding.
+// A label above or under the circle has its line box start 3 px inside its point and end TICK_TEXT_HEIGHT - 3 px
+// outside it; beside the circle its line box is centred on the point and TICK_TEXT_HEIGHT tall.
+const LABEL_BACKSET = 3;
+// The part of TICK_TEXT_HEIGHT that is a gap and no text: two labels one over the other may share it.
+const LINE_GAP = 1;
+// The legend padding the kit applies on the side that faces the plot; the top and bottom limits for the labels sit
+// past that padding. It is not a spacing the kit promises: re-check it on a kit change.
+// Beside the circle it is not applied, on purpose: the side legend is counted from the chart centre to the plot edge
+// with no padding.
 const LEGEND_PADDING = 12;
 // The room a label keeps clear of an edge or a legend.
 const FIT_MARGIN = 2;
 
+// The chart library's own expressions, so that a label at exactly 45 degrees falls into the sector it is drawn in.
+const EPS = 1e-5;
+const degreeToRadian = (angle: number) => (angle * Math.PI) / 180;
+const COS_45 = Math.cos(degreeToRadian(45));
+
 /**
- * Whether the axis labels fit between the circle and the edges of the chart, or a legend beside the plot: the widest
- * label beside the circle on the horizontal ends, the label of the first axis, which points straight up, above it, and
- * the labels of the lowest vertex under it (the bottom of the circle for an even count of axes, higher for an odd one).
- * A low or narrow cell, or a legend under the plot, leaves little of these rooms.
+ * Whether every axis label fits at its own place on the circle. The first axis points straight up and the others
+ * follow clockwise at equal angles, each label's point a tick size out of the circle: its box starts at the point on
+ * the right half, ends at it on the left half, and is centred on it straight up or down; in the top and bottom sectors
+ * the box runs from LABEL_BACKSET inside the point to TICK_TEXT_HEIGHT - LABEL_BACKSET outside it, and in the side
+ * sectors it is centred on the point. Every box keeps FIT_MARGIN from the edge of the chart or its legend on each
+ * side, and no box shares more than LINE_GAP of its height with another. One label that does not fit hides them all. A low or narrow
+ * cell, or a legend under the plot, leaves little of these rooms.
  */
-function labelsFit(chart: { width: number; height: number }, plot: { x: number; y: number; width: number; height: number }, axisCount: number, longestWidth: number): boolean {
-  if (plot.width <= 0 || plot.height <= 0) return true;
+function labelsFit(chart: { width: number; height: number }, plot: { x: number; y: number; width: number; height: number }, widths: number[]): boolean {
   const radius = (OUTER_SHARE * Math.min(plot.width, plot.height)) / 2;
   const legendAt = (offset: number, padding: number) => (offset > CHART_MARGIN ? Math.max(0, offset - padding) : 0);
   const centreX = chart.width / 2;
   const centreY = chart.height / 2;
-  const left = centreX - legendAt(plot.x, 0);
-  const right = chart.width - legendAt(chart.width - plot.x - plot.width, 0) - centreX;
-  const above = centreY - legendAt(plot.y, LEGEND_PADDING);
-  const under = chart.height - legendAt(chart.height - plot.y - plot.height, LEGEND_PADDING) - centreY;
-  const lowest = axisCount % 2 === 0 ? radius : radius * Math.cos(Math.PI / axisCount);
-  const beside = radius + TICK_SIZE + longestWidth + FIT_MARGIN;
-  return beside <= Math.min(left, right) && radius + LABEL_REACH + FIT_MARGIN <= above && lowest + LABEL_REACH + FIT_MARGIN <= under;
+  const leftEdge = legendAt(plot.x, 0);
+  const rightEdge = chart.width - legendAt(chart.width - plot.x - plot.width, 0);
+  const topEdge = legendAt(plot.y, LEGEND_PADDING);
+  const bottomEdge = chart.height - legendAt(chart.height - plot.y - plot.height, LEGEND_PADDING);
+  const boxes: { left: number; right: number; top: number; bottom: number }[] = [];
+  for (const [index, width] of widths.entries()) {
+    // An axis with an empty name draws nothing.
+    if (width === 0) continue;
+    const angle = degreeToRadian((360 * index) / widths.length - 90);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const pointX = centreX + cos * (radius + TICK_SIZE);
+    const pointY = centreY + sin * (radius + TICK_SIZE);
+    const left = cos > EPS ? pointX : cos < -EPS ? pointX - width : pointX - width / 2;
+    const right = cos > EPS ? pointX + width : cos < -EPS ? pointX : pointX + width / 2;
+    let top = pointY - TICK_TEXT_HEIGHT / 2;
+    if (Math.abs(cos) <= COS_45) top = sin > 0 ? pointY - LABEL_BACKSET : pointY + LABEL_BACKSET - TICK_TEXT_HEIGHT;
+    const bottom = top + TICK_TEXT_HEIGHT;
+    if (left < leftEdge + FIT_MARGIN || right > rightEdge - FIT_MARGIN || top < topEdge + FIT_MARGIN || bottom > bottomEdge - FIT_MARGIN) return false;
+    if (boxes.some((box) => left < box.right && box.left < right && top < box.bottom - LINE_GAP && box.top < bottom - LINE_GAP)) return false;
+    boxes.push({ left, right, top, bottom });
+  }
+  return true;
 }
 
 /**
- * The axis of the spokes. A cell of any height hides all the axis labels when the longest cannot fit in the chart
- * beside the plot area its legend leaves, and keeps them in the tooltip and the text alternative; before the chart is
- * laid out the labels are kept.
+ * The axis of the spokes. A cell of any height hides all the axis labels when any one of them cannot fit at its own
+ * place between the circle and the edge of the chart or its legend, or would cover another label, and keeps them in
+ * the tooltip and the text alternative; before the chart is laid out the labels are kept.
  */
-function AngleAxis({ axisCount, longestWidth }: { axisCount: number; longestWidth: number }) {
+function AngleAxis({ widths }: { widths: number[] }) {
   const plot = usePlotArea();
   const width = useChartWidth();
   const height = useChartHeight();
-  const showLabels = !plot || !width || !height || labelsFit({ width, height }, plot, axisCount, longestWidth);
+  const showLabels = !plot || !width || !height || labelsFit({ width, height }, plot, widths);
   return <PolarAngleAxis dataKey="axis" tick={showLabels ? TICK : false} tickLine={false} />;
 }
 
@@ -180,7 +206,7 @@ export function RadarChart({
   };
   // A legend for two series at least: with one it only repeats the cell's title.
   const legend = names.length > 1 ? render.legend_position ?? 'bottom' : 'none';
-  const longestWidth = Math.max(...axes.map((axis) => widthOf(axis)));
+  const widths = axes.map((axis) => widthOf(axis));
   // The outer circle is at least scale_max, and a larger delivered value extends it to that value; without a
   // scale_max the chart library's ticks round the largest value up.
   const largest = Math.max(...data.points.map((point) => point.value ?? 0));
@@ -223,7 +249,7 @@ export function RadarChart({
                 />
               ) : null}
               <PolarGrid />
-              <AngleAxis axisCount={axes.length} longestWidth={longestWidth} />
+              <AngleAxis widths={widths} />
               {/* Along the first axis, which the chart draws straight up, so the value labels read level beside it. */}
               <PolarRadiusAxis
                 angle={90}
