@@ -48,7 +48,7 @@ export interface CartesianRender {
     value_format?: ValueFormat;
     /** `auto` skips labels that would collide; `every` labels every category, thinning out only when they cannot fit. */
     tick_labels?: 'auto' | 'every';
-    /** `auto` keeps the angle that shows the most of each category label: 0, then -45, then -90, each judged by the characters of the labels it keeps over the bands it names; on a tie the lower axis stays. */
+    /** `auto` keeps the angle that shows the most of each category label: 0, then -45, then -90, each judged by the widths of the labels it keeps over the bands it names; on a tie the lower axis stays. */
     tick_angle?: 0 | -45 | -90 | 'auto';
   };
   y_axis?: { type?: 'value' | 'log'; label?: string };

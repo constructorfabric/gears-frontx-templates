@@ -54,7 +54,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80,
-                    "description": "The name of the step, which its band writes on the axis."
+                    "description": "The name of the step, which its band writes on the axis, cut to twice the distance from the middle of its band to the nearer edge of the chart, with the full text on hover when cut."
                   },
                   "value": {
                     "type": [

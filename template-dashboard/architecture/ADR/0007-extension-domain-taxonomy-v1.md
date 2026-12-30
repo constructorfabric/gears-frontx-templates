@@ -60,7 +60,7 @@ Chosen option: "One `widgets` domain with a single `render_widget` action", beca
 The domain declaration fields (the concrete FrontX domain-declaration call is an implementation detail of the runtime FEATURE, `cpt-frontx-dashboard-algo-dashboard-runtime-register-domain`):
 
 * `sharedProperties`: theme, language, overlay container and widget texts;
-* `actions`: [`mount_ext`, `unmount_ext`, `pick_mark`], the lifecycle actions and `pick_mark`, which carries a mark pick from a widget to the host under `drill_down: "host"`;
+* `actions`: [`mount_ext`, `unmount_ext`, `pick_mark`, `chain_failed`], the lifecycle actions, `pick_mark`, which carries a mark pick from a widget to the host under `drill_down: "host"`, and `chain_failed`, the fallback the root sends itself to name a chain that failed;
 * `extensionsActions`: [`render_widget`];
 * `extensionsTypeId`: the `widgets` extension type `gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~`;
 * `defaultActionTimeout`: 30000 ms;

@@ -307,7 +307,7 @@
                     "auto"
                   ],
                   "default": 0,
-                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, up to a third of the chart's height, past which a category label is cut. auto keeps the angle that shows the most of each category label: an angle at which every whole label fits its band wins, and past that it compares, for 0, -45 and -90, the characters of the labels each angle keeps over the bands it names (a level label by the room of its band, a turned one by its cap of a third of the chart's height), and takes the angle that keeps the most, the lower one on a tie; a value or time axis stays level. Without it, 0."
+                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, up to a third of the chart's height, past which a category label is cut. auto keeps the angle that shows the most of each category label: an angle at which every whole label fits its band wins, and past that it compares, for 0, -45 and -90, the widths of the labels each angle keeps over the bands it names (a level label by the room of its band, a turned one by its room of a third of the chart's height), and takes the angle that keeps the most, the lower one on a tie; a value or time axis stays level. Without it, 0."
                 }
               }
             },

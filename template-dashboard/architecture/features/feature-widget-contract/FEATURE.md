@@ -2,7 +2,7 @@
 status: accepted
 version: 1
 date: 2026-10-31
-description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the pick_mark action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
+description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the pick_mark action, the chain_failed action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
 ---
 
 # Feature: Widget Contract
@@ -30,6 +30,7 @@ description: "Feature: the widget contract: the widget base and its entry trait,
   - [Widget-data base and stamped data](#widget-data-base-and-stamped-data)
   - [render_widget action](#render_widget-action)
   - [pick_mark action](#pick_mark-action)
+  - [chain_failed action](#chain_failed-action)
   - [widgets extension type](#widgets-extension-type)
   - [widgets domain instance](#widgets-domain-instance)
   - [Generated extension instance](#generated-extension-instance)
@@ -675,6 +676,55 @@ The root registers the domain handler for the action: it checks the named extens
 **Touches**:
 - Entities: pick_mark action
 
+### chain_failed action
+
+- [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-chain-failed-action`
+
+The system **MUST** ship the `chain_failed {chain}` action type, which the dashboard root sends to itself on the `widgets` domain as the fallback of the `mount_ext` and `render_widget` chains only (the `unmount_ext` chain has none): `chain` is the name the root gave that chain, so the root acts for the cell that sent it and ignores a name it does not know. It is not part of the public contract, and widgets do not send it.
+
+**Schema**:
+
+```json
+{
+  "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.chain_failed.v1~",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chain_failed",
+  "description": "The fallback of a mount_ext or render_widget chain the dashboard root sends for a cell: it names back the chain the root gave that cell, so the root acts for the cell that sent it and ignores a name it does not know. It targets the widgets domain.",
+  "allOf": [
+    {
+      "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
+    },
+    {
+      "type": "object",
+      "required": ["payload"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "x-gts-instance-ref": "gts.frontx.mfes.ext.domain.v1~*",
+          "description": "The widgets domain."
+        },
+        "payload": {
+          "type": "object",
+          "required": ["chain"],
+          "additionalProperties": false,
+          "properties": {
+            "chain": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name the root gave the chain whose fallback this is."
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}
+```
+
+**Touches**:
+- Entities: chain_failed action
+
 ### widgets extension type
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-extension-type`
@@ -714,7 +764,7 @@ The system **MUST** ship the `widgets` extension type `gts.frontx.mfes.ext.exten
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-domain`
 
-The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language, overlay container and widget texts, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
+The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1` with `sharedProperties` theme, language, overlay container and widget texts, `actions` `mount_ext`, `unmount_ext`, `pick_mark` and `chain_failed`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000 ms, and both lifecycle-stage lists empty. The domain has no `route`: generated extensions are not routed.
 
 **Instance**:
 
@@ -730,7 +780,8 @@ The system **MUST** ship the `widgets` domain instance `gts.frontx.mfes.ext.doma
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~",
     "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~",
-    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
+    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
+    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.chain_failed.v1~"
   ],
   "extensionsActions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
@@ -931,7 +982,7 @@ A walkthrough with someone who did not build the template verifies the guide. A 
 - [ ] The root resolves effective traits as the RFC 7396 merge along the `$id` chain, with defaults filled; a schema missing along the type chain is a failure, never a partial result.
 - [ ] The `render_widget` action carries a single `target` (a `widget_ext` extension) and a closed payload of `{render, role, title?, value_format?, empty_text?, data?}`: the stamped render instance (of the render base, its `id` naming a registered render instance), the role the widget plays in its cell (`cell` or `larger_view`, always sent), the widget's title, trimmed, when it is not blank, and, for a data widget, its `value_format` (of the value_format type), its `empty_text` (1 to 160 characters) and the stamped data instance. It carries no widget id or binding.
 - [ ] The `widgets` extension type narrows `domain` to the `widgets` domain id and adds no field; a generated extension's `entry` is the entry named by the widget type's `entry` trait.
-- [ ] The `widgets` domain instance declares `sharedProperties` theme, language, overlay container and widget texts, `actions` `mount_ext`, `unmount_ext` and `pick_mark`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
+- [ ] The `widgets` domain instance declares `sharedProperties` theme, language, overlay container and widget texts, `actions` `mount_ext`, `unmount_ext`, `pick_mark` and `chain_failed`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
 - [ ] The `pick_mark` action carries a single `target` (the `widgets` domain) and a closed payload of `{extension, role, row, series?, values}`: the sending generated extension (a plain string, claimed by the widget), the cell role the `render_widget` payload carried, the picked row of the widget's values table, the optional index of the data series the mark belongs to, when the widget sends one, and the row's values, calculated columns included. In the widgets the template ships, `series` comes with a pointer click on a bar of a `cartesian_chart`, and from the keyboard when the chart's only series is a bar series; every other mark gives only the row, with no `series`: a line, an area or a place beside a bar in a `cartesian_chart`, a pie slice, a radar spoke, a waterfall bar, a funnel stage, a treemap tile and a heatmap tile. Given a pick from an extension a running cell of the root mounted, the root hands the host's `onMarkPick` the cell identity (`dashboardId`, `widgetId`, `role`) and the mark as it arrives, to the view showing the dashboard that mounted the claimed cell alone; given one from an extension no running cell mounted, it refuses the pick with one dev console line and never reaches the host; given one while the prop is absent, it drops it and keeps nothing.
 - [ ] The domain and every entry refer to the FrontX theme and language ids; the root registers the template's minimal schema for each only when the type store has none under that id, and never replaces a schema already registered.
 - [ ] Given a root with `widgetTexts` for a language, a widget of that language draws and speaks the product's words, and after a language change or a `publishWidgetTexts()` the same widget draws the words of the new language or table, with no new data request and no new `render_widget`.
