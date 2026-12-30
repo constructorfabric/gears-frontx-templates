@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useChartWidth, useMargin, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -28,7 +28,7 @@ const PRIMARY_AXIS_WIDTH = 44;
 const SECONDARY_AXIS_WIDTH = 44;
 // WORKAROUND: Recharts measures tick text at the page's font size, larger than the kit's tick size, and wraps it at the
 // axis width: a rotated label breaks into overlapping lines and a two-part duration onto two. These ticks stay on one
-// line, as does a category tick beside a horizontal chart, whose label is cut to its room instead.
+// line; a category tick does so by itself (`CategoryTick`).
 const ONE_LINE_TICK = { ...TICK, width: 10_000 };
 // INVARIANT: Recharts draws a y tick's text this far from the plot, so an axis is its longest tick text wide and this.
 export const VALUE_TICK_GAP = 8;
@@ -261,17 +261,27 @@ export interface ExtremeRows {
 }
 
 /**
- * The offsets and the height of the laid-out chart: the chart counts its legend's measured box into the offsets over
- * its axes and margins, so a legend above or below the plot takes its height from them, and the height is the room
- * the chart itself was laid out in, below any row the shell draws above it. One component type for every render; it
- * draws nothing.
+ * The size of the laid-out chart and the room its legend takes: the legend box is what the offsets hold over the
+ * chart's margins and its axis on the legend's side. One component type for every render; it draws nothing.
  */
-function LaidOutChartOf({ report }: { report: (chart: { top: number; bottom: number; height: number }) => void }) {
+function LaidOutChartOf({
+  report,
+  at,
+  axisRoom,
+}: {
+  report: (chart: { width: number; height: number; legendRoom: number }) => void;
+  at: 'top' | 'bottom' | 'left' | 'right' | 'none';
+  axisRoom: number;
+}) {
   const offset = useOffset();
+  const margin = useMargin();
+  const width = useChartWidth();
   const height = useChartHeight();
   useLayoutEffect(() => {
-    if (offset && typeof height === 'number') report({ top: offset.top, bottom: offset.bottom, height });
-  }, [offset, height, report]);
+    if (!offset || !margin || typeof width !== 'number' || typeof height !== 'number') return;
+    const legendRoom = at === 'none' ? 0 : Math.max(0, offset[at] - (margin[at] ?? 0) - axisRoom);
+    report({ width, height, legendRoom });
+  }, [offset, margin, width, height, report, at, axisRoom]);
   return null;
 }
 
@@ -683,11 +693,17 @@ export function CartesianChart({
   const [measure, { width, height }] = useElementSize();
   const chartRef = useRef<HTMLDivElement>(null);
   const widthOf = useTextWidth(chartRef);
-  // The chart's offsets and height, which hold the height its legend takes and the room the chart itself was laid out
-  // in, as the laid-out chart reports them (`LaidOutChartOf`).
-  const [laidOutChart, setLaidOutChart] = useState<{ top: number; bottom: number; height: number } | null>(null);
-  const reportLaidOutChart = useCallback((next: { top: number; bottom: number; height: number }) => {
-    setLaidOutChart((current) => (current !== null && current.top === next.top && current.bottom === next.bottom && current.height === next.height ? current : next));
+  // The laid-out chart's size and the room its legend takes, as it reports them (`LaidOutChartOf`).
+  const [laidOutChart, setLaidOutChart] = useState<{ width: number; height: number; legendRoom: number } | null>(null);
+  const reportLaidOutChart = useCallback((next: { width: number; height: number; legendRoom: number }) => {
+    setLaidOutChart((current) =>
+      current !== null &&
+      Math.abs(current.width - next.width) <= 0.5 &&
+      Math.abs(current.height - next.height) <= 0.5 &&
+      Math.abs(current.legendRoom - next.legendRoom) <= 0.5
+        ? current
+        : next,
+    );
   }, []);
   const laidOut = isLaidOut({ width, height });
   const compact = isCompact(height);
@@ -902,8 +918,23 @@ export function CartesianChart({
   // The domain of a value x axis: the extent of the whole-second ticks it takes explicitly, so a tick past the data
   // is still inside the plot, and the data's own bounds without them.
   const xDomain = xSecondTicks ? [xSecondTicks[0], xSecondTicks[xSecondTicks.length - 1]] : ['dataMin', 'dataMax'];
-  // The plot's width with no left margin: the chart less its value axes, or less the right margin without a secondary axis.
-  const levelPlotWidth = width - primaryWidth - (secondary ? secondaryWidth : 8);
+  const horizontal = render.orientation === 'horizontal';
+  const legend = compact && data.series.length <= 1 ? 'none' : render.legend_position;
+  const legendAt = legend === 'none' ? 'none' : render.legend_position ?? 'bottom';
+  // An upright chart keeps no number for a legend above or below it: its labels do not depend on the plot's height.
+  const legendSide = legendAt === 'left' || legendAt === 'right' || horizontal ? legendAt : 'none';
+  const chartWidth = laidOutChart?.width ?? width;
+  const chartHeight = laidOutChart?.height ?? height;
+  const legendRoom = laidOutChart?.legendRoom ?? 0;
+  // The area the chart gives its axes and plot: its laid-out size less the legend's room on its own axis.
+  const area = {
+    width: chartWidth - (legendSide === 'left' || legendSide === 'right' ? legendRoom : 0),
+    height: chartHeight - (legendSide === 'top' || legendSide === 'bottom' ? legendRoom : 0),
+  };
+  const areaLeft = legendSide === 'left' ? legendRoom : 0;
+  const areaRight = areaLeft + area.width;
+  // The plot's width with no left margin: the chart's area less its value axes, or less the right margin without a secondary axis.
+  const levelPlotWidth = area.width - primaryWidth - (secondary ? secondaryWidth : 8);
   // INVARIANT: With bars, Recharts gives each category a band and puts its tick in the middle of the band. Without bars, the first tick is on the plot's left edge.
   const bands = axis === 'category' && data.series.some((series) => typeOf(series.name) === 'bar') ? rows.length : 0;
   // The left margin for a first label that runs `run` px left of its tick. The label can use the y axis and half of the first band.
@@ -947,7 +978,6 @@ export function CartesianChart({
   const askedAngle = render.x_axis?.tick_angle ?? 0;
   // tick_angle turns the x ticks under the plot; a horizontal chart writes its categories level beside it.
   const angle = compact || render.orientation === 'horizontal' ? 0 : askedAngle === 'auto' ? autoAngle() : askedAngle;
-  const legend = compact && data.series.length <= 1 ? 'none' : render.legend_position;
   const sine = sineOf(angle);
   // The x axis height for tick labels of up to `longestWidth` pixels at the tick angle, with the x title.
   const xAxisHeight = (longestWidth: number) => (angle === 0 ? 30 : Math.ceil(longestWidth * sine) + 16) + xTitle;
@@ -1127,7 +1157,6 @@ export function CartesianChart({
     );
   }
 
-  const horizontal = render.orientation === 'horizontal';
   const stackTotals = render.stack_labels === 'total';
   const stackOf = (index: number) => {
     const option = optionOf(data.series[index].name);
@@ -1248,18 +1277,17 @@ export function CartesianChart({
   const categoryWidth = Math.min(Math.ceil(longestWidth) + 12, Math.max(48, Math.round(width / 3))) + (render.x_axis?.label ? AXIS_TITLE : 0);
   // A value axis along a horizontal chart is as tall as its ticks, and its own title when it has one.
   const valueAxisHeight = (side: 'primary' | 'secondary') => 30 + ((side === 'primary' ? render.y_axis : render.y_axis_secondary)?.label ? AXIS_TITLE : 0);
-  const plotWidth = horizontal ? width - categoryWidth - 8 : levelPlotWidth - leftOverhang - rightOverhang;
-  // A horizontal bar's thickness: its share of the plot's height.
-  // The height a legend above or below the plot takes from it, as the laid-out chart reserves it: the offsets hold the
-  // legend's measured box over the axes, so what they hold over the axes is the legend's. Nothing is subtracted before
-  // the chart reports the offsets, and a legend beside the plot takes width, not height.
-  const legendAt = legend === 'none' ? 'none' : render.legend_position ?? 'bottom';
-  const legendHeight =
-    !horizontal || legendAt === 'none' || (legendAt !== 'top' && legendAt !== 'bottom') || laidOutChart === null
-      ? 0
-      : Math.max(0, legendAt === 'top' ? laidOutChart.top - 8 - (secondary ? valueAxisHeight('secondary') : 0) : laidOutChart.bottom - valueAxisHeight('primary'));
-  // The height the plot really has: the laid-out chart's own, whatever the shell draws above it, until it reports one.
-  const plotHeight = (laidOutChart?.height ?? height) - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8 - legendHeight;
+  // The room the chart gives its axis on the side its legend stands on.
+  const legendAxisRoom = {
+    none: 0,
+    left: horizontal ? categoryWidth : primaryWidth,
+    right: secondary && !horizontal ? secondaryWidth : 0,
+    top: secondary ? valueAxisHeight('secondary') : 0,
+    bottom: valueAxisHeight('primary'),
+  }[legendSide];
+  const plotWidth = horizontal ? area.width - categoryWidth - 8 : levelPlotWidth - leftOverhang - rightOverhang;
+  // The height the plot has: the chart's area less its value axes and the margin on the side without one.
+  const plotHeight = area.height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8;
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
@@ -1272,12 +1300,12 @@ export function CartesianChart({
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
   const labelRoom = horizontal ? categoryWidth - 12 - (render.x_axis?.label ? AXIS_TITLE : 0) : level ? Math.min(tickStep * slot - 8, edge.room) : turnedRoom;
-  // A level label is cut to twice the distance from the place the chart draws it at to the nearer edge of the chart,
-  // so it never runs past an edge; the other labels keep the room of their step.
-  const categoryRoom = (at: number) => (level ? Math.min(labelRoom, roomAround({ at, width })) : labelRoom);
-  const categoryTick = (base: typeof TICK) => (props: TextProps & { payload?: { value?: string | number } }) => {
+  // A level label is cut to twice the distance from the place the chart draws it at to the nearer edge of the area,
+  // so it never runs past an edge or into the legend; the other labels keep the room of their step.
+  const categoryRoom = (at: number) => (level ? Math.min(labelRoom, roomAround({ at, left: areaLeft, right: areaRight })) : labelRoom);
+  const categoryTick = (props: TextProps & { payload?: { value?: string | number } }) => {
     const full = tickText(props.payload?.value ?? null);
-    return <CategoryTick {...props} {...base} full={full} shown={cutToWidth(full, categoryRoom(Number(props.x)), widthOf)} />;
+    return <CategoryTick {...props} {...TICK} full={full} shown={cutToWidth(full, categoryRoom(Number(props.x)), widthOf)} />;
   };
   // Value labels thin out as the ticks do: where a label would touch the next one, only every 2nd, 3rd... row of
   // the chart from the first drawn bar writes its value, judged by the longest value a bar writes. Bars side by
@@ -1569,7 +1597,7 @@ export function CartesianChart({
                   dataKey="x"
                   type="category"
                   width={categoryWidth}
-                  tick={categoryTick(ONE_LINE_TICK)}
+                  tick={categoryTick}
                   tickFormatter={(value: string | number) => cutToWidth(tickText(value), labelRoom, widthOf)}
                   label={titleOf(render.x_axis?.label, 'primary')}
                   tickLine={false}
@@ -1590,7 +1618,7 @@ export function CartesianChart({
                   minTickGap={categories ? 0 : 24}
                   interval={categories ? tickStep - 1 : undefined}
                   {...xTick}
-                  {...(categories ? { tick: categoryTick(xTick.tick) } : {})}
+                  {...(categories ? { tick: categoryTick } : {})}
                   height={xAxisHeight(longestWidth)}
                 />
               )}
@@ -1629,7 +1657,7 @@ export function CartesianChart({
                 )}
               />
               {legendOf(legend)}
-              <LaidOutChartOf report={reportLaidOutChart} />
+              <LaidOutChartOf report={reportLaidOutChart} at={legendSide} axisRoom={legendAxisRoom} />
               {referenceLinesOf(render.reference_lines, horizontal, axis)}
               {data.series.map((series, index) => {
                 const key = `s${index}`;

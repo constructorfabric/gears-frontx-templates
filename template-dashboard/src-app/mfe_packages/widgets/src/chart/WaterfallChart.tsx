@@ -279,7 +279,7 @@ export function WaterfallChart({
   const tickLabelOf = (index: number) => {
     const full = data.steps[index]?.label ?? '';
     const at = Y_AXIS_WIDTH + (plotWidth * (index + 0.5)) / steps.length;
-    return { full, shown: cutToWidth(full, roomAround({ at, width }), tickWidthOf) };
+    return { full, shown: cutToWidth(full, roomAround({ at, left: 0, right: width }), tickWidthOf) };
   };
   const categoryTick = (props: TextProps & { payload?: { value?: string | number; index?: number } }) => {
     const index = props.payload?.index ?? Number(props.payload?.value);
