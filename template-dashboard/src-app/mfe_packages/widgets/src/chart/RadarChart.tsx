@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Polygon, Radar, RadarChart as RechartsRadarChart, useChartHeight, useChartWidth, usePlotArea, type Coordinate } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -9,10 +10,11 @@ import { legendOf, seriesColor } from './legend';
 import { ChartShell } from './ChartShell';
 import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
-import { FILL, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { FILL, pickIndexOf, TICK, TICK_TEXT_HEIGHT } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isLaidOut, useElementSize } from './size';
 import { compactTick } from './ticks';
+import { useTextWidth } from './textWidth';
 import styles from '../widgets.module.css';
 
 /** The bounds the widget checks itself, as the data type cannot count the distinct axes and series of the long format. */
@@ -36,8 +38,8 @@ const TICK_SIZE = 8;
 const LABEL_REACH = 5 + TICK_TEXT_HEIGHT;
 // The legend padding the kit applies on the side that faces the plot; a label above or under the circle may reach
 // into that padding. It is not a spacing the kit promises: re-check it on a kit change.
-// Beside the circle it may not, on purpose: the label's width there is a coarse per-character estimate, and the
-// side legend is counted from the chart centre to the plot edge with no padding.
+// Beside the circle it may not, on purpose: the side legend is counted from the chart centre to the plot edge with
+// no padding.
 const LEGEND_PADDING = 12;
 // The room a label keeps clear of an edge or a legend.
 const FIT_MARGIN = 2;
@@ -48,7 +50,7 @@ const FIT_MARGIN = 2;
  * the labels of the lowest vertex under it (the bottom of the circle for an even count of axes, higher for an odd one).
  * A low or narrow cell, or a legend under the plot, leaves little of these rooms.
  */
-function labelsFit(chart: { width: number; height: number }, plot: { x: number; y: number; width: number; height: number }, axisCount: number, longest: number): boolean {
+function labelsFit(chart: { width: number; height: number }, plot: { x: number; y: number; width: number; height: number }, axisCount: number, longestWidth: number): boolean {
   if (plot.width <= 0 || plot.height <= 0) return true;
   const radius = (OUTER_SHARE * Math.min(plot.width, plot.height)) / 2;
   const legendAt = (offset: number, padding: number) => (offset > CHART_MARGIN ? Math.max(0, offset - padding) : 0);
@@ -59,7 +61,7 @@ function labelsFit(chart: { width: number; height: number }, plot: { x: number; 
   const above = centreY - legendAt(plot.y, LEGEND_PADDING);
   const under = chart.height - legendAt(chart.height - plot.y - plot.height, LEGEND_PADDING) - centreY;
   const lowest = axisCount % 2 === 0 ? radius : radius * Math.cos(Math.PI / axisCount);
-  const beside = radius + TICK_SIZE + longest * TICK_CHAR_WIDTH + FIT_MARGIN;
+  const beside = radius + TICK_SIZE + longestWidth + FIT_MARGIN;
   return beside <= Math.min(left, right) && radius + LABEL_REACH + FIT_MARGIN <= above && lowest + LABEL_REACH + FIT_MARGIN <= under;
 }
 
@@ -68,11 +70,11 @@ function labelsFit(chart: { width: number; height: number }, plot: { x: number; 
  * beside the plot area its legend leaves, and keeps them in the tooltip and the text alternative; before the chart is
  * laid out the labels are kept.
  */
-function AngleAxis({ axisCount, longest }: { axisCount: number; longest: number }) {
+function AngleAxis({ axisCount, longestWidth }: { axisCount: number; longestWidth: number }) {
   const plot = usePlotArea();
   const width = useChartWidth();
   const height = useChartHeight();
-  const showLabels = !plot || !width || !height || labelsFit({ width, height }, plot, axisCount, longest);
+  const showLabels = !plot || !width || !height || labelsFit({ width, height }, plot, axisCount, longestWidth);
   return <PolarAngleAxis dataKey="axis" tick={showLabels ? TICK : false} tickLine={false} />;
 }
 
@@ -153,6 +155,8 @@ export function RadarChart({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
+  const chartRef = useRef<HTMLDivElement>(null);
+  const widthOf = useTextWidth(chartRef);
   if (!data) return <WidgetCannotBeShown texts={texts} problem="radar_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('radar_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -178,7 +182,7 @@ export function RadarChart({
   };
   // A legend for two series at least: with one it only repeats the cell's title.
   const legend = names.length > 1 ? render.legend_position ?? 'bottom' : 'none';
-  const longest = Math.max(...axes.map((axis) => axis.length));
+  const longestWidth = Math.max(...axes.map((axis) => widthOf(axis)));
   // The outer circle is at least scale_max, and a larger delivered value extends it to that value; without a
   // scale_max the chart library's ticks round the largest value up.
   const largest = Math.max(...data.points.map((point) => point.value ?? 0));
@@ -197,7 +201,7 @@ export function RadarChart({
         container={container}
         pickMark={pickMark}
         draw={(onPick, keyboard) => (
-          <ChartContainer config={config} style={FILL}>
+          <ChartContainer ref={chartRef} config={config} style={FILL}>
             <RechartsRadarChart
               data={rows}
               onClick={
@@ -221,7 +225,7 @@ export function RadarChart({
                 />
               ) : null}
               <PolarGrid />
-              <AngleAxis axisCount={axes.length} longest={longest} />
+              <AngleAxis axisCount={axes.length} longestWidth={longestWidth} />
               {/* Along the first axis, which the chart draws straight up, so the value labels read level beside it. */}
               <PolarRadiusAxis
                 angle={90}

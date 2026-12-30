@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 
+import type { TextWidth } from './textWidth';
+
 // The kit chart container stretched over its cell, with no aspect ratio of its own: the cartesian, pie, radar and
 // waterfall charts fill the box the cell gives them.
 export const FILL = { '--chart-aspect-ratio': 'auto', blockSize: '100%', inlineSize: '100%' } as CSSProperties;
@@ -7,9 +9,7 @@ export const FILL = { '--chart-aspect-ratio': 'auto', blockSize: '100%', inlineS
 // Tick text in the chart's chrome colour: Recharts paints it #666, which fails contrast on a dark card.
 export const TICK = { fill: 'var(--muted-foreground)' };
 
-// About the width of one tick character at the kit chart's tick size, and the height of a tick line with a gap: the
-// estimates the cartesian and the radar charts judge their tick labels with.
-export const TICK_CHAR_WIDTH = 6.5;
+// The height of a tick line with a gap: the room a turned label or a horizontal chart's label needs along the axis.
 export const TICK_TEXT_HEIGHT = 15;
 
 /**
@@ -27,9 +27,6 @@ export function pickIndexOf(state: { activeTooltipIndex?: number | string | null
  * plus one: the cartesian chart labels only every n-th category (the axis thins) when a slot cannot hold that.
  */
 export const MIN_LABEL_CHARS = 4;
-
-/** The characters of tick text that fit in `room` pixels at the tick size. */
-export const charsIn = (room: number) => Math.max(0, Math.floor(room / TICK_CHAR_WIDTH));
 
 /**
  * The width of one glyph of tick text at the kit chart's tick size, the measured advances of the kit font at 12 px:
@@ -100,4 +97,24 @@ export function cutLabel(text: string, max: number): string {
   if (chars.length <= max) return text;
   if (max < 2) return max === 1 ? '…' : '';
   return `${chars.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
+/**
+ * `text` cut to `room` pixels, measured by `widthOf`: the whole text when it fits, otherwise the longest start of it
+ * in whole grapheme clusters, with trailing spaces trimmed, that fits together with its ellipsis. When only the
+ * ellipsis fits it is the ellipsis alone, and when not even that fits, the empty string.
+ */
+export function cutToWidth(text: string, room: number, widthOf: TextWidth): string {
+  if (widthOf(text) <= room) return text;
+  if (widthOf('…') > room) return '';
+  const chars = charactersOf(text);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    const candidate = `${chars.slice(0, middle).join('').trimEnd()}…`;
+    if (widthOf(candidate) <= room) low = middle;
+    else high = middle - 1;
+  }
+  return `${chars.slice(0, low).join('').trimEnd()}…`;
 }

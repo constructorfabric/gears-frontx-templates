@@ -4,12 +4,13 @@
  * parameters, so the chart calls them with what it has measured.
  */
 
-import { charsIn, cutLabel, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { cutToWidth, TICK_TEXT_HEIGHT } from './chrome';
+import type { TextWidth } from './textWidth';
 
 /**
- * The half of a level edge label that runs past its tick, cut to the cap it is judged by.
+ * The half of a level edge label that runs past its tick, cut to the room it is judged by.
  */
-const halfLabelOf = (text: string, chars: number) => Math.ceil((cutLabel(text, chars).length * TICK_CHAR_WIDTH) / 2);
+const halfLabelOf = (text: string, room: number, widthOf: TextWidth) => Math.ceil(widthOf(cutToWidth(text, room, widthOf)) / 2);
 
 export interface EdgeCapInputs {
   /** The x text of each row of the chart data, in row order: the labels the edges keep room for. */
@@ -24,11 +25,11 @@ export interface EdgeCapInputs {
   levelPlotWidth: number;
   /** The room along the axis one category label needs at the tick angle. */
   needed: number;
-  /** The cap a turned label is cut to: a third of the chart's height along its own line. */
-  turnedChars: number;
-  /** The tick angle, and the first label's characters, which the turned overhang is judged by. */
+  /** The room a turned label is cut to: a third of the chart's height along its own line, in pixels. */
+  turnedRoom: number;
+  /** The tick angle, and the width of the first label in pixels, which the turned overhang is judged by. */
   angle: 0 | -45 | -90;
-  firstLabel: number;
+  firstLabelWidth: number;
   /** The sine of the tick angle, for the room a turned last label runs past the plot. */
   sine: number;
   /** Whether a secondary value axis stands at the right edge, which takes the room kept there first. */
@@ -37,7 +38,9 @@ export interface EdgeCapInputs {
   /** The left margin a first label that runs `run` px past the axis keeps, over the axis and half of the first band. */
   leftMarginOf: (run: number) => number;
   /** The margin a turned first label keeps, judged at its angle. */
-  overhangOf: (angle: 0 | -45 | -90, firstLabel: number) => number;
+  overhangOf: (angle: 0 | -45 | -90, firstLabelWidth: number) => number;
+  /** The width of a label in pixels in the font the tick text is drawn in. */
+  widthOf: TextWidth;
 }
 
 /**
@@ -53,25 +56,26 @@ export function edgeCapOf({
   level,
   levelPlotWidth,
   needed,
-  turnedChars,
+  turnedRoom,
   angle,
-  firstLabel,
+  firstLabelWidth,
   sine,
   secondary,
   secondaryWidth,
   leftMarginOf,
   overhangOf,
-}: EdgeCapInputs): { chars: number; left: number; right: number } {
+  widthOf,
+}: EdgeCapInputs): { room: number; left: number; right: number } {
   const count = xTexts.length;
   // The room one category slot holds with no edge margins kept: the margins only narrow the plot, and a narrower
   // plot never draws a longer label, so the room kept at an edge is never short.
   const edgeSlot = count > 0 ? levelPlotWidth / count : 0;
   const edgeStep = edgeSlot > 0 ? Math.max(1, Math.ceil(needed / edgeSlot)) : 1;
-  let chars = level ? charsIn(edgeStep * edgeSlot - 8) : turnedChars;
-  // The room the edges keep, judged for labels cut to `chars`: the left overhang for the first label, the right one
+  let room = level ? Math.max(0, edgeStep * edgeSlot - 8) : turnedRoom;
+  // The room the edges keep, judged for labels cut to `room`: the left overhang for the first label, the right one
   // for the last label the drawn step names.
   const reservedOf = (cut: number) => {
-    const left = horizontal ? 0 : edgeTicks && level ? leftMarginOf(halfLabelOf(xTexts[0] ?? '', cut)) : overhangOf(angle, firstLabel);
+    const left = horizontal ? 0 : edgeTicks && level ? leftMarginOf(halfLabelOf(xTexts[0] ?? '', cut, widthOf)) : overhangOf(angle, firstLabelWidth);
     // The step the axis names its ticks by, judged before the room at the right edge is known. That room is kept for
     // the last label only when the axis draws it, and the drawn step is read off the plot the room leaves, so the two
     // depend on each other; judged without the room, the step never runs behind the drawn one: keeping the room
@@ -83,17 +87,17 @@ export function edgeCapOf({
     const lastLabelled = edgeTicks && count > 0 && ((count - 1) % edgeStep === 0 || (count - 1) % openStep === 0);
     const right = !lastLabelled
       ? 0
-      : Math.max(0, (level ? halfLabelOf(xTexts[count - 1] ?? '', cut) : Math.ceil(TICK_TEXT_HEIGHT * sine)) - (secondary ? secondaryWidth : 8));
+      : Math.max(0, (level ? halfLabelOf(xTexts[count - 1] ?? '', cut, widthOf) : Math.ceil(TICK_TEXT_HEIGHT * sine)) - (secondary ? secondaryWidth : 8));
     return { left, right };
   };
-  let room = reservedOf(chars);
+  let reserved = reservedOf(room);
   for (let pass = 0; pass < 4; pass += 1) {
-    const slot = count > 0 ? (levelPlotWidth - room.left - room.right) / count : 0;
+    const slot = count > 0 ? (levelPlotWidth - reserved.left - reserved.right) / count : 0;
     const step = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
-    const next = level ? charsIn(step * slot - 8) : turnedChars;
-    if (next === chars) return { chars, ...room };
-    chars = next;
-    room = reservedOf(chars);
+    const next = level ? Math.max(0, step * slot - 8) : turnedRoom;
+    if (next === room) return { room, ...reserved };
+    room = next;
+    reserved = reservedOf(room);
   }
-  return { chars, ...room };
+  return { room, ...reserved };
 }

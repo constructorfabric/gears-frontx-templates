@@ -16,4 +16,15 @@ class FixedSizeObserver {
 }
 globalThis.ResizeObserver = FixedSizeObserver as unknown as typeof ResizeObserver;
 
+// jsdom has no canvas: one shared context answers 6.5 px per UTF-16 unit, so a test text has that width. The
+// letters themselves are measured in a browser.
+const canvasContext = {
+  font: '',
+  measureText: (text: string) => ({ width: text.length * 6.5 }),
+} as unknown as CanvasRenderingContext2D;
+if (typeof HTMLCanvasElement !== 'undefined') HTMLCanvasElement.prototype.getContext = (() => canvasContext) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+// Nor does it load fonts: no `loadingdone` comes unless a test sends one.
+if (typeof document !== 'undefined') Object.defineProperty(document, 'fonts', { value: new EventTarget(), configurable: true });
+
 afterEach(() => cleanup());

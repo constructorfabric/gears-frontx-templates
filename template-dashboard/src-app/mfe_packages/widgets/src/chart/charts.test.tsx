@@ -8,7 +8,6 @@ import type { CartesianData, CartesianRender, CartesianSeriesData, FunnelData, F
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
-import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
@@ -16,6 +15,9 @@ import { TreemapChart, tileTowards } from './TreemapChart';
 import { WaterfallChart, checkWaterfall } from './WaterfallChart';
 import { PlotTooltip } from './tooltip';
 import { seriesColor } from './palette';
+
+// The test canvas measures a text at 6.5 px per UTF-16 unit (src-app/test-setup.ts).
+const TICK_CHAR_WIDTH = 6.5;
 
 const DATA: CartesianData = {
   series: [
@@ -1914,6 +1916,15 @@ describe('radar_chart', () => {
     cleanup();
     expect(draw(longest).container.querySelectorAll('.recharts-polar-angle-axis-tick-value')).toHaveLength(0);
     expect(within(alternative('Commits')).getAllByRole('row', { hidden: true }).map((row) => row.children[0]?.textContent)).toEqual(['Axis', 'Mon', 'Wednesday overflow', 'Fri']);
+  });
+
+  it('judges the fit of the axis labels by the width of their letters', () => {
+    // Capitals are 9 px wide: WEDNESDAYS measures 90 px, over the 66 px beside the circle.
+    const context = document.createElement('canvas').getContext('2d')!;
+    vi.spyOn(context, 'measureText').mockImplementation((text: string) => ({ width: Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0) }) as TextMetrics);
+    sized(300, 195);
+    const wide = [{ axis: 'MON', series: null, value: 3 }, { axis: 'WEDNESDAYS', series: null, value: 2 }, { axis: 'FRI', series: null, value: 1 }];
+    expect(draw(wide).container.querySelectorAll('.recharts-polar-angle-axis-tick-value')).toHaveLength(0);
   });
 
   it('keeps the axis labels of the demo radar on a phone, a chart 316 by 214 px over a bottom legend 28 px high', () => {
