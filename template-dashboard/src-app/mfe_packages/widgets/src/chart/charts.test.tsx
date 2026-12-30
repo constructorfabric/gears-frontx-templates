@@ -18,6 +18,8 @@ import { seriesColor } from './palette';
 
 // The test canvas measures a text at 6.5 px per UTF-16 unit (src-app/test-setup.ts).
 const TICK_CHAR_WIDTH = 6.5;
+// The part of a 12 px tick text that stands above its tick: the 0.71 em baseline, rounded up to 4 px.
+const TICK_TEXT_ASCENT = 4;
 
 const DATA: CartesianData = {
   series: [
@@ -165,8 +167,9 @@ describe('cartesian_chart', () => {
     const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
     const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
     expect(first.textContent).toBe('-100,000,000');
-    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
-    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°, and the part of its
+    // line above the tick reaches left by that height times sin 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2 - TICK_TEXT_ASCENT * Math.SQRT1_2;
     expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
   });
 
@@ -175,9 +178,42 @@ describe('cartesian_chart', () => {
     const data: CartesianData = { series: [{ name: 'a', points: [{ x: '2027-01-01T10:00:00Z', y: 3 }, { x: '2026-12-31T10:00:00Z', y: 2 }] }] };
     const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'time', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
     const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
-    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
-    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°, and the part of its
+    // line above the tick reaches left by that height times sin 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2 - TICK_TEXT_ASCENT * Math.SQRT1_2;
     expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
+  });
+
+  it('measures no x label of every row for a level scatter chart on a time axis', () => {
+    const points = Array.from({ length: 56 }, (_, index) => ({ x: new Date(Date.UTC(2026, 1, 24 + index)).toISOString().slice(0, 10), y: index + 1 }));
+    const context = document.createElement('canvas').getContext('2d')!;
+    const measure = vi.spyOn(context, 'measureText');
+    const { unmount } = render(<CartesianChart payload={{ render: { x_axis: { type: 'time' }, series: [{ name: 'a', type: 'scatter' }] }, data: { series: [{ name: 'a', points }] } }} />);
+    unmount();
+    expect(measure).not.toHaveBeenCalled();
+  });
+
+  it('formats no x text of every row for a level scatter chart on a time axis', () => {
+    const points = Array.from({ length: 56 }, (_, index) => ({ x: new Date(Date.UTC(2026, 1, 24 + index)).toISOString().slice(0, 10), y: index + 1 }));
+    const real = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format')!;
+    let formats = 0;
+    Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', {
+      configurable: true,
+      get(this: Intl.DateTimeFormat) {
+        const format = real.get!.call(this) as (value?: number | Date) => string;
+        return (value?: number | Date) => {
+          formats += 1;
+          return format(value);
+        };
+      },
+    });
+    try {
+      const { unmount } = render(<CartesianChart payload={{ render: { x_axis: { type: 'time' }, series: [{ name: 'a', type: 'scatter' }] }, data: { series: [{ name: 'a', points }] } }} />);
+      unmount();
+      expect(formats, 'the table formats the rows, the axis only its own ticks').toBeLessThan(points.length * 5);
+    } finally {
+      Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', real);
+    }
   });
 
   it('counts no null-x point as the leftmost one when keeping room left of a turned first label', () => {
@@ -3118,6 +3154,11 @@ describe('waterfall_chart', () => {
   const connectors = (container: HTMLElement) => [...container.querySelectorAll('[class*="waterfallConnector"]')] as SVGLineElement[];
   const labels = (container: HTMLElement) => [...container.querySelectorAll('text[class*="valueLabel"]')].map((text) => text.textContent);
   const xTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+  const xTickLabels = (container: HTMLElement) =>
+    [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label')].map((label) => ({
+      shown: label.querySelector('.recharts-cartesian-axis-tick-value')?.textContent ?? '',
+      full: label.querySelector('title')?.textContent ?? null,
+    }));
   // The drawn bars left to right, each by its edges: the top and the bottom on the screen, the plot's y growing down.
   const edgesOf = (container: HTMLElement) =>
     bars(container)
@@ -3153,6 +3194,82 @@ describe('waterfall_chart', () => {
     expect(tops[4]).toBeLessThan(tops[0]);
     expect(tops[4]).toBeLessThan(tops[1]);
     expect(container.textContent).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('cuts a long first step label to the room between its middle and the left edge, with its full text in a title', () => {
+    const LONG_STEP = 'The first step label runs past the left edge of the chart';
+    const steps: WaterfallData['steps'] = [{ label: LONG_STEP, value: 4.1 }, ...STEPS.slice(1)];
+    const { container } = draw(steps);
+    const first = xTickLabels(container)[0]!;
+    expect(first.full).toBe(LONG_STEP);
+    expect(first.shown.endsWith('…'), `should be cut: ${first.shown}`).toBe(true);
+    // The test canvas measures 6.5 px per UTF-16 unit. The 600 px chart's plot starts after the 48 px value axis and
+    // ends 8 px before the right edge, so the first band's middle is 48 + 544 / 10 = 102.4 px in, and its label gets
+    // twice that distance to the left edge.
+    const middle = 48 + (600 - 48 - 8) / 10;
+    expect((first.shown.length * TICK_CHAR_WIDTH) / 2, `should not pass the left edge: ${first.shown}`).toBeLessThanOrEqual(middle);
+  });
+
+  it('keeps a short first step label whole, with no title', () => {
+    const first = xTickLabels(draw(STEPS).container)[0]!;
+    expect(first).toEqual({ shown: 'Coding', full: null });
+  });
+
+  it('draws a long last step label cut, with its full text in its title', () => {
+    const LONG_STEP = 'Waiting for the production deploy window';
+    const steps: WaterfallData['steps'] = [
+      { label: 'A', value: 1 },
+      { label: 'B', value: 1 },
+      { label: 'C', value: 1 },
+      { label: 'D', value: 1 },
+      { label: LONG_STEP, value: 1 },
+    ];
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    const span = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.id !== 'recharts_measurement_span') return real.call(this);
+      const width = (this.textContent ?? '').length * TICK_CHAR_WIDTH;
+      return { width, height: 15, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 15, toJSON: () => ({}) };
+    });
+    try {
+      const { container } = draw(steps);
+      const labels = xTickLabels(container);
+      const last = labels.find((label) => label.full === LONG_STEP);
+      expect(last, `the last step is drawn: ${JSON.stringify(labels)}`).toBeDefined();
+      expect(last!.shown.endsWith('…'), `should be cut: ${last!.shown}`).toBe(true);
+      expect(last!.shown).not.toBe(LONG_STEP);
+      expect(labels[0]?.shown, 'a short label stays whole').toBe('A');
+    } finally {
+      span.mockRestore();
+    }
+  });
+
+  it('cuts the first and the last step label to the room around their own bands', () => {
+    const LONG_FIRST = 'The first step label runs past the left edge of the chart';
+    const LONG_LAST = 'The last step label runs past the right edge of the chart';
+    const steps: WaterfallData['steps'] = [
+      { label: LONG_FIRST, value: 4.1 },
+      { label: 'Review', value: 17 },
+      { label: 'CI', value: 3.2 },
+      { label: 'Waiting to deploy', value: 2.1 },
+      { label: LONG_LAST, value: 26.4, kind: 'total' },
+    ];
+    const labels = xTickLabels(draw(steps).container);
+    // The 600 px chart's plot starts after the 48 px value axis and ends 8 px before the right edge, so each band is
+    // 544 / 5 = 108.8 px wide and its middle stands 48 + 108.8 * (index + 0.5) px in from the left.
+    const roomAt = (index: number) => {
+      const middle = 48 + (544 * (index + 0.5)) / 5;
+      return 2 * Math.min(middle, 600 - middle);
+    };
+    const cut = (text: string, room: number) => {
+      if (text.length * TICK_CHAR_WIDTH <= room) return text;
+      const keep = Math.floor(room / TICK_CHAR_WIDTH) - 1;
+      return `${text.slice(0, keep).trimEnd()}…`;
+    };
+    expect(labels).toHaveLength(5);
+    expect(labels[0]!.shown).toBe(cut(LONG_FIRST, roomAt(0)));
+    expect(labels[4]!.shown).toBe(cut(LONG_LAST, roomAt(4)));
+    expect(labels[0]!.full).toBe(LONG_FIRST);
+    expect(labels[4]!.full).toBe(LONG_LAST);
   });
 
   it('paints an increase, a decrease and a total in their tones, named in a legend at the bottom', () => {

@@ -7,6 +7,8 @@ import { MIN_LABEL_CHARS, TICK_TEXT_HEIGHT } from './chrome';
 
 // The test canvas measures a text at 6.5 px per UTF-16 unit (src-app/test-setup.ts).
 const TICK_CHAR_WIDTH = 6.5;
+// The part of a 12 px tick text that stands above its tick: the 0.71 em baseline, rounded up to 4 px.
+const TICK_TEXT_ASCENT = 4;
 
 /*
  * The tick labels of a category axis with long names. The tests' charts are 640 by 320 pixels (src-app/test-setup.ts).
@@ -229,8 +231,9 @@ describe('cartesian_chart room left of a turned first label', () => {
     const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: { tick_angle }, series: [{ name: 'Runs', type }] }, data: dataOf(names) }} />);
     const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
     const plotLeft = Number(container.querySelector('.recharts-cartesian-grid-horizontal line')?.getAttribute('x1'));
-    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
-    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°, and the part of its
+    // line above the tick reaches left by that height times sin 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2 - TICK_TEXT_ASCENT * Math.SQRT1_2;
     unmount();
     return { plotLeft, labelLeft };
   };
@@ -517,6 +520,100 @@ describe('cartesian_chart category labels measured by their letters', () => {
     }
   });
 
+  it('keeps both ends of the drawn level labels inside a 320 px chart with 13 categories', () => {
+    // 13 capitals on a 320 px chart: the plot is 320 - 44 - 8 = 268 px wide, a slot of about 20.6 px, so the axis
+    // labels every 3rd category. The last drawn label stands about 18.3 px from the right edge, while the room of its
+    // step would let it be about 53.8 px wide, past the chart. Its own band leaves 36.6 px, which keeps it inside.
+    const CAPITALS = ['WASHINGTON', 'LONDON', 'PARIS', 'BERLIN', 'MADRID', 'ROME', 'VIENNA', 'PRAGUE', 'OSLO', 'LISBON', 'DUBLIN', 'WARSAW', 'ATHENS'];
+    class SmallObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        const rect = { width: 320, height: 320, top: 0, left: 0, right: 320, bottom: 320, x: 0, y: 0 };
+        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', SmallObserver);
+    try {
+      const { container, unmount } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CAPITALS) }} />);
+      const chartWidth = Number(container.querySelector('svg.recharts-surface')?.getAttribute('width'));
+      const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label')].map((label) => ({
+        x: Number(label.querySelector('.recharts-cartesian-axis-tick-value')?.getAttribute('x')),
+        shown: label.querySelector('.recharts-cartesian-axis-tick-value')?.textContent ?? '',
+        full: label.querySelector('title')?.textContent ?? null,
+      }));
+      unmount();
+      expect(chartWidth).toBe(320);
+      // Every third category from the first is named: 0, 3, 6, 9 and 12.
+      expect(ticks.map((tick) => tick.full ?? tick.shown)).toEqual(CAPITALS.filter((_, index) => index % 3 === 0));
+      for (const tick of ticks) {
+        const half = letterWidth(tick.shown) / 2;
+        expect(tick.x - half, `should not pass the left edge: ${tick.shown}`).toBeGreaterThanOrEqual(0);
+        expect(tick.x + half, `should not pass the right edge: ${tick.shown}`).toBeLessThanOrEqual(chartWidth);
+      }
+      // The inner labels keep the room their step gives them, five capitals and the ellipsis.
+      expect(ticks.slice(1, -1).map((tick) => tick.shown)).toEqual(['BERLI…', 'VIENN…', 'LISBO…']);
+      expect(ticks.at(-1)?.shown).toBe('ATH…');
+      expect(ticks.at(-1)?.full).toBe('ATHENS');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Three long categories on the 640 px chart beside a legend 160 px wide: a side legend narrows the plot the chart
+  // library draws the ticks in, so the last label of a bar chart stands farther right than the plot without one.
+  const sideLegendTicks = (type: 'bar' | 'line', legendPosition: 'left' | 'right', names: string[]) => {
+    const real = Element.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('recharts-legend-wrapper')) {
+        const width = 160;
+        const height = 40;
+        return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
+      }
+      if (this.id === 'recharts_measurement_span') {
+        const width = letterWidth(this.textContent ?? '');
+        return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+      }
+      return real.call(this);
+    });
+    try {
+      const { container, unmount } = render(
+        <CartesianChart payload={{ render: { legend_position: legendPosition, series: [{ name: 'Runs', type }] }, data: dataOf(names) }} label="Runs" />,
+      );
+      const chartWidth = Number(container.querySelector('svg.recharts-surface')?.getAttribute('width'));
+      const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => ({
+        x: Number(tick.getAttribute('x')),
+        shown: tick.textContent ?? '',
+      }));
+      unmount();
+      return { chartWidth, ticks };
+    } finally {
+      rectSpy.mockRestore();
+    }
+  };
+
+  it.each([
+    ['bar', 'left'],
+    ['bar', 'right'],
+    ['line', 'left'],
+    ['line', 'right'],
+  ] as const)('keeps every drawn level label of a %s chart inside the chart beside a legend on the %s', (type, legendPosition) => {
+    const NAMES = ['NORTH AMERICA WEST REGION', 'SOUTH AMERICA EAST REGION', 'EUROPE CENTRAL REGION'];
+    const { chartWidth, ticks } = sideLegendTicks(type, legendPosition, NAMES);
+    expect(chartWidth).toBe(640);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(tick.shown, 'a drawn label has text').not.toBe('');
+      const half = letterWidth(tick.shown) / 2;
+      expect(tick.x - half, `should not pass the left edge: ${tick.shown}`).toBeGreaterThanOrEqual(0);
+      expect(tick.x + half, `should not pass the right edge: ${tick.shown}`).toBeLessThanOrEqual(chartWidth);
+    }
+  });
+
   it('thins the labels of an upright bar chart by the width the least room of a label takes', () => {
     // 12 slots of 49 px: each label keeps four CJK letters and its ellipsis, 54.5 px, so the least room is 62.5 px and
     // the axis labels every second category.
@@ -532,7 +629,7 @@ describe('cartesian_chart category labels measured by their letters', () => {
   const HORIZONTAL_CJK = Array.from({ length: 4 }, (_, index) => `${'北アメリカ西部地域のカテゴリ名'.repeat(2)}${index + 1}名`);
   const horizontalLabelsOf = (names: string[]) => {
     const { container, unmount } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
-    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => ({ x: Number(tick.getAttribute('x')), text: tick.textContent ?? '' }));
     unmount();
     return ticks;
   };
@@ -543,6 +640,85 @@ describe('cartesian_chart category labels measured by their letters', () => {
   ] as const)('fits a horizontal chart label into its axis: %s', (_case, names) => {
     const ticks = horizontalLabelsOf(names);
     expect(ticks).toHaveLength(names.length);
-    for (const tick of ticks) expect(letterWidth(tick), `should fit the axis: ${tick}`).toBeLessThanOrEqual(640 / 3);
+    for (const tick of ticks) expect(letterWidth(tick.text), `should fit the axis: ${tick.text}`).toBeLessThanOrEqual(tick.x);
+  });
+
+  const drawSized = (width: number, height: number, payload: Parameters<typeof CartesianChart>[0]['payload']) => {
+    class SizedObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        const rect = { width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0 };
+        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', SizedObserver);
+    const { container, unmount } = render(<CartesianChart payload={payload} />);
+    const chartWidth = Number(container.querySelector('svg.recharts-surface')?.getAttribute('width'));
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label')].map((label) => {
+      const value = label.querySelector('.recharts-cartesian-axis-tick-value');
+      return { x: Number(value?.getAttribute('x')), shown: value?.textContent ?? '' };
+    });
+    unmount();
+    return { chartWidth, ticks };
+  };
+
+  it.each([
+    ['360 px wide with 56 dates', 360, Array.from({ length: 56 }, (_, index) => new Date(Date.UTC(2026, 1, 24 + index)).toISOString().slice(0, 10)), { y_axis: { label: 'Runs' } }, { value_type: 'number' as const, decimals: 0 }, (index: number) => (index + 1) * 1_000_000],
+    ['320 px wide with 30 region names', 320, Array.from({ length: 30 }, (_, index) => `NORTH AMERICA WEST ${index + 1}`), { y_axis: { label: 'Runs' } }, undefined, (index: number) => index + 1],
+  ] as const)('keeps every drawn level label of a line chart inside a %s', (_case, width, names, axes, value_format, yOf) => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: names.map((x, index) => ({ x, y: yOf(index) })) }] };
+    try {
+      const { chartWidth, ticks } = drawSized(width, 320, { render: { ...axes, series: [{ name: 'Runs', type: 'line' }] }, data, ...(value_format ? { value_format } : {}) });
+      expect(chartWidth).toBe(width);
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const tick of ticks) {
+        const half = letterWidth(tick.shown) / 2;
+        expect(tick.x - half, `should not pass the left edge: ${tick.shown}`).toBeGreaterThanOrEqual(0);
+        expect(tick.x + half, `should not pass the right edge: ${tick.shown}`).toBeLessThanOrEqual(chartWidth);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('turns the labels when the widest label is not the longest', () => {
+    // Nine categories in 640 px leave a slot of 65.3 px. The five CJK letters measure 60 px and do not fit with the
+    // 8 px gap; the eight lowercase letters are the longest by count and measure 52 px, which would fit.
+    const names = ['北アメリカ', 'abcdefgh', ...Array.from({ length: 7 }, (_, index) => `n${index}`)];
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: { tick_labels: 'every', tick_angle: 'auto' }, series: [{ name: 'Runs', type: 'line' }] }, data: dataOf(names) }} />);
+    const angles = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => /rotate\((-?\d+)/.exec(tick.getAttribute('transform') ?? '')?.[1] ?? '0');
+    unmount();
+    expect(angles.length).toBeGreaterThan(0);
+    expect(new Set(angles)).not.toEqual(new Set(['0']));
+  });
+
+  it('keeps the first turned label inside the chart when the widest label is not the longest', () => {
+    // The first label is five CJK letters, 60 px wide, and the second is seven lowercase letters, 45.5 px wide.
+    const names = ['北アメリカ', 'abcdefg', ...Array.from({ length: 8 }, (_, index) => `team-${index}`)];
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, series: [{ name: 'Runs', type: 'line' }] }, data: dataOf(names) }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    const text = first.textContent ?? '';
+    const labelLeft = Number(first.getAttribute('x')) - letterWidth(text) * Math.SQRT1_2 - TICK_TEXT_ASCENT * Math.SQRT1_2;
+    unmount();
+    expect(text).toBe('北アメリカ');
+    expect(labelLeft, `first label ${text}`).toBeGreaterThanOrEqual(0);
+    expect(labelLeft).toBeLessThan(2);
+  });
+
+  it('keeps the first and the last level label of a line chart at the width their edge room gives them', () => {
+    const WIDE = 'A'.repeat(40);
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: { tick_labels: 'every' }, series: [{ name: 'Runs', type: 'line' }] }, data: dataOf([WIDE, 'b', WIDE]) }} />);
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-label')].map((label) => ({
+      shown: label.querySelector('.recharts-cartesian-axis-tick-value')?.textContent ?? '',
+      full: label.querySelector('title')?.textContent ?? null,
+    }));
+    unmount();
+    expect(ticks[0]).toEqual({ shown: `${'A'.repeat(16)}…`, full: WIDE });
+    expect(ticks.at(-1)).toEqual({ shown: `${'A'.repeat(16)}…`, full: WIDE });
   });
 });

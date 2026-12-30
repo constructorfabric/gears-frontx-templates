@@ -12,6 +12,11 @@ export const TICK = { fill: 'var(--muted-foreground)' };
 // The height of a tick line with a gap: the room a turned label or a horizontal chart's label needs along the axis.
 export const TICK_TEXT_HEIGHT = 15;
 
+// The part of a tick's text that stands above the tick's point: the chart library draws the baseline 0.71 em under the
+// point, so about 3.1 px of the 12 px text stand above it, rounded up to 4 px. A label turned by an angle reaches
+// left by this height times the sine of the angle, beside the length of its line times the cosine.
+export const TICK_TEXT_ASCENT = 4;
+
 /**
  * The row a click on a chart picks: the index of the hovered band, axis or point, or null for a click outside any,
  * which carries no index and must not pick row 0.

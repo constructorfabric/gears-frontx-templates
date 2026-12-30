@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -14,11 +14,12 @@ import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
 import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
-import { cutLabel, cutToWidth, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
+import { cutLabel, cutToWidth, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_TEXT_ASCENT, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
 import { durationZeroTick } from './ticks';
 import { isCompact, isLaidOut, useElementSize } from './size';
-import { edgeCapOf } from './edgeCap';
+import { CategoryTick } from './CategoryTick';
+import { edgeCapOf, roomAround } from './edgeCap';
 import { useTextWidth } from './textWidth';
 import { areaEdgesOf } from './stackEdges';
 import { labelOverFill, valueRoomOf, valueStepOf } from './valueLabels';
@@ -41,19 +42,6 @@ const DAY = 86_400_000;
 const BUBBLE_RADIUS = { min: 3, max: 18, compactMax: 9 };
 // The axis of a category value: a horizontal chart's categories stand on this y axis.
 const CATEGORY_AXIS = 'category';
-
-/**
- * A category tick: its label cut to the room the tick has, and, when cut, the full text in an SVG title, which the
- * browser shows on hover. Recharts measures the cut text, so it never drops a label for being long.
- */
-function CategoryTick({ full, shown, ...props }: TextProps & { full: string; shown: string }) {
-  return (
-    <g>
-      {shown === full ? null : <title>{full}</title>}
-      <Text {...props}>{shown}</Text>
-    </g>
-  );
-}
 
 /**
  * A place on a time axis in epoch milliseconds: a number as it is, and a string by the widgets' one time reader (an
@@ -921,13 +909,13 @@ export function CartesianChart({
   // The left margin for a first label that runs `run` px left of its tick. The label can use the y axis and half of the first band.
   // The margin makes each band narrower, so the margin solves margin = run - primaryWidth - (levelPlotWidth - margin) / (2 × bands).
   const leftMarginOf = (run: number) => Math.max(0, Math.ceil(bands > 0 ? (2 * bands * (run - primaryWidth) - levelPlotWidth) / (2 * bands - 1) : run - primaryWidth));
-  const xTexts = rows.map((row) => tickText(row.x ?? null));
+  const xTexts = scatterOnly ? [] : rows.map((row) => tickText(row.x ?? null));
   // The least room a labelled tick needs: every category label keeps MIN_LABEL_CHARS characters and its ellipsis,
   // measured. A value or time axis draws a few number ticks of its own, so its rows, often thousands, are not measured.
   const minimumLabelWidth = axis === 'category' ? xTexts.reduce((widest, text) => Math.max(widest, widthOf(cutLabel(text, MIN_LABEL_CHARS + 1))), 0) : 0;
   // A rotated label runs left of its tick: the first one's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
   const overhangOf = (angle: 0 | -45 | -90, firstLabelWidth: number) =>
-    angle === 0 ? 0 : leftMarginOf(Math.ceil(firstLabelWidth * Math.cos((Math.abs(angle) * Math.PI) / 180)));
+    angle === 0 ? 0 : leftMarginOf(Math.ceil(firstLabelWidth * Math.cos((Math.abs(angle) * Math.PI) / 180) + TICK_TEXT_ASCENT * sineOf(angle)));
   // A turned label is cut to its room: the pixels that fit along a third of the chart's height under the plot, so a
   // long category name is cut rather than growing the axis. `autoAngle` judges the same room, so the two share it.
   const turnedRoomOf = (angle: -45 | -90) => Math.max(minimumLabelWidth, (height / 3 - 16 - xTitle) / sineOf(angle));
@@ -990,16 +978,18 @@ export function CartesianChart({
     // around the data (1 to 9 draws 0 to 12), which the domain of auto extends to, so they are collected the way the
     // width estimate collects the y ticks; a time axis draws its own date ticks of the delivered times.
     const xTickTexts =
-      axis === 'value' && xValues.length > 0
-        ? (
-            xSecondTicks ??
-            getNiceTickValues(
-              [xValues.reduce((min, x) => Math.min(min, x), Infinity), xValues.reduce((max, x) => Math.max(max, x), -Infinity)],
-              xWholeTicks ? wholeTickCountOf(xValues, undefined, xTickSize) : 5,
-              !xWholeTicks,
-            )
-          ).map((tick) => tickText(tick))
-        : table.rows.map((row) => tickText(row[1 + shift]));
+      angle === 0
+        ? []
+        : axis === 'value' && xValues.length > 0
+          ? (
+              xSecondTicks ??
+              getNiceTickValues(
+                [xValues.reduce((min, x) => Math.min(min, x), Infinity), xValues.reduce((max, x) => Math.max(max, x), -Infinity)],
+                xWholeTicks ? wholeTickCountOf(xValues, undefined, xTickSize) : 5,
+                !xWholeTicks,
+              )
+            ).map((tick) => tickText(tick))
+          : table.rows.map((row) => tickText(row[1 + shift]));
     const longestXWidth = xTickTexts.reduce((most, text) => Math.max(most, widthOf(text)), 0);
     // The first tick stands on the plot's left edge, so its rotated label is the one that can pass the y axis. On a
     // time axis the delivered rows stand in for the ticks, and they may arrive newest-first, so the label of the
@@ -1008,6 +998,7 @@ export function CartesianChart({
     // 1970, so it would win the reduce and its empty text would measure no room for the leftmost label.
     const dated = table.rows.filter((row) => typeof row[1 + shift] === 'number');
     const firstLabelWidthOf = () => {
+      if (angle === 0) return 0;
       if (axis === 'time' && dated.length > 0) return widthOf(tickText(dated.reduce((left, row) => (Number(row[1 + shift]) < Number(left[1 + shift]) ? row : left))[1 + shift]));
       if (xTickTexts.length > 0) return widthOf(xTickTexts[0]);
       return 0;
@@ -1281,9 +1272,12 @@ export function CartesianChart({
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
   const labelRoom = horizontal ? categoryWidth - 12 - (render.x_axis?.label ? AXIS_TITLE : 0) : level ? Math.min(tickStep * slot - 8, edge.room) : turnedRoom;
+  // A level label is cut to twice the distance from the place the chart draws it at to the nearer edge of the chart,
+  // so it never runs past an edge; the other labels keep the room of their step.
+  const categoryRoom = (at: number) => (level ? Math.min(labelRoom, roomAround({ at, width })) : labelRoom);
   const categoryTick = (base: typeof TICK) => (props: TextProps & { payload?: { value?: string | number } }) => {
     const full = tickText(props.payload?.value ?? null);
-    return <CategoryTick {...props} {...base} full={full} shown={cutToWidth(full, labelRoom, widthOf)} />;
+    return <CategoryTick {...props} {...base} full={full} shown={cutToWidth(full, categoryRoom(Number(props.x)), widthOf)} />;
   };
   // Value labels thin out as the ticks do: where a label would touch the next one, only every 2nd, 3rd... row of
   // the chart from the first drawn bar writes its value, judged by the longest value a bar writes. Bars side by

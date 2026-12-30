@@ -1,10 +1,12 @@
 import { act, render } from '@testing-library/react';
-import { useRef } from 'react';
+import { useRef, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CartesianData } from '../types';
 import { CartesianChart } from './CartesianChart';
 import { tickTextWidth } from './chrome';
+import { RadarChart } from './RadarChart';
+import { WaterfallChart } from './WaterfallChart';
 
 const canvasContext = () => document.createElement('canvas').getContext('2d')!;
 const yTicks = (container: HTMLElement) => [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
@@ -90,6 +92,62 @@ describe('useTextWidth through the charts', () => {
     expect(styleOf.mock.calls.some(([element]) => element instanceof HTMLElement && element.hasAttribute('data-chart'))).toBe(true);
     expect(styleOf.mock.calls.some(([element]) => element instanceof HTMLElement && element.getAttribute('role') === 'figure')).toBe(false);
   });
+
+  it('gives the canvas the font of the scatter chart container', () => {
+    expectFont(
+      <CartesianChart
+        payload={{
+          render: { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] },
+          data: { series: [{ name: 'a', points: [{ x: 1, y: 2 }, { x: 5, y: 3 }] }] },
+        }}
+      />,
+    );
+  });
+
+  it('gives the canvas the font of the radar chart container', () => {
+    expectFont(
+      <RadarChart
+        payload={{
+          render: {},
+          data: {
+            points: [
+              { axis: 'Mon', series: null, value: 1 },
+              { axis: 'Tue', series: null, value: 2 },
+              { axis: 'Wed', series: null, value: 3 },
+            ],
+          },
+        }}
+      />,
+    );
+  });
+
+  it('gives the canvas the font of the waterfall chart container', () => {
+    expectFont(
+      <WaterfallChart
+        payload={{
+          render: {},
+          data: { steps: [{ label: 'First', value: 1 }, { label: 'Second', value: 2 }] },
+        }}
+      />,
+    );
+  });
+
+  const expectFont = (chart: ReactElement) => {
+    const context = canvasContext();
+    context.font = '';
+    const real = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudoElt?: string | null) => {
+      if (element instanceof HTMLElement && element.hasAttribute('data-chart')) {
+        const ancestor = element.closest<HTMLElement>('[data-chart-font]');
+        if (ancestor) {
+          return { fontStyle: ancestor.style.fontStyle, fontWeight: ancestor.style.fontWeight, fontSize: ancestor.style.fontSize, fontFamily: ancestor.style.fontFamily } as CSSStyleDeclaration;
+        }
+      }
+      return real.call(window, element, pseudoElt);
+    });
+    render(<div data-chart-font style={{ fontStyle: 'italic', fontWeight: '700', fontSize: '12px', fontFamily: 'Inter, sans-serif' }}>{chart}</div>);
+    expect(context.font).toBe('italic 700 12px Inter, sans-serif');
+  };
 
   it('measures by tickTextWidth when the canvas context is null', async () => {
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);

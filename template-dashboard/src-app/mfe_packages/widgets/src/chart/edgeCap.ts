@@ -12,6 +12,22 @@ import type { TextWidth } from './textWidth';
  */
 const halfLabelOf = (text: string, room: number, widthOf: TextWidth) => Math.ceil(widthOf(cutToWidth(text, room, widthOf)) / 2);
 
+/** Where a label stands across its chart, and the chart's width. */
+export interface RoomAroundInputs {
+  /** The label's place in pixels: the middle of its band or the point of its row. */
+  at: number;
+  /** The chart's full width in pixels. */
+  width: number;
+}
+
+/**
+ * The room of a label at its place: twice the distance from that place to the nearer edge of the chart, so a label
+ * cut to it never runs past either edge.
+ */
+export function roomAround({ at, width }: RoomAroundInputs): number {
+  return Math.max(0, 2 * Math.min(at, width - at));
+}
+
 export interface EdgeCapInputs {
   /** The x text of each row of the chart data, in row order: the labels the edges keep room for. */
   xTexts: string[];
