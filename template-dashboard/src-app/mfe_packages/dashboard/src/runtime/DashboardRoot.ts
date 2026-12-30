@@ -354,7 +354,7 @@ export class DashboardRoot {
   /** What the root does when a chain it sent ends in its fallback, by the name the fallback carries. */
   private readonly chains = new Map<string, () => void>();
   private chainsSent = 0;
-  /** The cells that use the mounted extension of each id: the root unmounts the extension when the last lets go. */
+  /** The cells that hold the extension of each id: the root unmounts the extension when the last lets go, and a cell whose registration or mount fails lets go at once. */
   private readonly users = new Map<string, Set<object>>();
   /**
    * The extension ids whose latest mount in this root ended in a mount and whose unmount has not begun. The domain
@@ -925,8 +925,9 @@ export class DashboardRoot {
   }
 
   /**
-   * Lets a cell go from the extension id it uses: when it was the last cell of the id, the root sends `unmount_ext`
-   * with `history: 'none'`, unless the root is disposed or the extension is not registered.
+   * Lets a cell go from the extension id it uses, when it leaves or its registration or mount fails: when it was the
+   * last cell of the id, the root sends `unmount_ext` with `history: 'none'`, unless the root is disposed or the
+   * extension is not registered.
    */
   private letCellGo(extensionId: string, cell: object): void {
     const users = this.users.get(extensionId);
@@ -1213,7 +1214,9 @@ export class DashboardRoot {
         if (!ids) this.extensions.set(dashboardId, (ids = new Set()));
         ids.add(id);
       } catch (error) {
-        return fail(`the generated extension is rejected: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
+        fail(`the generated extension is rejected: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
+        this.letCellGo(id, cell);
+        return;
       } finally {
         registered();
       }
@@ -1225,7 +1228,9 @@ export class DashboardRoot {
       try {
         await request.mounted;
       } catch (error) {
-        return fail(`mount_ext failed: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
+        fail(`mount_ext failed: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
+        this.letCellGo(id, cell);
+        return;
       }
       if (gone()) return;
       // A fallback of the cell's render chain ends the cell: it stays cannot-be-shown until the dashboard loads again,

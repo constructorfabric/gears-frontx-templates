@@ -108,8 +108,19 @@ describe('a cell waits until the registry finished what the root began for its e
     });
     cell.leave = run.leave;
     cell.rerun = run.rerun;
-    cell.drawn = () => cell.states.at(-1) === 'shown' && cell.container?.shadowRoot?.querySelector('output')?.textContent === 'drawn';
+    cell.drawn = () => cell.states.at(-1) === 'shown' && cell.container?.isConnected === true && cell.container.shadowRoot?.querySelector('output')?.textContent === 'drawn';
     return cell;
+  };
+  /** Spies on `executeActionsChain`, calls through, and returns the count of `unmount_ext` chains sent. */
+  const countUnmountExt = () => {
+    const unmountExt = root.registry!.typeSystem.resolveUnmountExtActionId();
+    const sent: ActionsChain[] = [];
+    const real = root.registry!.executeActionsChain.bind(root.registry);
+    vi.spyOn(root.registry!, 'executeActionsChain').mockImplementation((chain) => {
+      sent.push(chain);
+      real(chain);
+    });
+    return () => sent.filter((chain) => chain.action.type === unmountExt).length;
   };
 
   beforeEach(async () => {
@@ -745,5 +756,198 @@ describe('a cell waits until the registry finished what the root began for its e
     const subjectActions = actions.filter((action) => action.payload && 'subject' in action.payload);
     expect(subjectActions.length).toBe(2);
     for (const action of subjectActions) expect(action.payload!.history).toBe('none');
+  });
+
+  it('lets go of the extension when the first mount fails, so a second cell that fails render_widget unmounts the widget once', async () => {
+    plans = [
+      { mount: 0, unmount: 0, mountRejects: true },
+      { mount: 0, unmount: 'now', refusesRender: true },
+    ];
+    const unmountsSent = countUnmountExt();
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first.states.at(-1)).toBe('cannot-be-shown');
+    expect(first.failures).toHaveLength(1);
+    expect(first.failures[0]!.kind).toBe('mount');
+    expect(unmounted).toBe(0);
+    const second = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(first.states.at(-1)).toBe('cannot-be-shown');
+    expect(first.failures).toHaveLength(1);
+    expect(second.states.at(-1)).toBe('cannot-be-shown');
+    expect(second.failures).toHaveLength(1);
+    expect(second.failures[0]!.kind).toBe('render_widget');
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(2);
+  });
+
+  it('draws a second cell whose mount ends after the first cell timed out, and unmounts once when the second cell leaves', async () => {
+    plans = [{ mount: 45_000, unmount: 'now' }];
+    const unmountsSent = countUnmountExt();
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    let second: Cell | undefined;
+    setTimeout(() => void (second = start(widget, 'two')), 20_000);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(first.failures).toEqual([]);
+    expect(second!.drawn()).toBe(false);
+    expect(second!.failures).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first.states.at(-1)).toBe('cannot-be-shown');
+    expect(first.failures).toHaveLength(1);
+    expect(first.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(0);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(second!.drawn()).toBe(true);
+    expect(unmounted).toBe(0);
+    second!.leave();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(1);
+  });
+
+  it('does not unmount a widget whose only mount rejects, writes no extra line, and draws a later cell', async () => {
+    plans = [
+      { mount: 0, unmount: 'now', mountRejects: true },
+      { mount: 0, unmount: 'now' },
+    ];
+    const widget = widgetOf();
+    const cell = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cell.states.at(-1)).toBe('cannot-be-shown');
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(unmounted).toBe(0);
+    expect(errors).toEqual([expect.stringContaining('the mount rejected without a reason')]);
+    const next = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(next.drawn()).toBe(true);
+    expect(next.failures).toEqual([]);
+  });
+
+  it('sends no unmount_ext when the extension registration is rejected, and draws a later cell', async () => {
+    const real = root.registry!.registerExtension.bind(root.registry);
+    vi.spyOn(root.registry!, 'registerExtension')
+      .mockRejectedValueOnce(new Error('registration refused'))
+      .mockImplementation((extension) => real(extension as never));
+    const unmountsSent = countUnmountExt();
+    const widget = widgetOf();
+    const cell = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cell.states.at(-1)).toBe('cannot-be-shown');
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(0);
+    const next = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(next.drawn()).toBe(true);
+    expect(next.failures).toEqual([]);
+  });
+
+  it('lets go of the extension when its registration is rejected, so a second cell that fails render_widget unmounts the widget once', async () => {
+    plans = [{ mount: 0, unmount: 'now', refusesRender: true }];
+    vi.spyOn(root.registry!, 'registerExtension').mockRejectedValueOnce(new Error('registration refused'));
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first.failures.map(({ kind }) => kind)).toEqual(['mount']);
+    const second = start(widget, 'two');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(second.failures.map(({ kind }) => kind)).toEqual(['render_widget']);
+    expect(unmounted).toBe(1);
+  });
+
+  it('sends no further unmount_ext when a cell whose mount rejected leaves', async () => {
+    plans = [{ mount: 0, unmount: 'now', mountRejects: true }];
+    const unmountsSent = countUnmountExt();
+    const cell = start(widgetOf(), 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cell.states.at(-1)).toBe('cannot-be-shown');
+    expect(unmountsSent()).toBe(1);
+    cell.leave();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(unmountsSent()).toBe(1);
+    expect(unmounted).toBe(0);
+  });
+
+  it('unmounts the widget once when its only cell timed out and the mount ends at 45 s', async () => {
+    plans = [{ mount: 45_000, unmount: 'now' }];
+    const unmountsSent = countUnmountExt();
+    const cell = start(widgetOf(), 'one');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(cell.failures).toEqual([]);
+    expect(unmountsSent()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(1);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(1);
+  });
+
+  it('unmounts the widget once when its only cell timed out and the mount ends after the unmount_ext chain timed out', async () => {
+    plans = [{ mount: 70_000, unmount: 'now' }];
+    const unmountsSent = countUnmountExt();
+    const cell = start(widgetOf(), 'one');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(1);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(1);
+  });
+
+  it('sends no further unmount_ext when the cell whose late mount is still running leaves at 50 s', async () => {
+    plans = [{ mount: 70_000, unmount: 'now' }];
+    const unmountsSent = countUnmountExt();
+    const cell = start(widgetOf(), 'one');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(unmounted).toBe(0);
+    cell.leave();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(unmountsSent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(19_998);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(1);
+  });
+
+  it('draws a newcomer started before the late mount end and keeps the widget mounted until it leaves', async () => {
+    plans = [{ mount: 45_000, unmount: 'now' }];
+    const unmountsSent = countUnmountExt();
+    const widget = widgetOf();
+    const first = start(widget, 'one');
+    let newcomer: Cell | undefined;
+    setTimeout(() => void (newcomer = start(widget, 'two')), 40_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(first.failures).toHaveLength(1);
+    expect(first.failures[0]!.kind).toBe('mount');
+    expect(unmountsSent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(newcomer!.drawn()).toBe(false);
+    expect(newcomer!.failures).toEqual([]);
+    expect(unmounted).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(newcomer!.drawn()).toBe(true);
+    expect(unmounted).toBe(0);
+    newcomer!.leave();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(unmounted).toBe(1);
+    expect(unmountsSent()).toBe(2);
   });
 });
