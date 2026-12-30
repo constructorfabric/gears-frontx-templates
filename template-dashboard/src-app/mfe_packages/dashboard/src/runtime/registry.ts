@@ -175,8 +175,9 @@ class WidgetsDomain extends ExtensionDomainImplementation {
         try {
           await this.strategy.mount(payload as ActionPayload);
         } catch (error) {
-          events.mounted(subject, error);
-          throw error;
+          const reason = error || new Error('the mount rejected without a reason');
+          events.mounted(subject, reason);
+          throw reason;
         }
         events.mounted(subject);
       }),

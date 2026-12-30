@@ -2768,6 +2768,24 @@ describe('refresh and dispose of the root', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it('ends a refresh that aborts a first read whose abort listener disposes the root, telling no listener', async () => {
+    const signals: AbortSignal[] = [];
+    let root: DashboardRoot;
+    const { host } = editingHost((signal) => {
+      signals.push(signal);
+      if (signals.length === 1) signal.addEventListener('abort', () => void root.dispose());
+      return signals.length === 1 ? new Promise(() => undefined) : Promise.resolve(fileOf([12]));
+    });
+    root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const told: number[] = [];
+    root.subscribe(() => void told.push(1));
+    void root.load(EDITED_ID);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(await root.refresh()).toEqual({ ok: false, problem: 'the dashboard root is disposed' });
+    expect(told).toEqual([]);
+    await root.dispose();
+  });
+
   it('ends a refresh in flight at dispose with the disposed reason and no console line', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let first = true;

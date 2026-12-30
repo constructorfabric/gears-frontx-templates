@@ -31,7 +31,7 @@ type Ends = number | 'now' | 'never';
  * `render_widget` handler (`noRenderHandler`), hang its `render_widget` (`renderHangs`), or refuse it (`refusesRender`,
  * or from its `refusesFrom`th call on).
  */
-type Plan = { mount: Ends; unmount: Ends; unmountFails?: boolean; noRenderHandler?: boolean; refusesRender?: boolean; refusesFrom?: number; renderHangs?: boolean };
+type Plan = { mount: Ends; unmount: Ends; unmountFails?: boolean; noRenderHandler?: boolean; refusesRender?: boolean; refusesFrom?: number; renderHangs?: boolean; mountRejects?: boolean };
 const runOf = (ends: Ends) => (ends === 'never' ? new Promise<void>(() => undefined) : ends === 'now' ? undefined : later(ends));
 
 describe('a cell waits until the registry finished what the root began for its extension', () => {
@@ -55,6 +55,7 @@ describe('a cell waits until the registry finished what the root began for its e
       async mount(container: Element | ShadowRoot, bridge: ChildMfeBridge) {
         plan = plans[Math.min(started, plans.length - 1)]!;
         started += 1;
+        if (plan.mountRejects) return Promise.reject();
         await runOf(plan.mount);
         output = container.appendChild(document.createElement('output'));
         if (!plan.noRenderHandler) {
@@ -259,6 +260,16 @@ describe('a cell waits until the registry finished what the root began for its e
     expect(newcomer.failures[0]!.kind).toBe('mount');
     expect(newcomer.failures[0]!.message).toContain(MOUNT_FAILURE);
     expect(errors.filter((line) => line.includes(MOUNT_FAILURE))).toHaveLength(1);
+  });
+
+  it('fails a cell at once with one mount failure when its widget mount rejects without a reason', async () => {
+    plans = [{ mount: 0, unmount: 0, mountRejects: true }];
+    const cell = start(widgetOf(), 'one');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cell.states.at(-1)).toBe('cannot-be-shown');
+    expect(cell.failures).toHaveLength(1);
+    expect(cell.failures[0]!.kind).toBe('mount');
+    expect(cell.failures[0]!.message).toContain('the mount rejected without a reason');
   });
 
   it('fails a widget whose mount never ends at the root timeout of 30000 ms with one mount failure', async () => {

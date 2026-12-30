@@ -558,10 +558,11 @@ export class DashboardRoot {
     }
     if (!file.ok) return this.refreshFailed(file.problem);
     this.file = Promise.resolve(file);
-    this.reading?.abort();
     this.serving = file;
     this.loads.clear();
     this.refreshed += 1;
+    this.reading?.abort();
+    if (this.disposed) return { ok: false, problem: DISPOSED };
     // A listener that throws is written as one line; the others are still told, and the outcome stays.
     for (const listener of [...this.listeners]) {
       try {
