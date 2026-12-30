@@ -17,7 +17,7 @@ import { SharedRequests } from './binding';
 import { Dashboard, type CellActionTarget, type DashboardProps } from './Dashboard';
 import { DashboardRoot, RENDER_RESERVED_FIELDS, type LoadOutcome } from './DashboardRoot';
 import { fetchHost, type DashboardHost } from './host';
-import { extensionIdOf, renderStampIdOf, stampIdOf } from './ids';
+import { CHAIN_FAILED_ACTION_ID, extensionIdOf, renderStampIdOf, stampIdOf } from './ids';
 
 /** A copy of a catalog manifest under another id, listing only the given entry: how a product's own bundle binds its entry. */
 const rebound = (manifest: Record<string, unknown>, id: string, entryId: string) => ({
@@ -1669,9 +1669,8 @@ describe('variables from the host', () => {
     expect(sent).toEqual(['/api/demo/ci/outcomes?period=30d']);
   }, 15_000);
 
-  // Two dashboards of one root show the same widget. The fallback of a render_widget chain is held by extension
-  // id alone, so the leave of one dashboard must keep the fallback the surviving cell set, or a later fallback of
-  // the survivor's chain leaves the cell shown over an unmounted widget.
+  // Two dashboards of one root show the same widget. Each cell has its own render_widget chain fallback, so the
+  // surviving cell fails when its own chain falls back after the other dashboard left.
   it('fails the surviving cell when the chain of the widget another dashboard left falls back', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let renders = 0;
@@ -3336,6 +3335,12 @@ describe('failure reports to the host', () => {
     },
     unmount() {},
   });
+  const silent = (): MfeEntryLifecycle => ({
+    mount(container) {
+      container.appendChild(document.createElement('output'));
+    },
+    unmount() {},
+  });
   const unmountable = (): MfeEntryLifecycle => ({
     mount() {
       throw new Error('mount refused');
@@ -3353,6 +3358,7 @@ describe('failure reports to the host', () => {
     ['data', 'a transform result that is not an object', { params: {}, transform: '1' }, {}, 'the transform result is not an object'],
     ['data', 'data that fails its data type', { params: {}, transform: "{'value': 'seven'}" }, {}, 'the data fails gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.metric_card.v1~'],
     ['render_widget', 'a widget that refuses render_widget', STATIC, { [METRIC]: refusing }, 'the render_widget chain ended in fallback'],
+    ['render_widget', 'a widget that registers no render_widget handler', STATIC, { [METRIC]: silent }, 'the render_widget chain ended in fallback'],
   ] as const)('reports a %s failure for %s once, after it shows, with the text of its console line', async (kind, _name, data, extra, problem) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onScreen, onFailure } = recorder();
@@ -4781,7 +4787,7 @@ describe('the chart bundles on the root of the previous release', () => {
     lifecycleStages: [],
     extensionsLifecycleStages: [],
   };
-  /** The domain factory of the previous release: the root's own, without a pick_mark handler. */
+  /** The domain factory of the previous release: the root's own, without the pick_mark and chain_failed handlers. */
   class PreviousWidgetsDomainFactory extends ExtensionDomainImplementationFactory {
     private readonly current: ExtensionDomainImplementationFactory;
     constructor(current: ExtensionDomainImplementationFactory) {
@@ -4792,7 +4798,7 @@ describe('the chart bundles on the root of the previous release', () => {
       return this.current.build(
         new Proxy(ctx, {
           get: (target, key) => {
-            if (key === 'registerHandler') return (type: string, handler: ActionHandler) => (type === PICK_MARK_ACTION_ID ? undefined : target.registerHandler(type, handler));
+            if (key === 'registerHandler') return (type: string, handler: ActionHandler) => (type === PICK_MARK_ACTION_ID || type === CHAIN_FAILED_ACTION_ID ? undefined : target.registerHandler(type, handler));
             const value = target[key as keyof DomainContext];
             return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
           },

@@ -20,6 +20,7 @@ import {
 } from '@gears-frontx/mfes';
 
 import { PICK_MARK_ACTION_ID, ENTRY_MF_TYPE_ID } from '../contract';
+import { CHAIN_FAILED_ACTION_ID } from './ids';
 
 /** The manifest type the widget bundles' served manifests are registered under. */
 const MANIFEST_TYPE_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
@@ -137,12 +138,13 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 }
 
-/** What the root observes of the domain: an unmount beginning, a mount settling, an unmount of an extension it did not ask to leave, and a widget's `pick_mark`. */
+/** What the root observes of the domain: an unmount beginning, a mount settling, a chain fallback reaching the root, and a widget's `pick_mark`. */
 export interface DomainEvents {
   /** The domain has begun to unmount the extension: its `unmount_ext` reached the domain's own handler. */
   unmounting(extensionId: string): void;
   mounted(extensionId: string, error?: unknown): void;
-  unmounted(extensionId: string): void;
+  /** A chain the root gave a cell ended in its fallback: `chain` is the name the root gave that chain. */
+  chainFailed(chain: string): void;
   /** A widget extension sent `pick_mark` to the domain: the payload as it carried it, its `extension` naming the sender. */
   picked(extensionId: string, payload: Record<string, unknown>): void;
 }
@@ -187,7 +189,13 @@ class WidgetsDomain extends ExtensionDomainImplementation {
         // and the root taking the id as no longer mounted.
         events.unmounting((payload as ActionPayload).subject);
         await this.strategy.unmount(payload as ActionPayload);
-        events.unmounted((payload as ActionPayload).subject);
+      }),
+    );
+    ctx.registerHandler(
+      CHAIN_FAILED_ACTION_ID,
+      ActionHandler.fromFunction(async (_type, payload) => {
+        const chain = (payload as { chain?: unknown } | undefined)?.chain;
+        if (typeof chain === 'string') events.chainFailed(chain);
       }),
     );
     // A widget's `pick_mark` (widget contract FEATURE, "Host pick of a mark"):

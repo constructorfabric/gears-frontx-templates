@@ -7,6 +7,9 @@
 
 import { WIDGET_EXT_TYPE_ID, type Role } from '../contract';
 
+/** The action the dashboard root sends as the fallback of a chain it gave a cell, naming that chain back to the root. */
+export const CHAIN_FAILED_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.chain_failed.v1~';
+
 /** The template's own UUIDv5 namespace, used for extension ids and stamped data ids. */
 export const UUID_NAMESPACE = 'b3f7a1c2-4d6e-4f8a-9c1b-3e5d7f9a2b04';
 
