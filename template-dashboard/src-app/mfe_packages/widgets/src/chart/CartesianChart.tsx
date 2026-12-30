@@ -1301,8 +1301,10 @@ export function CartesianChart({
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
   const labelRoom = horizontal ? categoryWidth - 12 - (render.x_axis?.label ? AXIS_TITLE : 0) : level ? Math.min(tickStep * slot - 8, edge.room) : turnedRoom;
   // A level label is cut to twice the distance from the place the chart draws it at to the nearer edge of the area,
-  // so it never runs past an edge or into the legend; the other labels keep the room of their step.
-  const categoryRoom = (at: number) => (level ? Math.min(labelRoom, roomAround({ at, left: areaLeft, right: areaRight })) : labelRoom);
+  // so it never runs past an edge or into the legend; a horizontal chart's labels keep the room of their axis.
+  // A turned label ends at its tick and runs left and down, so at 45° it also keeps to the room left of the tick.
+  const roomOfTurned = (at: number) => (angle === -45 ? Math.max(0, (at - areaLeft) / sine - TICK_TEXT_ASCENT) : Infinity);
+  const categoryRoom = (at: number) => Math.min(labelRoom, level ? roomAround({ at, left: areaLeft, right: areaRight }) : roomOfTurned(at));
   const categoryTick = (props: TextProps & { payload?: { value?: string | number } }) => {
     const full = tickText(props.payload?.value ?? null);
     return <CategoryTick {...props} {...TICK} full={full} shown={cutToWidth(full, categoryRoom(Number(props.x)), widthOf)} />;

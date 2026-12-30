@@ -27,6 +27,47 @@ beforeEach(() => {
   return () => vi.restoreAllMocks();
 });
 
+// Capitals are 9 px wide and CJK letters 12 px wide, so a label's width is not its count of characters.
+const letterWidth = (text: string) => Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0);
+// Recharts measures a tick's text at the page's font size, 16 px, and the kit draws it at 12 px.
+const PAGE_FONT = 16 / 12;
+/** A chart box and its legend of the sizes asked for, with the text measured by its letters; returns the undo. */
+const stubBoxes = (box: { width: number; height: number; legendWidth: number; legendHeight: number }) => {
+  class FixedObserver {
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      const rect = { width: box.width, height: box.height, top: 0, left: 0, right: box.width, bottom: box.height, x: 0, y: 0 };
+      this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', FixedObserver);
+  const real = Element.prototype.getBoundingClientRect;
+  const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('recharts-legend-wrapper')) {
+      const width = box.legendWidth;
+      const height = box.legendHeight;
+      return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
+    }
+    if (this.id === 'recharts_measurement_span') {
+      const width = PAGE_FONT * letterWidth(this.textContent ?? '');
+      return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+    }
+    return real.call(this);
+  });
+  const context = document.createElement('canvas').getContext('2d')!;
+  const canvasSpy = vi.spyOn(context, 'measureText').mockImplementation((text: string) => ({ width: letterWidth(text) }) as TextMetrics);
+  return () => {
+    canvasSpy.mockRestore();
+    rectSpy.mockRestore();
+    vi.unstubAllGlobals();
+  };
+};
+
 const WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett', 'kilo', 'lima'];
 // 12 names of 34 to 38 characters that differ from their first character.
 const LONG = WORDS.map((word) => `${word}-service-integration-test-suite`);
@@ -465,8 +506,6 @@ describe('cartesian_chart room a legend leaves a horizontal chart', () => {
 });
 
 describe('cartesian_chart category labels measured by their letters', () => {
-  // Capitals are 9 px wide and CJK letters 12 px wide, so a label's width is not its count of characters.
-  const letterWidth = (text: string) => Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0);
   const CAPITALS = ['NORTH AMERICA WEST', 'SOUTH AMERICA EAST', 'EUROPE CENTRAL'];
   const CJK = ['北アメリカ西部', '南アメリカ東部', 'ヨーロッパ中央'];
 
@@ -675,9 +714,6 @@ describe('cartesian_chart category labels measured by their letters', () => {
 });
 
 describe('cartesian_chart category labels beside a legend', () => {
-  const letterWidth = (text: string) => Array.from(text).reduce((width, char) => width + (/[A-Z]/.test(char) ? 9 : /[\u3000-\u9fff]/.test(char) ? 12 : 6.5), 0);
-  // Recharts measures a tick's text at the page's font size, 16 px, and the kit draws it at 12 px.
-  const PAGE_FONT = 16 / 12;
   type Kind = 'bar' | 'line' | 'area' | 'combined';
   type LegendAt = 'left' | 'right' | 'top' | 'bottom' | 'none';
   const LABELS = (count: number) => Array.from({ length: count }, (_, index) => `Northern region ${index + 1}`);
@@ -693,41 +729,6 @@ describe('cartesian_chart category labels beside a legend', () => {
         series: kind === 'combined' ? [{ name: 'Runs', type: 'bar' }, { name: 'Trend', type: 'line' }] : [{ name: 'Runs', type: kind }],
       },
       data: { series },
-    };
-  };
-  const stubBoxes = (box: { width: number; height: number; legendWidth: number; legendHeight: number }) => {
-    class FixedObserver {
-      private readonly callback: ResizeObserverCallback;
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback;
-      }
-      observe(target: Element) {
-        const rect = { width: box.width, height: box.height, top: 0, left: 0, right: box.width, bottom: box.height, x: 0, y: 0 };
-        this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal('ResizeObserver', FixedObserver);
-    const real = Element.prototype.getBoundingClientRect;
-    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains('recharts-legend-wrapper')) {
-        const width = box.legendWidth;
-        const height = box.legendHeight;
-        return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
-      }
-      if (this.id === 'recharts_measurement_span') {
-        const width = PAGE_FONT * letterWidth(this.textContent ?? '');
-        return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
-      }
-      return real.call(this);
-    });
-    const context = document.createElement('canvas').getContext('2d')!;
-    const canvasSpy = vi.spyOn(context, 'measureText').mockImplementation((text: string) => ({ width: letterWidth(text) }) as TextMetrics);
-    return () => {
-      canvasSpy.mockRestore();
-      rectSpy.mockRestore();
-      vi.unstubAllGlobals();
     };
   };
   const drawChart = (kind: Kind, count: number, legend: LegendAt, width: number, legendWidth = 170, legendHeight = 40, names = LABELS(count)) => {
@@ -956,6 +957,25 @@ describe('cartesian_chart category labels beside a legend', () => {
     expect(valueLabelTexts(legend, 640, count, 170)).toEqual(expected);
   });
 
+  it('keeps the labels of a bar chart whose labels are all of one length at the same places', () => {
+    const names = Array.from({ length: 8 }, (_, index) => `team-${String(index + 1).padStart(2, '0')}-identifier`);
+    const { container, unmount } = render(
+      <CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, legend_position: 'none', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} label="Runs" />,
+    );
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => ({ x: Number(tick.getAttribute('x')), shown: tick.textContent ?? '' }));
+    unmount();
+    expect(ticks).toEqual([
+      { x: 86.375, shown: 'team-01-identifier' },
+      { x: 159.125, shown: 'team-02-identifier' },
+      { x: 231.875, shown: 'team-03-identifier' },
+      { x: 304.625, shown: 'team-04-identifier' },
+      { x: 377.375, shown: 'team-05-identifier' },
+      { x: 450.125, shown: 'team-06-identifier' },
+      { x: 522.875, shown: 'team-07-identifier' },
+      { x: 595.625, shown: 'team-08-identifier' },
+    ]);
+  });
+
   it('settles without a render loop and follows the box width and a narrower legend', () => {
     const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
     const box = { width: 640, height: 320 };
@@ -1040,6 +1060,52 @@ describe('cartesian_chart category labels beside a legend', () => {
       rectSpy.mockRestore();
       vi.unstubAllGlobals();
       observers.clear();
+    }
+  });
+});
+
+describe('cartesian_chart every turned label keeps inside the chart', () => {
+  const namesOf = (count: number) => Array.from({ length: count }, (_, index) => (index === 0 ? 'A' : `Northern region of the whole country ${index}`));
+
+  const draw = (kind: 'bar' | 'line', count: number, width: number, tickAngle: -45 | 'auto', legend: 'none' | 'left') => {
+    const restore = stubBoxes({ width, height: 480, legendWidth: legend === 'left' ? 170 : 0, legendHeight: legend === 'left' ? 40 : 0 });
+    try {
+      const { container, unmount } = render(
+        <CartesianChart
+          payload={{
+            render: { x_axis: { tick_angle: tickAngle }, legend_position: legend, series: [{ name: 'Runs', type: kind }] },
+            data: dataOf(namesOf(count)),
+          }}
+          label="Runs"
+        />,
+      );
+      const chartWidth = Number(container.querySelector('svg.recharts-surface')?.getAttribute('width'));
+      const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => ({
+        x: Number(tick.getAttribute('x')),
+        shown: tick.textContent ?? '',
+        angle: Number(/rotate\((-?\d+)/.exec(tick.getAttribute('transform') ?? '')?.[1] ?? '0'),
+      }));
+      unmount();
+      return { chartWidth, ticks };
+    } finally {
+      restore();
+    }
+  };
+
+  const CASES = (['line', 'bar'] as const).flatMap((kind) =>
+    [6, 13, 30].flatMap((count) => [320, 640].flatMap((width) => ([-45, 'auto'] as const).flatMap((tickAngle) => (['none', 'left'] as const).map((legend) => [kind, count, width, tickAngle, legend] as const)))),
+  );
+  it.each(CASES)('keeps every label of a %s chart with %i categories at %i px, tick angle %s and %s legend inside the area', (kind, count, width, tickAngle, legend) => {
+    const { chartWidth, ticks } = draw(kind, count, width, tickAngle, legend);
+    expect(chartWidth).toBe(width);
+    expect(ticks[0]?.shown).toBe('A');
+    for (const tick of ticks.slice(1)) expect(tick.shown).toMatch(/^Nor/);
+    const left = legend === 'left' ? 170 : 0;
+    for (const tick of ticks) {
+      const angle = (Math.abs(tick.angle) * Math.PI) / 180;
+      const labelLeft =
+        tick.angle === 0 ? tick.x - letterWidth(tick.shown) / 2 : tick.x - letterWidth(tick.shown) * Math.cos(angle) - TICK_TEXT_ASCENT * Math.sin(angle);
+      expect(labelLeft, `should not start left of the area: ${tick.shown}`).toBeGreaterThanOrEqual(left - 1);
     }
   });
 });
