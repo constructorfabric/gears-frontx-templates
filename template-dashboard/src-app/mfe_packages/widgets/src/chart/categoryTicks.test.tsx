@@ -349,6 +349,81 @@ describe('cartesian_chart room a legend leaves a horizontal chart', () => {
   const CATEGORIES = Array.from({ length: 18 }, (_, index) => `category-${String(index + 1).padStart(2, '0')}`);
   const ticksOfY = (container: HTMLElement) => [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
 
+  // jsdom lays nothing out: test-setup's ResizeObserver gives every observed box 640 by 320, so the box around an
+  // action row and its chart is 320 px high. A browser lays the chart library's own container 40 px shorter, 280 px,
+  // when the action row stands above it. Here ResizeObserver is stubbed to measure the chart library's container at
+  // 280 px while the action row is drawn, and every other box at 640 by 320 as test-setup does.
+  class ActionRowObserver {
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      const chart = target.classList.contains('recharts-responsive-container');
+      const height = chart && target.closest('[role="figure"]')?.querySelector('button') != null ? 280 : 320;
+      const rect = { width: 640, height, top: 0, left: 0, right: 640, bottom: height, x: 0, y: 0 };
+      this.callback([{ target, contentRect: rect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+
+  it('thins the category labels of a horizontal chart by the height left under its action row, and not without the row', () => {
+    vi.stubGlobal('ResizeObserver', ActionRowObserver);
+    try {
+      const { container, unmount } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', drill_down: true, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withRow = ticksOfY(container);
+      unmount();
+      const plain = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(CATEGORIES) }} label="Runs" />);
+      const withoutRow = ticksOfY(plain.container);
+      plain.unmount();
+      expect(withoutRow, 'every category is labelled with no action row').toHaveLength(CATEGORIES.length);
+      expect(withRow, 'the action row takes room from the plot, so the axis labels every second category').toHaveLength(CATEGORIES.length / 2);
+      expect(withRow).toEqual(CATEGORIES.filter((_, index) => index % 2 === 0));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // 30 categories: the action row alone (a 242 px plot) or the 40 px legend alone labels every second category, and
+  // both together (a 202 px plot) label every third, so both heights are subtracted.
+  const THIRTY = Array.from({ length: 30 }, (_, index) => `category-${String(index + 1).padStart(2, '0')}`);
+
+  it('thins the category labels of a horizontal chart by the height left under its action row and a bottom legend', () => {
+    const real = Element.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('recharts-legend-wrapper')) {
+        const width = 640;
+        const height = 40;
+        return { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}) };
+      }
+      if (this.id === 'recharts_measurement_span') {
+        const width = (this.textContent ?? '').length * TICK_CHAR_WIDTH;
+        return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+      }
+      return real.call(this);
+    });
+    vi.stubGlobal('ResizeObserver', ActionRowObserver);
+    try {
+      const ticksFor = (chart: CartesianRender) => {
+        const { container, unmount } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }], ...chart }, data: dataOf(THIRTY) }} label="Runs" />);
+        const ticks = ticksOfY(container);
+        unmount();
+        return ticks;
+      };
+      const withRow = ticksFor({ drill_down: true, legend_position: 'none' });
+      const withLegend = ticksFor({});
+      const withBoth = ticksFor({ drill_down: true });
+      expect(withRow, 'the action row alone labels every second category').toHaveLength(THIRTY.length / 2);
+      expect(withLegend, 'the legend alone labels every second category').toHaveLength(THIRTY.length / 2);
+      expect(withBoth, 'both take their room, so the axis labels every third category').toHaveLength(THIRTY.length / 3);
+      expect(withBoth).toEqual(THIRTY.filter((_, index) => index % 3 === 0));
+    } finally {
+      rectSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('thins the category labels of a horizontal chart with a legend by the height the legend takes, and not without one', () => {
     // A spy of its own, on top of the file's beforeEach and untouched by it: recharts measures every text in one
     // hidden span, so the span gets the chart's own estimate, the legend wrapper the 40 px height a browser measures

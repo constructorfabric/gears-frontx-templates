@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, useChartHeight, useOffset, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -272,14 +272,17 @@ export interface ExtremeRows {
 }
 
 /**
- * The offsets of the laid-out chart, which the chart counts its legend's measured box into over its axes and margins:
- * a legend above or below the plot takes its height from it. One component type for every render; it draws nothing.
+ * The offsets and the height of the laid-out chart: the chart counts its legend's measured box into the offsets over
+ * its axes and margins, so a legend above or below the plot takes its height from them, and the height is the room
+ * the chart itself was laid out in, below any row the shell draws above it. One component type for every render; it
+ * draws nothing.
  */
-function LegendOffsetsOf({ report }: { report: (offsets: { top: number; bottom: number }) => void }) {
+function LaidOutChartOf({ report }: { report: (chart: { top: number; bottom: number; height: number }) => void }) {
   const offset = useOffset();
+  const height = useChartHeight();
   useLayoutEffect(() => {
-    if (offset) report({ top: offset.top, bottom: offset.bottom });
-  }, [offset, report]);
+    if (offset && typeof height === 'number') report({ top: offset.top, bottom: offset.bottom, height });
+  }, [offset, height, report]);
   return null;
 }
 
@@ -689,10 +692,11 @@ export function CartesianChart({
   // `decimals` fixes the fraction digits at least as hard as `max_decimals` caps them, so 0 of either promises whole values.
   const wholeTicks = wholeTicksOf(value_format, compoundUnit);
   const [measure, { width, height }] = useElementSize();
-  // The chart's offsets, which hold the height its legend takes, as the laid-out chart reports them (`LegendOffsetsOf`).
-  const [legendOffsets, setLegendOffsets] = useState<{ top: number; bottom: number } | null>(null);
-  const reportLegendOffsets = useCallback((next: { top: number; bottom: number }) => {
-    setLegendOffsets((current) => (current !== null && current.top === next.top && current.bottom === next.bottom ? current : next));
+  // The chart's offsets and height, which hold the height its legend takes and the room the chart itself was laid out
+  // in, as the laid-out chart reports them (`LaidOutChartOf`).
+  const [laidOutChart, setLaidOutChart] = useState<{ top: number; bottom: number; height: number } | null>(null);
+  const reportLaidOutChart = useCallback((next: { top: number; bottom: number; height: number }) => {
+    setLaidOutChart((current) => (current !== null && current.top === next.top && current.bottom === next.bottom && current.height === next.height ? current : next));
   }, []);
   const laidOut = isLaidOut({ width, height });
   const compact = isCompact(height);
@@ -1250,10 +1254,11 @@ export function CartesianChart({
   // the chart reports the offsets, and a legend beside the plot takes width, not height.
   const legendAt = legend === 'none' ? 'none' : render.legend_position ?? 'bottom';
   const legendHeight =
-    !horizontal || legendAt === 'none' || (legendAt !== 'top' && legendAt !== 'bottom') || legendOffsets === null
+    !horizontal || legendAt === 'none' || (legendAt !== 'top' && legendAt !== 'bottom') || laidOutChart === null
       ? 0
-      : Math.max(0, legendAt === 'top' ? legendOffsets.top - 8 - (secondary ? valueAxisHeight('secondary') : 0) : legendOffsets.bottom - valueAxisHeight('primary'));
-  const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8 - legendHeight;
+      : Math.max(0, legendAt === 'top' ? laidOutChart.top - 8 - (secondary ? valueAxisHeight('secondary') : 0) : laidOutChart.bottom - valueAxisHeight('primary'));
+  // The height the plot really has: the laid-out chart's own, whatever the shell draws above it, until it reports one.
+  const plotHeight = (laidOutChart?.height ?? height) - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8 - legendHeight;
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
@@ -1620,7 +1625,7 @@ export function CartesianChart({
                 )}
               />
               {legendOf(legend)}
-              <LegendOffsetsOf report={reportLegendOffsets} />
+              <LaidOutChartOf report={reportLaidOutChart} />
               {referenceLinesOf(render.reference_lines, horizontal, axis)}
               {data.series.map((series, index) => {
                 const key = `s${index}`;
