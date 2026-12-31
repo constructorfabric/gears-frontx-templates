@@ -20,6 +20,25 @@ const DEMO_FILE = composeServedFile(DEMO_WITHOUT_BUNDLES, IN_BUNDLE_PARTS);
 const METRIC_ENTRY = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.metric_card.v1';
 const METRIC = String(BUNDLE_TYPES.metric_card!.at(-1)!.$id).replace('gts://', '');
 const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+type MicroOp = 'leave' | 'replace' | 'release' | 'dispose';
+const PRELUDE_OPS: readonly MicroOp[] = ['leave', 'replace', 'release', 'dispose'];
+const preludeOf = (index: number): { op: MicroOp; depth: number } => ({
+  op: PRELUDE_OPS[index % 4]!,
+  depth: Math.floor(index / 4),
+});
+const GENERATED_PARTS: readonly (readonly [number, number])[] = [
+  [0, 29],
+  [30, 59],
+  [60, 89],
+  [90, 119],
+  [120, 149],
+  [150, 179],
+  [180, 209],
+  [210, 239],
+  [240, 269],
+  [270, 299],
+];
+const extraIndexForPart = (part: number) => 300 + part;
 
 /** How one mount and its unmount run: a number of ms, `now` for one that takes no timer, or `never` for one that never settles. */
 type Ends = number | 'now' | 'never';
@@ -1429,7 +1448,7 @@ describe('a cell has its own extension while the registry finishes the work of o
           }
         });
 
-    it('holds every invariant over generated orders of cells, dashboards and time', async () => {
+    const runGeneratedOrders = async (from: number, to: number, extraIndex: number) => {
       const random = (seed: number) => {
         let state = seed | 0;
         return () => {
@@ -1449,7 +1468,6 @@ describe('a cell has its own extension while the registry finishes the work of o
       ];
       const requestWidget = 2;
       const dashboards = ['one', 'two'];
-      type MicroOp = 'leave' | 'replace' | 'release' | 'dispose';
       interface GenCell {
         readonly widgetIndex: number;
         readonly widgetId: string;
@@ -1586,636 +1604,750 @@ describe('a cell has its own extension while the registry finishes the work of o
         queued.record.planTaken = true;
         return queued.plan;
       };
-      watchRoot(savedRoot);
-      for (let index = 0; index < 300; index += 1) {
-        const seed = (0x51f15eed + index * 0x9e3779b1) | 0;
-        const next = random(seed);
-        const steps: string[] = [];
-        registrationDelay = index < 64 || index % 2 === 0 ? 100 : 0;
-        unregisterDelay = index % 3 === 0 ? 20 : 0;
-        if (!rootAlive) {
-          seqRoot = new DashboardRoot({
-            host: { loadFile: async () => DEMO_FILE, request: () => new Promise(() => undefined) },
-            entries: { [METRIC_ENTRY]: entry },
-            origin: 'http://localhost',
-          });
-          seqRoot.attach(page);
-          watchRoot(seqRoot);
-          if (!(await seqRoot.load(DEMO_DASHBOARD_ID)).ok) throw new Error('the demo file did not load');
-          rootAlive = true;
-        }
-        seqChains = [];
-        sequenceCells = [];
-        planByExtension.clear();
-        bridgeById = new Map();
-        mountPlan = new Map();
-        started = 0;
-        unmounted = 0;
-        mountedOk = 0;
-        unmountFailures = 0;
-        errors.length = 0;
-        requestValue = 0;
-        observedSlots.clear();
-        const cells: GenCell[] = [];
-        sequenceCells = cells;
-        const idsByWidget = widgets.map(() => new Set<string>());
-        const unfinished = widgets.map(() => 0);
-        const maxUnfinished = widgets.map(() => 0);
-        const heldPromises: Promise<void>[] = [];
-        let disposed = false;
-        let disposing: Promise<void> | undefined;
-        let caught: unknown;
-        const makePlan = (record: GenCell, forced?: 'gate' | 'normal' | 'failUnmount' | 'rerunMount'): Plan => {
-          const mountRejects = forced ? false : next() < 0.08;
-          const unmountFails = forced === 'failUnmount' ? true : forced ? false : next() < 0.08;
-          const mount = forced === 'rerunMount' ? 200 : forced ? 0 : mountRejects ? 0 : pick(next, [0, 0, 0, 100, 100, 45_000, 70_000]);
-          const unmount = forced === 'failUnmount' ? 'now' : forced ? 0 : pick(next, [0, 0, 0, 100, 500, 45_000]);
-          const renderKind = forced === 'gate' ? 'gate' : forced ? 'normal' : pick(next, ['normal', 'normal', 'normal', 'refuse', 'gate', 'gate']);
-          let release!: () => void;
-          const gate = new Promise<void>((resolve) => (release = resolve));
-          let mountOpen = false;
-          const endMount = () => {
-            if (!mountOpen) return;
-            mountOpen = false;
-            if (record.extensionId !== undefined) bumpObserved(record.extensionId, 'work', -1);
-          };
-          const onRenderStart = (payload: Record<string, unknown>) => {
-            const data = (payload as { data?: { value?: unknown } }).data;
-            const value = Number(data?.value);
-            if (record.rerunPending) {
-              if (!(value > record.rerunBefore)) record.staleRerun = `drew value ${String(data?.value)} after a rerun that awaited a value above ${record.rerunBefore}`;
-              record.rerunPending = false;
-              record.rerunDuringMount = false;
-            }
-            record.renderStarted = true;
-            if (record.rendersActive === 0) record.renderStartedAt = Date.now();
-            if (record.rendersActive > 0) overlappingRenders += 1;
-            record.rendersActive += 1;
-            if (renderKind === 'gate' && record.gateOpen) record.gatePending = true;
-            bumpObserved(record.extensionId ?? '', 'renders', 1);
-          };
-          const plan: Plan = {
-            mount,
-            unmount,
-            mountRejects,
-            unmountFails,
-            refusesRender: renderKind === 'refuse',
-            ...(renderKind === 'gate' ? { renderAfter: gate, renderRejects: false } : {}),
-            onRenderStart,
-            onExtensionId: (id) => {
-              record.extensionId = id;
-              record.mountStartedAt = Date.now();
-              idsByWidget[record.widgetIndex]!.add(id);
-              mountOpen = true;
-              bumpObserved(id, 'work', 1);
-            },
-            onMounted: () => {
-              record.mounted = true;
-              record.mountEndedAt = Date.now();
-              endMount();
-            },
-            onMountRejected: () => {
-              record.mountRejected = true;
-              record.mountRejectedAt = Date.now();
-              endMount();
-            },
-            onUnmountStart: (id) => {
-              bumpObserved(id || record.extensionId || '', 'work', 1);
-            },
-            onUnmounted: (id) => {
-              record.unmounted = true;
-              bumpObserved(id || record.extensionId || '', 'work', -1);
-            },
-            onRenderSettle: () => {
-              record.rendersActive -= 1;
-              if (record.rendersActive === 0) record.renderEndedAt = Date.now();
-              bumpObserved(record.extensionId ?? '', 'renders', -1);
-            },
-          };
-          if (renderKind === 'gate') {
-            record.gateOpen = true;
-            record.settleGate = (outcome) => {
-              if (!record.gateOpen) return;
-              record.gateOpen = false;
-              record.gatePending = false;
-              plan.renderRejects = outcome === 'reject';
-              release();
+      let passed = false;
+      try {
+        watchRoot(savedRoot);
+        const sequenceIndexes = [...Array.from({ length: to - from + 1 }, (_, offset) => from + offset), extraIndex];
+        for (const index of sequenceIndexes) {
+          const seed = (0x51f15eed + index * 0x9e3779b1) | 0;
+          const next = random(seed);
+          const steps: string[] = [];
+          const scheduledBranch =
+            index >= 300 ? undefined
+            : index % 10 === 0 ? 'prelude-gate'
+            : index % 10 === 2 ? 'prelude-rerun-mount'
+            : index % 10 === 4 ? 'prelude-rerun'
+            : index % 10 === 6 ? 'prelude-hung-gate'
+            : index % 10 === 8 ? 'prelude-unmount-fail'
+            : undefined;
+          let branchDone: string | undefined;
+          registrationDelay = index < 64 || index % 2 === 0 ? 100 : 0;
+          unregisterDelay = index % 3 === 0 ? 20 : 0;
+          if (index >= 300 && rootAlive) {
+            const disposingRoot = seqRoot.dispose();
+            await vi.advanceTimersByTimeAsync(250_000);
+            await disposingRoot;
+            rootAlive = false;
+          }
+          if (!rootAlive) {
+            seqRoot = new DashboardRoot({
+              host: { loadFile: async () => DEMO_FILE, request: () => new Promise(() => undefined) },
+              entries: { [METRIC_ENTRY]: entry },
+              origin: 'http://localhost',
+            });
+            seqRoot.attach(page);
+            rootAlive = true;
+            watchRoot(seqRoot);
+            if (!(await seqRoot.load(DEMO_DASHBOARD_ID)).ok) throw new Error('the demo file did not load');
+          }
+          seqChains = [];
+          sequenceCells = [];
+          planByExtension.clear();
+          bridgeById = new Map();
+          mountPlan = new Map();
+          started = 0;
+          unmounted = 0;
+          mountedOk = 0;
+          unmountFailures = 0;
+          errors.length = 0;
+          requestValue = 0;
+          observedSlots.clear();
+          const cells: GenCell[] = [];
+          sequenceCells = cells;
+          const idsByWidget = widgets.map(() => new Set<string>());
+          const unfinished = widgets.map(() => 0);
+          const maxUnfinished = widgets.map(() => 0);
+          const heldPromises: Promise<void>[] = [];
+          let disposed = false;
+          let disposing: Promise<void> | undefined;
+          let caught: unknown;
+          const makePlan = (record: GenCell, forced?: 'gate' | 'normal' | 'failUnmount' | 'rerunMount'): Plan => {
+            const mountRejects = forced ? false : next() < 0.08;
+            const unmountFails = forced === 'failUnmount' ? true : forced ? false : next() < 0.08;
+            const mount = forced === 'rerunMount' ? 200 : forced ? 0 : mountRejects ? 0 : pick(next, [0, 0, 0, 100, 100, 45_000, 70_000]);
+            const unmount = forced === 'failUnmount' ? 'now' : forced ? 0 : pick(next, [0, 0, 0, 100, 500, 45_000]);
+            const renderKind = forced === 'gate' ? 'gate' : forced ? 'normal' : pick(next, ['normal', 'normal', 'normal', 'refuse', 'gate', 'gate']);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            let mountOpen = false;
+            const endMount = () => {
+              if (!mountOpen) return;
+              mountOpen = false;
+              if (record.extensionId !== undefined) bumpObserved(record.extensionId, 'work', -1);
             };
-          }
-          return plan;
-        };
-        const startCell = (widgetIndex: number, dashboardId: string, forced?: 'gate' | 'normal' | 'failUnmount' | 'rerunMount') => {
-          const record = {
-            widgetIndex,
-            widgetId: widgets[widgetIndex]!.id,
-            dashboardId,
-            registrationStarted: false,
-            registrationPending: false,
-            planQueued: false,
-            planTaken: false,
-            slotSeen: false,
-            startedAt: Date.now(),
-            mounted: false,
-            mountRejected: false,
-            mountSkipped: false,
-            unmounted: false,
-            renderStarted: false,
-            rendersActive: 0,
-            left: false,
-            leftFailures: 0,
-            selfUnmounted: false,
-            rerunPending: false,
-            rerunDuringMount: false,
-            rerunBefore: 0,
-            done: false,
-            ready: false,
-            readyAt: 0,
-            gatePending: false,
-            gateOpen: false,
-          } as Omit<GenCell, 'plan' | 'cell'> & { plan?: Plan; cell?: Cell };
-          const plan = makePlan(record as GenCell, forced);
-          record.plan = plan;
-          const cell = start(widgets[widgetIndex]!, dashboardId, seqRoot);
-          record.cell = cell;
-          cells.push(record as GenCell);
-          unfinished[widgetIndex]! += 1;
-          maxUnfinished[widgetIndex] = Math.max(maxUnfinished[widgetIndex]!, unfinished[widgetIndex]!);
-          return record as GenCell;
-        };
-        const leaveCell = (record: GenCell) => {
-          record.cell.leave();
-          record.left = true;
-          record.leftFailures = record.cell.failures.length;
-          record.rerunPending = false;
-          if (!record.planQueued) record.mountSkipped = true;
-        };
-        const rerunCell = (target: GenCell) => {
-          target.rerunPending = true;
-          target.rerunDuringMount = !target.mounted && !target.mountRejected && target.mountStartedAt !== undefined;
-          target.rerunBefore = requestValue;
-          if (target.rerunDuringMount) coveredRerunDuringMount += 1;
-          target.cell.rerun({});
-        };
-        const pruneWith = (dashboardId: string, named: readonly WidgetInstance[]) => {
-          const slots = (seqRoot as unknown as { slots: Map<string, { widgetId: string; dashboards: Set<string> }> }).slots;
-          const namedIds = new Set(named.map((widget) => widget.id));
-          const before = [...slots].filter(([, slot]) => slot.dashboards.has(dashboardId)).map(([id, slot]) => ({ id, named: namedIds.has(slot.widgetId) }));
-          const layout = { id: dashboardId, title: '', layout: { cells: named.map((widget) => ({ widget })) } } as never;
-          const done = seqRoot.prune(dashboardId, layout).catch(() => undefined);
-          for (const item of before) {
-            const has = slots.get(item.id)?.dashboards.has(dashboardId) ?? false;
-            if (item.named && !has) throw new Error(`prune dropped the dashboard of a named slot: ${item.id}`);
-            if (!item.named && has) throw new Error(`prune kept the dashboard of an unnamed slot: ${item.id}`);
-          }
-          heldPromises.push(done);
-        };
-        const slotObservedIdle = (record: GenCell) => {
-          if (record.registrationPending) return false;
-          const id = record.extensionId ?? record.reservedExtensionId;
-          if (id === undefined) return true;
-          const seen = observedSlots.get(id);
-          return !seen || (seen.work === 0 && seen.renders === 0);
-        };
-        const cellFinished = (record: GenCell, disposingNow: boolean) => {
-          const mountSettled = record.mountRejected || record.mountSkipped || (record.mounted && record.unmounted);
-          const renderSettled = !record.renderStarted || record.rendersActive === 0;
-          const inactive = record.left || record.selfUnmounted || record.cell.failures.length > 0 || disposingNow;
-          return mountSettled && renderSettled && inactive && slotObservedIdle(record);
-        };
-        const refreshFinished = (disposingNow = false) => {
-          for (const record of cells) {
-            if (record.done || !cellFinished(record, disposingNow)) continue;
-            if (!record.ready) {
-              record.ready = true;
-              record.readyAt = Date.now();
-              continue;
-            }
-            if (Date.now() <= record.readyAt) continue;
-            record.done = true;
-            unfinished[record.widgetIndex]! -= 1;
-          }
-        };
-        const ownWorkRunning = (record: GenCell) => {
-          const now = Date.now();
-          if (record.mountSkipped) return false;
-          if (record.registrationPending) return true;
-          if (record.gatePending || record.rendersActive > 0) {
-            const since = record.renderStartedAt ?? record.startedAt;
-            return now - since < 30_000;
-          }
-          if (!record.mounted && !record.mountRejected) {
-            if (record.mountStartedAt === undefined) return now - record.startedAt <= registrationDelay + 20;
-            const mountMs = typeof record.plan.mount === 'number' ? record.plan.mount : Infinity;
-            return now - record.mountStartedAt <= mountMs;
-          }
-          if (record.mountRejected) return now <= (record.mountRejectedAt ?? record.startedAt);
-          if (!record.renderStarted) return now <= (record.mountEndedAt ?? record.startedAt);
-          if (record.rendersActive === 0 && record.renderEndedAt !== undefined) return now <= record.renderEndedAt;
-          return false;
-        };
-        const check = (disposingNow = false) => {
-          const rootSlots = (seqRoot as unknown as { slots?: Map<string, { work: number; renders: number }> }).slots;
-          for (const [id, slot] of rootSlots ?? []) {
-            if (slot.work < 0 || slot.renders < 0) throw new Error(`a slot has a negative count after a step: ${id} work ${slot.work}, renders ${slot.renders}`);
-          }
-          for (const [id, seen] of observedSlots) {
-            if (seen.work < 0 || seen.renders < 0) throw new Error(`the test observed a negative count after a step: ${id} work ${seen.work}, renders ${seen.renders}`);
-          }
-          for (let w = 0; w < unfinished.length; w += 1) {
-            if (unfinished[w]! < 0) throw new Error(`the unfinished cell count of widget ${w} went negative: ${unfinished[w]}`);
-          }
-          const owners = new Map<string, GenCell>();
-          for (const record of cells) {
-            if (record.staleRerun) throw new Error(`a rerun during the mount drew older data: ${record.widgetId} ${record.dashboardId} ${record.staleRerun}`);
-            if (record.left && record.cell.failures.length > record.leftFailures) {
-              throw new Error(`a cell that left got a failure: ${record.widgetId} ${record.dashboardId}`);
-            }
-            if (record.left && record.leftFailures === 0 && record.cell.ended()) {
-              throw new Error(`a cell that left was ended by its root unmount: ${record.widgetId} ${record.dashboardId}`);
-            }
-            if (record.cell.failures.length > 1) throw new Error(`more than one failure on a cell: ${record.widgetId} ${record.dashboardId}`);
-            for (const failure of record.cell.failures) {
-              if (!['mount', 'render_widget'].includes(failure.kind)) throw new Error(`unexpected failure kind ${failure.kind}`);
-              if (!failure.message.includes(`dashboard ${record.dashboardId}, widget ${record.widgetId} (`)) throw new Error(`a failure names another cell: ${failure.message}`);
-            }
-            if (record.cell.failures.length > 0) {
-              const failure = record.cell.failures[0]!;
-              let allowed = false;
-              if (failure.kind === 'mount') {
-                if (record.plan.mountRejects) allowed = true;
-                else if (typeof record.plan.mount === 'number' && record.plan.mount > 30_000 && record.mountStartedAt !== undefined && Date.now() - record.mountStartedAt >= 30_000) allowed = true;
-              } else {
-                if (record.selfUnmounted) allowed = true;
-                if (record.plan.refusesRender && record.renderStarted) allowed = true;
-                if (record.plan.renderRejects && record.renderStarted) allowed = true;
-                if (record.plan.renderAfter && record.renderStarted && record.renderStartedAt !== undefined && Date.now() - record.renderStartedAt >= 30_000) allowed = true;
+            const onRenderStart = (payload: Record<string, unknown>) => {
+              const data = (payload as { data?: { value?: unknown } }).data;
+              const value = Number(data?.value);
+              if (record.rerunPending) {
+                if (!(value > record.rerunBefore)) record.staleRerun = `drew value ${String(data?.value)} after a rerun that awaited a value above ${record.rerunBefore}`;
+                record.rerunPending = false;
+                record.rerunDuringMount = false;
               }
-              if (!allowed) throw new Error(`a live cell got a failure its own work did not cause: ${record.widgetId} ${record.dashboardId} ${failure.kind} ${failure.message}`);
+              record.renderStarted = true;
+              if (record.rendersActive === 0) record.renderStartedAt = Date.now();
+              if (record.rendersActive > 0) overlappingRenders += 1;
+              record.rendersActive += 1;
+              if (renderKind === 'gate' && record.gateOpen) record.gatePending = true;
+              bumpObserved(record.extensionId ?? '', 'renders', 1);
+            };
+            const plan: Plan = {
+              mount,
+              unmount,
+              mountRejects,
+              unmountFails,
+              refusesRender: renderKind === 'refuse',
+              ...(renderKind === 'gate' ? { renderAfter: gate, renderRejects: false } : {}),
+              onRenderStart,
+              onExtensionId: (id) => {
+                record.extensionId = id;
+                record.mountStartedAt = Date.now();
+                idsByWidget[record.widgetIndex]!.add(id);
+                mountOpen = true;
+                bumpObserved(id, 'work', 1);
+              },
+              onMounted: () => {
+                record.mounted = true;
+                record.mountEndedAt = Date.now();
+                endMount();
+              },
+              onMountRejected: () => {
+                record.mountRejected = true;
+                record.mountRejectedAt = Date.now();
+                endMount();
+              },
+              onUnmountStart: (id) => {
+                bumpObserved(id || record.extensionId || '', 'work', 1);
+              },
+              onUnmounted: (id) => {
+                record.unmounted = true;
+                bumpObserved(id || record.extensionId || '', 'work', -1);
+              },
+              onRenderSettle: () => {
+                record.rendersActive -= 1;
+                if (record.rendersActive === 0) record.renderEndedAt = Date.now();
+                bumpObserved(record.extensionId ?? '', 'renders', -1);
+              },
+            };
+            if (renderKind === 'gate') {
+              record.gateOpen = true;
+              record.settleGate = (outcome) => {
+                if (!record.gateOpen) return;
+                record.gateOpen = false;
+                record.gatePending = false;
+                plan.renderRejects = outcome === 'reject';
+                release();
+              };
             }
-            const activeCell = !record.left && !record.mountSkipped && !disposingNow;
-            const liveCell = activeCell && record.cell.failures.length === 0;
-            if (liveCell && record.gatePending && record.renderStartedAt !== undefined && Date.now() - record.renderStartedAt >= 30_000) {
-              throw new Error(`a live cell whose render handler hangs past 30 s has no render_widget failure: ${record.widgetId} ${record.dashboardId}`);
+            return plan;
+          };
+          const startCell = (widgetIndex: number, dashboardId: string, forced?: 'gate' | 'normal' | 'failUnmount' | 'rerunMount') => {
+            const record = {
+              widgetIndex,
+              widgetId: widgets[widgetIndex]!.id,
+              dashboardId,
+              registrationStarted: false,
+              registrationPending: false,
+              planQueued: false,
+              planTaken: false,
+              slotSeen: false,
+              startedAt: Date.now(),
+              mounted: false,
+              mountRejected: false,
+              mountSkipped: false,
+              unmounted: false,
+              renderStarted: false,
+              rendersActive: 0,
+              left: false,
+              leftFailures: 0,
+              selfUnmounted: false,
+              rerunPending: false,
+              rerunDuringMount: false,
+              rerunBefore: 0,
+              done: false,
+              ready: false,
+              readyAt: 0,
+              gatePending: false,
+              gateOpen: false,
+            } as Omit<GenCell, 'plan' | 'cell'> & { plan?: Plan; cell?: Cell };
+            const plan = makePlan(record as GenCell, forced);
+            record.plan = plan;
+            const cell = start(widgets[widgetIndex]!, dashboardId, seqRoot);
+            record.cell = cell;
+            cells.push(record as GenCell);
+            unfinished[widgetIndex]! += 1;
+            maxUnfinished[widgetIndex] = Math.max(maxUnfinished[widgetIndex]!, unfinished[widgetIndex]!);
+            return record as GenCell;
+          };
+          const leaveCell = (record: GenCell) => {
+            record.cell.leave();
+            record.left = true;
+            record.leftFailures = record.cell.failures.length;
+            record.rerunPending = false;
+            if (!record.planQueued) record.mountSkipped = true;
+          };
+          const startPendingCell = async (widgetIndex: number, dashboardId: string, forced?: 'normal') => {
+            const target = startCell(widgetIndex, dashboardId, forced);
+            for (let step = 0; step < 50 && !target.registrationPending; step += 1) await Promise.resolve();
+            if (!target.registrationPending) throw new Error('the registration operation found no pending registration');
+            return target;
+          };
+          const rerunCell = (target: GenCell) => {
+            target.rerunPending = true;
+            target.rerunDuringMount = !target.mounted && !target.mountRejected && target.mountStartedAt !== undefined;
+            target.rerunBefore = requestValue;
+            if (target.rerunDuringMount) coveredRerunDuringMount += 1;
+            target.cell.rerun({});
+          };
+          const pruneWith = (dashboardId: string, named: readonly WidgetInstance[]) => {
+            const slots = (seqRoot as unknown as { slots: Map<string, { widgetId: string; dashboards: Set<string> }> }).slots;
+            const namedIds = new Set(named.map((widget) => widget.id));
+            const before = [...slots].filter(([, slot]) => slot.dashboards.has(dashboardId)).map(([id, slot]) => ({ id, named: namedIds.has(slot.widgetId) }));
+            const layout = { id: dashboardId, title: '', layout: { cells: named.map((widget) => ({ widget })) } } as never;
+            const done = seqRoot.prune(dashboardId, layout).catch(() => undefined);
+            for (const item of before) {
+              const has = slots.get(item.id)?.dashboards.has(dashboardId) ?? false;
+              if (item.named && !has) throw new Error(`prune dropped the dashboard of a named slot: ${item.id}`);
+              if (!item.named && has) throw new Error(`prune kept the dashboard of an unnamed slot: ${item.id}`);
             }
-            if (liveCell && record.rerunPending && record.rerunDuringMount && record.mounted && record.rendersActive === 0 && !record.cell.drawn() && !ownWorkRunning(record)) {
-              throw new Error(`a rerun during the mount did not end in a drawn cell with the newest data: ${record.widgetId} ${record.dashboardId} ${record.cell.states.at(-1)}`);
-            }
-            if (liveCell && record.extensionId) {
-              const other = owners.get(record.extensionId);
-              if (other) throw new Error(`two live owners for one id: ${record.extensionId}`);
-              owners.set(record.extensionId, record);
-            }
-            if (liveCell && !record.cell.drawn() && !ownWorkRunning(record)) {
-              throw new Error(`a live cell is neither drawn nor failed, with nothing of its own running: ${record.widgetId} ${record.dashboardId} ${record.cell.states.at(-1)}`);
-            }
-          }
-        };
-        const flushMicro = async (count: number) => {
-          for (let step = 0; step < count; step += 1) await Promise.resolve();
-        };
-        try {
-          if (index < 64) {
-            const microOp = (['leave', 'replace', 'release', 'dispose'] as const)[index % 4]!;
-            const depth = Math.floor(index / 4);
-            const dashboardId = dashboards[index % 2]!;
-            steps.push(`micro:${microOp}@${depth}`);
-            const target = startCell(index % 2, dashboardId);
-            await flushMicro(depth);
-            const seen = coveredMicro.get(microOp) ?? new Set<number>();
-            seen.add(depth);
-            coveredMicro.set(microOp, seen);
-            if (target.registrationPending) coveredRegistration.add(microOp);
-            if (microOp === 'leave') {
-              leaveCell(target);
-            } else if (microOp === 'replace') {
-              leaveCell(target);
-              startCell(target.widgetIndex, target.dashboardId);
-            } else if (microOp === 'release') {
-              heldPromises.push(seqRoot.release(dashboardId).catch(() => undefined));
-            } else {
-              disposed = true;
-              rootAlive = false;
-              for (const record of cells) { if (!record.planQueued) record.mountSkipped = true; record.rerunPending = false; }
-              disposing = seqRoot.dispose();
-            }
-            if (disposed) {
-              await vi.advanceTimersByTimeAsync(pick(next, [0, 1, 100, 1000]));
-              refreshFinished(true);
-              check(true);
-            } else {
-              const dt = pick(next, [0, 100, 1000]);
-              if (dt > 0) await vi.advanceTimersByTimeAsync(dt);
-              await flushMicro(50);
-              refreshFinished();
-              check();
-            }
-          }
-          if (!disposed && index % 10 === 0) {
-            steps.push('prelude-gate');
-            const target = startCell(0, 'one', 'gate');
-            for (let attempt = 0; attempt < 40 && !target.renderStarted; attempt += 1) await vi.advanceTimersByTimeAsync(10);
-            if (!target.renderStarted) throw new Error('the prelude render did not start');
-            steps.push('leave');
-            leaveCell(target);
-            await vi.advanceTimersByTimeAsync(1000);
-            if (target.gatePending) {
-              steps.push('reject');
-              target.settleGate!('reject');
-              await flushMicro(pick(next, [0, 1, 2, 5, 10]));
-              steps.push('replace-after');
-              startCell(0, 'one', 'normal');
-              await vi.advanceTimersByTimeAsync(1);
-              await flushMicro(50);
-              refreshFinished();
-              check();
-            }
-          }
-          if (!disposed && index % 10 === 2) {
-            steps.push('prelude-rerun-mount');
-            const target = startCell(requestWidget, 'one', 'rerunMount');
-            for (let attempt = 0; attempt < 40 && target.mountStartedAt === undefined && !target.mountRejected; attempt += 1) {
-              await flushMicro(5);
-              if (target.mountStartedAt === undefined && !target.mountRejected) await vi.advanceTimersByTimeAsync(10);
-            }
-            await flushMicro(10);
-            if (target.mountStartedAt === undefined) throw new Error('the mount did not start');
-            if (target.mounted || target.mountRejected) throw new Error('the mount ended before the rerun');
-            steps.push('rerun');
-            rerunCell(target);
-            await vi.advanceTimersByTimeAsync(500);
-            await flushMicro(50);
-            refreshFinished();
-            if (!target.cell.drawn() && target.cell.failures.length === 0) {
-              throw new Error(`a rerun during the mount did not end in a drawn cell with the newest data: ${target.cell.states.join(',')}`);
-            }
-            check();
-            leaveCell(target);
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(20);
-            refreshFinished();
-            check();
-          }
-          if (!disposed && index % 10 === 4) {
-            steps.push('prelude-rerun');
-            const target = startCell(requestWidget, 'one', 'gate');
-            for (let attempt = 0; attempt < 60 && !(target.renderStarted && target.gatePending && target.rendersActive > 0); attempt += 1) await vi.advanceTimersByTimeAsync(10);
-            if (!(target.renderStarted && target.gatePending && target.rendersActive > 0)) throw new Error('the prelude render did not start');
-            steps.push('rerun');
-            rerunCell(target);
-            for (let attempt = 0; attempt < 20 && target.rendersActive < 2; attempt += 1) await vi.advanceTimersByTimeAsync(1);
-            if (target.rendersActive < 2) throw new Error('a rerun did not start a second render_widget while the first ran');
-            steps.push('settle');
-            target.settleGate!('resolve');
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(50);
-            leaveCell(target);
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(50);
-            refreshFinished();
-            check();
-          }
-          if (!disposed && index % 10 === 6) {
-            steps.push('prelude-hung-gate');
-            const target = startCell(0, 'one', 'gate');
-            for (let attempt = 0; attempt < 60 && !(target.renderStarted && target.gatePending && target.rendersActive > 0); attempt += 1) await vi.advanceTimersByTimeAsync(10);
-            if (!(target.renderStarted && target.gatePending && target.rendersActive > 0)) throw new Error('the prelude gate render did not start');
-            steps.push('+31000');
-            await vi.advanceTimersByTimeAsync(31_000);
-            await flushMicro(20);
-            refreshFinished();
-            check();
-            if (target.cell.failures.length !== 1 || target.cell.failures[0]!.kind !== 'render_widget') {
-              throw new Error('a gated live cell kept past 30 s has no render_widget failure');
-            }
-            coveredHungGate += 1;
-            steps.push('settle');
-            target.settleGate!('resolve');
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(20);
-            leaveCell(target);
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(20);
-            refreshFinished();
-            check();
-          }
-          if (!disposed && index % 10 === 8) {
-            steps.push('prelude-unmount-fail');
-            const target = startCell(0, 'one', 'failUnmount');
-            for (let attempt = 0; attempt < 40 && !target.cell.drawn(); attempt += 1) await vi.advanceTimersByTimeAsync(10);
-            if (!target.cell.drawn()) throw new Error('the prelude cell did not draw');
-            const oldId = idOf(target.cell);
-            const beforeFailure = unmountFailures;
-            steps.push('leave');
-            leaveCell(target);
-            for (let step = 0; step < 100 && unmountFailures === beforeFailure; step += 1) await Promise.resolve();
-            await flushMicro(20);
-            if (unmountFailures === beforeFailure) throw new Error('the failing unmount did not settle');
-            steps.push('same-task-replace');
-            const replacement = startCell(0, 'one');
-            await flushMicro(10);
-            if (!replacement.reservedExtensionId) throw new Error('the replacement did not take a slot');
-            if (replacement.reservedExtensionId === oldId) throw new Error('a replacement started in the same task after a failed unmount reused the busy id');
-            leaveCell(replacement);
-            await vi.advanceTimersByTimeAsync(200);
-            await flushMicro(20);
-            refreshFinished();
-            check();
-          }
-          if (!disposed) {
-            const stepsPerSequence = 10 + Math.floor(next() * 8);
-            for (let step = 0; step < stepsPerSequence; step += 1) {
-              const live = cells.filter((one) => !one.left);
-              const op = next() < 0.01 ? 'dispose' : pick(next, ['start', 'start', 'start', 'leave', 'replace', 'replace', 'late', 'self', 'release', 'prune', 'rerun', 'rerun', 'refresh'] as const);
-              steps.push(op);
-              if (op === 'leave' || op === 'replace' || op === 'release' || op === 'dispose') {
-                if (cells.some((one) => one.registrationPending)) coveredRegistration.add(op);
+            heldPromises.push(done);
+          };
+          const slotObservedIdle = (record: GenCell) => {
+            if (record.registrationPending) return false;
+            const id = record.extensionId ?? record.reservedExtensionId;
+            if (id === undefined) return true;
+            const seen = observedSlots.get(id);
+            return !seen || (seen.work === 0 && seen.renders === 0);
+          };
+          const cellFinished = (record: GenCell, disposingNow: boolean) => {
+            const mountSettled = record.mountRejected || record.mountSkipped || (record.mounted && record.unmounted);
+            const renderSettled = !record.renderStarted || record.rendersActive === 0;
+            const inactive = record.left || record.selfUnmounted || record.cell.failures.length > 0 || disposingNow;
+            return mountSettled && renderSettled && inactive && slotObservedIdle(record);
+          };
+          const refreshFinished = (disposingNow = false) => {
+            for (const record of cells) {
+              if (record.done || !cellFinished(record, disposingNow)) continue;
+              if (!record.ready) {
+                record.ready = true;
+                record.readyAt = Date.now();
+                continue;
               }
-              if (op === 'start') {
-                startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
-              } else if (op === 'leave') {
-                const target = live.length ? live[Math.floor(next() * live.length)]! : undefined;
-                if (target) leaveCell(target);
-                else startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
-              } else if (op === 'replace') {
-                const target = live.length ? live[Math.floor(next() * live.length)]! : undefined;
-                if (target) {
-                  leaveCell(target);
-                  startCell(target.widgetIndex, target.dashboardId);
-                } else startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
-              } else if (op === 'late') {
-                const waiting = cells.filter((one) => one.gatePending && one.renderStarted);
-                const leftWaiting = waiting.filter((one) => one.left);
-                const candidates = leftWaiting.length ? leftWaiting : waiting;
-                const target = candidates.length ? candidates[Math.floor(next() * candidates.length)]! : undefined;
-                if (target) {
-                  const outcome = next() < 0.5 ? 'resolve' : 'reject';
-                  steps.push(outcome);
-                  target.settleGate!(outcome);
-                  if (outcome === 'reject' && target.left && next() < 0.8) {
-                    await flushMicro(pick(next, [0, 1, 2, 5, 10]));
-                    startCell(target.widgetIndex, target.dashboardId);
-                    steps.push('start-after');
-                  }
+              if (Date.now() <= record.readyAt) continue;
+              record.done = true;
+              unfinished[record.widgetIndex]! -= 1;
+            }
+          };
+          const ownWorkRunning = (record: GenCell) => {
+            const now = Date.now();
+            if (record.mountSkipped) return false;
+            if (record.registrationPending) return true;
+            if (record.gatePending || record.rendersActive > 0) {
+              const since = record.renderStartedAt ?? record.startedAt;
+              return now - since < 30_000;
+            }
+            if (!record.mounted && !record.mountRejected) {
+              if (record.mountStartedAt === undefined) return now - record.startedAt <= registrationDelay + 20;
+              const mountMs = typeof record.plan.mount === 'number' ? record.plan.mount : Infinity;
+              return now - record.mountStartedAt <= mountMs;
+            }
+            if (record.mountRejected) return now <= (record.mountRejectedAt ?? record.startedAt);
+            if (!record.renderStarted) return now <= (record.mountEndedAt ?? record.startedAt);
+            if (record.rendersActive === 0 && record.renderEndedAt !== undefined) return now <= record.renderEndedAt;
+            return false;
+          };
+          const check = (disposingNow = false) => {
+            const rootSlots = (seqRoot as unknown as { slots?: Map<string, { work: number; renders: number }> }).slots;
+            for (const [id, slot] of rootSlots ?? []) {
+              if (slot.work < 0 || slot.renders < 0) throw new Error(`a slot has a negative count after a step: ${id} work ${slot.work}, renders ${slot.renders}`);
+            }
+            for (const [id, seen] of observedSlots) {
+              if (seen.work < 0 || seen.renders < 0) throw new Error(`the test observed a negative count after a step: ${id} work ${seen.work}, renders ${seen.renders}`);
+            }
+            for (let w = 0; w < unfinished.length; w += 1) {
+              if (unfinished[w]! < 0) throw new Error(`the unfinished cell count of widget ${w} went negative: ${unfinished[w]}`);
+            }
+            const owners = new Map<string, GenCell>();
+            for (const record of cells) {
+              if (record.staleRerun) throw new Error(`a rerun during the mount drew older data: ${record.widgetId} ${record.dashboardId} ${record.staleRerun}`);
+              if (record.left && record.cell.failures.length > record.leftFailures) {
+                throw new Error(`a cell that left got a failure: ${record.widgetId} ${record.dashboardId}`);
+              }
+              if (record.left && record.leftFailures === 0 && record.cell.ended()) {
+                throw new Error(`a cell that left was ended by its root unmount: ${record.widgetId} ${record.dashboardId}`);
+              }
+              if (record.cell.failures.length > 1) throw new Error(`more than one failure on a cell: ${record.widgetId} ${record.dashboardId}`);
+              for (const failure of record.cell.failures) {
+                if (!['mount', 'render_widget'].includes(failure.kind)) throw new Error(`unexpected failure kind ${failure.kind}`);
+                if (!failure.message.includes(`dashboard ${record.dashboardId}, widget ${record.widgetId} (`)) throw new Error(`a failure names another cell: ${failure.message}`);
+              }
+              if (record.cell.failures.length > 0) {
+                const failure = record.cell.failures[0]!;
+                let allowed = false;
+                if (failure.kind === 'mount') {
+                  if (record.plan.mountRejects) allowed = true;
+                  else if (typeof record.plan.mount === 'number' && record.plan.mount > 30_000 && record.mountStartedAt !== undefined && Date.now() - record.mountStartedAt >= 30_000) allowed = true;
+                } else {
+                  if (record.selfUnmounted) allowed = true;
+                  if (record.plan.refusesRender && record.renderStarted) allowed = true;
+                  if (record.plan.renderRejects && record.renderStarted) allowed = true;
+                  if (record.plan.renderAfter && record.renderStarted && record.renderStartedAt !== undefined && Date.now() - record.renderStartedAt >= 30_000) allowed = true;
                 }
-              } else if (op === 'self') {
-                const able = live.filter((one) => one.extensionId && one.renderStarted && one.cell.failures.length === 0 && !one.selfUnmounted && bridgeById.has(one.extensionId));
-                const target = able.length ? able[Math.floor(next() * able.length)]! : undefined;
-                if (target) {
-                  target.selfUnmounted = true;
-                  bridgeById.get(target.extensionId!)!.executeActionsChain({
-                    action: { type: seqRoot.registry!.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: target.extensionId, history: 'none' } },
-                  });
-                  if (target.cell.failures.length !== 1 || target.cell.failures[0]!.kind !== 'render_widget') {
-                    throw new Error(`a self-unmount did not fail at its start: ${target.widgetId} ${target.dashboardId}`);
-                  }
-                }
-              } else if (op === 'release') {
-                const dashboardId = pick(next, dashboards);
+                if (!allowed) throw new Error(`a live cell got a failure its own work did not cause: ${record.widgetId} ${record.dashboardId} ${failure.kind} ${failure.message}`);
+              }
+              const activeCell = !record.left && !record.mountSkipped && !disposingNow;
+              const liveCell = activeCell && record.cell.failures.length === 0;
+              if (liveCell && record.gatePending && record.renderStartedAt !== undefined && Date.now() - record.renderStartedAt >= 30_000) {
+                throw new Error(`a live cell whose render handler hangs past 30 s has no render_widget failure: ${record.widgetId} ${record.dashboardId}`);
+              }
+              if (liveCell && record.rerunPending && record.rerunDuringMount && record.mounted && record.rendersActive === 0 && !record.cell.drawn() && !ownWorkRunning(record)) {
+                throw new Error(`a rerun during the mount did not end in a drawn cell with the newest data: ${record.widgetId} ${record.dashboardId} ${record.cell.states.at(-1)}`);
+              }
+              if (liveCell && record.extensionId) {
+                const other = owners.get(record.extensionId);
+                if (other) throw new Error(`two live owners for one id: ${record.extensionId}`);
+                owners.set(record.extensionId, record);
+              }
+              if (liveCell && !record.cell.drawn() && !ownWorkRunning(record)) {
+                throw new Error(`a live cell is neither drawn nor failed, with nothing of its own running: ${record.widgetId} ${record.dashboardId} ${record.cell.states.at(-1)}`);
+              }
+            }
+          };
+          const flushMicro = async (count: number) => {
+            for (let step = 0; step < count; step += 1) await Promise.resolve();
+          };
+          try {
+            if (index < 64) {
+              const { op: microOp, depth } = preludeOf(index);
+              const dashboardId = dashboards[index % 2]!;
+              steps.push(`micro:${microOp}@${depth}`);
+              const target = startCell(index % 2, dashboardId);
+              await flushMicro(depth);
+              if (target.registrationPending) coveredRegistration.add(microOp);
+              if (microOp === 'leave') {
+                leaveCell(target);
+                if (!target.left) throw new Error(`the prelude leave at depth ${depth} did not leave the cell`);
+              } else if (microOp === 'replace') {
+                const before = cells.length;
+                leaveCell(target);
+                startCell(target.widgetIndex, target.dashboardId);
+                if (!target.left || cells.length !== before + 1) throw new Error(`the prelude replace at depth ${depth} did not replace the cell`);
+              } else if (microOp === 'release') {
+                const before = heldPromises.length;
                 heldPromises.push(seqRoot.release(dashboardId).catch(() => undefined));
-              } else if (op === 'prune') {
-                const dashboardId = pick(next, dashboards);
-                const mask = 1 + Math.floor(next() * ((1 << widgets.length) - 1));
-                const named = widgets.filter((_, at) => (mask & (1 << at)) !== 0);
-                if (named.length < widgets.length) coveredPruneNamed += 1;
-                pruneWith(dashboardId, named);
-              } else if (op === 'rerun') {
-                const canRerun = live.filter((one) => one.widgetIndex === requestWidget && one.cell.failures.length === 0 && one.extensionId !== undefined);
-                const gated = canRerun.filter((one) => one.gatePending && one.rendersActive > 0);
-                const target = gated.length ? gated[Math.floor(next() * gated.length)]! : canRerun.length ? canRerun[Math.floor(next() * canRerun.length)]! : undefined;
-                if (target) rerunCell(target);
-              } else if (op === 'refresh') {
-                const dashboardId = pick(next, dashboards);
-                const mask = 1 + Math.floor(next() * ((1 << widgets.length) - 1));
-                const kept = widgets.filter((_, at) => (mask & (1 << at)) !== 0);
-                steps.push(`refresh:${dashboardId}:${mask}`);
-                for (const record of cells.filter((one) => !one.left && one.dashboardId === dashboardId)) leaveCell(record);
-                for (const widget of kept) startCell(widgets.indexOf(widget), dashboardId);
-                pruneWith(dashboardId, kept);
-                coveredRefreshes += 1;
-              } else if (op === 'dispose') {
+                if (heldPromises.length !== before + 1) throw new Error(`the prelude release at depth ${depth} did not release the dashboard`);
+              } else if (microOp === 'dispose') {
                 disposed = true;
                 rootAlive = false;
                 for (const record of cells) { if (!record.planQueued) record.mountSkipped = true; record.rerunPending = false; }
                 disposing = seqRoot.dispose();
+                if (!disposed || rootAlive) throw new Error(`the prelude dispose at depth ${depth} did not dispose the root`);
+              } else {
+                throw new Error(`the microtask prelude operation ${String(microOp)} at depth ${depth} did not run`);
+              }
+              const seen = coveredMicro.get(microOp) ?? new Set<number>();
+              seen.add(depth);
+              coveredMicro.set(microOp, seen);
+              if (disposed) {
                 await vi.advanceTimersByTimeAsync(pick(next, [0, 1, 100, 1000]));
                 refreshFinished(true);
                 check(true);
-                break;
+              } else {
+                const dt = pick(next, [0, 100, 1000]);
+                if (dt > 0) await vi.advanceTimersByTimeAsync(dt);
+                await flushMicro(50);
+                refreshFinished();
+                check();
               }
-              const micro = pick(next, [0, 0, 1, 1, 2, 3, 5, 8, 13, 21, 50, 50]);
-              steps.push(`m${micro}`);
-              await flushMicro(micro);
-              const dt = pick(next, [0, 1, 5, 20, 100, 500, 1000, 5000, 15_000, 31_000, 45_000]);
-              steps.push(`+${dt}`);
-              if (dt > 0) await vi.advanceTimersByTimeAsync(dt);
+            }
+            if (index < 64) {
+              const { op, depth } = preludeOf(index);
+              if (!coveredMicro.get(op)?.has(depth)) throw new Error(`the microtask prelude did not run ${op} at depth ${depth}`);
+            }
+            if (index < 300 && !disposed && index % 10 === 0) {
+              steps.push('prelude-gate');
+              const target = startCell(0, 'one', 'gate');
+              for (let attempt = 0; attempt < 40 && !target.renderStarted; attempt += 1) await vi.advanceTimersByTimeAsync(10);
+              if (!target.renderStarted) throw new Error('the prelude render did not start');
+              steps.push('leave');
+              leaveCell(target);
+              if (!target.left) throw new Error('the prelude gate cell did not leave');
+              await vi.advanceTimersByTimeAsync(1000);
+              if (target.gatePending) {
+                steps.push('reject');
+                target.settleGate!('reject');
+                await flushMicro(pick(next, [0, 1, 2, 5, 10]));
+                steps.push('replace-after');
+                startCell(0, 'one', 'normal');
+                await vi.advanceTimersByTimeAsync(1);
+                await flushMicro(50);
+                refreshFinished();
+                check();
+              }
+              branchDone = 'prelude-gate';
+            }
+            if (index < 300 && !disposed && index % 10 === 2) {
+              steps.push('prelude-rerun-mount');
+              const target = startCell(requestWidget, 'one', 'rerunMount');
+              for (let attempt = 0; attempt < 40 && target.mountStartedAt === undefined && !target.mountRejected; attempt += 1) {
+                await flushMicro(5);
+                if (target.mountStartedAt === undefined && !target.mountRejected) await vi.advanceTimersByTimeAsync(10);
+              }
+              await flushMicro(10);
+              if (target.mountStartedAt === undefined) throw new Error('the mount did not start');
+              if (target.mounted || target.mountRejected) throw new Error('the mount ended before the rerun');
+              steps.push('rerun');
+              const rerunsBefore = coveredRerunDuringMount;
+              rerunCell(target);
+              if (coveredRerunDuringMount === rerunsBefore) throw new Error('the prelude rerun during the mount did not run while the mount was running');
+              await vi.advanceTimersByTimeAsync(500);
+              await flushMicro(50);
+              refreshFinished();
+              if (!target.cell.drawn() && target.cell.failures.length === 0) {
+                throw new Error(`a rerun during the mount did not end in a drawn cell with the newest data: ${target.cell.states.join(',')}`);
+              }
+              check();
+              leaveCell(target);
+              await vi.advanceTimersByTimeAsync(100);
               await flushMicro(20);
               refreshFinished();
               check();
-              if (caught) break;
+              branchDone = 'prelude-rerun-mount';
             }
-          }
-        } catch (error) {
-          caught = error;
-        }
-        try {
-          for (const record of cells) if (record.gateOpen) record.settleGate!('resolve');
-          if (disposed) {
-            await vi.advanceTimersByTimeAsync(250_000);
-            if (disposing) await disposing;
-            await Promise.allSettled(heldPromises);
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(20);
-            for (let pass = 0; pass < 4; pass += 1) refreshFinished(true);
-          } else {
-            for (const record of cells) {
-              if (record.left) continue;
-              leaveCell(record);
+            if (index < 300 && !disposed && index % 10 === 4) {
+              steps.push('prelude-rerun');
+              const target = startCell(requestWidget, 'one', 'gate');
+              for (let attempt = 0; attempt < 60 && !(target.renderStarted && target.gatePending && target.rendersActive > 0); attempt += 1) await vi.advanceTimersByTimeAsync(10);
+              if (!(target.renderStarted && target.gatePending && target.rendersActive > 0)) throw new Error('the prelude render did not start');
+              steps.push('rerun');
+              const overlapsBefore = overlappingRenders;
+              rerunCell(target);
+              for (let attempt = 0; attempt < 20 && target.rendersActive < 2; attempt += 1) await vi.advanceTimersByTimeAsync(1);
+              if (target.rendersActive < 2) throw new Error('a rerun did not start a second render_widget while the first ran');
+              if (overlappingRenders === overlapsBefore) throw new Error('the prelude rerun did not overlap a render_widget');
+              steps.push('settle');
+              target.settleGate!('resolve');
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(50);
+              leaveCell(target);
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(50);
+              refreshFinished();
+              check();
+              branchDone = 'prelude-rerun';
             }
-            await vi.advanceTimersByTimeAsync(250_000);
-            await Promise.allSettled(heldPromises);
-            await vi.advanceTimersByTimeAsync(100);
-            await flushMicro(20);
-            for (let pass = 0; pass < 4; pass += 1) refreshFinished(false);
-          }
-          if (!caught) {
-            check(disposed);
-            const mountId = seqRoot.registry!.typeSystem.resolveMountExtActionId();
-            const unmountId = seqRoot.registry!.typeSystem.resolveUnmountExtActionId();
-            for (const chain of seqChains) {
-              if (chain.action.type !== mountId && chain.action.type !== RENDER_WIDGET_ACTION_ID) continue;
-              const subject = chain.action.type === mountId ? chain.action.payload?.subject : chain.action.target;
-              const expected = JSON.stringify({ action: { type: unmountId, target: WIDGETS_DOMAIN_ID, payload: { subject, history: 'none' } } });
-              if (JSON.stringify(chain.fallback) !== expected) throw new Error(`a sent chain lacks its exact unmount fallback: ${chain.action.type}`);
-            }
-            for (const record of cells) {
-              if (record.mountSkipped) {
-                if (record.mounted || record.mountRejected) throw new Error('a cell that skipped its mount mounted');
-                if (record.cell.failures.length > 0) throw new Error('a cell that skipped its mount got a failure');
-                continue;
+            if (index < 300 && !disposed && index % 10 === 6) {
+              steps.push('prelude-hung-gate');
+              const target = startCell(0, 'one', 'gate');
+              for (let attempt = 0; attempt < 60 && !(target.renderStarted && target.gatePending && target.rendersActive > 0); attempt += 1) await vi.advanceTimersByTimeAsync(10);
+              if (!(target.renderStarted && target.gatePending && target.rendersActive > 0)) throw new Error('the prelude gate render did not start');
+              steps.push('+31000');
+              await vi.advanceTimersByTimeAsync(31_000);
+              await flushMicro(20);
+              refreshFinished();
+              check();
+              if (target.cell.failures.length !== 1 || target.cell.failures[0]!.kind !== 'render_widget') {
+                throw new Error('a gated live cell kept past 30 s has no render_widget failure');
               }
-              if (record.plan.mountRejects) {
-                if (!record.mountRejected) throw new Error('a rejected mount did not settle');
-                continue;
+              coveredHungGate += 1;
+              branchDone = 'prelude-hung-gate';
+              steps.push('settle');
+              target.settleGate!('resolve');
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(20);
+              leaveCell(target);
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(20);
+              refreshFinished();
+              check();
+            }
+            if (index < 300 && !disposed && index % 10 === 8) {
+              steps.push('prelude-unmount-fail');
+              const target = startCell(0, 'one', 'failUnmount');
+              for (let attempt = 0; attempt < 40 && !target.cell.drawn(); attempt += 1) await vi.advanceTimersByTimeAsync(10);
+              if (!target.cell.drawn()) throw new Error('the prelude cell did not draw');
+              const oldId = idOf(target.cell);
+              const beforeFailure = unmountFailures;
+              steps.push('leave');
+              leaveCell(target);
+              for (let step = 0; step < 100 && unmountFailures === beforeFailure; step += 1) await Promise.resolve();
+              await flushMicro(20);
+              if (unmountFailures === beforeFailure) throw new Error('the failing unmount did not settle');
+              steps.push('same-task-replace');
+              const replacement = startCell(0, 'one');
+              await flushMicro(10);
+              if (!replacement.reservedExtensionId) throw new Error('the replacement did not take a slot');
+              if (replacement.reservedExtensionId === oldId) throw new Error('a replacement started in the same task after a failed unmount reused the busy id');
+              leaveCell(replacement);
+              await vi.advanceTimersByTimeAsync(200);
+              await flushMicro(20);
+              refreshFinished();
+              check();
+              branchDone = 'prelude-unmount-fail';
+            }
+            if (scheduledBranch !== undefined && branchDone !== scheduledBranch) {
+              throw new Error(`the scheduled ${scheduledBranch} operation of index ${index} did not run`);
+            }
+            if (index >= 300) {
+              // The prelude alone puts every operation inside a registration, so the parts that run it do not lean on this sequence.
+              if (from < 64) for (const op of PRELUDE_OPS) if (!coveredRegistration.has(op)) throw new Error(`no ${op} of the prelude fell inside a registration`);
+              const settleLiving = async () => {
+                await vi.advanceTimersByTimeAsync(1000);
+                await flushMicro(20);
+                refreshFinished();
+                check();
+              };
+              steps.push('registration-leave');
+              const leaving = await startPendingCell(0, 'one');
+              leaveCell(leaving);
+              if (!leaving.left || !leaving.registrationPending) throw new Error('the registration leave did not leave a pending registration');
+              coveredRegistration.add('leave');
+              await settleLiving();
+              steps.push('registration-replace');
+              const replacing = await startPendingCell(1, 'two');
+              const beforeReplace = cells.length;
+              leaveCell(replacing);
+              startCell(replacing.widgetIndex, replacing.dashboardId);
+              if (!replacing.left || !replacing.registrationPending || cells.length !== beforeReplace + 1) throw new Error('the registration replace did not replace a pending registration');
+              coveredRegistration.add('replace');
+              await settleLiving();
+              steps.push('registration-release');
+              // This cell keeps running, so the next one of its widget registers another number.
+              const releasing = await startPendingCell(2, 'two', 'normal');
+              if (!releasing.registrationPending) throw new Error('the registration release found no pending registration');
+              heldPromises.push(seqRoot.release('two').catch(() => undefined));
+              coveredRegistration.add('release');
+              await settleLiving();
+              steps.push('registration-dispose');
+              const disposingCell = await startPendingCell(2, 'one');
+              if (!disposingCell.registrationPending) throw new Error('the registration dispose found no pending registration');
+              disposed = true;
+              rootAlive = false;
+              for (const record of cells) { if (!record.planQueued) record.mountSkipped = true; record.rerunPending = false; }
+              disposing = seqRoot.dispose();
+              coveredRegistration.add('dispose');
+            } else if (!disposed) {
+              const stepsPerSequence = 10 + Math.floor(next() * 8);
+              for (let step = 0; step < stepsPerSequence; step += 1) {
+                const live = cells.filter((one) => !one.left);
+                const op = next() < 0.01 ? 'dispose' : pick(next, ['start', 'start', 'start', 'leave', 'replace', 'replace', 'late', 'self', 'release', 'prune', 'rerun', 'rerun', 'refresh'] as const);
+                steps.push(op);
+                if (op === 'leave' || op === 'replace' || op === 'release' || op === 'dispose') {
+                  if (cells.some((one) => one.registrationPending)) coveredRegistration.add(op);
+                }
+                if (op === 'start') {
+                  startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
+                } else if (op === 'leave') {
+                  const target = live.length ? live[Math.floor(next() * live.length)]! : undefined;
+                  if (target) leaveCell(target);
+                  else startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
+                } else if (op === 'replace') {
+                  const target = live.length ? live[Math.floor(next() * live.length)]! : undefined;
+                  if (target) {
+                    leaveCell(target);
+                    startCell(target.widgetIndex, target.dashboardId);
+                  } else startCell(Math.floor(next() * widgets.length), pick(next, dashboards));
+                } else if (op === 'late') {
+                  const waiting = cells.filter((one) => one.gatePending && one.renderStarted);
+                  const leftWaiting = waiting.filter((one) => one.left);
+                  const candidates = leftWaiting.length ? leftWaiting : waiting;
+                  const target = candidates.length ? candidates[Math.floor(next() * candidates.length)]! : undefined;
+                  if (target) {
+                    const outcome = next() < 0.5 ? 'resolve' : 'reject';
+                    steps.push(outcome);
+                    target.settleGate!(outcome);
+                    if (outcome === 'reject' && target.left && next() < 0.8) {
+                      await flushMicro(pick(next, [0, 1, 2, 5, 10]));
+                      startCell(target.widgetIndex, target.dashboardId);
+                      steps.push('start-after');
+                    }
+                  }
+                } else if (op === 'self') {
+                  const able = live.filter((one) => one.extensionId && one.renderStarted && one.cell.failures.length === 0 && !one.selfUnmounted && bridgeById.has(one.extensionId));
+                  const target = able.length ? able[Math.floor(next() * able.length)]! : undefined;
+                  if (target) {
+                    target.selfUnmounted = true;
+                    bridgeById.get(target.extensionId!)!.executeActionsChain({
+                      action: { type: seqRoot.registry!.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: target.extensionId, history: 'none' } },
+                    });
+                    if (target.cell.failures.length !== 1 || target.cell.failures[0]!.kind !== 'render_widget') {
+                      throw new Error(`a self-unmount did not fail at its start: ${target.widgetId} ${target.dashboardId}`);
+                    }
+                  }
+                } else if (op === 'release') {
+                  const dashboardId = pick(next, dashboards);
+                  heldPromises.push(seqRoot.release(dashboardId).catch(() => undefined));
+                } else if (op === 'prune') {
+                  const dashboardId = pick(next, dashboards);
+                  const mask = 1 + Math.floor(next() * ((1 << widgets.length) - 1));
+                  const named = widgets.filter((_, at) => (mask & (1 << at)) !== 0);
+                  if (named.length < widgets.length) coveredPruneNamed += 1;
+                  pruneWith(dashboardId, named);
+                } else if (op === 'rerun') {
+                  const canRerun = live.filter((one) => one.widgetIndex === requestWidget && one.cell.failures.length === 0 && one.extensionId !== undefined);
+                  const gated = canRerun.filter((one) => one.gatePending && one.rendersActive > 0);
+                  const target = gated.length ? gated[Math.floor(next() * gated.length)]! : canRerun.length ? canRerun[Math.floor(next() * canRerun.length)]! : undefined;
+                  if (target) rerunCell(target);
+                } else if (op === 'refresh') {
+                  const dashboardId = pick(next, dashboards);
+                  const mask = 1 + Math.floor(next() * ((1 << widgets.length) - 1));
+                  const kept = widgets.filter((_, at) => (mask & (1 << at)) !== 0);
+                  steps.push(`refresh:${dashboardId}:${mask}`);
+                  for (const record of cells.filter((one) => !one.left && one.dashboardId === dashboardId)) leaveCell(record);
+                  for (const widget of kept) startCell(widgets.indexOf(widget), dashboardId);
+                  pruneWith(dashboardId, kept);
+                  coveredRefreshes += 1;
+                } else if (op === 'dispose') {
+                  disposed = true;
+                  rootAlive = false;
+                  for (const record of cells) { if (!record.planQueued) record.mountSkipped = true; record.rerunPending = false; }
+                  disposing = seqRoot.dispose();
+                  await vi.advanceTimersByTimeAsync(pick(next, [0, 1, 100, 1000]));
+                  refreshFinished(true);
+                  check(true);
+                  break;
+                }
+                const micro = pick(next, [0, 0, 1, 1, 2, 3, 5, 8, 13, 21, 50, 50]);
+                steps.push(`m${micro}`);
+                await flushMicro(micro);
+                const dt = pick(next, [0, 1, 5, 20, 100, 500, 1000, 5000, 15_000, 31_000, 45_000]);
+                steps.push(`+${dt}`);
+                if (dt > 0) await vi.advanceTimersByTimeAsync(dt);
+                await flushMicro(20);
+                refreshFinished();
+                check();
+                if (caught) break;
               }
-              if (!record.mounted) {
-                if (disposed || record.left) {
-                  if (record.extensionId !== undefined) throw new Error('a mount that started never settled');
+            }
+          } catch (error) {
+            caught = error;
+          }
+          try {
+            for (const record of cells) if (record.gateOpen) record.settleGate!('resolve');
+            if (disposed) {
+              await vi.advanceTimersByTimeAsync(250_000);
+              if (disposing) await disposing;
+              await Promise.allSettled(heldPromises);
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(20);
+              for (let pass = 0; pass < 4; pass += 1) refreshFinished(true);
+            } else {
+              for (const record of cells) {
+                if (record.left) continue;
+                leaveCell(record);
+              }
+              await vi.advanceTimersByTimeAsync(250_000);
+              await Promise.allSettled(heldPromises);
+              await vi.advanceTimersByTimeAsync(100);
+              await flushMicro(20);
+              for (let pass = 0; pass < 4; pass += 1) refreshFinished(false);
+            }
+            if (!caught) {
+              check(disposed);
+              const mountId = seqRoot.registry!.typeSystem.resolveMountExtActionId();
+              const unmountId = seqRoot.registry!.typeSystem.resolveUnmountExtActionId();
+              for (const chain of seqChains) {
+                if (chain.action.type !== mountId && chain.action.type !== RENDER_WIDGET_ACTION_ID) continue;
+                const subject = chain.action.type === mountId ? chain.action.payload?.subject : chain.action.target;
+                const expected = JSON.stringify({ action: { type: unmountId, target: WIDGETS_DOMAIN_ID, payload: { subject, history: 'none' } } });
+                if (JSON.stringify(chain.fallback) !== expected) throw new Error(`a sent chain lacks its exact unmount fallback: ${chain.action.type}`);
+              }
+              for (const record of cells) {
+                if (record.mountSkipped) {
+                  if (record.mounted || record.mountRejected) throw new Error('a cell that skipped its mount mounted');
+                  if (record.cell.failures.length > 0) throw new Error('a cell that skipped its mount got a failure');
                   continue;
                 }
-                throw new Error('a mount that did not reject never mounted');
+                if (record.plan.mountRejects) {
+                  if (!record.mountRejected) throw new Error('a rejected mount did not settle');
+                  continue;
+                }
+                if (!record.mounted) {
+                  if (disposed || record.left) {
+                    if (record.extensionId !== undefined) throw new Error('a mount that started never settled');
+                    continue;
+                  }
+                  throw new Error('a mount that did not reject never mounted');
+                }
+                if (!record.unmounted) throw new Error(`a widget that mounted was not unmounted: ${record.widgetId} ${record.dashboardId}`);
+                if (record.rendersActive > 0) throw new Error('a render handler did not settle');
               }
-              if (!record.unmounted) throw new Error(`a widget that mounted was not unmounted: ${record.widgetId} ${record.dashboardId}`);
-              if (record.rendersActive > 0) throw new Error('a render handler did not settle');
-            }
-            if (unmounted + unmountFailures !== mountedOk) throw new Error(`mounts and unmounts differ: ${mountedOk} mounted, ${unmounted} unmounted, ${unmountFailures} rejected`);
-            if (document.querySelectorAll('[data-widget-extension]').length !== 0) throw new Error('a container was left behind');
-            const slots = (seqRoot as unknown as { slots: Map<string, { dashboards: Set<string>; owner?: unknown; work: number; renders: number }> }).slots;
-            const extensions = new Set((seqRoot.registry?.getExtensionsForDomain(WIDGETS_DOMAIN_ID) ?? []).map((one) => one.id));
-            if (disposed) {
-              if (slots.size !== 0 || extensions.size !== 0) throw new Error(`dispose left ${slots.size} slots and ${extensions.size} extensions`);
-            } else {
-              for (const [id, slot] of slots) {
-                if (slot.work < 0 || slot.renders < 0) throw new Error(`a slot has a negative count at the end: ${id} work ${slot.work}, renders ${slot.renders}`);
-                const retained = slot.dashboards.size > 0;
-                if (retained && !extensions.has(id)) throw new Error(`a slot retained by a dashboard lost its extension: ${id}`);
-                if (retained && (slot.work !== 0 || slot.renders !== 0)) throw new Error(`a retained slot is not idle: ${id} work ${slot.work}, renders ${slot.renders}`);
-                if (!retained && (extensions.has(id) || slot.owner || slot.work !== 0 || slot.renders !== 0)) throw new Error(`a slot with no dashboard was left behind: ${id}`);
+              if (unmounted + unmountFailures !== mountedOk) throw new Error(`mounts and unmounts differ: ${mountedOk} mounted, ${unmounted} unmounted, ${unmountFailures} rejected`);
+              if (document.querySelectorAll('[data-widget-extension]').length !== 0) throw new Error('a container was left behind');
+              const slots = (seqRoot as unknown as { slots: Map<string, { dashboards: Set<string>; owner?: unknown; work: number; renders: number }> }).slots;
+              const extensions = new Set((seqRoot.registry?.getExtensionsForDomain(WIDGETS_DOMAIN_ID) ?? []).map((one) => one.id));
+              if (disposed) {
+                if (slots.size !== 0 || extensions.size !== 0) throw new Error(`dispose left ${slots.size} slots and ${extensions.size} extensions`);
+              } else {
+                for (const [id, slot] of slots) {
+                  if (slot.work < 0 || slot.renders < 0) throw new Error(`a slot has a negative count at the end: ${id} work ${slot.work}, renders ${slot.renders}`);
+                  const retained = slot.dashboards.size > 0;
+                  if (retained && !extensions.has(id)) throw new Error(`a slot retained by a dashboard lost its extension: ${id}`);
+                  if (retained && (slot.work !== 0 || slot.renders !== 0)) throw new Error(`a retained slot is not idle: ${id} work ${slot.work}, renders ${slot.renders}`);
+                  if (!retained && (extensions.has(id) || slot.owner || slot.work !== 0 || slot.renders !== 0)) throw new Error(`a slot with no dashboard was left behind: ${id}`);
+                }
+                for (const id of extensions) if (!slots.has(id)) throw new Error(`an extension is registered with no slot: ${id}`);
               }
-              for (const id of extensions) if (!slots.has(id)) throw new Error(`an extension is registered with no slot: ${id}`);
+              for (const [id, seen] of observedSlots) {
+                if (seen.work !== 0 || seen.renders !== 0) throw new Error(`the test observed work still open: ${id} work ${seen.work}, renders ${seen.renders}`);
+              }
+              for (let w = 0; w < widgets.length; w += 1)
+                if (idsByWidget[w]!.size > maxUnfinished[w]!) throw new Error(`widget ${w} used ${idsByWidget[w]!.size} ids for at most ${maxUnfinished[w]!} cells at once`);
             }
-            for (const [id, seen] of observedSlots) {
-              if (seen.work !== 0 || seen.renders !== 0) throw new Error(`the test observed work still open: ${id} work ${seen.work}, renders ${seen.renders}`);
-            }
-            for (let w = 0; w < widgets.length; w += 1)
-              if (idsByWidget[w]!.size > maxUnfinished[w]!) throw new Error(`widget ${w} used ${idsByWidget[w]!.size} ids for at most ${maxUnfinished[w]!} cells at once`);
+          } catch (error) {
+            caught ??= error;
           }
-        } catch (error) {
-          caught ??= error;
+          totalUnmountFailures += unmountFailures;
+          if (caught) {
+            const detail = caught instanceof Error ? caught.message : String(caught);
+            throw new Error(`seed ${seed} failed: ${detail}; steps: ${steps.join(' | ')}`);
+          }
         }
-        totalUnmountFailures += unmountFailures;
-        if (caught) {
-          const detail = caught instanceof Error ? caught.message : String(caught);
-          throw new Error(`seed ${seed} failed: ${detail}; steps: ${steps.join(' | ')}`);
+        for (let index = from; index <= to && index < 64; index += 1) {
+          const { op, depth } = preludeOf(index);
+          if (!coveredMicro.get(op)?.has(depth)) throw new Error(`the microtask prelude missed ${op} at depth ${depth} for index ${index}`);
         }
+        for (const op of PRELUDE_OPS) {
+          if (!coveredRegistration.has(op)) throw new Error(`no ${op} fell inside a registration`);
+        }
+        if (!coveredPruneNamed) throw new Error('no prune named some widgets and left others out');
+        if (!coveredRefreshes) throw new Error('no refresh ran');
+        if (!overlappingRenders) throw new Error('no rerun overlapped a render_widget');
+        if (!coveredRerunDuringMount) throw new Error('no rerun ran while a mount was running');
+        if (!coveredHungGate) throw new Error('no live gated cell stayed past 30 s');
+        if (!totalUnmountFailures) throw new Error('no unmount rejected');
+        passed = true;
+      } finally {
+        if (rootAlive) {
+          const disposing = seqRoot.dispose();
+          await vi.advanceTimersByTimeAsync(250_000);
+          // After a failure the disposal may never end; waiting for it would hide the seed and the steps.
+          if (passed) await disposing;
+          rootAlive = false;
+        }
+        root = savedRoot;
       }
-      for (const op of ['leave', 'replace', 'release', 'dispose'] as const) {
-        const depths = coveredMicro.get(op);
-        if (!depths || depths.size < 16) throw new Error(`the microtask prelude missed ${op}: ${[...(depths ?? [])].join(',')}`);
-        if (!coveredRegistration.has(op)) throw new Error(`no ${op} fell inside a registration`);
+    };
+    for (const [part, [from, to]] of GENERATED_PARTS.entries())
+      it(`holds every invariant over generated orders of cells, dashboards and time, indexes ${from}-${to}`, async () => {
+        await runGeneratedOrders(from, to, extraIndexForPart(part));
+      }, 30_000);
+    it('gives the prelude every operation at 16 depths and covers every index 0 to 299 once', () => {
+      const indexes: number[] = [];
+      for (const [from, to] of GENERATED_PARTS) for (let index = from; index <= to; index += 1) indexes.push(index);
+      expect(indexes).toEqual(Array.from({ length: 300 }, (_, index) => index));
+      const extraIndexes = GENERATED_PARTS.map((_, part) => extraIndexForPart(part));
+      expect(extraIndexes).toHaveLength(10);
+      expect(new Set(extraIndexes).size).toBe(10);
+      expect(extraIndexes.every((index) => index < 0 || index > 299)).toBe(true);
+      for (const op of PRELUDE_OPS) {
+        const depths = new Set<number>();
+        for (let index = 0; index < 64; index += 1) {
+          const scheduled = preludeOf(index);
+          if (scheduled.op === op) depths.add(scheduled.depth);
+        }
+        expect(depths.size).toBe(16);
       }
-      if (!coveredPruneNamed) throw new Error('no prune named some widgets and left others out');
-      if (!coveredRefreshes) throw new Error('no refresh ran');
-      if (!overlappingRenders) throw new Error('no rerun overlapped a render_widget');
-      if (!coveredRerunDuringMount) throw new Error('no rerun ran while a mount was running');
-      if (!coveredHungGate) throw new Error('no live gated cell stayed past 30 s');
-      if (!totalUnmountFailures) throw new Error('no unmount rejected');
-      if (rootAlive) {
-        const disposing = seqRoot.dispose();
-        await vi.advanceTimersByTimeAsync(250_000);
-        await disposing;
-      }
-      root = savedRoot;
-    }, 30_000);
+    });
   });
 
 

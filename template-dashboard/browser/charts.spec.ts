@@ -186,6 +186,7 @@ async function checkCases(page: Page, cases: SpecCase[], requireTurned45 = false
   }
   const labelsPerCase = cases.map((item) => `${item.id}=${byId.get(item.id)?.labels?.length ?? '?'}/${item.expected}`).join(', ');
   const share = cases.length ? fullCases / cases.length : 0;
+  test.info().annotations.push({ type: 'full labels', description: `${fullCases} of ${cases.length} (${(share * 100).toFixed(1)}%)` });
   if (share < FULL_LABEL_SHARE) wrong.push(`only ${fullCases} of ${cases.length} cases (${(share * 100).toFixed(1)}%) drew every label, expected at least ${Math.round(FULL_LABEL_SHARE * 100)}%; labels per case: ${labelsPerCase}`);
   for (const [count, sizes] of fullSizes) {
     if (sizes.atLargest > 0 && sizes.below.size < 2) {
@@ -207,9 +208,11 @@ test.beforeEach(async ({ page }) => {
 test('a radar with capital names and no legend keeps labels apart and inside the chart', async ({ page }) => {
   await checkCases(page, gridCases('a', [3, 5, 6, 8, 12], RADAR_SIZES, CAPITAL, (id, axes, w, h) => radarCase(id, axes, w, h)));
 });
-test('a radar with a legend under or beside it keeps labels clear of the legend', async ({ page }) => {
-  const cases = (['bottom', 'right'] as const).flatMap((legend) => gridCases(`b-${legend}`, [5, 8, 12], LEGEND_RADAR_SIZES, CAPITAL, (id, axes, w, h) => radarCase(id, axes, w, h, ['WEB', 'API'], legend)));
-  await checkCases(page, cases);
+test('a radar with a legend at the bottom keeps labels clear of the legend', async ({ page }) => {
+  await checkCases(page, gridCases('b-bottom', [5, 8, 12], LEGEND_RADAR_SIZES, CAPITAL, (id, axes, w, h) => radarCase(id, axes, w, h, ['WEB', 'API'], 'bottom')));
+});
+test('a radar with a legend at the right keeps labels clear of the legend', async ({ page }) => {
+  await checkCases(page, gridCases('b-right', [5, 8, 12], LEGEND_RADAR_SIZES, CAPITAL, (id, axes, w, h) => radarCase(id, axes, w, h, ['WEB', 'API'], 'right')));
 });
 test('a radar with CJK names keeps labels apart and inside the chart', async ({ page }) => {
   await checkCases(page, gridCases('c', [3, 5, 6, 8, 12], CJK_RADAR_SIZES, CJK, (id, axes, w, h) => radarCase(id, axes, w, h)));
@@ -220,10 +223,11 @@ test('columns with capital category names keep labels apart and inside the chart
 test('columns with CJK category names keep labels apart and inside the chart', async ({ page }) => {
   await checkCases(page, gridCases('e', [3, 5, 6, 8], COLUMN_SIZES, CJK, (id, names, w, h) => columnCase(id, names, w, h)));
 });
-test('columns with a legend beside the plot and a secondary axis keep labels clear', async ({ page }) => {
-  const variants = [{ name: 'plain', options: { legend: 'right' as const } }, { name: 'secondary', options: { legend: 'right' as const, secondary: true } }];
-  const cases = variants.flatMap(({ name, options }) => gridCases(`f-${name}`, [3, 5, 8], COLUMN_SIZES, CAPITAL, (id, names, w, h) => columnCase(id, names, w, h, options)));
-  await checkCases(page, cases);
+test('columns with a legend at the right keep labels clear', async ({ page }) => {
+  await checkCases(page, gridCases('f-plain', [3, 5, 8], COLUMN_SIZES, CAPITAL, (id, names, w, h) => columnCase(id, names, w, h, { legend: 'right' })));
+});
+test('columns with a legend at the right and a secondary axis keep labels clear', async ({ page }) => {
+  await checkCases(page, gridCases('f-secondary', [3, 5, 8], COLUMN_SIZES, CAPITAL, (id, names, w, h) => columnCase(id, names, w, h, { legend: 'right', secondary: true })));
 });
 test('columns whose labels stand at 45 degrees keep labels apart and inside the chart', async ({ page }) => {
   // 22 names of 40 characters turn to -45 around 640 px wide: level cuts them short while a turned label keeps its room.
