@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import { cellFailuresOf } from '../layout/layoutChecks';
 import { PICK_MARK_ACTION_ID, RENDER_WIDGET_ACTION_ID, WIDGET_EXT_TYPE_ID } from '../contract';
-import { CHAIN_FAILED_ACTION_ID } from '../runtime/ids';
 import { BUNDLE_SCHEMAS, SHARED_PROPERTY_SCHEMAS, WIDGETS_DOMAIN } from './index';
 
 // A minimal concrete widget type: the widget base is abstract, so an embedded widget names a type derived from it.
@@ -389,40 +388,6 @@ describe('the pick_mark action', () => {
     ['no values', { extension: EXTENSION, role: 'cell', row: 0 }, '/payload'],
     ['no extension', { role: 'cell', row: 0, values: ['x'] }, '/payload'],
     ['an extra field', { extension: EXTENSION, role: 'cell', row: 0, values: ['x'], mark: 'first' }, '/payload'],
-  ])('rejects a payload with %s', (_name, payload, path) => {
-    let paths: string[] = [];
-    try {
-      registry().register(action(payload));
-    } catch (error) {
-      paths = instancePathsOf(error);
-    }
-    expect(paths).toContain(path);
-  });
-});
-
-// The chain_failed action the widgets domain handles: the fallback the dashboard root sends for a cell's chain,
-// naming the chain back to the root.
-describe('the chain_failed action', () => {
-  const EXTENSION = `${WIDGET_EXT_TYPE_ID}0d2e4f6a-8b1c-4d3e-9f5a-7b9c1d3e5f7a`;
-
-  function registry() {
-    const gts = plugin();
-    for (const schema of SHARED_PROPERTY_SCHEMAS) gts.registerSchema(schema);
-    gts.register(WIDGETS_DOMAIN);
-    gts.register({ id: EXTENSION, domain: WIDGETS_DOMAIN.id, entry: TEST_ENTRY });
-    return gts;
-  }
-
-  const action = (payload: Record<string, unknown>) => ({ type: CHAIN_FAILED_ACTION_ID, target: WIDGETS_DOMAIN.id, payload });
-
-  it('accepts a payload that names the chain', () => {
-    expect(() => registry().register(action({ chain: 'chain-1' }))).not.toThrow();
-  });
-
-  it.each([
-    ['no chain', {}, '/payload'],
-    ['an empty chain', { chain: '' }, '/payload/chain'],
-    ['an extra field', { chain: 'chain-1', extra: true }, '/payload'],
   ])('rejects a payload with %s', (_name, payload, path) => {
     let paths: string[] = [];
     try {
