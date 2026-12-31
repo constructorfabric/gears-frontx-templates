@@ -469,7 +469,7 @@ export class DashboardRoot {
    * Reads the served file again; each shown `Dashboard` then loads its dashboard from the new definitions and redraws
    * it, and one whose definition is unchanged keeps its cells as they are. A cell loads its own copy of the widget code
    * when its extension id has not run in this root yet: a new widget, a widget whose type changed, and a cell that
-   * starts while the one it replaces still leaves, which takes the next number. Later refreshes reuse the copies. A
+   * starts while the one it replaces still leaves, which takes the next number. A later refresh reuses a copy when the number it ran with is free again; a cell that takes a number no cell has run with loads the code once more. A
    * dashboard missing from the new file shows its cannot-be-shown state, as on a first load.
    *
    * A refresh fails when the file request fails, the base file is rejected by the type store, a base type is defined
