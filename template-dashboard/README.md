@@ -44,6 +44,16 @@ Query options:
 - `?theme=light` or `?theme=dark` sets the kit theme; without it the page follows the system colour scheme.
 - `?view=grid500` shows one grid of 500 rows on one page, mounted by the "Mount grid" button, for timing the first render, a sort and scrolling.
 
+## Browser label spec
+
+`browser/` is a dev-only page and Playwright spec that draws the real `CartesianChart` and `RadarChart` with the kit theme in Chromium, at ranges of chart sizes and with real letter widths, and checks the labels of the category axis and of the radar's axes: they must not overlap another measured label, pass the edge of `svg.recharts-surface` or cover a legend item, including labels turned by 45 degrees; value-axis labels are not measured. It also checks that a chart with a legend draws one visible item per series with a non-empty box, and that enough cases at smaller sizes keep every label instead of hiding them where they fit. It is not part of the template and no template manifest ships it. Playwright is installed only at the repository root, so the spec has no script in `template-dashboard/package.json`. From the repository root, after `npm ci` and `npx playwright install chromium`, run:
+
+```bash
+npx playwright test -c template-dashboard/browser/playwright.config.ts
+```
+
+The config builds `browser/` into `browser/dist` and serves it with `vite preview` on `http://127.0.0.1:5298/` while the tests run.
+
 ## Dev host
 
 `host/` is a dev-only plain React application with no FrontX shell. It embeds the demo dashboard as a component, through the real runtime, on the mock host: the served file, the GTS registration, the widget MFEs in their shadow roots and every binding run as in a product. Its own bundle holds no widget: it loads each widget type at runtime from its bundle, which the dev server serves from `src-app/mfe_packages/widgets/dist/` under `/widgets/`. `host/widget-bundles/` holds a product widget type the host never saw, a bundle that throws while it loads and an entry whose bundle files are missing (see [docs/embedding.md](docs/embedding.md#try-it)). They are dev-only fixtures of the host app, not shipped widgets, and name their types under `frontx.test`, the namespace for test and fixture ids; a product names its own types with its own vendor segment in place of `frontx.test`.

@@ -29,6 +29,7 @@
     "src-app",
     "preview",
     "host",
+    "browser/page.tsx",
     "vitest.config.ts"
   ],
   "exclude": [
