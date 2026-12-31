@@ -554,7 +554,7 @@ function useWidget(
   useEffect(() => {
     const target = slot.current;
     if ((state !== 'shown' && state !== 'placing') || !placement || !target) return undefined;
-    if (placement.container.parentElement !== target) target.appendChild(placement.container);
+    if (target.childElementCount !== 1 || target.firstElementChild !== placement.container) target.replaceChildren(placement.container);
     // The kit Grid settles the cell's span after its first layout; the widget draws once the slot keeps its size.
     let timer = setTimeout(placement.placed, SETTLE_MS);
     const observer = new ResizeObserver(() => {

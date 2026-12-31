@@ -16,8 +16,8 @@ import { ENTRY_MF_TYPE_ID, LANGUAGE_PROPERTY_ID, OVERLAY_CONTAINER_PROPERTY_ID, 
  * The bundle schemas the dashboard root registers at start, before it loads
  * the served GTS file: the widget base, `data_widget`, the render base, the
  * value_format type, the tones type, the request type, the widget-data base, the
- * `render_widget` action, the `pick_mark` action, the `widgets` extension type
- * and the dashboard type.
+ * `render_widget` action, the `pick_mark` action, the
+ * `widgets` extension type and the dashboard type.
  * The order does not matter for `$ref`s: registering a schema resolves none of
  * them (the plugin's store runs with gts-ts `validateRefs` off), and gts-ts
  * resolves all of a schema's `$ref`s, transitively, only when it compiles the

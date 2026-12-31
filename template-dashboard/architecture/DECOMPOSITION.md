@@ -110,7 +110,7 @@ Each feature is delivered as a single phase; no sub-decomposition is needed at t
   - Hosting-agnostic mounting (single-page application or screen extension); the template is hosting-agnostic.
   - Registering the `widgets` domain the contract declares; the widget renders one action, including its own empty state.
   - Registering the dashboard instance, then each embedded widget instance on its own.
-  - Generated extensions per cell and per larger view, with ids from the contract's extension id rule, `mount_ext`/`unmount_ext` with `history: "none"`; a fix takes effect on the next page load.
+  - Generated extensions per running cell and open larger view; a new cell never waits for another cell's work; `mount_ext`/`unmount_ext` with `history: "none"`; a fix takes effect on the next page load.
   - The served GTS-file fetch and registration; the bundle-schema guard.
   - The binding runner: own form (request and transform), shared form (shared request, held response, per-cell transform), static form (transform on params, no loader); request through the `DashboardHost` the product passes, CEL transform, stamp, register; the root runs the binding; widgets make no requests; a request that never answers times out; same-origin absolute paths; stamped with an id from the contract's stamped-data id rule.
   - The cell frame (title, loader, cannot-be-shown state, the host's actions, larger-view button) and the larger-view overlay inside the dashboard root's own container, with their keyboard and dialog accessibility; the widget renders one action, including its own empty state.
@@ -196,7 +196,7 @@ Each feature is delivered as a single phase; no sub-decomposition is needed at t
   - The `render_widget` action type; the widget renders one action, including its own empty state.
   - The `widgets` domain instance and its extension type; the domain's theme and language shared properties are FrontX's, referenced by id, and its overlay container and widget texts shared properties are the template's own.
   - The manifest of each widget bundle, one per widget type.
-  - The id rules: the generated-extension id rule, the stamped-data id rule, and the UUIDv5 namespace constant they share.
+  - The id rules: the generated-extension id rule, the stamped-data and stamped-render id rules, and the UUIDv5 namespace constant they share.
   - The entry declaration (a plain FrontX `entry_mf` instance: `requiredProperties`, `actions`, `domainActions`; the bundle's manifest binds the entry through its `exposes` record).
   - The widget-author obligations (renders `render` and `data`, makes no requests, theme mapping, ui-kit tokens, formats, text not markup, no cut-off, no meaning by colour alone, keyboard-operable).
   - The shared-dependency and budget rules (ADR-0010).

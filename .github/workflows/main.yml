@@ -135,10 +135,12 @@ jobs:
         node-version: '25.x'
         cache: 'npm'
         # The install below pulls the plugin and the producer through file:
-        # overrides from the other two templates, so their lock files feed
-        # the cache key too - the multi-line shape the Template Validate job
-        # uses for its template-*/package-lock.json glob.
+        # overrides from the other two templates, and the chart browser spec
+        # installs the repository root's dependencies (Playwright among them),
+        # so all four lock files feed the cache key - the multi-line shape the
+        # Template Validate job uses for its template-*/package-lock.json glob.
         cache-dependency-path: |
+          package-lock.json
           template-dashboard/package-lock.json
           template-shell/package-lock.json
           template-mfe/package-lock.json
@@ -177,6 +179,33 @@ jobs:
 
     - name: Build the dev host
       run: npm run build:host
+
+    # The chart label browser spec runs last, after the widget and host
+    # builds: installing the repository root dependencies puts their
+    # node_modules in place, and no template build should resolve a package
+    # from there. It runs in this job, not in the browser job of
+    # mfe-build-gates.yml, because this job runs on every pull request and
+    # has the dashboard's dependencies installed.
+    - name: Install the repository dependencies
+      working-directory: .
+      run: npm ci
+
+    - name: Install the Playwright browser
+      working-directory: .
+      run: npx playwright install --with-deps chromium
+
+    - name: Chart label browser spec
+      working-directory: .
+      run: npx playwright test -c template-dashboard/browser/playwright.config.ts
+
+    - name: Upload the chart label browser spec failure traces
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: dashboard-chart-labels-${{ github.run_id }}
+        path: |
+          test-results/
+        if-no-files-found: ignore
 
   # Architecture documents of the catalogue (architecture/) and of each
   # template (<template>/architecture): ids, PRD to DESIGN coverage and

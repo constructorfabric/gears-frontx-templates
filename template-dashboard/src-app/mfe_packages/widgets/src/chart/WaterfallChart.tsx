@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis, useXAxisScale, useYAxisScale } from 'recharts';
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis, useXAxisScale, useYAxisScale, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -10,9 +10,12 @@ import { legendOf } from './legend';
 import { ChartShell } from './ChartShell';
 import { KeyboardPicks } from './KeyboardPicks';
 import { PlotTooltip } from './tooltip';
-import { FILL, pickIndexOf, TICK } from './chrome';
+import { CategoryTick } from './CategoryTick';
+import { cutToWidth, FILL, pickIndexOf, TICK } from './chrome';
 import type { ValuesTable } from './DataView';
+import { roomAround } from './edgeCap';
 import { isCompact, isLaidOut, useElementSize } from './size';
+import { useTextWidth } from './textWidth';
 import { compactTick } from './ticks';
 import { estimateWidth } from '../textFit';
 import styles from '../widgets.module.css';
@@ -31,6 +34,9 @@ const BAR_CEILING = 56;
 const BAR_FLOOR = 2;
 // The room the estimate of a band leaves to the value axis and the chart's margins.
 const AXIS_ROOM = 64;
+// The width of the value axis and the chart's right margin: the plot starts after the first and ends before the second.
+const Y_AXIS_WIDTH = 48;
+const RIGHT_MARGIN = 8;
 // The share of a band a bar takes, so the estimate stays under the band the cell actually gives the bar.
 const BAR_SHARE = 0.6;
 
@@ -230,6 +236,7 @@ export function WaterfallChart({
   const { render, data, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
+  const [tickWidthOf, chartRef] = useTextWidth<HTMLDivElement>();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="waterfall_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('waterfall_chart', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -263,6 +270,21 @@ export function WaterfallChart({
   const present = new Set(TONES.filter((tone) => steps.some((step) => step.size > 0 && step[tone] !== null)));
   const compact = isCompact(height);
   const mode = render.value_labels ?? 'auto';
+  const plotWidth = Math.max(0, width - Y_AXIS_WIDTH - RIGHT_MARGIN);
+  // A step label stands in the middle of its band: cut it to twice the distance from its middle to the nearer edge of
+  // the chart, so a long label never runs past either edge, and keep its full text in a title when it is cut. The
+  // axis measures the same cut text, so no label is left out for running past the chart's edge; labels that would
+  // collide are still thinned.
+  const tickLabelOf = (index: number) => {
+    const full = data.steps[index]?.label ?? '';
+    const at = Y_AXIS_WIDTH + (plotWidth * (index + 0.5)) / steps.length;
+    return { full, shown: cutToWidth(full, roomAround({ at, left: 0, right: width }), tickWidthOf) };
+  };
+  const categoryTick = (props: TextProps & { payload?: { value?: string | number; index?: number } }) => {
+    const index = props.payload?.index ?? Number(props.payload?.value);
+    const { full, shown } = tickLabelOf(index);
+    return <CategoryTick {...props} {...TICK} full={full} shown={shown} />;
+  };
   // A label stands over the topmost bar, so the chart keeps a text line of room above the plot when one may show.
   const labelsMayShow = mode === 'always' || (mode === 'auto' && !compact);
   // The bar the chart draws: a share of the room a band of this cell has, at least a sliver, at most a comfortable width.
@@ -286,10 +308,10 @@ export function WaterfallChart({
         container={container}
         pickMark={pickMark}
         draw={(onPick, keyboard) => (
-          <ChartContainer config={config} style={FILL}>
+          <ChartContainer ref={chartRef} config={config} style={FILL}>
             <BarChart
               data={steps}
-              margin={{ top: labelsMayShow ? LABEL_ROOM : 8, right: 8, bottom: 0, left: 0 }}
+              margin={{ top: labelsMayShow ? LABEL_ROOM : 8, right: RIGHT_MARGIN, bottom: 0, left: 0 }}
               onClick={
                 onPick
                   ? (state) => {
@@ -314,13 +336,13 @@ export function WaterfallChart({
               <XAxis
                 dataKey="key"
                 type="category"
-                tickFormatter={(key: string) => data.steps[Number(key)]?.label ?? ''}
-                tick={TICK}
+                tickFormatter={(key: string) => tickLabelOf(Number(key)).shown}
+                tick={categoryTick}
                 tickLine={false}
                 axisLine={false}
                 interval="equidistantPreserveStart"
               />
-              <YAxis width={48} tick={TICK} tickLine={false} axisLine={false} tickFormatter={compactTick(value_format, locale)} />
+              <YAxis width={Y_AXIS_WIDTH} tick={TICK} tickLine={false} axisLine={false} tickFormatter={compactTick(value_format, locale)} />
               <PlotTooltip
                 content={(props) => (
                   <ChartTooltipContent

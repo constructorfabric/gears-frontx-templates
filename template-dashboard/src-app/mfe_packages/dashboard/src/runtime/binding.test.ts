@@ -528,4 +528,16 @@ describe('deterministic ids', () => {
     expect(stampIdOf('t~', widget, 'cell')).not.toBe(stampIdOf('t~', widget, 'larger_view'));
     expect(stampIdOf('t~', widget, 'cell')).toMatch(/^t~[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
+
+  it('keeps slot zero as today and adds a positive slot number to the name', () => {
+    const widget = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.markdown_card.v1~0c9e4b72-3d1a-4f6e-8b25-91a7c4e0d6f3';
+    const zero = extensionIdOf(widget, 'cell', 'e');
+    const one = extensionIdOf(widget, 'cell', 'e', 1);
+    expect(extensionIdOf(widget, 'cell', 'e', 0)).toBe(zero);
+    expect(one).not.toBe(zero);
+    expect(one).toBe(zero.replace(uuidv5(`${widget.toLowerCase()}|cell|e`), uuidv5(`${widget.toLowerCase()}|cell|e|1`)));
+    expect(extensionIdOf(widget.toUpperCase(), 'cell', 'E', 1)).toBe(one);
+    expect(extensionIdOf(widget, 'larger_view', 'e', 1)).not.toBe(one);
+    expect(extensionIdOf(widget, 'cell', 'e', 2)).not.toBe(one);
+  });
 });

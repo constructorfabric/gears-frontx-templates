@@ -32,7 +32,8 @@ export function legendOf(position: LegendPosition | undefined, nameKey?: string,
       verticalAlign={side ? 'middle' : at}
       itemSorter={order ?? byKeyNumber}
       // A legend never takes more than half the chart, so the plot or the pie keeps room in a short cell; the rest scrolls.
-      wrapperStyle={side ? { maxInlineSize: '50%', maxBlockSize: '100%', overflowY: 'auto', [at === 'right' ? 'paddingInlineStart' : 'paddingInlineEnd']: LEGEND_GAP } : { maxBlockSize: '50%', overflowY: 'auto' }}
+      // A side legend stands at the chart's edge, with the margin between it and the plot.
+      wrapperStyle={side ? { [at]: 0, maxInlineSize: '50%', maxBlockSize: '100%', overflowY: 'auto', [at === 'right' ? 'paddingInlineStart' : 'paddingInlineEnd']: LEGEND_GAP } : { maxBlockSize: '50%', overflowY: 'auto' }}
       content={<ChartLegendContent nameKey={nameKey} className={side ? `${styles.legend} ${styles.legendSide}` : styles.legend} />}
     />
   );

@@ -8,6 +8,7 @@ import {
   TransientRetryErrorsHandlingStrategy,
   createMfeRegistryFactory,
   type ActionPayload,
+  type ChildMfeBridge,
   type DomainContext,
   type ExtensionDomain,
   type MfeBridgeFactory,
@@ -19,7 +20,7 @@ import {
   type TypeSystemPlugin,
 } from '@gears-frontx/mfes';
 
-import { PICK_MARK_ACTION_ID, ENTRY_MF_TYPE_ID } from '../contract';
+import { PICK_MARK_ACTION_ID, ENTRY_MF_TYPE_ID, RENDER_WIDGET_ACTION_ID } from '../contract';
 
 /** The manifest type the widget bundles' served manifests are registered under. */
 const MANIFEST_TYPE_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~';
@@ -31,6 +32,47 @@ import { WIDGETS_DOMAIN } from '../gts';
  * many extensions at once; each extension's container is a plain element the
  * root places into its cell.
  */
+
+/** What the root observes of a widget's `render_widget` handler: each call from its start to its settle. */
+export interface RenderObserver {
+  started(extensionId: string): void;
+  settled(extensionId: string): void;
+}
+
+/** Counts one registered `render_widget` handler call without changing its result or rejection. */
+class ObservedActionHandler extends ActionHandler {
+  private readonly extensionId: string;
+  private readonly inner: ActionHandler;
+  private readonly render: RenderObserver;
+
+  constructor(extensionId: string, inner: ActionHandler, render: RenderObserver) {
+    super();
+    this.extensionId = extensionId;
+    this.inner = inner;
+    this.render = render;
+  }
+
+  handleAction(actionTypeId: string, payload: Record<string, unknown> | undefined): Promise<void> {
+    this.render.started(this.extensionId);
+    let result: Promise<void>;
+    try {
+      result = this.inner.handleAction(actionTypeId, payload);
+    } catch (error) {
+      this.render.settled(this.extensionId);
+      throw error;
+    }
+    return Promise.resolve(result).then(
+      (value) => {
+        this.render.settled(this.extensionId);
+        return value;
+      },
+      (error) => {
+        this.render.settled(this.extensionId);
+        throw error;
+      },
+    );
+  }
+}
 
 /** A widget entry's lifecycle factory, called once per generated extension so no two extensions share module state. */
 export type WidgetEntries = Readonly<Record<string, () => MfeEntryLifecycle>>;
@@ -59,11 +101,16 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   readonly bridgeFactory: MfeBridgeFactory = this.mf.bridgeFactory;
   private readonly entries: WidgetEntries;
   private readonly bundleOrigins: ReadonlySet<string>;
+  private readonly render?: RenderObserver;
+  /** The wrapped lifecycle and bridge of each original, so a repeated load or mount never piles wrappers up. */
+  private readonly lifecycles = new WeakMap<MfeEntryLifecycle, MfeEntryLifecycle>();
+  private readonly bridges = new WeakMap<ChildMfeBridge, ChildMfeBridge>();
 
-  constructor(entries: WidgetEntries, bundleOrigins: ReadonlySet<string>) {
+  constructor(entries: WidgetEntries, bundleOrigins: ReadonlySet<string>, render?: RenderObserver) {
     super(ENTRY_MF_TYPE_ID, 10);
     this.entries = entries;
     this.bundleOrigins = bundleOrigins;
+    this.render = render;
   }
 
   override attachTypeSystem(typeSystem: TypeSystemPlugin): void {
@@ -72,6 +119,44 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 
   async load(entry: MfeEntryMF, extensionId: string): Promise<MfeEntryLifecycle> {
+    const lifecycle = await this.loadEntry(entry, extensionId);
+    return this.render ? this.observed(lifecycle) : lifecycle;
+  }
+
+  /** Passes the widget a bridge whose `render_widget` registration is observed, keeping the bridge stable per real bridge. */
+  private observed(lifecycle: MfeEntryLifecycle): MfeEntryLifecycle {
+    const existing = this.lifecycles.get(lifecycle);
+    if (existing) return existing;
+    const wrapped: MfeEntryLifecycle = {
+      mount: (mountContainer, bridge, context) => lifecycle.mount(mountContainer, this.observedBridge(bridge), context),
+      unmount: (mountContainer) => lifecycle.unmount(mountContainer),
+    } as MfeEntryLifecycle;
+    this.lifecycles.set(lifecycle, wrapped);
+    return wrapped;
+  }
+
+  private observedBridge(bridge: ChildMfeBridge): ChildMfeBridge {
+    const existing = this.bridges.get(bridge);
+    if (existing) return existing;
+    const provider = this.render!;
+    const original = bridge.registerActionHandler;
+    const register = (actionTypeId: string, handler: ActionHandler) =>
+      original.call(bridge, actionTypeId, actionTypeId === RENDER_WIDGET_ACTION_ID ? new ObservedActionHandler(bridge.extensionId, handler, provider) : handler);
+    const wrapped = new Proxy(bridge, {
+      get: (target, property) => {
+        if (property === 'registerActionHandler') {
+          const current = Reflect.get(target, property, target);
+          return current === original ? register : current;
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    }) as ChildMfeBridge;
+    this.bridges.set(bridge, wrapped);
+    return wrapped;
+  }
+
+  private async loadEntry(entry: MfeEntryMF, extensionId: string): Promise<MfeEntryLifecycle> {
     const create = this.entries[entry.id];
     if (create) return create();
     // The manifest is found by lookup: the registered manifest whose `exposes` records list the entry's id.
@@ -137,12 +222,13 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 }
 
-/** What the root observes of the domain: an unmount beginning, a mount settling, an unmount of an extension it did not ask to leave, and a widget's `pick_mark`. */
+/** What the root observes of the domain: a physical mount or unmount beginning and ending, a mount settling, and a widget's `pick_mark`. */
 export interface DomainEvents {
-  /** The domain has begun to unmount the extension: its `unmount_ext` reached the domain's own handler. */
-  unmounting(extensionId: string): void;
+  /** The domain has begun to mount the extension; throws when no running cell owns its slot; the returned function reports the end. */
+  mounting(extensionId: string): () => void;
+  /** The domain has begun to unmount the extension; the returned function reports the end. */
+  unmounting(extensionId: string): () => void;
   mounted(extensionId: string, error?: unknown): void;
-  unmounted(extensionId: string): void;
   /** A widget extension sent `pick_mark` to the domain: the payload as it carried it, its `extension` naming the sender. */
   picked(extensionId: string, payload: Record<string, unknown>): void;
 }
@@ -170,24 +256,30 @@ class WidgetsDomain extends ExtensionDomainImplementation {
       ctx.typeSystem.resolveMountExtActionId(),
       ActionHandler.fromFunction(async (_type, payload) => {
         const subject = (payload as ActionPayload).subject;
+        const end = events.mounting(subject);
         try {
-          await this.strategy.mount(payload as ActionPayload);
-        } catch (error) {
-          events.mounted(subject, error);
-          throw error;
+          try {
+            await this.strategy.mount(payload as ActionPayload);
+          } catch (error) {
+            const reason = error || new Error('the mount rejected without a reason');
+            events.mounted(subject, reason);
+            throw reason;
+          }
+          events.mounted(subject);
+        } finally {
+          end();
         }
-        events.mounted(subject);
       }),
     );
     ctx.registerHandler(
       ctx.typeSystem.resolveUnmountExtActionId(),
       ActionHandler.fromFunction(async (_type, payload) => {
-        // Reported, and the unmount started, before the first `await` of this
-        // handler, so no cell can look between the call that begins an unmount
-        // and the root taking the id as no longer mounted.
-        events.unmounting((payload as ActionPayload).subject);
-        await this.strategy.unmount(payload as ActionPayload);
-        events.unmounted((payload as ActionPayload).subject);
+        const end = events.unmounting((payload as ActionPayload).subject);
+        try {
+          await this.strategy.unmount(payload as ActionPayload);
+        } finally {
+          end();
+        }
       }),
     );
     // A widget's `pick_mark` (widget contract FEATURE, "Host pick of a mark"):

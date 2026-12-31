@@ -599,7 +599,18 @@ export function startServers() {
 
   return {
     fixtureOrigins: fixtures.map((f) => fixtureOrigin(f.port)),
-    close: () => Promise.all(servers.map((s) => new Promise((r) => s.close(r)))),
+    // The browser opens connections ahead of its requests; close() waits for
+    // one that carried none for good.
+    close: () =>
+      Promise.all(
+        servers.map(
+          (s) =>
+            new Promise((r) => {
+              s.close(r);
+              s.closeAllConnections?.();
+            }),
+        ),
+      ),
     ready: Promise.all(servers.map((s) => new Promise((r) => s.on('listening', r)))),
   };
 }

@@ -56,7 +56,7 @@ Chosen option: "One FrontX MFE entry per widget type", because it is the only op
 The decision has these parts:
 
 * The template uses FrontX and TypeScript in strict mode, the given inputs. No second UI framework is used.
-* Each widget type is a FrontX MFE entry. The dashboard root generates one extension per cell (and per larger view) from the entry the widget type's trait names, and mounts it. FrontX caches each extension's evaluated code for the page's lifetime, keeps the first manifest it resolved for a manifest reference, and reuses an entry object still held by a registered extension. So a fix released under the same entry id takes effect on the next page load, and a reload of the same dashboard reuses the same extensions.
+* Each widget type is a FrontX MFE entry. The dashboard root generates one extension per running cell (and per open larger view) from the entry the widget type's trait names, and mounts it. FrontX caches each extension's evaluated code for the page's lifetime, keeps the first manifest it resolved for a manifest reference, and reuses an entry object still held by a registered extension. So a fix released under the same entry id takes effect on the next page load, and a return to the same dashboard reuses the extension ids and their loaded code ([id rule](../features/feature-widget-contract/FEATURE.md#generated-extension-instance)).
 * The dashboard root and each widget exchange one typed action, `render_widget`, through the FrontX actions chain. The framework routes it, and the types are checked as data (`cpt-frontx-dashboard-interface-contract`).
 
 This ADR does not restate the related decisions. ADR-0006 decides theme delivery. ADR-0007 decides the `widgets` domain and the `render_widget` action. ADR-0008 decides how a widget type points to its entry through a trait. ADR-0010 decides the packages and the host contract.
@@ -65,7 +65,7 @@ This ADR does not restate the related decisions. ADR-0006 decides theme delivery
 
 * Good, because a widget author ships a fix or a new widget type as separately loaded code, with no product redeploy, and a fix shows on the next page load.
 * Good, because per-instance isolation means widgets cannot couple through module state; each widget instance evaluates its own copy of its code.
-* Good, because the dashboard root reuses the same extension for the same widget on a reload, so the page does not pile up extensions.
+* Good, because the dashboard root reuses the extension ids of a widget and their loaded code on a return, so the page does not pile up extensions.
 * Bad, because every widget instance evaluates its own copy of heavy libraries, which raises bundle and memory cost (see ADR-0004 and ADR-0005).
 * Bad, because isolation is per instance and is not a sandbox, and it does not contain main-thread faults. A widget that blocks the main thread or leaks memory slows the dashboard root and its neighbours (`cpt-frontx-dashboard-fr-isolation`).
 * Bad, because each widget is loaded at runtime, so its entry, manifest or code can fail to load or mount on its own. The failure is contained to its cell or larger view, which shows the cannot-be-shown state (`cpt-frontx-dashboard-fr-per-cell-failure`). Recovery is a page reload, or a rollback of a bad release (see More Information).
@@ -80,7 +80,7 @@ Compliance is confirmed by code review, build checks and integration tests:
 * A build check confirms that TypeScript strict mode is on for every template package.
 * The build check confirms the template builds against its pinned FrontX packages. CI confirms every pinned FrontX package version exists in the registry.
 * An integration test releases changed widget code under the same entry id and confirms the change shows on the next page load, with no product redeploy.
-* An integration test opens the same dashboard again and confirms the dashboard root reuses the same extensions.
+* An integration test opens the same dashboard again and confirms the dashboard root reuses the same extension ids.
 * An integration test sends a `render_widget` payload that does not fit the action type and confirms FrontX rejects it as data.
 * An integration test makes one widget entry fail to load and confirms that only its cell shows the cannot-be-shown state.
 
@@ -88,7 +88,7 @@ Compliance is confirmed by code review, build checks and integration tests:
 
 ### One FrontX MFE entry per widget type
 
-The dashboard root and the widgets are FrontX MFEs. Each widget type has its own entry. The dashboard root generates one extension per cell (and per larger view) from the entry the widget type's trait names, and mounts it.
+The dashboard root and the widgets are FrontX MFEs. Each widget type has its own entry. The dashboard root generates one extension per running cell (and per open larger view) from the entry the widget type's trait names, and mounts it.
 
 * Good, because it uses the loading, actions, and domains the host framework already provides.
 * Good, because a widget author ships a fix or a new type as separately loaded code, with no product redeploy, and releases or rolls back one widget type without touching the others.
@@ -100,7 +100,7 @@ The dashboard root and the widgets are FrontX MFEs. Each widget type has its own
 
 ### One FrontX MFE entry for the whole widget library
 
-One entry holds every widget type. The dashboard root still generates one extension per cell from that entry, and the entry picks the widget type to draw.
+One entry holds every widget type. The dashboard root still generates one extension per running cell from that entry, and the entry picks the widget type to draw.
 
 * Good, because there is one entry to maintain.
 * Good, because a fix or a new type still ships as separately loaded code, with no product redeploy.

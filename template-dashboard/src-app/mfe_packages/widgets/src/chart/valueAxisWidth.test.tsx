@@ -6,7 +6,10 @@ import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import type { CartesianData, CartesianRender } from '../types';
 import { CartesianChart, VALUE_TICK_GAP } from './CartesianChart';
-import { TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
+import { TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
+
+// The test canvas measures a text at 6.5 px per UTF-16 unit (src-app/test-setup.ts).
+const TICK_CHAR_WIDTH = 6.5;
 
 // WORKAROUND: jsdom lays out no text. In a browser Recharts measures a tick at the page's 16 px, wider than the 12 px the kit draws, so the measure here is 8 px a character.
 const MEASURED_CHAR_WIDTH = 8;

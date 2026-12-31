@@ -1636,7 +1636,7 @@ describe('variables from the host', () => {
     await settle(400);
     watch.disconnect();
     expect(values(container)).toEqual(at(30));
-    expect(mounts).toBe(4);
+    expect(mounts).toBe(8);
     expect(failed).toBe(false);
     expect(onFailure).not.toHaveBeenCalled();
     for (const line of lines) expect(line).not.toHaveBeenCalled();
@@ -1669,9 +1669,8 @@ describe('variables from the host', () => {
     expect(sent).toEqual(['/api/demo/ci/outcomes?period=30d']);
   }, 15_000);
 
-  // Two dashboards of one root show the same widget. The fallback of a render_widget chain is held by extension
-  // id alone, so the leave of one dashboard must keep the fallback the surviving cell set, or a later fallback of
-  // the survivor's chain leaves the cell shown over an unmounted widget.
+  // Two dashboards of one root show the same widget. Each cell has its own render_widget chain fallback, so the
+  // surviving cell fails when its own chain falls back after the other dashboard left.
   it('fails the surviving cell when the chain of the widget another dashboard left falls back', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let renders = 0;
@@ -2175,7 +2174,7 @@ describe('refresh and dispose of the root', () => {
   const values = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].map((host) => host.shadowRoot?.querySelector('output')?.textContent ?? '');
   const refreshLines = (errors: { mock: { calls: unknown[][] } }) => errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('cannot be refreshed'));
 
-  it('draws an edited definition after a refresh, with no new load of widget code, and keeps an unchanged dashboard as it is', async () => {
+  it('draws an edited definition after a refresh, with its replaced cells taking the next number and loading their own code the first time, and keeps an unchanged dashboard as it is', async () => {
     let file = fileOf([7, 8]);
     const { host, calls } = editingHost(async () => file);
     const { counts, entries: withCounts } = counting();
@@ -2193,9 +2192,61 @@ describe('refresh and dispose of the root', () => {
     file = fileOf([9, 8, 10]);
     await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
     await waitFor(() => expect(values(container)).toEqual(['value 9', 'value 8', 'value 10']), { timeout: 5000 });
-    // The two cells shown before mount their loaded code again; only the new cell's extension loads its own.
-    expect(counts.loaded).toBe(loadedBefore + 1);
+    // The three new cells start while the two old cells still unmount, so each takes its own slot and loads its code.
+    expect(counts.loaded).toBe(loadedBefore + 3);
     expect(root.version).toBe(2);
+  }, 15_000);
+
+  it.each(['resolves', 'never settles'] as const)('replaces the widget of a cell after a refresh while the old unmount %s, with one extension in the cell', async (oldUnmount) => {
+    let file = fileOf([7]);
+    const { host } = editingHost(async () => file);
+    let finishUnmount!: () => void;
+    const unmountGate = new Promise<void>((resolve) => (finishUnmount = resolve));
+    let unmountStarted!: () => void;
+    const started = new Promise<void>((resolve) => (unmountStarted = resolve));
+    let loads = 0;
+    const entry = (): MfeEntryLifecycle => {
+      const which = (loads += 1);
+      let output: HTMLElement | undefined;
+      return {
+        mount(container, bridge) {
+          output = document.createElement('output');
+          container.appendChild(output);
+          bridge.registerActionHandler(
+            RENDER_WIDGET_ACTION_ID,
+            ActionHandler.fromFunction(async (_type, payload) => {
+              output!.textContent = `value ${String((payload as { data?: { value?: unknown } }).data?.value)}`;
+            }),
+          );
+        },
+        async unmount() {
+          if (which === 1) {
+            unmountStarted();
+            await (oldUnmount === 'resolves' ? unmountGate : new Promise<void>(() => undefined));
+          }
+          output?.remove();
+        },
+      };
+    };
+    const root = new DashboardRoot({ host, entries: { ...entries, [METRIC]: entry }, origin: 'http://localhost' });
+    const { container } = render(<Dashboard root={root} dashboardId={EDITED_ID} theme="light" language="en" />);
+    await waitFor(() => expect(values(container)).toEqual(['value 7']), { timeout: 5000 });
+    file = fileOf([9]);
+    await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
+    await started;
+    await waitFor(() => expect(values(container)).toContain('value 9'), { timeout: 5000 });
+    const hosts = () => [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')];
+    expect(hosts()).toHaveLength(1);
+    const placed = hosts()[0]!;
+    expect(placed.shadowRoot?.querySelector('output')?.textContent).toBe('value 9');
+    if (oldUnmount === 'resolves') {
+      await act(async () => finishUnmount());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(hosts()).toEqual([placed]);
+    expect(placed.shadowRoot?.querySelector('output')?.textContent).toBe('value 9');
   }, 15_000);
 
   it('keeps the last good definitions drawn when a refresh fails, reports the problem, and takes the next good one', async () => {
@@ -2656,6 +2707,137 @@ describe('refresh and dispose of the root', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it('resolves a load at once with the refreshed dashboard when a refresh replaces a first read that never answers', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    const answers: (() => Promise<unknown>)[] = [() => new Promise(() => undefined), async () => fileOf([12])];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const started = Date.now();
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBeDefined();
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(signals[0].aborted).toBe(true);
+    expect(Date.now()).toBe(started);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('releases a load at once when the host ignores the abort of the first read, and a late answer registers nothing', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let answerFirst!: (file: unknown) => void;
+    const answers: (() => Promise<unknown>)[] = [() => new Promise((resolve) => (answerFirst = resolve)), async () => fileOf([12])];
+    const { host } = editingHost(() => answers.shift()!());
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const oldTypeId = 'gts.frontx.dashboard.widget.widget.v1~frontx.test.widget.old_only.v1~';
+    const oldType = {
+      $id: `gts://${oldTypeId}`,
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      'x-gts-traits': { entry: METRIC },
+      allOf: [{ $ref: 'gts://gts.frontx.dashboard.widget.widget.v1~' }, { type: 'object', properties: { data: { type: 'object' } } }],
+    };
+    const oldFile = { ...fileOf([7]), types: [...DEMO_SERVED_FILE.types, oldType] };
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answerFirst).toBeTypeOf('function');
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    // The host ignores the signal and answers the first request later with older definitions.
+    answerFirst(oldFile);
+    await vi.advanceTimersByTimeAsync(0);
+    // The type that only the late answer brings did not reach the root's store.
+    expect(root.types.getSchema(oldTypeId)).toBeUndefined();
+    const again = await root.load(EDITED_ID);
+    expect(again.ok && again.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(errors).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps a load waiting on the first read when a refresh fails, and gives it the first answer when it comes', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    let answerFirst!: (file: unknown) => void;
+    const answers: (() => Promise<unknown>)[] = [() => new Promise((resolve) => (answerFirst = resolve)), async () => Promise.reject(new Error('offline'))];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const load = root.load(EDITED_ID);
+    let outcome: LoadOutcome | undefined;
+    void load.then((result) => (outcome = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answerFirst).toBeTypeOf('function');
+    expect(await root.refresh()).toEqual({ ok: false, problem: expect.stringMatching(/^the served file could not be loaded: .*offline/) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBeUndefined();
+    expect(signals[0].aborted).toBe(false);
+    const lines = () => errors.mock.calls.map(([line]) => String(line));
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toContain('the dashboard definitions cannot be refreshed');
+    answerFirst(fileOf([7]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome!.ok).toBe(true);
+    expect(outcome!.ok && outcome!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 7}" }]);
+    expect(lines()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resolves every load that waits on the first read when a refresh replaces it', async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const signals: AbortSignal[] = [];
+    const answers: (() => Promise<unknown>)[] = [() => new Promise(() => undefined), async () => fileOf([12])];
+    const { host } = editingHost((signal) => (signals.push(signal), answers.shift()!()));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    let edited: LoadOutcome | undefined;
+    let demo: LoadOutcome | undefined;
+    const first = root.load(EDITED_ID);
+    const second = root.load(DEMO_DASHBOARD_ID);
+    void first.then((result) => (edited = result));
+    void second.then((result) => (demo = result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(await root.refresh()).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(edited!.ok).toBe(true);
+    expect(edited!.ok && edited!.dashboard.layout.cells.map((cell) => cell.widget.data)).toEqual([{ params: {}, transform: "{'value': 12}" }]);
+    expect(demo!.ok).toBe(true);
+    expect(demo!.ok ? demo!.dashboard.layout.cells.length : 0).toBeGreaterThan(0);
+    expect(signals[0].aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('ends a refresh that aborts a first read whose abort listener disposes the root, telling no listener', async () => {
+    const signals: AbortSignal[] = [];
+    let root: DashboardRoot;
+    const { host } = editingHost((signal) => {
+      signals.push(signal);
+      if (signals.length === 1) signal.addEventListener('abort', () => void root.dispose());
+      return signals.length === 1 ? new Promise(() => undefined) : Promise.resolve(fileOf([12]));
+    });
+    root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    const told: number[] = [];
+    root.subscribe(() => void told.push(1));
+    void root.load(EDITED_ID);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(await root.refresh()).toEqual({ ok: false, problem: 'the dashboard root is disposed' });
+    expect(told).toEqual([]);
+    await root.dispose();
+  });
+
   it('ends a refresh in flight at dispose with the disposed reason and no console line', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let first = true;
@@ -2851,100 +3033,6 @@ describe('refresh and dispose of the root', () => {
   }, 15_000);
 
   it.each([
-    ['waits on the mount of that widget', 'mount'],
-    ['unregisters another widget of its dashboard first', 'earlier'],
-    ['is unregistering that widget', 'unregister'],
-  ])('keeps the widget of a cell that waited on one release registered and drawn while another release that started meanwhile %s', async (_name, by) => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { host } = editingHost(async () => fileOf([7]));
-    const counts = { started: 0, mounted: 0, unmounted: 0 };
-    let openMount!: () => void;
-    const mountGate = new Promise<void>((resolve) => (openMount = resolve));
-    // Only the first mount waits, and only when the release waits on a mount.
-    let slowMount = by === 'mount';
-    const entry = (): MfeEntryLifecycle => ({
-      async mount(_container, bridge) {
-        counts.started += 1;
-        if (slowMount) {
-          slowMount = false;
-          await mountGate;
-        }
-        counts.mounted += 1;
-        bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => undefined));
-      },
-      unmount() {
-        counts.unmounted += 1;
-      },
-    });
-    const root = new DashboardRoot({ host, entries: { ...entries, [METRIC]: entry }, origin: 'http://localhost' });
-    // A failing assertion leaves the root with mounts in flight; it ends here so they never reach a later test.
-    onTestFinished(() => root.dispose());
-    const page = document.body.appendChild(document.createElement('div'));
-    onTestFinished(() => page.remove());
-    root.attach(page);
-    expect((await root.load(EDITED_ID)).ok).toBe(true);
-    const shared = new SharedRequests({}, root.host, root.origin);
-    const run = (suffix: string, dashboardId: string) => {
-      const states: string[] = [];
-      const widget = cellOf(suffix, { params: {}, transform: "{'value': 1}" }).widget;
-      const cell = root.runCell({
-        dashboardId,
-        widget,
-        role: 'cell',
-        shared,
-        update: (change) => {
-          if ('state' in change) return void states.push(change.state);
-          page.appendChild(change.container);
-          change.placed();
-        },
-      });
-      return { cell, states, id: extensionIdOf(widget.id, 'cell', METRIC) };
-    };
-    // Dashboard one holds the widget (after another one when the release unregisters that one first); dashboard zero
-    // holds a third widget.
-    const earlier = by === 'earlier' ? run('c003', 'one') : undefined;
-    if (earlier) await waitFor(() => expect(earlier.states.at(-1)).toBe('shown'), { timeout: 5000 });
-    const widget = run('c001', 'one');
-    if (by === 'mount') await waitFor(() => expect(counts.started).toBe(1), { timeout: 5000 });
-    else await waitFor(() => expect(widget.states.at(-1)).toBe('shown'), { timeout: 5000 });
-    const other = run('c002', 'zero');
-    await waitFor(() => expect(other.states.at(-1)).toBe('shown'), { timeout: 5000 });
-    // Each unregistration a test holds ends once its gate opens.
-    const unregister = root.registry!.unregisterExtension.bind(root.registry);
-    const gates = new Map<string, { opened: Promise<void>; open: () => void }>();
-    const hold = (id: string) => {
-      let open!: () => void;
-      gates.set(id, { opened: new Promise<void>((resolve) => (open = resolve)), open });
-    };
-    const unregistering = vi.spyOn(root.registry!, 'unregisterExtension').mockImplementation(async (id) => (await gates.get(id)?.opened, unregister(id)));
-    hold(other.id);
-    if (by === 'earlier') hold(earlier!.id);
-    if (by === 'unregister') hold(widget.id);
-    for (const left of [earlier, widget, other]) left?.cell.leave();
-    // The release of dashboard zero runs; a cell of the widget for dashboard two starts and waits on it.
-    const first = root.release('zero');
-    const cell = run('c001', 'two');
-    // The release of dashboard one starts after the cell began to wait; nothing holds the widget at its call.
-    const second = root.release('one');
-    if (by === 'earlier') await waitFor(() => expect(unregistering).toHaveBeenCalledWith(earlier!.id));
-    if (by === 'unregister') await waitFor(() => expect(unregistering).toHaveBeenCalledWith(widget.id));
-    // The first release ends while the second one still runs.
-    gates.get(other.id)!.open();
-    await act(async () => first);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    openMount();
-    for (const gate of gates.values()) gate.open();
-    await act(async () => second);
-    await waitFor(() => expect(cell.states.at(-1)).toBe('shown'), { timeout: 5000 });
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(cell.states).not.toContain('cannot-be-shown');
-    expect(root.registry?.getExtension(cell.id)).toBeDefined();
-    expect(page.querySelectorAll(`[data-widget-extension="${cell.id}"]`)).toHaveLength(1);
-    await act(async () => root.dispose());
-    expect(counts.mounted - counts.unmounted).toBe(0);
-  }, 15_000);
-
-  it.each([
     ['a refresh that replaces its cell', 'refresh'],
     ['a switch to another dashboard', 'switch'],
   ])('unmounts a widget whose mount was in flight at %s once the mount ends', async (_name, by) => {
@@ -3045,8 +3133,8 @@ describe('refresh and dispose of the root', () => {
     const listeners = (root as unknown as { listeners: Set<unknown> }).listeners;
     expect(listeners.size).toBe(0);
     // Nor the count of the cells that named each extension, nor the first source of each served type.
-    const held = root as unknown as { cells: Map<string, number>; sources: Map<string, string> };
-    expect([held.cells.size, held.sources.size]).toEqual([0, 0]);
+    const held = root as unknown as { slots: Map<string, unknown>; sources: Map<string, string> };
+    expect([held.slots.size, held.sources.size]).toEqual([0, 0]);
     root.subscribe(listener);
     expect(listeners.size).toBe(0);
     // Later calls have their own results: no file request, no write to the domain, no extension.
@@ -3336,6 +3424,12 @@ describe('failure reports to the host', () => {
     },
     unmount() {},
   });
+  const silent = (): MfeEntryLifecycle => ({
+    mount(container) {
+      container.appendChild(document.createElement('output'));
+    },
+    unmount() {},
+  });
   const unmountable = (): MfeEntryLifecycle => ({
     mount() {
       throw new Error('mount refused');
@@ -3353,6 +3447,7 @@ describe('failure reports to the host', () => {
     ['data', 'a transform result that is not an object', { params: {}, transform: '1' }, {}, 'the transform result is not an object'],
     ['data', 'data that fails its data type', { params: {}, transform: "{'value': 'seven'}" }, {}, 'the data fails gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.metric_card.v1~'],
     ['render_widget', 'a widget that refuses render_widget', STATIC, { [METRIC]: refusing }, 'the render_widget chain ended in fallback'],
+    ['render_widget', 'a widget that registers no render_widget handler', STATIC, { [METRIC]: silent }, 'the render_widget chain ended in fallback'],
   ] as const)('reports a %s failure for %s once, after it shows, with the text of its console line', async (kind, _name, data, extra, problem) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onScreen, onFailure } = recorder();
@@ -4578,12 +4673,9 @@ describe('pick_mark from a widget extension', () => {
     secondView.unmount();
   }, 15_000);
 
-  // Two dashboards that name one widget id share one extension id (extension ids do not depend on the dashboard), so
-  // the root cannot tell their two cells apart at a pick of it: the pick is ambiguous and is refused with one dev
-  // console line, and when one of the two leaves, the picks of the one that stays reach its view again (the runtime
-  // FEATURE, the host pick of a mark). The two orders of leaving are pinned separately.
-  const sharedPickFile = (): { file: ServedFile; shared: ReturnType<typeof cellOf> } => {
-    // One cell object of one widget id in both dashboards: the served file copies it, but the id is the same.
+  // Two dashboards showing one widget id have their own extension each, so each pick reaches the view of the
+  // dashboard its own cell runs in. The claimed role is ignored, and an id whose cell left is refused.
+  const sharedPickFile = (): { file: ServedFile; shared: ReturnType<typeof cellOf>; firstHeading: typeof heading; secondHeading: typeof heading } => {
     const shared = cellOf('c0a1', STATIC);
     const headingSecond = { ...heading, widget: { ...heading.widget, id: heading.widget.id.replace(/[0-9a-f]{4}$/, 'c0b0') } };
     const file: ServedFile = {
@@ -4594,91 +4686,85 @@ describe('pick_mark from a widget extension', () => {
         { id: SECOND_ID, title: 'Second', layout: { cells: [headingSecond, shared] } },
       ],
     };
-    return { file, shared };
+    return { file, shared, firstHeading: heading, secondHeading: headingSecond };
   };
-  const shownSharedSender = async (view: { container: HTMLElement }, shared: ReturnType<typeof cellOf>, sends: Map<string, (payload: Record<string, unknown>) => void>) => {
-    // The two views share the one extension and its one container, so the extension host of the shared cell counts
-    // once, in whichever view holds it: the shared extension has mounted when its sender is in the map, and the view
-    // has shown its own cell when its loader is gone.
+  const sharedSenderIn = async (
+    view: { container: HTMLElement },
+    headingCell: typeof heading,
+    sends: Map<string, (payload: Record<string, unknown>) => void>,
+  ) => {
     await waitFor(() => expect(view.container.querySelector('[role="status"][aria-label="Loading"]')).toBeNull(), { timeout: 5000 });
-    const sender = extensionOf(shared.widget.id);
-    await waitFor(() => expect(sends.get(sender)).toBeDefined(), { timeout: 5000 });
+    const headingId = extensionOf(headingCell.widget.id);
+    let sender = '';
+    await waitFor(() => {
+      const ids = [...view.container.querySelectorAll<HTMLElement>('[data-widget-extension]')].map((host) => host.dataset.widgetExtension!).filter((id) => id !== headingId);
+      expect(ids).toHaveLength(1);
+      sender = ids[0]!;
+      expect(sends.get(sender)).toBeDefined();
+    }, { timeout: 5000 });
     return sender;
   };
-  /** Unmounts one view of a shared pick, before the next test's own cleanup can unmount it again. */
-  const leaveShared = async (view: { unmount(): void }, root: DashboardRoot) => {
-    view.unmount();
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await root.release(REPORTED_ID);
-    await root.release(SECOND_ID);
-  };
 
-  it('refuses the pick of a widget id two shown dashboards share with one line, and delivers it to neither view', async () => {
+  it('gives two dashboards showing one widget the picks of their own cell, ignoring the claimed role', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { sends, entries: pickEntriesForAll } = pickEntries();
-    const { file, shared } = sharedPickFile();
+    const { file, shared, firstHeading, secondHeading } = sharedPickFile();
     const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
     onTestFinished(() => root.dispose());
     const onFirst = vi.fn();
     const onSecond = vi.fn();
     const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
     const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
-    const sender = await shownSharedSender(firstView, shared, sends);
-    await shownSharedSender(secondView, shared, sends);
-    sends.get(sender)!({ extension: sender, role: 'cell', row: 3, values: ['x'] });
+    const firstSender = await sharedSenderIn(firstView, firstHeading, sends);
+    const secondSender = await sharedSenderIn(secondView, secondHeading, sends);
+    expect(firstSender).not.toBe(secondSender);
+    sends.get(firstSender)!({ extension: firstSender, role: 'larger_view', row: 3, values: ['x'] });
+    await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onFirst).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: shared.widget.id, role: 'cell', row: 3, values: ['x'] });
+    expect(onSecond).not.toHaveBeenCalled();
+    sends.get(secondSender)!({ extension: secondSender, role: 'cell', row: 4, values: ['y'] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onSecond).toHaveBeenCalledWith({ dashboardId: SECOND_ID, widgetId: shared.widget.id, role: 'cell', row: 4, values: ['y'] });
+    expect(onFirst).toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors)).toEqual([]);
+    secondView.unmount();
     await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(onFirst, 'the ambiguous pick reaches no view').not.toHaveBeenCalled();
-    expect(onSecond, 'the ambiguous pick reaches no view').not.toHaveBeenCalled();
-    expect(dashboardLines(errors), 'one line names the ambiguity').toHaveLength(1);
-    expect(dashboardLines(errors)[0]).toContain('pick_mark');
-    expect(dashboardLines(errors)[0]).toContain(extensionOf(shared.widget.id));
-    await leaveShared(secondView, root);
+    sends.get(firstSender)!({ extension: firstSender, role: 'cell', row: 5, values: ['z'] });
+    await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onFirst).toHaveBeenLastCalledWith({ dashboardId: REPORTED_ID, widgetId: shared.widget.id, role: 'cell', row: 5, values: ['z'] });
+    expect(onSecond).toHaveBeenCalledTimes(1);
+    expect(dashboardLines(errors)).toEqual([]);
+    firstView.unmount();
   }, 15_000);
 
-  it('hands the shared widget picks to the view that stays, whichever of the two leaves', async () => {
+  it('refuses a pick naming an id whose cell left, with one line and no host call', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { sends, entries: pickEntriesForAll } = pickEntries();
-    // The first order: the second view leaves, and the first view's picks reach it again.
-    {
-      const { file, shared } = sharedPickFile();
-      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
-      onTestFinished(() => root.dispose());
-      const onFirst = vi.fn();
-      const onSecond = vi.fn();
-      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
-      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
-      const sender = await shownSharedSender(firstView, shared, sends);
-      await shownSharedSender(secondView, shared, sends);
-      secondView.unmount();
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      sends.get(sender)!({ extension: sender, role: 'cell', row: 1, values: ['y'] });
-      await waitFor(() => expect(onFirst).toHaveBeenCalledTimes(1), { timeout: 5000 });
-      expect(onFirst).toHaveBeenCalledWith({ dashboardId: REPORTED_ID, widgetId: shared.widget.id, role: 'cell', row: 1, values: ['y'] });
-      expect(onSecond).not.toHaveBeenCalled();
-      expect(dashboardLines(errors), 'a pick of a single holder is not ambiguous').toEqual([]);
-      await leaveShared(firstView, root);
-    }
-    // The reverse order: the first view leaves, and the second view's picks reach it again.
-    {
-      const { file, shared } = sharedPickFile();
-      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
-      onTestFinished(() => root.dispose());
-      const onFirst = vi.fn();
-      const onSecond = vi.fn();
-      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
-      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
-      const sender = await shownSharedSender(firstView, shared, sends);
-      await shownSharedSender(secondView, shared, sends);
-      firstView.unmount();
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      sends.get(sender)!({ extension: sender, role: 'cell', row: 2, values: ['z'] });
-      await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
-      expect(onSecond).toHaveBeenCalledWith({ dashboardId: SECOND_ID, widgetId: shared.widget.id, role: 'cell', row: 2, values: ['z'] });
-      expect(onFirst).not.toHaveBeenCalled();
-      expect(dashboardLines(errors), 'a pick of a single holder is not ambiguous').toEqual([]);
-      await leaveShared(secondView, root);
-    }
-  }, 20_000);
+    const { file, shared, firstHeading, secondHeading } = sharedPickFile();
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: pickEntriesForAll, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onMarkPick={onFirst} />);
+    const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onMarkPick={onSecond} />);
+    const firstSender = await sharedSenderIn(firstView, firstHeading, sends);
+    const secondSender = await sharedSenderIn(secondView, secondHeading, sends);
+    firstView.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    sends.get(secondSender)!({ extension: firstSender, role: 'cell', row: 1, values: ['x'] });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(onFirst).not.toHaveBeenCalled();
+    expect(onSecond).not.toHaveBeenCalled();
+    expect(dashboardLines(errors)).toHaveLength(1);
+    expect(dashboardLines(errors)[0]).toContain('pick_mark');
+    expect(dashboardLines(errors)[0]).toContain(firstSender);
+    sends.get(secondSender)!({ extension: secondSender, role: 'cell', row: 2, values: ['y'] });
+    await waitFor(() => expect(onSecond).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(onSecond).toHaveBeenCalledWith({ dashboardId: SECOND_ID, widgetId: shared.widget.id, role: 'cell', row: 2, values: ['y'] });
+    expect(onFirst).not.toHaveBeenCalled();
+    expect(dashboardLines(errors)).toHaveLength(1);
+    secondView.unmount();
+  }, 15_000);
 
   // A dashboard the host released leaves its cells, and the leave of the last holder drops the extension's identity
   // from the root's bookkeeping: an extension that is still mounted (another dashboard's, whose bridge is live) may
@@ -4752,6 +4838,119 @@ describe('pick_mark from a widget extension', () => {
 // against the domain's actions when the extension registers, so a chart entry that declared pick_mark there would
 // fail every cell of its type. The tests run the real registry, the real widget entries and the catalog bundles'
 // own mfe.json entries.
+describe('two dashboards of one root showing one widget', () => {
+  const METRIC_ENTRY = `${ENTRY}metric_card.v1`;
+  const echo = (refuse?: unknown): MfeEntryLifecycle => {
+    let output: HTMLElement | undefined;
+    return {
+      mount(container, bridge) {
+        output = container.appendChild(document.createElement('output'));
+        bridge.registerActionHandler(
+          RENDER_WIDGET_ACTION_ID,
+          ActionHandler.fromFunction(async (_type, payload) => {
+            const value = (payload as { data?: { value?: unknown } } | undefined)?.data?.value;
+            if (value === refuse) throw new Error('refused');
+            output!.textContent = `value ${String(value)}`;
+          }),
+        );
+      },
+      unmount() {
+        output?.remove();
+      },
+    };
+  };
+  const fileOf = () => {
+    const headingSecond = { ...heading, widget: { ...heading.widget, id: heading.widget.id.replace(/[0-9a-f]{4}$/, 'c0b0') } };
+    const first = cellOf('c0a1', { params: {}, transform: "{'value': 1}" });
+    const second = { ...first, widget: { ...first.widget, data: { params: {}, transform: "{'value': 2}" } } };
+    const file: ServedFile = {
+      ...DEMO_SERVED_FILE,
+      instances: [
+        ...DEMO_SERVED_FILE.instances,
+        { id: REPORTED_ID, title: 'Reported', layout: { cells: [heading, first] } },
+        { id: SECOND_ID, title: 'Second', layout: { cells: [headingSecond, second] } },
+      ],
+    };
+    return { file, widgetId: first.widget.id };
+  };
+  const shownValues = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')]
+      .map((host) => host.shadowRoot?.querySelector('output')?.textContent ?? '')
+      .filter((text) => text.startsWith('value '));
+  const sharedIds = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].map((host) => host.dataset.widgetExtension!);
+
+  it('draws both views with their own containers and data, and fails only the one whose cell is refused', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { file, widgetId } = fileOf();
+    {
+      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: { ...entries, [METRIC_ENTRY]: () => echo() }, origin: 'http://localhost' });
+      onTestFinished(() => root.dispose());
+      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />);
+      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" />);
+      await waitFor(() => expect(shownValues(firstView.container)).toEqual(['value 1']), { timeout: 5000 });
+      await waitFor(() => expect(shownValues(secondView.container)).toEqual(['value 2']), { timeout: 5000 });
+      expect(sharedIds(firstView.container).length).toBe(2);
+      expect(sharedIds(secondView.container).length).toBe(2);
+      expect(new Set([...sharedIds(firstView.container), ...sharedIds(secondView.container)]).size).toBe(4);
+      expect(screen.queryAllByText('This widget cannot be shown')).toHaveLength(0);
+      firstView.unmount();
+      secondView.unmount();
+    }
+    {
+      const reports: FailureReport[] = [];
+      const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file }), entries: { ...entries, [METRIC_ENTRY]: () => echo(2) }, origin: 'http://localhost' });
+      onTestFinished(() => root.dispose());
+      const firstView = render(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />);
+      const secondView = render(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onFailure={(report) => reports.push(report)} />);
+      await waitFor(() => expect(shownValues(firstView.container)).toEqual(['value 1']), { timeout: 5000 });
+      await waitFor(() => expect(reports.filter((one) => one.scope === 'cell')).toHaveLength(1), { timeout: 5000 });
+      const cellFailure = reports.find((one) => one.scope === 'cell')!;
+      expect(cellFailure.kind).toBe('render_widget');
+      expect(cellFailure.dashboardId).toBe(SECOND_ID);
+      expect(cellFailure.widgetId).toBe(widgetId);
+      expect(shownValues(secondView.container)).toEqual([]);
+      expect(shownValues(firstView.container)).toEqual(['value 1']);
+      expect(screen.getAllByText('This widget cannot be shown')).toHaveLength(1);
+      expect(errors.mock.calls.filter(([line]) => String(line).includes('dashboard SECOND') || String(line).includes(`dashboard ${SECOND_ID}`))).toHaveLength(1);
+      firstView.unmount();
+      secondView.unmount();
+    }
+  }, 15_000);
+});
+
+describe('StrictMode uses one extension', () => {
+  it('uses only slot zero under StrictMode', async () => {
+    const mounted: string[] = [];
+    let output: HTMLElement | undefined;
+    const entry = (): MfeEntryLifecycle => ({
+      mount(container, bridge, context) {
+        if (context?.extensionId) mounted.push(context.extensionId);
+        output = container.appendChild(document.createElement('output'));
+        bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, ActionHandler.fromFunction(async () => void (output!.textContent = 'drawn')));
+      },
+      unmount() {
+        output?.remove();
+      },
+    });
+    const cell = cellOf('c0a1', STATIC);
+    const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: fileWith([cell]) }), entries: { ...entries, [`${ENTRY}metric_card.v1`]: entry }, origin: 'http://localhost' });
+    onTestFinished(() => root.dispose());
+    const { container } = render(
+      <StrictMode>
+        <Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')).toHaveLength(2), { timeout: 5000 });
+    await waitFor(() => expect(container.querySelectorAll('[data-widget-extension]')[1]!.shadowRoot?.querySelector('output')?.textContent).toBe('drawn'), { timeout: 5000 });
+    const ids = [...container.querySelectorAll<HTMLElement>('[data-widget-extension]')].map((host) => host.dataset.widgetExtension!);
+    expect(ids).toHaveLength(2);
+    expect(mounted).toHaveLength(1);
+    expect(mounted[0]).toBe(extensionIdOf(cell.widget.id, 'cell', `${ENTRY}metric_card.v1`));
+    expect(ids).toContain(mounted[0]);
+    expect(root.registry!.getExtensionsForDomain(WIDGETS_DOMAIN_ID)).toHaveLength(2);
+  }, 15_000);
+});
+
 describe('the chart bundles on the root of the previous release', () => {
   const HOST_PICKS_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~9a5c3e1f-2b4d-4f6a-8c8e-1d3f5a7b9c1e';
   const CHART_TYPES = ['cartesian_chart', 'funnel_chart', 'heatmap', 'pie_chart', 'radar_chart', 'treemap_chart', 'waterfall_chart'];
@@ -4781,7 +4980,7 @@ describe('the chart bundles on the root of the previous release', () => {
     lifecycleStages: [],
     extensionsLifecycleStages: [],
   };
-  /** The domain factory of the previous release: the root's own, without a pick_mark handler. */
+  /** The domain factory of the previous release: the root's own, without the pick_mark handler. */
   class PreviousWidgetsDomainFactory extends ExtensionDomainImplementationFactory {
     private readonly current: ExtensionDomainImplementationFactory;
     constructor(current: ExtensionDomainImplementationFactory) {

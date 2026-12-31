@@ -33,7 +33,7 @@ description: "Decision record for how a widget type points to the FrontX MFE ent
 
 ## Context and Problem Statement
 
-A widget type is a GTS type that says what a widget's `render` and `data` look like ([ADR-0009](0009-subject-agnostic-widget-catalog-v1.md)). A FrontX MFE entry is the runtime artifact FrontX loads and mounts. The dashboard root generates one extension per cell (and per larger view) from the entry the widget type names, and mounts it ([ADR-0007](0007-extension-domain-taxonomy-v1.md)). The question is how a widget type points to the entry that shows it, how a product changes which entry a template widget type points to, and whether data widgets and data-free widgets share one base.
+A widget type is a GTS type that says what a widget's `render` and `data` look like ([ADR-0009](0009-subject-agnostic-widget-catalog-v1.md)). A FrontX MFE entry is the runtime artifact FrontX loads and mounts. The dashboard root generates one extension per running cell (and per open larger view) from the entry the widget type names, and mounts it ([ADR-0007](0007-extension-domain-taxonomy-v1.md)). The question is how a widget type points to the entry that shows it, how a product changes which entry a template widget type points to, and whether data widgets and data-free widgets share one base.
 
 Stakeholders: widget authors (who ship types) and products (which change entries). The trait form is the v1 contract.
 

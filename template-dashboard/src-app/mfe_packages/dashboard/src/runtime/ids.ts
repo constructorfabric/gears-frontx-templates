@@ -1,6 +1,6 @@
 /*
  * The deterministic ids the dashboard root generates: one extension id per
- * cell and per larger view, and one stamped-data id per widget and role
+ * running cell and larger view, and one stamped-data id per widget and role
  * (DESIGN §3.1, UUIDv5 namespace constant). A reload gives the same ids; none
  * is persisted.
  */
@@ -60,8 +60,8 @@ export function uuidv5(name: string, namespace: string = UUID_NAMESPACE): string
 
 const nameOf = (...parts: string[]) => parts.map((part) => part.toLowerCase()).join('|');
 
-/** `<widget_ext type>~<UUIDv5(namespace, widget id | role | entry id)>`. */
-export const extensionIdOf = (widgetId: string, role: Role, entryId: string) => `${WIDGET_EXT_TYPE_ID}${uuidv5(nameOf(widgetId, role, entryId))}`;
+/** `<widget_ext type>~<UUIDv5(namespace, widget id | role | entry id)>`; a positive slot adds `|slot` to the name. */
+export const extensionIdOf = (widgetId: string, role: Role, entryId: string, slot = 0) => `${WIDGET_EXT_TYPE_ID}${uuidv5(nameOf(widgetId, role, entryId, ...(slot > 0 ? [String(slot)] : [])))}`;
 
 /** `<data type>~<UUIDv5(namespace, widget id | role)>`; the data type id ends with `~`. */
 export const stampIdOf = (dataTypeId: string, widgetId: string, role: Role) => `${dataTypeId}${uuidv5(nameOf(widgetId, role))}`;
