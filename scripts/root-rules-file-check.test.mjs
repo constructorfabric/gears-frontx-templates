@@ -197,7 +197,7 @@ describe('runCli', () => {
 });
 
 describe('ROOT_RULES_FILE_NAMES', () => {
-  it('are the two files frontx init writes', () => {
+  it('are the two root rules files that belong to the project', () => {
     expect(ROOT_RULES_FILE_NAMES).toEqual(['AGENTS.md', 'CLAUDE.md']);
   });
 });

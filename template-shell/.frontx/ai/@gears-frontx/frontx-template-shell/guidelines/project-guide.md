@@ -39,8 +39,12 @@ Take the request for a screen to the installed FrontX skills: the
 the screen to the installed templates first and then hands it to the
 `add-mfe-package` skill. When the project has no
 `src-app/mfe_packages/_blank-mfe/` directory, the microfrontend template is not
-applied yet, and `frontx-project-scaffolding` is what applies it. Do not copy a
-package by hand.
+applied yet, and `frontx-project-scaffolding` is what applies it. Take it from
+the ref the shell came from: the `sourceSpec` of the shell's record in
+`.frontx/provenance.json` names it. If the skill does not find the template,
+install it from that ref with the commands in the section "Add a microfrontend"
+of `QUICK_START.md`, putting that ref in place of `main`. Do not copy a package
+by hand.
 
 The FrontX skills are installed in a project that has a `.frontx/base/`
 directory. When it is missing, run `frontx init` in the project root first (the

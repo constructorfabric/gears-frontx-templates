@@ -2,13 +2,13 @@
  * Root Rules File CI Guard.
  *
  * A project's root rules files, `AGENTS.md` and `CLAUDE.md`, belong to the
- * project. `frontx init` writes its block into them: a pointer to the
- * installed FrontX rules and the list of each applied template's bundle
- * folder, `.frontx/ai/<template-identity>/`. A template's guidance for coding
- * agents lives in that bundle only, so no template may ship or claim either
- * file. The FrontX CLI refuses such a manifest at `frontx validate`, `seed`
- * and `add`; this guard holds the same rule in this repository whatever CLI
- * version the root `package.json` pins.
+ * project. `AGENTS.md` carries the block `frontx init` writes: a pointer to
+ * the installed FrontX rules and the list of each applied template's bundle
+ * folder, `.frontx/ai/<template-identity>/`. `init` writes no `CLAUDE.md`. A
+ * template's guidance for coding agents lives in that bundle only, so no
+ * template may ship or claim either file. The FrontX CLI refuses such a
+ * manifest at `frontx validate`, `seed` and `add`; this guard holds the same
+ * rule in this repository whatever CLI version the root `package.json` pins.
  *
  * Two failures, each named with the template and the offending entry or file:
  * - a manifest whose `ownershipBoundaries` declares a root rules file: an
@@ -39,7 +39,7 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { MANIFEST_FILENAME, findGuardedTemplateDirs } from './template-discovery.mjs';
 
-/** The project's root rules files, as `frontx init` writes them. */
+/** The root rules files that belong to the project; `frontx init` writes only `AGENTS.md`. */
 export const ROOT_RULES_FILE_NAMES = Object.freeze(['AGENTS.md', 'CLAUDE.md']);
 
 const LOWERCASE_NAMES = new Set(ROOT_RULES_FILE_NAMES.map((name) => name.toLowerCase()));
@@ -154,7 +154,7 @@ export function check({ rootDir, log, logError }) {
   if (violations.length > 0) {
     logError(
       `[root-rules-file-check] FAIL: ${violations.length} root rules file(s) in template ground. ` +
-        `A project's ${ROOT_RULES_FILE_NAMES.join(' and ')} are written by \`frontx init\`, never by a template: ` +
+        'AGENTS.md carries the block `frontx init` writes and CLAUDE.md belongs to the project, so a template has neither: ' +
         "move the template's guidance for agents into its .frontx/ai/<template-identity>/ bundle and drop the file " +
         'and its boundary entry.',
     );

@@ -102,10 +102,11 @@ jobs:
     - name: Check seeded .gitignore keeps template ground tracked
       run: npm run policy:seeded-gitignore
 
-    # A project's root AGENTS.md and CLAUDE.md are written by `frontx init`;
-    # a template's guidance for agents lives in its .frontx/ai/<identity>/
-    # bundle. No manifest may declare either file at the project root, in
-    # any letter case, and no template may carry one at its top level.
+    # A project's root AGENTS.md carries the block `frontx init` writes, and
+    # its CLAUDE.md belongs to the project; a template's guidance for agents
+    # lives in its .frontx/ai/<identity>/ bundle. No manifest may declare
+    # either file at the project root, in any letter case, and no template may
+    # carry one at its top level.
     - name: Check no template ships a root rules file
       run: npm run policy:root-rules-files
 
